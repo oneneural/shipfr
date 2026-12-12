@@ -11,6 +11,14 @@ import { win32 } from "node:path";
 // 770 files) after its exit event, and on a loaded Windows runner that took past the harness's 30 s at times. A test of
 // the cache itself names NODE_COMPILE_CACHE or NODE_DISABLE_COMPILE_CACHE, even as undefined, and keeps ShipFR's own.
 
+// childEnv marks what it gives with CHILD_ENV, an own enumerable symbol that a spread (`{ ...childEnv(…), X: "1" }`, or
+// MCP's stdio transport adding its defaults) keeps and a process never sees. The setup file every worker loads
+// (real-home-guard.ts) refuses a node process started with an environment that lacks it, on every system, so a hand-built
+// one fails on Linux before it reaches a Windows run (SHIP-364.20).
+
+/** The mark on an environment childEnv made: `Symbol.for`, so every copy of this module that Vitest loads shares it. */
+export const CHILD_ENV: unique symbol = Symbol.for("shipfr.test.childEnv");
+
 /** The variable naming the run's shared compile cache, set by `test/compile-cache.ts` and read here. */
 export const SHARED_COMPILE_CACHE = "SHIPFR_TEST_COMPILE_CACHE";
 
@@ -44,7 +52,7 @@ export function childEnv(
 	) {
 		env = { NODE_COMPILE_CACHE: shared, ...env };
 	}
-	if (platform !== "win32") return defined(env);
+	if (platform !== "win32") return marked(defined(env));
 	const system: Record<string, string | undefined> = {};
 	for (const name of WINDOWS_SYSTEM) {
 		const value = variable(parent, name);
@@ -59,7 +67,17 @@ export function childEnv(
 					APPDATA: win32.join(home, "AppData", "Roaming"),
 					LOCALAPPDATA: win32.join(home, "AppData", "Local"),
 				};
-	return defined({ ...system, ...profile, ...env });
+	return marked(defined({ ...system, ...profile, ...env }));
+}
+
+/** Whether `env` is one childEnv made, or a copy of one. */
+export function fromChildEnv(env: object): boolean {
+	return Object.hasOwn(env, CHILD_ENV);
+}
+
+function marked(env: Record<string, string>): Record<string, string> {
+	Object.defineProperty(env, CHILD_ENV, { value: true, enumerable: true });
+	return env;
 }
 
 function defined(env: Readonly<Record<string, string | undefined>>): Record<string, string> {
@@ -77,4 +95,32 @@ function variable(
 		(candidate) => candidate.toLowerCase() === name.toLowerCase(),
 	);
 	return key === undefined ? undefined : parent[key];
+}
+
+/** The child_process functions a test starts a process through, each with where its options are. */
+export const STARTS = ["spawn", "spawnSync", "execFile", "execFileSync", "fork"] as const;
+
+/**
+ * Why a call of child_process's `call` with `args` breaks the rule above (what it starts, and why not), or null when it
+ * keeps it: it starts node
+ * (`fork` always does; the others when the program is `execPath`, or `node` by name) with an environment of its own that
+ * childEnv didn't make. A process that inherits the worker's environment, or a program other than node (Git, a shell,
+ * PowerShell), is left alone.
+ */
+export function unmarkedChild(
+	call: (typeof STARTS)[number],
+	args: readonly unknown[],
+	execPath: string = process.execPath,
+): string | null {
+	const [program, second, third] = args;
+	const options = Array.isArray(second) ? third : second;
+	if (typeof options !== "object" || options === null) return null;
+	const env = (options as { env?: unknown }).env;
+	if (typeof env !== "object" || env === null || fromChildEnv(env)) return null;
+	const node =
+		call === "fork" ||
+		(typeof program === "string" &&
+			(program === execPath || /^node(\.exe)?$/i.test(win32.basename(program))));
+	if (!node) return null;
+	return `${String(program)} with an environment not from childEnv (test/child-env.ts): on Windows it would find the runner's own profile`;
 }

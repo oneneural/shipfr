@@ -9,6 +9,7 @@ import type {
 	IssueClaim,
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { machine } from "./harness.ts";
 import { bin, shipfr, startService } from "./service-harness.ts";
 
@@ -30,13 +31,13 @@ async function mcp(m: M, cwd: string, actor: string, runner = true): Promise<Cli
 		command: process.execPath,
 		args: [bin, "mcp", "start", "--actor", actor],
 		cwd,
-		env: {
+		env: childEnv({
 			PATH: process.env.PATH ?? "",
 			HOME: m.home,
 			SHIPFR_HOME: m.data,
 			NO_COLOR: "1",
 			...(runner ? { SHIPFR_RUNNER: "herdr", SHIPFR_RUNNER_CONTROLS: "cancel,retry" } : {}),
-		},
+		}),
 		stderr: "pipe",
 	});
 	const client = new Client({ name: "mcp-controls-test", version: "0" });

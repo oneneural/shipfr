@@ -3,6 +3,7 @@ import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { type BundleCheck, IMPORT_BUNDLE_SCHEMA } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { failed, machine, snapshot, success } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
 
@@ -177,7 +178,7 @@ describe("the converter author's guide (the site's Importing page)", () => {
 		const converted = spawnSync(process.execPath, ["to-bundle.mjs", "export.csv"], {
 			cwd: folder,
 			encoding: "utf8",
-			env: { PATH: process.env.PATH, HOME: m.home },
+			env: childEnv({ PATH: process.env.PATH, HOME: m.home }),
 		});
 		expect(converted.stderr).toBe("");
 		expect(converted.status).toBe(0);

@@ -185,6 +185,15 @@ It also gets the run's one compile cache (`NODE_COMPILE_CACHE`), which `test/com
 Every test's HOME is new, so with ShipFR's own cache folder each test's first run wrote Node's whole cache (about 770 files) after its exit event, which on a loaded Windows runner at times took past the 30 s kill.
 A test of the cache itself names `NODE_COMPILE_CACHE` or `NODE_DISABLE_COMPILE_CACHE`, even as undefined, and keeps ShipFR's own folder (`compile-cache.test.ts`).
 
+The run holds tests to it: the setup file every worker loads (`test/real-home-guard.ts`) refuses a node process started with an environment `childEnv` didn't make, on every system, and the run fails at its end naming the test.
+`childEnv` marks what it makes, and a copy with more variables (`{ ...childEnv(…), SHIPFR_ACTOR: "dana" }`) keeps the mark.
+An environment built by hand (`{ PATH, HOME }`) has no USERPROFILE, so on Windows the process found the runner's own profile: a restore through MCP went into the runner's own `~\ShipFR` (MCP's stdio transport adds the runner's USERPROFILE), and on a person's Windows machine it would go into theirs.
+A preload a process loads through `--import` is a file URL (`new URL("./network-guard.ts", import.meta.url).href`): Node on Windows takes no `D:\` path there.
+
+A test that stands in for a program ShipFR starts by its path (Git for the Git reader, `$BROWSER` for `shipfr open`) writes it in JavaScript with `program` (`test/program.ts`).
+ShipFR starts such a program without a shell, and Windows then runs only an .exe, so there the stand-in is a Node single executable (`node --build-sea`) that runs the script beside it; on macOS and Linux it is the script, with node on its `#!` line.
+The single executable is built once a run, in a folder `test/program.ts`'s globalSetup makes and removes.
+
 Every test listener takes its port from the repo's `test/ports.ts` (4300 to 4399):
 
 - each test worker has its own block of the shared ports, 4300 to 4389, or the block `SHIPFR_TEST_PORTS` names (`4520-4539`), so each checkout on a shared machine can have its own;

@@ -5,6 +5,7 @@ import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import type { IssueBulkEdit } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { failed, machine, type Run, success } from "./harness.ts";
 import { bin } from "./service-harness.ts";
 
@@ -87,14 +88,14 @@ function run(
 	return new Promise((resolve, reject) => {
 		const child = spawn(process.execPath, [crash === undefined ? bin : crashEntry, ...args], {
 			cwd,
-			env: {
+			env: childEnv({
 				PATH: process.env.PATH,
 				HOME: m.home,
 				SHIPFR_HOME: m.data,
 				NO_COLOR: "1",
 				SHIPFR_ACTOR: "dana",
 				...(crash === undefined ? {} : { SHIPFR_TEST_CRASH: crash }),
-			},
+			}),
 		});
 		let stdout = "";
 		let stderr = "";

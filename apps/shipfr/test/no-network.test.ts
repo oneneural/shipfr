@@ -7,6 +7,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { Envelope, ServiceStatus, WebOpen } from "@shipfr/contracts";
 import type { Browser } from "playwright-core";
 import { describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { machine } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows } from "./web-harness.ts";
@@ -17,7 +18,8 @@ import { browser, js, shows } from "./web-harness.ts";
 // fixtures carry what would tempt a renderer or a link checker: remote images, links, autolinks, raw HTML and CSS.
 // release:smoke proves the other half, that the installed package works with the network denied (docs/releasing.md).
 
-const guard = fileURLToPath(new URL("./network-guard.ts", import.meta.url));
+/** The guard every process loads, as a file URL: Node on Windows takes no `D:\` path for `--import`. */
+const guard = new URL("./network-guard.ts", import.meta.url).href;
 const ATLAS_UID = "019b3fa1-2ce8-7000-8000-000000000001";
 
 const REMOTE = `![pixel](https://example.com/pixel.png) ![logo][logo]
@@ -102,7 +104,11 @@ describe("no outbound requests (SHIP-13.7)", () => {
 				out.push(await (await fetch("http://localhost:" + server.address().port + "/")).text());
 				server.close(); console.log(JSON.stringify(out)); });`;
 		const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
-			env: { PATH: process.env.PATH, NODE_OPTIONS: `--import ${guard}`, SHIPFR_NETWORK_LOG: log },
+			env: childEnv({
+				PATH: process.env.PATH,
+				NODE_OPTIONS: `--import ${guard}`,
+				SHIPFR_NETWORK_LOG: log,
+			}),
 			encoding: "utf8",
 			timeout: 30_000,
 		});
@@ -172,13 +178,13 @@ describe("no outbound requests (SHIP-13.7)", () => {
 			command: process.execPath,
 			args: [fileURLToPath(new URL("../dist/bin.js", import.meta.url)), "mcp", "start"],
 			cwd: atlas,
-			env: {
+			env: childEnv({
 				PATH: process.env.PATH ?? "",
 				HOME: m.home,
 				SHIPFR_HOME: m.data,
 				SHIPFR_ACTOR: "guard-agent",
 				...env,
-			},
+			}),
 			stderr: "pipe",
 		});
 		const client = new Client({ name: "no-network", version: "0" });

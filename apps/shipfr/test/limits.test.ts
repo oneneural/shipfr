@@ -20,6 +20,7 @@ import {
 	type SettingsShow,
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { spawns } from "../../../test/timeouts.ts";
 import { failed, machine, type Run, revisionIn, snapshot, success } from "./harness.ts";
 import { bin, serviceFiles, shipfr, startService } from "./service-harness.ts";
@@ -336,14 +337,14 @@ describe("each limit set low, one over, through the CLI, MCP and HTTP (AC-4)", (
 				command: process.execPath,
 				args: [bin, "mcp", "start"],
 				cwd: project,
-				env: {
+				env: childEnv({
 					PATH: process.env.PATH ?? "",
 					HOME: m.home,
 					SHIPFR_HOME: m.data,
 					NO_COLOR: "1",
 					SHIPFR_SERVICE_PORT: String(service.port),
 					SHIPFR_ACTOR: "agent-1",
-				},
+				}),
 				stderr: "pipe",
 			});
 			const client = new Client({ name: "shipfr-test", version: "0" });

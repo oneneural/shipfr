@@ -728,7 +728,12 @@ describe("edits made outside ShipFR while the service runs", () => {
 			command: process.execPath,
 			args: [bin, "mcp", "start"],
 			cwd: atlas,
-			env: { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+			env: childEnv({
+				PATH: process.env.PATH ?? "",
+				HOME: m.home,
+				SHIPFR_HOME: m.data,
+				NO_COLOR: "1",
+			}),
 			stderr: "pipe",
 		});
 		const agent = new Client({ name: "shipfr-test", version: "0" });

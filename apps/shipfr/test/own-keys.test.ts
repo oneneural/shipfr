@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { checkRepo, findLookups, tablesIn } from "../scripts/own-keys.ts";
 
 // A plain-object table looked up by text a person or a file gives must check the key is its own: `constructor`,
@@ -121,7 +122,7 @@ describe("the own-keys script", () => {
 	const run = (root: string) =>
 		spawnSync(process.execPath, [script, root], {
 			encoding: "utf8",
-			env: { PATH: process.env.PATH },
+			env: childEnv({ PATH: process.env.PATH }),
 		});
 
 	const clean = {

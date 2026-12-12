@@ -5,6 +5,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { Envelope, IssueShow, NextIssue, Outcome, ReadyList } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { machine, snapshot, success } from "./harness.ts";
 import { bin, serviceFiles, shipfr, startService } from "./service-harness.ts";
 
@@ -60,13 +61,13 @@ function racing(
 	return new Promise((resolve, reject) => {
 		const child = spawn(process.execPath, [bin, ...args, "--json"], {
 			cwd,
-			env: {
+			env: childEnv({
 				PATH: process.env.PATH,
 				HOME: m.home,
 				SHIPFR_HOME: m.data,
 				NO_COLOR: "1",
 				SHIPFR_ACTOR: actor,
-			},
+			}),
 		});
 		let stdout = "";
 		let stderr = "";
@@ -93,7 +94,12 @@ async function mcp(m: M, cwd: string, actor: string, name: string): Promise<Clie
 		command: process.execPath,
 		args: [bin, "mcp", "start", "--actor", actor],
 		cwd,
-		env: { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+		env: childEnv({
+			PATH: process.env.PATH ?? "",
+			HOME: m.home,
+			SHIPFR_HOME: m.data,
+			NO_COLOR: "1",
+		}),
 		stderr: "pipe",
 	});
 	const client = new Client({ name, version: "0" });

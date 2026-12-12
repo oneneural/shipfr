@@ -13,6 +13,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { createServiceClient, type SubscriptionEnd } from "@shipfr/client";
 import { type Envelope, EVENTS_ROUTE, type ServiceEvent } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { diagnosed } from "../../../test/file-events.ts";
 import { machine } from "./harness.ts";
 import { alive, bin, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
@@ -333,7 +334,12 @@ describe("the service's event stream", () => {
 			command: process.execPath,
 			args: [bin, "mcp", "start"],
 			cwd: atlas,
-			env: { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+			env: childEnv({
+				PATH: process.env.PATH ?? "",
+				HOME: m.home,
+				SHIPFR_HOME: m.data,
+				NO_COLOR: "1",
+			}),
 			stderr: "pipe",
 		});
 		const agent = new Client({ name: "shipfr-test", version: "0" });

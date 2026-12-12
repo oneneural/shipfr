@@ -28,6 +28,7 @@ import type {
 } from "@shipfr/contracts";
 import { createZipWriter, openZipFile } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { main } from "../src/compose.ts";
 import { failed, machine, type Run, revisionIn, snapshot, success } from "./harness.ts";
 import { bin, serviceFiles, shipfr, startService } from "./service-harness.ts";
@@ -189,7 +190,12 @@ async function mcpAgent(m: M, cwd: string) {
 		command: process.execPath,
 		args: [bin, "mcp", "start", "--actor", "robo"],
 		cwd,
-		env: { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+		env: childEnv({
+			PATH: process.env.PATH ?? "",
+			HOME: m.home,
+			SHIPFR_HOME: m.data,
+			NO_COLOR: "1",
+		}),
 		stderr: "pipe",
 	});
 	let stderr = "";
@@ -225,7 +231,7 @@ function runProcess(
 	return new Promise((resolve, reject) => {
 		const child = spawn(process.execPath, [via, ...args], {
 			cwd,
-			env: {
+			env: childEnv({
 				PATH: process.env.PATH,
 				HOME: m.home,
 				SHIPFR_HOME: m.data,
@@ -233,7 +239,7 @@ function runProcess(
 				SHIPFR_ACTOR: "lee",
 				...(step === undefined ? {} : { SHIPFR_TEST_RESTORE: step }),
 				...(tty === true ? { SHIPFR_TEST_TTY: "1" } : {}),
-			},
+			}),
 		});
 		let stdout = "";
 		let stderr = "";

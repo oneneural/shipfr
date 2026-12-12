@@ -11,6 +11,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { ActivityList, Envelope, IssueShow, SearchResult } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { spawns } from "../../../test/timeouts.ts";
 import { failed, machine, snapshot, success } from "./harness.ts";
 import {
@@ -399,14 +400,14 @@ describe("an MCP write that would add a secret", () => {
 				command: process.execPath,
 				args: [bin, "mcp", "start"],
 				cwd: project,
-				env: {
+				env: childEnv({
 					PATH: process.env.PATH ?? "",
 					HOME: m.home,
 					SHIPFR_HOME: m.data,
 					NO_COLOR: "1",
 					SHIPFR_SERVICE_PORT: String(service.port),
 					SHIPFR_ACTOR: "agent-1",
-				},
+				}),
 				stderr: "pipe",
 			});
 			const client = new Client({ name: "shipfr-test", version: "0" });

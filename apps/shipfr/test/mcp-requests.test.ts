@@ -10,6 +10,7 @@ import type {
 	RequestShow,
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { main } from "../src/compose.ts";
 import { machine } from "./harness.ts";
 import { bin, startService } from "./service-harness.ts";
@@ -30,7 +31,12 @@ async function connect(m: M, cwd: string): Promise<{ client: Client; pid: () => 
 		command: process.execPath,
 		args: [bin, "mcp", "start", "--actor", "ship-cl"],
 		cwd,
-		env: { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+		env: childEnv({
+			PATH: process.env.PATH ?? "",
+			HOME: m.home,
+			SHIPFR_HOME: m.data,
+			NO_COLOR: "1",
+		}),
 		stderr: "pipe",
 	});
 	const client = new Client({ name: "ship-cl", version: "0" });

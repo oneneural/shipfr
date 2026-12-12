@@ -15,6 +15,7 @@ import type {
 	ServiceEvent,
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { machine } from "./harness.ts";
 import { bin, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
 
@@ -61,7 +62,12 @@ async function session(m: M, cwd: string, agent: string): Promise<Session> {
 		command: process.execPath,
 		args: [bin, "mcp", "start", "--agent", agent, "--actor", "dana"],
 		cwd,
-		env: { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+		env: childEnv({
+			PATH: process.env.PATH ?? "",
+			HOME: m.home,
+			SHIPFR_HOME: m.data,
+			NO_COLOR: "1",
+		}),
 		stderr: "pipe",
 	});
 	const stderr: string[] = [];

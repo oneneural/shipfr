@@ -5,6 +5,7 @@ import type { ControlShow, Envelope, IssueClaim, WebOpen } from "@shipfr/contrac
 import type { Browser, Page } from "playwright-core";
 import { afterEach, describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
+import { childEnv } from "../../../test/child-env.ts";
 import { machine } from "./harness.ts";
 import { bin, shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows, showsLive } from "./web-harness.ts";
@@ -30,14 +31,14 @@ async function runner(m: M, cwd: string, controls: string): Promise<Client> {
 		command: process.execPath,
 		args: [bin, "mcp", "start", "--actor", "claude-1"],
 		cwd,
-		env: {
+		env: childEnv({
 			PATH: process.env.PATH ?? "",
 			HOME: m.home,
 			SHIPFR_HOME: m.data,
 			NO_COLOR: "1",
 			SHIPFR_RUNNER: "herdr",
 			SHIPFR_RUNNER_CONTROLS: controls,
-		},
+		}),
 		stderr: "pipe",
 	});
 	const client = new Client({ name: "web-controls-test", version: "0" });

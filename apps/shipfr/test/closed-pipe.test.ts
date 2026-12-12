@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { main } from "../src/compose.ts";
 import { machine } from "./harness.ts";
 
@@ -132,7 +133,12 @@ describe("the shipfr binary with a closed stdout", () => {
 	async function setUp() {
 		const m = machine();
 		const atlas = m.project("atlas");
-		const env = { PATH: process.env.PATH, HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" };
+		const env = childEnv({
+			PATH: process.env.PATH,
+			HOME: m.home,
+			SHIPFR_HOME: m.data,
+			NO_COLOR: "1",
+		});
 		const open = (args: readonly string[]) =>
 			spawnSync(process.execPath, [bin, ...args], { cwd: atlas, env, encoding: "utf8" });
 		expect((await m.run(["project", "add"], atlas)).code).toBe(0);

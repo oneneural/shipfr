@@ -12,6 +12,7 @@ import type {
 	NextIssue,
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { machine } from "./harness.ts";
 import { bin, shipfr } from "./service-harness.ts";
 
@@ -58,7 +59,12 @@ async function session(w: W, agent: string) {
 		command: process.execPath,
 		args: [bin, "mcp", "start", "--agent", agent, "--actor", "dana"],
 		cwd: w.atlas,
-		env: { PATH: process.env.PATH ?? "", HOME: w.m.home, SHIPFR_HOME: w.m.data, NO_COLOR: "1" },
+		env: childEnv({
+			PATH: process.env.PATH ?? "",
+			HOME: w.m.home,
+			SHIPFR_HOME: w.m.data,
+			NO_COLOR: "1",
+		}),
 		stderr: "pipe",
 	});
 	const client = new Client({ name: "claude-code", version: "0" });

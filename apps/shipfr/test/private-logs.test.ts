@@ -2,11 +2,11 @@ import { spawn } from "node:child_process";
 import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
 import type { ShipfrApi } from "@shipfr/contracts";
 import { runService, type WatchFolders } from "@shipfr/service";
 import { createServiceFiles, createServiceSettings, watchProjectFolders } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { bindTestPort, portRefused, portUnavailable, testPorts } from "../../../test/ports.ts";
 import { createLogFunnel, createServing, main } from "../src/compose.ts";
 import { createServiceControl } from "../src/service-control.ts";
@@ -261,7 +261,7 @@ function mcpSession(
 	return new Promise((resolve, reject) => {
 		const child = spawn(process.execPath, [bin, "mcp", "start", "--actor", "dana"], {
 			cwd,
-			env: { PATH: process.env.PATH, HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+			env: childEnv({ PATH: process.env.PATH, HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" }),
 		});
 		let stdout = "";
 		let stderr = "";
@@ -343,7 +343,8 @@ describe("MCP's stderr (AC-1)", () => {
 	});
 });
 
-const preload = fileURLToPath(new URL("./crash-log-preload.ts", import.meta.url));
+/** The preload, as a file URL: Node on Windows takes no `D:\` path for `--import`. */
+const preload = new URL("./crash-log-preload.ts", import.meta.url).href;
 
 describe("an uncaught error (AC-2)", () => {
 	for (const kind of ["exception", "rejection"] as const) {
@@ -481,14 +482,14 @@ describe("output that would bypass the funnel (review r1)", () => {
 		const exited = await new Promise<{ code: number | null; stderr: string }>((resolve, reject) => {
 			const child = spawn(process.execPath, [bin, "mcp", "start", "--actor", "dana"], {
 				cwd: atlas,
-				env: {
+				env: childEnv({
 					PATH: process.env.PATH,
 					HOME: m.home,
 					SHIPFR_HOME: m.data,
 					NO_COLOR: "1",
 					NODE_OPTIONS: `--import=${preload}`,
 					SHIPFR_TEST_THROW: "exception",
-				},
+				}),
 			});
 			let stderr = "";
 			child.stderr.on("data", (chunk: Buffer) => {

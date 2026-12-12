@@ -17,6 +17,7 @@ import type {
 	SettingsShow,
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { spawns } from "../../../test/timeouts.ts";
 import { failed, machine, type Run, success } from "./harness.ts";
 
@@ -126,13 +127,13 @@ function killedAt(
 	return new Promise((resolve, reject) => {
 		const child = spawn(process.execPath, [entry, ...args], {
 			cwd,
-			env: {
+			env: childEnv({
 				PATH: process.env.PATH,
 				HOME: m.home,
 				SHIPFR_HOME: m.data,
 				NO_COLOR: "1",
 				SHIPFR_TEST_CRASH: crash,
-			},
+			}),
 		});
 		let stdout = "";
 		let stderr = "";

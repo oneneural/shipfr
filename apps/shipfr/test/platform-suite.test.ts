@@ -1,9 +1,11 @@
+import { execFileSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
-import { childEnv } from "../../../test/child-env.ts";
+import { CHILD_ENV, childEnv, fromChildEnv, unmarkedChild } from "../../../test/child-env.ts";
 import { PLATFORM_AREAS, PLATFORM_FILES, platformFiles } from "../../../test/platform.ts";
+import { program } from "../../../test/program.ts";
 import {
 	descendantsOf,
 	isService,
@@ -297,6 +299,7 @@ describe("the tests' setup on Windows, faked here", () => {
 			APPDATA: "D:\\t\\home\\AppData\\Roaming",
 			LOCALAPPDATA: "D:\\t\\home\\AppData\\Local",
 			...env,
+			[CHILD_ENV]: true,
 		});
 		expect(
 			childEnv({ ...env, USERPROFILE: "D:\\u" }, "win32", { systemroot: "C:\\W" }),
@@ -304,7 +307,82 @@ describe("the tests' setup on Windows, faked here", () => {
 			SystemRoot: "C:\\W",
 			USERPROFILE: "D:\\u",
 		});
-		expect(childEnv({ ...env, SHIPFR_ACTOR: undefined }, "linux", parent)).toStrictEqual(env);
+		expect(childEnv({ ...env, SHIPFR_ACTOR: undefined }, "linux", parent)).toStrictEqual({
+			...env,
+			[CHILD_ENV]: true,
+		});
+	});
+
+	// SHIP-364.20: restore.test.ts started MCP with HOME but no USERPROFILE, so on Windows the restore went into the
+	// runner's own ~\ShipFR. Every worker's setup file now refuses such a start on any system (real-home-guard.ts).
+	it("marks childEnv's environment, through a spread, and never a process's variables", () => {
+		const made = childEnv({ PATH: "/bin", HOME: "/t/home" }, "linux", {});
+		expect(fromChildEnv(made)).toBe(true);
+		expect(fromChildEnv({ ...made, SHIPFR_ACTOR: "dana" })).toBe(true);
+		expect(fromChildEnv({ PATH: "/bin", HOME: "/t/home" })).toBe(false);
+		expect(fromChildEnv({ ...process.env })).toBe(false);
+		expect(Object.keys(made)).toStrictEqual(["PATH", "HOME"]);
+		expect(JSON.stringify(made)).toBe('{"PATH":"/bin","HOME":"/t/home"}');
+	});
+
+	// SHIP-364.20: git-checkout.test.ts's recording Git and open.test.ts's browser were sh scripts, which Windows can't
+	// start without a shell. Both forms of a stand-in program run here: Windows' single executable runs on any system.
+	for (const form of ["linux", "win32"] as const) {
+		// A #! script runs only where the system reads that line; the single executable runs everywhere.
+		const why =
+			form === "linux" && process.platform === "win32" ? "Windows runs no #! script" : undefined;
+		it.skipIf(why !== undefined)(
+			skipped(`starts a stand-in program by its path alone, in ${form}'s form`, why),
+			() => {
+				const root = tempRoot("shipfr-program-");
+				try {
+					const log = join(root, "args.txt");
+					const script = `process.getBuiltinModule("node:fs").writeFileSync(${JSON.stringify(log)}, JSON.stringify(process.argv.slice(2)));\nprocess.exitCode = 3;`;
+					const started = program(join(root, "stand-in"), script, form);
+					expect(started).toBe(join(root, form === "win32" ? "stand-in.exe" : "stand-in"));
+					const ran = (() => {
+						try {
+							execFileSync(started, ["-C", "a b", "--x"], {
+								env: childEnv({ PATH: process.env.PATH }),
+							});
+							return 0;
+						} catch (error) {
+							return (error as { status?: number }).status;
+						}
+					})();
+					expect(ran).toBe(3);
+					expect(JSON.parse(readFileSync(log, "utf8"))).toStrictEqual(["-C", "a b", "--x"]);
+				} finally {
+					rmSync(root, { recursive: true, force: true });
+				}
+			},
+		);
+	}
+
+	it("refuses node started with an environment not from childEnv, and lets every other start through", () => {
+		const node = "C:\\hostedtoolcache\\windows\\node\\26.13.1\\x64\\node.exe";
+		const own = { PATH: "C:\\bin", HOME: "D:\\t\\home" };
+		const made = childEnv(own, "win32", {});
+		const refused = (call: Parameters<typeof unmarkedChild>[0], args: unknown[]) =>
+			unmarkedChild(call, args, node) !== null;
+		// The program as execPath or as node by name, with or without arguments before the options.
+		expect(refused("spawn", [node, ["bin.js"], { env: own }])).toBe(true);
+		expect(refused("spawnSync", [node, { env: own }])).toBe(true);
+		expect(refused("execFile", ["/usr/local/bin/node", ["-e", "1"], { env: own }, () => {}])).toBe(
+			true,
+		);
+		expect(refused("execFileSync", ["NODE.EXE", [], { env: { ...process.env } }])).toBe(true);
+		expect(refused("fork", ["entry.js", [], { env: own }])).toBe(true);
+		expect(unmarkedChild("spawn", [node, [], { env: own }], node)).toContain("childEnv");
+		// childEnv's environment, or a copy of it with more variables.
+		expect(refused("spawn", [node, ["bin.js"], { env: made }])).toBe(false);
+		expect(refused("spawn", [node, ["bin.js"], { env: { ...made, NO_COLOR: "1" } }])).toBe(false);
+		expect(refused("fork", ["entry.js", { env: made }])).toBe(false);
+		// The worker's own environment, or a program other than node: Git takes HOME on Windows too.
+		expect(refused("spawn", [node, ["bin.js"]])).toBe(false);
+		expect(refused("spawn", [node, ["bin.js"], { cwd: "D:\\t" }])).toBe(false);
+		expect(refused("spawnSync", ["git", ["status"], { env: own }])).toBe(false);
+		expect(refused("execFile", ["C:\\t\\git-recorded.exe", [], { env: own }])).toBe(false);
 	});
 });
 

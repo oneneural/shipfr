@@ -4,6 +4,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { Envelope, IssueEdit, IssueList, IssueShow } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { failed, machine, revisionIn, success } from "./harness.ts";
 import { bin, startService } from "./service-harness.ts";
 
@@ -210,7 +211,12 @@ async function mcp(m: M, cwd: string, actor: string): Promise<Client> {
 		command: process.execPath,
 		args: [bin, "mcp", "start", "--actor", actor],
 		cwd,
-		env: { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+		env: childEnv({
+			PATH: process.env.PATH ?? "",
+			HOME: m.home,
+			SHIPFR_HOME: m.data,
+			NO_COLOR: "1",
+		}),
 		stderr: "pipe",
 	});
 	const client = new Client({ name: actor, version: "0" });

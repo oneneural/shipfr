@@ -76,7 +76,7 @@ shipfr/
 │   ├── mcp/        the MCP server's tools over ShipfrApi
 │   └── cli/        commands on Commander, human output, --json and exit codes
 ├── docs/adr/       architecture decision records
-└── test/           shared test helpers: ports, timeouts, the real-home guard, service and file-event checks
+└── test/           shared test helpers: ports, timeouts, child environments and the real-home guard, stand-in programs, service and file-event checks
 ```
 
 Dependencies point one way: `contracts` ← `markdown` ← `core` ← `store` ← `service`; `contracts` ← `client` ← `apps/web`; `contracts` ← `mcp` and `cli`; `cli` ← `apps/site`, at build time only, for the CLI reference. The web app also imports `@shipfr/markdown/wiki-links`, the wiki link syntax and resolver, which has no runtime import but the contracts, so the browser reads wiki links as the CLI and the index do ([ADR 0027](docs/adr/0027-connected-documents.md)).

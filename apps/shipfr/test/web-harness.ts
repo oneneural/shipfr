@@ -4,6 +4,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright-core";
 import { afterAll } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { ARRIVAL_MS, diagnosed, type Witness } from "../../../test/file-events.ts";
 import { bin, droppedMs, liveChange, liveMs, type Machine } from "./service-harness.ts";
 
@@ -167,7 +168,7 @@ export async function mcpCall(
 ): Promise<unknown> {
 	const child = spawn(process.execPath, [bin, "mcp", "start"], {
 		cwd,
-		env: { PATH: process.env.PATH, HOME: m.home, SHIPFR_HOME: m.data },
+		env: childEnv({ PATH: process.env.PATH, HOME: m.home, SHIPFR_HOME: m.data }),
 		stdio: ["pipe", "pipe", "inherit"],
 	});
 	const lines: string[] = [];

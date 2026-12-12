@@ -1,18 +1,26 @@
-import { chmodSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Envelope, ProjectList, WebOpen } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { bindTestPort } from "../../../test/ports.ts";
+import { program } from "../../../test/program.ts";
 import { machine } from "./harness.ts";
 import { portTaken, serviceFiles, shipfr, startService, track, until } from "./service-harness.ts";
 
-/** A stand-in for the person's browser: `$BROWSER` gets the link as its only argument, and this writes it down. */
+/**
+ * A stand-in for the person's browser: `$BROWSER` gets the link as its only argument, and this writes it down. ShipFR
+ * starts it without a shell, so on Windows it is an .exe (test/program.ts).
+ */
 function recordingBrowser(root: string): { program: string; opened: () => string | undefined } {
-	const program = join(root, "browser.sh");
 	const file = join(root, "opened.txt");
-	writeFileSync(program, `#!/bin/sh\nprintf '%s' "$1" > '${file}'\n`);
-	chmodSync(program, 0o755);
-	return { program, opened: () => (existsSync(file) ? readFileSync(file, "utf8") : undefined) };
+	const started = program(
+		join(root, "browser"),
+		`process.getBuiltinModule("node:fs").writeFileSync(${JSON.stringify(file)}, process.argv[2] ?? "");`,
+	);
+	return {
+		program: started,
+		opened: () => (existsSync(file) ? readFileSync(file, "utf8") : undefined),
+	};
 }
 
 /**

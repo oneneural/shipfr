@@ -8,6 +8,7 @@ import type {
 	BundleImportReport,
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { failed, machine, snapshot, success } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
 
@@ -41,7 +42,7 @@ function converted(m: M): string {
 	const run = spawnSync(process.execPath, ["to-bundle.mjs", "export.csv"], {
 		cwd: folder,
 		encoding: "utf8",
-		env: { PATH: process.env.PATH, HOME: m.home },
+		env: childEnv({ PATH: process.env.PATH, HOME: m.home }),
 	});
 	expect(run.stderr).toBe("");
 	writeFileSync(join(folder, "bundle.jsonl"), run.stdout);

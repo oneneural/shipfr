@@ -24,6 +24,7 @@ import {
 import type { BackupRowsReader } from "@shipfr/core";
 import { BROWSER_KEY_FILE, createBrowserKey } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { main } from "../src/compose.ts";
 import { failed, machine, snapshot, success } from "./harness.ts";
 import { bin, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
@@ -120,7 +121,12 @@ async function mcpAgent(m: M, cwd: string) {
 		command: process.execPath,
 		args: [bin, "mcp", "start", "--actor", "dana"],
 		cwd,
-		env: { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+		env: childEnv({
+			PATH: process.env.PATH ?? "",
+			HOME: m.home,
+			SHIPFR_HOME: m.data,
+			NO_COLOR: "1",
+		}),
 		stderr: "pipe",
 	});
 	const client = new Client({ name: "claude-code", version: "0" });
@@ -484,7 +490,12 @@ describe("shipfr backup create and backup list", () => {
 				command: process.execPath,
 				args: [bin, "mcp", "start", "--actor", "dana"],
 				cwd: root,
-				env: { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+				env: childEnv({
+					PATH: process.env.PATH ?? "",
+					HOME: m.home,
+					SHIPFR_HOME: m.data,
+					NO_COLOR: "1",
+				}),
 				stderr: "pipe",
 			});
 			let mcpStderr = "";
