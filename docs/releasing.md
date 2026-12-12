@@ -198,6 +198,7 @@ A maintainer adds the label `ci: windows` or `ci: macos` to run that platform su
 A push to the pull request cancels its runs on older heads, label runs included (`ci.yml`'s `cancel` job, which can't on a fork, whose token is read-only), so each head has at most one Linux run and one run per platform label.
 Any other label runs nothing, and nothing runs Windows or macOS by the paths a pull request changes: a platform break that slips through shows on `main` after the merge and is fixed there.
 CI runs on `pull_request`, so a fork's code gets a read-only token and no secrets; adding a label needs triage access, so only a maintainer starts the platform jobs on an outside pull request.
+On `main`, a push cancels the run of the push before it, so merges in a row don't queue: the newest commit's run proves the ones before it too.
 
 ### How a run stays within minutes
 

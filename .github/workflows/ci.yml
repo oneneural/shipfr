@@ -58,10 +58,12 @@ permissions:
 
 # A label's run has a group of its own (`ci-<ref>-ci: windows`), so adding a label never cancels the pull request's Linux
 # run, and a new push still cancels the pull request's run before it; the push's `cancel` job cancels the label runs of
-# its older heads. So each head of a pull request has at most one Linux run and one run per platform label.
+# its older heads. So each head of a pull request has at most one Linux run and one run per platform label. On main, a
+# push cancels the run of the push before it, so merges in a row don't queue behind each other: the newest commit's run
+# proves the ones before it too. A dispatch waits for the run before it.
 concurrency:
   group: ci-${{ github.ref }}${{ github.event.action == 'labeled' && format('-{0}', github.event.label.name) || '' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  cancel-in-progress: ${{ github.event_name != 'workflow_dispatch' }}
 
 jobs:
   # On a push to a pull request: cancel this pull request's CI runs on its older heads that are still queued or running,
