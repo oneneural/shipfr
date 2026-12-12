@@ -148,56 +148,68 @@ describe("running the service", () => {
 		expect(log.at(-1)).toMatch(/ could not listen: .*EADDRINUSE/);
 	});
 
-	it("on Windows, with the network on, finds a port another program holds on loopback alone, before it binds (ADR 0036)", async () => {
-		const f = files();
-		const log: string[] = [];
-		const taken = await start(files());
-		const port = Number(new URL(taken.status.address ?? "").port);
-		// Windows would bind 0.0.0.0 beside the loopback holder; the loopback bind first is refused there as here.
-		const result = await runService({
-			api,
-			files: f,
-			port,
-			network: true,
-			idleMs: 60_000,
-			version: "x",
-			pid: 1,
-			platform: "win32",
-			log: logLines(log).log,
-		});
-		if (result.kind === "started") running.push(result);
-		expect(result).toMatchObject({
-			kind: "failed",
-			error: { details: { reason: "port_in_use", port, host: "0.0.0.0" } },
-		});
-		expect(readdirSync(f.folder)).toStrictEqual([]);
-		// The loopback bind refused it, not the bind on every interface (which Linux would refuse too, Windows not).
-		expect(log.at(-1)).toMatch(
-			new RegExp(` could not listen: .*EADDRINUSE.* 127\\.0\\.0\\.1:${port}\\b`),
-		);
-	});
+	// Windows, and macOS through SO_REUSEADDR, would bind 0.0.0.0 beside a loopback holder (SHIP-385).
+	const PROBED = [
+		{ os: "win32", name: "Windows" },
+		{ os: "darwin", name: "macOS" },
+	] as const;
 
-	it("on Windows, with the network on, starts on a free port: the loopback bind it tries first is closed before its own", async () => {
-		const f = files();
-		const result = await onTestPort({
-			api,
-			files: f,
-			network: true,
-			idleMs: 60_000,
-			version: "x",
-			pid: process.pid,
-			platform: "win32",
-		});
-		if (result.kind !== "started") throw new Error(result.kind);
-		running.push(result);
-		const { record } = await f.read();
-		const response = await post(
-			result.status.address ?? "",
-			record?.token ?? "",
-			API_ROUTES.workspace,
-		);
-		expect(response.status).toBe(200);
-	});
+	it.each(PROBED)(
+		"on $name, with the network on, finds a port another program holds on loopback alone, before it binds (ADR 0036)",
+		async ({ os }) => {
+			const f = files();
+			const log: string[] = [];
+			const taken = await start(files());
+			const port = Number(new URL(taken.status.address ?? "").port);
+			// The loopback bind first is refused there as here.
+			const result = await runService({
+				api,
+				files: f,
+				port,
+				network: true,
+				idleMs: 60_000,
+				version: "x",
+				pid: 1,
+				platform: os,
+				log: logLines(log).log,
+			});
+			if (result.kind === "started") running.push(result);
+			expect(result).toMatchObject({
+				kind: "failed",
+				error: { details: { reason: "port_in_use", port, host: "0.0.0.0" } },
+			});
+			expect(readdirSync(f.folder)).toStrictEqual([]);
+			// The loopback bind refused it, not the bind on every interface (which Linux would refuse too, Windows and macOS not).
+			expect(log.at(-1)).toMatch(
+				new RegExp(` could not listen: .*EADDRINUSE.* 127\\.0\\.0\\.1:${port}\\b`),
+			);
+		},
+	);
+
+	it.each(PROBED)(
+		"on $name, with the network on, starts on a free port: the loopback bind it tries first is closed before its own",
+		async ({ os }) => {
+			const f = files();
+			const result = await onTestPort({
+				api,
+				files: f,
+				network: true,
+				idleMs: 60_000,
+				version: "x",
+				pid: process.pid,
+				platform: os,
+			});
+			if (result.kind !== "started") throw new Error(result.kind);
+			running.push(result);
+			const { record } = await f.read();
+			const response = await post(
+				result.status.address ?? "",
+				record?.token ?? "",
+				API_ROUTES.workspace,
+			);
+			expect(response.status).toBe(200);
+		},
+	);
 
 	// Windows ran this while its title said it was skipped (the second Windows run): the reason went in the title, but
 	// the test was a plain `it`. Each skip here is `it.skipIf`, and platform-suite.test.ts finds one that isn't.
