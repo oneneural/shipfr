@@ -160,7 +160,7 @@ describe("offline and without Git", () => {
 			m,
 			env,
 		);
-		expect(added.code).toBe(0);
+		expect(added.code, `DIAG stdout=${added.stdout} stderr=${added.stderr}`).toBe(0);
 		expect((JSON.parse(added.stdout) as Envelope<GitLinkAdd>).ok).toBe(true);
 		const shown = shipfr(["issue", "show", "ATL-42"], project, m, env);
 		expect(shown.code).toBe(0);
@@ -353,7 +353,7 @@ describe("issue link --checkout (SHIP-331.2)", () => {
 			m,
 			env,
 		);
-		expect(told.code).toBe(0);
+		expect(told.code, `DIAG stdout=${told.stdout} stderr=${told.stderr}`).toBe(0);
 		expect(readFileSync(join(project, LINKS, "ATL-42-g1.md"), "utf8")).toContain(
 			'commit: "3310adc"\n',
 		);
