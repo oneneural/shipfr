@@ -466,10 +466,11 @@ SHIP-364.13 writes the four tests [paths, as built](#2026-12-10-paths-as-built-s
 
 The risk [the path tests](#2026-12-11-the-path-tests-ship-3643-left-as-built-ship-36413) named happened: on the runner (runs 48918369516 and 48922080370) `fs.realpath.native` keeps `\\localhost\C$\...` as a UNC path, so `project show` there refused the project registered at `C:\...` with `conflict.project_moved`, as a copy.
 
-- **This machine's share of a drive is the drive, when compared.** `MachinePaths`' win32 rules (`packages/store/src/machine-paths.ts`) read `\\localhost\X$\` and `\\127.0.0.1\X$\` (any case, either separator) as `X:\` before comparing, so `same` and `inside` find the registered project from either spelling, and `project add` there registers nothing new.
+- **This machine's share of a drive is the drive, when compared.** `MachinePaths`' win32 rules (`packages/store/src/machine-paths.ts`) read `\\localhost\X$\` and `\\127.0.0.1\X$\` (any case, either separator) as `X:\` before comparing, so `same` and `inside` find the registered project from either spelling.
+- **`project add` compares through the port too.** Its registry checks (the project's own entry, an attached checkout, a place another project holds, what the old path holds) compared paths as text, so from the UNC path it found a copy of the project registered at `C:\...` (`project.copy_found`, the next failure, in run 48926810808). They use the port's `same` now, and `project add` there registers nothing new.
 - **Only the names that are always this machine.** Another host is never folded to a local drive, this machine's own name included (it can't be known from the path alone), and neither is another share of this one (`\\localhost\share`, `\\localhost\C`).
 - **The native form is unchanged.** `resolve` still gives what the path names, and the registry keeps the path realpath gave when the project was added; only comparing folds.
-- **Proven on Linux** by the port's unit tests and core's scope tests under the Windows rules, **and on Windows** by `windows-paths.test.ts`' UNC test in the pull request's CI.
+- **Proven on Linux** by the port's unit tests and core's scope and `project add` tests under the Windows rules, **and on Windows** by `windows-paths.test.ts`' UNC test in the pull request's CI.
 
 ## Sources
 

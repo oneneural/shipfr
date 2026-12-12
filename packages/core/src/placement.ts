@@ -1,4 +1,5 @@
 import type { PreviousPathState, ShipfrError } from "@shipfr/contracts";
+import { pathsOf } from "./paths.ts";
 import type { ContentReader, RegistryEntry } from "./ports.ts";
 import { DESCRIPTOR_FILE } from "./project-view.ts";
 
@@ -21,7 +22,9 @@ export async function checkOldPath(
 ): Promise<OldPath> {
 	// The old path may now lead to the new folder: a symbolic link, or a case-only rename on a case-insensitive disk.
 	const real = await content.resolveDirectory(entry.path, ".");
-	if (real === root) return { kind: "moved", state: "same_folder" };
+	if (real !== null && pathsOf(content).same(real, root)) {
+		return { kind: "moved", state: "same_folder" };
+	}
 	const read = await content.readDescriptor(entry.path);
 	switch (read.kind) {
 		case "missing":

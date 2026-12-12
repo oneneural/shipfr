@@ -19,7 +19,7 @@ import {
 } from "./copies.ts";
 import { publish } from "./events.ts";
 import { failure, success } from "./outcome.ts";
-import { baseName } from "./paths.ts";
+import { baseName, pathsOf } from "./paths.ts";
 import { checkOldPath, folderProject, movedError } from "./placement.ts";
 import type {
 	ContentReader,
@@ -140,7 +140,8 @@ async function initialize(
 		return alreadyInitialized(folder);
 	}
 	const { entries } = await ports.registry.read();
-	const holder = entries.find((entry) => entry.path === folder);
+	const { same } = pathsOf(ports.content);
+	const holder = entries.find((entry) => same(entry.path, folder));
 	if (holder !== undefined) return pathRegistered(folder, holder);
 
 	// A secret in the key or name refuses the descriptor before it is written (ADR 0033).
@@ -174,12 +175,16 @@ export async function registerProject(
 	const checked = await registrableDescriptor(content, root, "registered");
 	if (!checked.ok) return checked;
 	const uid = checked.value;
+	// Machine paths compare by the system's rules (ADR 0036, call 7): on Windows `\\localhost\C$\…` is `C:\…`.
+	const { same } = pathsOf(content);
 
 	const here = await ports.git.inspect(root);
 	// The same project registered at another path: another worktree of its repository uses that registration (ADR
 	// 0008); an attached checkout is already one (ADR 0034); otherwise say whether it moved here (relocate), or ask
 	// whether this copy is another checkout or a fork.
-	const elsewhere = (await registry.read()).entries.find((e) => e.uid === uid && e.path !== root);
+	const elsewhere = (await registry.read()).entries.find(
+		(e) => e.uid === uid && !same(e.path, root),
+	);
 	if (elsewhere !== undefined) {
 		if (here.kind === "worktree") {
 			const view = await viewRegistered(ports, elsewhere);
@@ -193,7 +198,7 @@ export async function registerProject(
 				};
 			}
 		}
-		if ((elsewhere.checkouts ?? []).some((checkout) => checkout.path === root)) {
+		if ((elsewhere.checkouts ?? []).some((checkout) => same(checkout.path, root))) {
 			if (copy.copy === "fork") return notACopy(root, "attached");
 			const view = await viewRegistered(ports, elsewhere);
 			return {
@@ -263,6 +268,7 @@ async function add(
 	forked: ForkedFrom | null,
 ): Promise<Outcome<AddProjectResult>> {
 	const { registry, clock } = ports;
+	const paths = pathsOf(ports.content);
 	let uid = given;
 	if (uid === null) {
 		const checked = await registrableDescriptor(ports.content, root, "registered");
@@ -280,7 +286,7 @@ async function add(
 		git === undefined ? { uid, path: root, added_at } : { uid, path: root, added_at, git };
 	const decision = await registry.update((current): RegistryDecision => {
 		const same = current.entries.find((e) => e.uid === uid);
-		if (same !== undefined && same.path === root) return { kind: "keep", entry: same };
+		if (same !== undefined && paths.same(same.path, root)) return { kind: "keep", entry: same };
 		// Registered elsewhere since the check above, by another process: the same refusal, without the old-path check.
 		if (same !== undefined) {
 			return {
@@ -288,12 +294,13 @@ async function add(
 				error: movedError({ uid, key: null }, same, root, { kind: "moved", state: "missing" }),
 			};
 		}
-		const holder = current.entries.find((e) => e.path === root);
+		const holder = current.entries.find((e) => paths.same(e.path, root));
 		if (holder !== undefined) return { kind: "refuse", error: pathRegistered(root, holder).error };
 		// An attached checkout of another project is in the registry already (ADR 0034).
 		const attached = placeHolder(
-			current.entries.filter((e) => (e.checkouts ?? []).some((c) => c.path === root)),
+			current.entries.filter((e) => (e.checkouts ?? []).some((c) => paths.same(c.path, root))),
 			root,
+			paths,
 		);
 		if (attached !== null) return { kind: "refuse", error: attached };
 		return { kind: "add", entry };
