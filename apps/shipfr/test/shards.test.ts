@@ -121,30 +121,30 @@ describe("the table", () => {
 });
 
 /** A test specification as the sequencer reads it. */
-function spec(moduleId: string, group = 0, serial = false): TestSpecification {
+function spec(moduleId: string, group = 0): TestSpecification {
 	return {
 		moduleId,
 		project: {
 			config: {
 				sequence: { groupOrder: group },
 				isolate: true,
-				maxWorkers: serial ? 1 : 3,
+				maxWorkers: group > 0 ? 1 : 3,
 			},
 		},
 	} as unknown as TestSpecification;
 }
 
-/** The sequencer over a fake Vitest at /repo, for `--shard=<index>/<count>`. */
-function sequencer(index: number, count: number): TimedSequencer {
+/** The sequencer over a fake Vitest at /repo, for `--shard=<index>/<count>`, on a machine with `workers` workers. */
+function sequencer(index: number, count: number, workers = 3): TimedSequencer {
 	return new TimedSequencer({
-		config: { root: "/repo", shard: { index, count }, maxWorkers: 3 },
+		config: { root: "/repo", shard: { index, count }, maxWorkers: workers },
 	} as unknown as ConstructorParameters<typeof TimedSequencer>[0]);
 }
 
 describe("the sequencer", () => {
 	it("runs every file in exactly one of the shards, as Vitest's --shard asks", async () => {
 		const specs = Array.from({ length: 40 }, (_, index) =>
-			spec(`/repo/packages/x/test/f${index}.test.ts`, index % 7 === 0 ? 1 : 0, index % 7 === 0),
+			spec(`/repo/packages/x/test/f${index}.test.ts`, index % 7 === 0 ? 1 : 0),
 		);
 		const shards = await Promise.all(
 			[1, 2, 3, 4].map((index) => sequencer(index, 4).shard([...specs])),
@@ -154,9 +154,26 @@ describe("the sequencer", () => {
 		expect(shards.every((shard) => shard.length > 0)).toBe(true);
 	});
 
+	it("splits the same way on every machine, whatever its workers", async () => {
+		// Two runners of one run can have different cores (macOS's did): each shard must still get its own files.
+		const table = durationsOf(
+			JSON.parse(readFileSync(new URL("../../../test/durations.json", import.meta.url), "utf8")),
+			"linux",
+		);
+		const specs = [...table.keys()].map((path) => spec(`/repo/${path}`));
+		const split = async (workers: number): Promise<string[][]> =>
+			Promise.all(
+				[1, 2, 3].map(async (index) =>
+					(await sequencer(index, 3, workers).shard([...specs])).map((one) => one.moduleId),
+				),
+			);
+		expect(await split(1)).toEqual(await split(3));
+		expect(await split(2)).toEqual(await split(3));
+	});
+
 	it("runs the longest known file first within its group, and the file-event group last", async () => {
 		const sorted = await sequencer(1, 1).sort([
-			spec("/repo/packages/store/test/watch.test.ts", 1, true),
+			spec("/repo/packages/store/test/watch.test.ts", 1),
 			spec("/repo/packages/contracts/test/a-new-one.test.ts"),
 			spec("/repo/apps/shipfr/test/mcp.test.ts"),
 		]);

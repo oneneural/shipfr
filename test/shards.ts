@@ -3,7 +3,9 @@
 // as another; this sequencer keeps `--shard=<i>/<n>` and fills the shards from test/durations.json, the time each file
 // took in CI per platform (`pnpm test:durations` writes it from CI's reports). It also runs the longest files first, so
 // a slow one never starts last. A file the table doesn't know counts the table's median; a stale table only unbalances
-// the shards, never drops a file, since every shard computes the same split of the same files.
+// the shards, never drops a file, since every shard computes the same split of the same files. So the split reads
+// nothing of the machine it runs on: not its cores (two macOS runners of one run can differ), only the files, the table
+// and the projects' group order.
 
 import { readFileSync } from "node:fs";
 import { relative } from "node:path";
@@ -19,6 +21,12 @@ export interface TimedFile {
 	/** It runs alone, after the rest (the file-event projects, vitest.config.ts), so it adds its whole time. */
 	readonly serial: boolean;
 }
+
+/**
+ * The workers the split assumes a shard runs at once: a 4-core CI runner's Vitest default. A fixed number, since every
+ * shard must compute the same split whatever its machine.
+ */
+const SPLIT_WORKERS = 3;
 
 /** The platforms the table keeps apart, since the same file takes very different times on each. */
 export type DurationPlatform = "linux" | "windows" | "macos";
@@ -136,16 +144,16 @@ export class TimedSequencer extends BaseSequencer {
 		return {
 			key,
 			seconds: this.#times.get(key) ?? this.#fallback,
-			// A project without file parallelism runs on one worker (Vitest sets maxWorkers to 1 for it).
-			serial: spec.project.config.maxWorkers === 1,
+			// The projects in a later group are the file-event ones, run after the rest one file at a time
+			// (vitest.config.ts).
+			serial: spec.project.config.sequence.groupOrder > 0,
 		};
 	}
 
 	override async shard(files: TestSpecification[]): Promise<TestSpecification[]> {
 		const { index, count } = this.ctx.config.shard ?? { index: 1, count: 1 };
 		const timed = new Map(files.map((spec) => [this.#timed(spec), spec]));
-		const shard =
-			splitShards([...timed.keys()], count, this.ctx.config.maxWorkers)[index - 1] ?? [];
+		const shard = splitShards([...timed.keys()], count, SPLIT_WORKERS)[index - 1] ?? [];
 		return shard.map((file) => timed.get(file) as TestSpecification);
 	}
 
