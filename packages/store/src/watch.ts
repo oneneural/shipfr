@@ -76,7 +76,9 @@ export interface FolderWatch {
 	 * moment the watch started, and keeps the new ones: the names that differ (none: only `.shipfr/project.md`, a
 	 * workflow file or a milestone file; `comments/<name>` for a comment file, `comments/` when `.shipfr/comments/`
 	 * appeared, went or was replaced; the same for `reviews/`, `evidence/`, `git-links/`, `requests/` and `controls/`), `all` when `.shipfr/issues/` appeared, went or was replaced, or null when nothing differs. It
-	 * finds a change whose file event the system dropped (macOS, a busy fseventsd). It reads no file's content and writes nothing. After
+	 * finds a change whose file event the system dropped (macOS, a busy fseventsd). An edit in place that keeps the size
+	 * within one tick of the clock that stamps the times (15.6 ms on Windows) of the last check has the same stats, so
+	 * only its file event tells it. It reads no file's content and writes nothing. After
 	 * `close()` it gives null. A hint from a check carries `changedAt`, the newest change time (ms since the epoch) of
 	 * what differs, when a file or folder that is there now tells it: a change that recent may still have its file
 	 * event on the way (SHIP-282.10).
@@ -1033,7 +1035,8 @@ interface FileStats {
  * The stats of `.shipfr/project.md`, of each `.shipfr/workflows/`, `.shipfr/milestones/`, `.shipfr/issues/` and
  * `.shipfr/comments/`, `.shipfr/reviews/`, `.shipfr/evidence/`, `.shipfr/git-links/` and `.shipfr/requests/` entry the watcher would report
  * (not a dot-file, ending in `.md`), with `lstat`, so nothing is opened or followed. The change time is in the key because no tool
- * can set it: an edit that keeps the size and the modification time is still seen. About 10 µs a file on a laptop
+ * can set it: an edit that keeps the size and the modification time is still seen, once the clock that stamps it has
+ * moved a tick past the last check. About 10 µs a file on a laptop
  * when run every few seconds.
  */
 function statFiles(
