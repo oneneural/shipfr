@@ -10,6 +10,7 @@ import {
 	NEW_UID,
 	RESEARCH_UID,
 } from "./memory-ports.ts";
+import { WINDOWS_PATHS } from "./windows-paths.ts";
 
 const ADDED = "2026-11-01T09:00:00Z";
 const atlas = { uid: ATLAS_UID, path: "/dev/atlas", added_at: ADDED };
@@ -162,6 +163,51 @@ describe("addProject without init", () => {
 	it("reports a path that is not a folder", async () => {
 		const result = await createShipfr(memoryPorts()).addProject({ cwd: "/", path: "nope" });
 		expect(result).toMatchObject({ ok: false, error: { code: "invalid_input" } });
+	});
+});
+
+describe("addProject from this machine's share of the project's drive (SHIP-388)", () => {
+	const registered = "C:\\Users\\dana\\dev\\atlas";
+
+	/** Atlas registered at `C:\…`, its folder reached also as `share`, which Windows' realpath keeps as it is. */
+	function sharedAtlas(share: string) {
+		const content = new MemoryContent()
+			.descriptor(registered, descriptorText(ATLAS_UID, "ATL", "Atlas"))
+			.descriptor(share, descriptorText(ATLAS_UID, "ATL", "Atlas"));
+		Object.assign(content, {
+			paths: WINDOWS_PATHS,
+			resolveDirectory: async (base: string, path: string) => WINDOWS_PATHS.resolve(base, path),
+		});
+		return memoryPorts(
+			content,
+			new MemoryRegistry().with({ uid: ATLAS_UID, path: registered, added_at: ADDED }),
+		);
+	}
+
+	it("is the project registered at C:\\, a no-op, from \\\\localhost\\C$ or \\\\127.0.0.1\\c$", async () => {
+		for (const share of [
+			"\\\\localhost\\C$\\Users\\dana\\dev\\atlas",
+			"\\\\127.0.0.1\\c$\\users\\dana\\dev\\atlas",
+		]) {
+			const ports = sharedAtlas(share);
+			const result = await createShipfr(ports).addProject({ cwd: share });
+			expect(result, share).toMatchObject({
+				ok: true,
+				value: { outcome: "already_registered", project: { path: registered } },
+			});
+			expect(ports.registry.writes).toBe(0);
+		}
+	});
+
+	it("asks about another machine's share of the same project as a copy", async () => {
+		const share = "\\\\server\\C$\\Users\\dana\\dev\\atlas";
+		const ports = sharedAtlas(share);
+		const result = await createShipfr(ports).addProject({ cwd: share });
+		expect(result).toMatchObject({
+			ok: false,
+			error: { code: "project.copy_found", details: { registered_path: registered, path: share } },
+		});
+		expect(ports.registry.writes).toBe(0);
 	});
 });
 

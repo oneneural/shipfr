@@ -12,10 +12,11 @@ import { forkDescriptor, revisionOf } from "@shipfr/markdown";
 import { viewRegistered } from "./add-project.ts";
 import { publish } from "./events.ts";
 import { failure, success } from "./outcome.ts";
-import { isInside } from "./paths.ts";
+import { isInside, pathsOf } from "./paths.ts";
 import { type FolderProject, folderProject } from "./placement.ts";
 import {
 	MAX_CHECKOUTS,
+	type MachinePaths,
 	type Ports,
 	type RegistryCheckout,
 	type RegistryDecision,
@@ -158,8 +159,11 @@ async function attachLocked(
 		const now = current.entries.find((e) => e.uid === entry.uid);
 		if (now === undefined) return { kind: "refuse", error: goneMeanwhile(entry, root) };
 		const checkouts = now.checkouts ?? [];
-		if (checkouts.some((checkout) => checkout.path === root)) return { kind: "keep", entry: now };
-		const holder = placeHolder(current.entries, root);
+		const paths = pathsOf(ports.content);
+		if (checkouts.some((checkout) => paths.same(checkout.path, root))) {
+			return { kind: "keep", entry: now };
+		}
+		const holder = placeHolder(current.entries, root, paths);
 		if (holder !== null) return { kind: "refuse", error: holder };
 		if (checkouts.length >= MAX_CHECKOUTS) {
 			return { kind: "refuse", error: tooManyCheckouts(now) };
@@ -196,16 +200,20 @@ async function attachLocked(
  * Who already holds `path` in the registry, as an entry's path, a binding or a checkout (ADR 0034: a path is in at
  * most one place): `conflict.path_registered`; null when none does.
  */
-export function placeHolder(entries: readonly RegistryEntry[], path: string): ShipfrError | null {
+export function placeHolder(
+	entries: readonly RegistryEntry[],
+	path: string,
+	paths: MachinePaths,
+): ShipfrError | null {
+	const { same } = paths;
 	for (const entry of entries) {
-		const as =
-			entry.path === path
-				? "the registered folder"
-				: (entry.bindings ?? []).some((binding) => binding.path === path)
-					? "a bound repository"
-					: (entry.checkouts ?? []).some((checkout) => checkout.path === path)
-						? "an attached checkout"
-						: null;
+		const as = same(entry.path, path)
+			? "the registered folder"
+			: (entry.bindings ?? []).some((binding) => same(binding.path, path))
+				? "a bound repository"
+				: (entry.checkouts ?? []).some((checkout) => same(checkout.path, path))
+					? "an attached checkout"
+					: null;
 		if (as === null) continue;
 		return {
 			code: "conflict.path_registered",

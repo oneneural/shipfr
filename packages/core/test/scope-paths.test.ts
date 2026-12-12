@@ -60,3 +60,59 @@ describe("finding a project by its Windows path", () => {
 		expect(found).toMatchObject({ ok: true, value: { path: atlas.path } });
 	});
 });
+
+describe("finding a project by this machine's share of its drive (SHIP-388)", () => {
+	const registered = "C:\\Users\\dana\\dev\\atlas";
+
+	/**
+	 * A machine where the project's descriptor is at `registered`, reached also by the UNC paths `shares` name, which
+	 * the system keeps in their own spelling, as Windows' realpath does for `\\localhost\C$\…`.
+	 */
+	function shared(shares: readonly string[]): ContentReader {
+		const roots = [registered, ...shares];
+		return {
+			paths: WINDOWS,
+			async resolveDirectory(base: string, path: string) {
+				return WINDOWS.resolve(base, path);
+			},
+			async findProjectRoot(start: string) {
+				return roots.find((root) => WINDOWS.inside(root, start) && start.startsWith(root)) ?? null;
+			},
+			async readDescriptor() {
+				return {
+					kind: "read",
+					source: { ok: true, data: { uid: "019b3fa1-2ce8-7000-8000-000000000001", key: "ATL" } },
+				};
+			},
+		} as unknown as ContentReader;
+	}
+
+	it("finds the project registered at C:\\ from \\\\localhost\\C$\\ and \\\\127.0.0.1\\c$\\, in a folder or by name", async () => {
+		const atlas = project(registered, "ok");
+		const shares = [
+			"\\\\localhost\\C$\\Users\\dana\\dev\\atlas",
+			"\\\\127.0.0.1\\c$\\users\\dana\\dev\\atlas",
+		];
+		const reader = shared(shares);
+		for (const share of shares) {
+			for (const scope of [
+				{ cwd: share },
+				{ cwd: `${share}\\src` },
+				{ cwd: "C:\\Users\\dana", project: share },
+			]) {
+				const found = await resolveProject(scope, [atlas], reader, noGit);
+				expect(found, JSON.stringify(scope)).toMatchObject({
+					ok: true,
+					value: { path: registered },
+				});
+			}
+		}
+	});
+
+	it("never takes another machine's share for the project registered at C:\\", async () => {
+		const atlas = project(registered, "ok");
+		const share = "\\\\server\\C$\\Users\\dana\\dev\\atlas";
+		const found = await resolveProject({ cwd: `${share}\\src` }, [atlas], shared([share]), noGit);
+		expect(found).toMatchObject({ ok: false, error: { code: "conflict.project_moved" } });
+	});
+});
