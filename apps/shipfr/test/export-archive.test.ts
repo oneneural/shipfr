@@ -186,7 +186,7 @@ describe("shipfr export archive", () => {
 		const run = await m.run(["export", "archive"], root);
 		expect(run.code, run.stderr).toBe(0);
 		expect(run.stdout).toContain(
-			"Exported ATL  Atlas to ~/ShipFR/atlas/atlas.zip: 2 issues, 1 milestone",
+			`Exported ATL  Atlas to ${join("~", "ShipFR", "atlas", "atlas.zip")}: 2 issues, 1 milestone`,
 		);
 		expect(run.stdout).toContain("docs/secret.md  a symbolic link, not followed");
 		expect(run.stdout).toContain("unzip atlas.zip && cd atlas && shipfr project add");

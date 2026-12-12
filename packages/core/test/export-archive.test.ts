@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import type { ArchiveExport, ExportManifest, Outcome } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { checkLimits } from "../src/export-archive.ts";
-import { type ArchivePorts, createShipfr, PortFailure } from "../src/index.ts";
+import { type ArchivePorts, createShipfr, type MachinePaths, PortFailure } from "../src/index.ts";
 import { MemoryArchives, MemoryShipfrFiles } from "./archive-memory.ts";
 import {
 	ATLAS_UID,
@@ -12,6 +12,7 @@ import {
 	MemoryRegistry,
 	memoryPorts,
 } from "./memory-ports.ts";
+import { WINDOWS_PATHS } from "./windows-paths.ts";
 
 // SHIP-315.2: `shipfr export archive` (ADR 0025). The project's files, byte for byte, with a manifest; a file changed
 // while exporting, an existing target, a link, a file too large and a failing write each end with nothing left behind.
@@ -30,18 +31,20 @@ const DESCRIPTOR = descriptorText(ATLAS_UID, "ATL", "Atlas", [
 	"    path: notes",
 ]);
 
-function atlas() {
+function atlas(place: { readonly root?: string; readonly paths?: MachinePaths } = {}) {
+	const root = place.root ?? ROOT;
 	const content = new MemoryContent()
-		.descriptor(ROOT, DESCRIPTOR)
-		.issue(ROOT, "ATL-1-sign-in.md", issueText(1))
-		.document(ROOT, "docs/guide.md", "# Guide\n\n![flow](flow.png)\n")
-		.document(ROOT, "docs/flow.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]))
-		.document(ROOT, "docs/notes.txt", "not a document")
-		.document(ROOT, "docs/drafts/plan.md", "# Plan\n")
-		.document(ROOT, "docs/link.md", "# Outside\n")
-		.document(ROOT, "README.md", "# Atlas\n");
-	content.outsideMount.add(`${ROOT}/docs/link.md`);
-	content.folder(`${ROOT}/notes`);
+		.descriptor(root, DESCRIPTOR)
+		.issue(root, "ATL-1-sign-in.md", issueText(1))
+		.document(root, "docs/guide.md", "# Guide\n\n![flow](flow.png)\n")
+		.document(root, "docs/flow.png", new Uint8Array([0x89, 0x50, 0x4e, 0x47, 1, 2, 3]))
+		.document(root, "docs/notes.txt", "not a document")
+		.document(root, "docs/drafts/plan.md", "# Plan\n")
+		.document(root, "docs/link.md", "# Outside\n")
+		.document(root, "README.md", "# Atlas\n");
+	if (place.paths !== undefined) Object.assign(content, { paths: place.paths });
+	content.outsideMount.add(`${root}/docs/link.md`);
+	content.folder(`${root}/notes`);
 	const files = new MemoryShipfrFiles()
 		.set(".shipfr/project.md", DESCRIPTOR)
 		.set(".shipfr/issues/ATL-1-sign-in.md", issueText(1))
@@ -60,7 +63,7 @@ function atlas() {
 	const archive: ArchivePorts = { files, writer: archives.writer(), version: "0.11.0-test" };
 	const registry = new MemoryRegistry().with({
 		uid: ATLAS_UID,
-		path: ROOT,
+		path: root,
 		added_at: "2026-11-01T09:00:00Z",
 	});
 	const api = createShipfr({ ...memoryPorts(content, registry), archive });
@@ -220,6 +223,14 @@ describe("export archive", () => {
 		const result = ok(await run(api, null));
 		expect(archives.opened).toEqual([`${ROOT}/atlas.zip`]);
 		expect(result.output).toBe(`${ROOT}/atlas.zip`);
+	});
+
+	it("joins the default target with the machine's separator: on Windows, with \\ (SHIP-364.17)", async () => {
+		const root = "C:\\Users\\dana\\ShipFR\\atlas";
+		const { api, archives } = atlas({ root, paths: WINDOWS_PATHS });
+		const outcome = await api.exportArchive({ scope: { cwd: `${root}\\`, project: "ATL" } });
+		expect(archives.opened).toEqual([`${root}\\atlas.zip`]);
+		expect(ok(outcome).output).toBe(`${root}\\atlas.zip`);
 	});
 
 	it("skips a file over the limit and an image over 10 MiB", async () => {

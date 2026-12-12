@@ -142,8 +142,9 @@ export async function exportArchive(
 	if (!readable.ok) return readable;
 	const root = rootName(project.path);
 
-	// The target first, so an existing file or a folder that can't be written fails before any file is read.
-	const target = input.output ?? `${input.cwd.replace(/[\\/]+$/, "")}/${root}.zip`;
+	// The target first, so an existing file or a folder that can't be written fails before any file is read. It is
+	// joined by the machine's rules, so on Windows its name follows a `\\` like the rest of the path.
+	const target = input.output ?? pathsOf(content).join(input.cwd, `${root}.zip`);
 	const opened = await archive.writer.open(target);
 	if (opened.kind === "exists") return existsError(target);
 	const { sink } = opened;

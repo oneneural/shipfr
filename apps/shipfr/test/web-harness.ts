@@ -102,6 +102,15 @@ export async function privateCookie(
 }
 
 /** Runs a script in the page and returns its value (the tests compile without the DOM's types). */
+/**
+ * A test's folder as the web app's command hints show it: on Windows in single quotes, which PowerShell (its default
+ * terminal) reads, since its `\` isn't a character a POSIX shell takes bare (coordinator, 2026-12-12, SHIP-364.17);
+ * as it is elsewhere, where a test's folders hold only those characters.
+ */
+export function shellPath(path: string): string {
+	return process.platform === "win32" ? `'${path}'` : path;
+}
+
 export async function js<T>(page: Page, expression: string): Promise<T> {
 	return (await page.evaluate(expression)) as T;
 }

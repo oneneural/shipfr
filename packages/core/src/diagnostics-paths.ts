@@ -280,9 +280,13 @@ function dataRest(segments: readonly string[]): string {
 		.join("/");
 }
 
-/** A path with `/` between its parts, whichever it was written with. */
+/**
+ * A path with `/` between its parts, whichever it was written with. A Windows path's separators read as one each, so
+ * one in JSON's text (`C:\\Users\\dana`, each `\` doubled) is the same path.
+ */
 function slashed(path: string): string {
-	return path.replaceAll("\\", "/");
+	const slashes = path.replaceAll("\\", "/");
+	return /^[A-Za-z]:\//.test(slashes) ? slashes.replace(/\/{2,}/g, "/") : slashes;
 }
 
 function trimEnd(path: string): string {
@@ -356,7 +360,11 @@ export function pathCleaner(places: PathPlaces): {
 			let path = raw.slice("file://".length);
 			// Already shown (`file://~/<path>`, `file://<ATL>/…`): cleaning again changes nothing.
 			if (path.startsWith("~") || path.startsWith("<")) return raw;
-			path = path.startsWith("/") ? path : path.slice(Math.max(0, path.indexOf("/")));
+			// A Windows path starts at its drive, right after `file://` (a path written into one) or after its `/`
+			// (`file:///C:/…`); any other is cut to its path, after a host.
+			const drive = /^\/?(?=[A-Za-z]:[\\/])/.exec(path);
+			if (drive !== null) path = path.slice(drive[0].length);
+			else if (!path.startsWith("/")) path = path.slice(Math.max(0, path.indexOf("/")));
 			try {
 				path = decodeURIComponent(path);
 			} catch {
