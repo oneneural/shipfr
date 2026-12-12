@@ -146,7 +146,8 @@ describe("offline and without Git", () => {
 		const empty = join(m.root, "no-git-here");
 		mkdirSync(empty);
 		const env = { PATH: empty, SHIPFR_ACTOR: "dana" };
-		expect(shipfr(["project", "add"], project, m, env).code).toBe(0);
+		const addedProject = shipfr(["project", "add", "--json"], project, m, env);
+		expect(addedProject.code, `DIAG stdout=${addedProject.stdout} stderr=${addedProject.stderr}`).toBe(0);
 		const added = shipfr(
 			[
 				"issue",
@@ -339,7 +340,8 @@ describe("issue link --checkout (SHIP-331.2)", () => {
 		const empty = join(m.root, "no-git-here");
 		mkdirSync(empty);
 		const env = { PATH: empty, SHIPFR_ACTOR: "dana" };
-		expect(shipfr(["project", "add"], project, m, env).code).toBe(0);
+		const addedProject = shipfr(["project", "add", "--json"], project, m, env);
+		expect(addedProject.code, `DIAG stdout=${addedProject.stdout} stderr=${addedProject.stderr}`).toBe(0);
 		const refused = shipfr(["issue", "link", "ATL-42", "--checkout", "--json"], project, m, env);
 		expect(refused.code).toBe(2);
 		expect(JSON.parse(refused.stdout) as Envelope<GitLinkAdd>).toMatchObject({
