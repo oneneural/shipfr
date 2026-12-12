@@ -489,6 +489,15 @@ The full suite's first Windows run (48976103596) failed four tests this group to
 - **Trusting a key again needed no change.** No write replaces `<key_id>.key` (it is created with `wx` and only read after), and a second trust passed in that run. The test that failed renamed over the 0400 key itself, which Windows refuses for a read-only file; it makes the key writable first.
 - **Diagnostics read while the service holds the database.** The header read is outside SQLite's lock range on Windows (at 1 GiB) and turns any error into "unknown", never a failure. The `EBUSY` came from the test reading the `-shm` file SQLite locks, before diagnostics ran; the test compares a file Windows reports busy by its size.
 
+## 2026-12-12: The data folder's tools come from the system folder (SHIP-364.18)
+
+The full suite on Windows (run 48976103596) found that a command run with a `PATH` lacking `%SystemRoot%\System32` (`git-links.test.ts` sets it to one empty folder, to prove Git isn't needed) failed when it made the data folder: `whoami` and `icacls` were run by bare name, so libuv looked for them only in that `PATH`, found neither (`ENOENT`), and `project add` exited 6 with "whoami didn't give this user's SID".
+
+- **By full path, never from the `PATH`.** `whoami.exe` and `icacls.exe` run from `System32` in `%SystemRoot%` (else `%windir%`, else `C:\Windows`), `packages/store/src/windows-acl.ts`, so a `PATH` can neither hide them nor put another program of the name first. They still start in `%TEMP%`.
+- **The process's own guard reads the environment.** `folderGuardFor(os, env)` takes it; `nodeFolderGuard`, every store's default, passes this process's, the one read of `process.env` in the store (a commented lint exception), so no store's caller has to pass it.
+- **Not changed here:** the service's owner check (`netstat`, `tasklist`, `whoami`) and `doctor`'s `taskkill` still find their tools through the `PATH`.
+- **Proven on Linux** by a test whose stand-in tools live only in a system folder of its own, which fails before the fix with the same `ENOENT`, **and on Windows** by run 48995627390 (`git-links.test.ts`, `data-folder-acl.test.ts` and the store's `windows-acl.test.ts`: 32 tests pass).
+
 ## Sources
 
 - SHIP-364's plan, the coordinator's go and the plan's calls answered in decision-77, 2026-12-09, in the tracker; decision-76 on Actions minutes.
