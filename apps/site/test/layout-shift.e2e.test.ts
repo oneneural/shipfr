@@ -132,6 +132,20 @@ async function holdInlinedInter(page: Page, inter: { bytes: Buffer }): Promise<v
 	});
 }
 
+/** Makes the page a slow phone's: Lighthouse's mobile throttling, 150 ms, 1.6 Mbps down, 750 Kbps up, a 4x slower CPU. */
+async function slowPhone(page: Page): Promise<void> {
+	const cdp = await page.context().newCDPSession(page);
+	await cdp.send("Network.enable");
+	await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
+	await cdp.send("Network.emulateNetworkConditions", {
+		offline: false,
+		latency: 150,
+		downloadThroughput: (1.6 * 1024 * 1024) / 8,
+		uploadThroughput: (750 * 1024) / 8,
+	});
+	await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
+}
+
 /** Waits for the page's fonts to load and the next two frames to paint, then returns its layout shifts. */
 async function shiftsAfterFonts(
 	page: Page,
@@ -212,19 +226,7 @@ describe.skipIf(browser === null)("a page on a phone, loading slowly", () => {
 				width: 412,
 				height: 823,
 				init: `${RECORD}\n${sansStack(`"Inter Variable", ${WIDE}`)}`,
-				before: async (page) => {
-					const cdp = await page.context().newCDPSession(page);
-					await cdp.send("Network.enable");
-					await cdp.send("Network.setCacheDisabled", { cacheDisabled: true });
-					// Lighthouse's mobile throttling: 150 ms, 1.6 Mbps down, 750 Kbps up, and a 4x slower CPU.
-					await cdp.send("Network.emulateNetworkConditions", {
-						offline: false,
-						latency: 150,
-						downloadThroughput: (1.6 * 1024 * 1024) / 8,
-						uploadThroughput: (750 * 1024) / 8,
-					});
-					await cdp.send("Emulation.setCPUThrottlingRate", { rate: 4 });
-				},
+				before: slowPhone,
 			});
 			try {
 				const { total, shifts } = await shiftsAfterFonts(opened.page);
@@ -350,6 +352,32 @@ describe.skipIf(browser === null)("the landing page, its scripts late", () => {
 		async (size) => {
 			const { total, shifts } = await landingShifts({ ...size, held: true });
 			expect(total, describeShifts(shifts)).toBeLessThan(0.01);
+		},
+	);
+});
+
+// SHIP-383: Chrome may paint a page whose HTML it is still parsing, as on a slow phone or a busy machine. The landing
+// page's first paint showed the hero's window before its terminal slot and the inline script that sets the typing state
+// had been parsed; the glow behind the window, sized from the hero's height, then grew 29 px up as they arrived (0.0165).
+// The page holds its first paint until the parser has passed that script (components/landing/HeroWindow.astro). Here
+// its HTML stops for a while at points through the hero, on a slow phone with the site's own fonts.
+describe.skipIf(browser === null)("the landing page, its HTML stopping partway", () => {
+	test.each(["<h1", "Needs Node", '<div class="hero-term-slot"', "// The hero types its terminal"])(
+		"/ doesn't move when its HTML stops at %s",
+		async (text) => {
+			const opened = await openPage("/", {
+				width: 412,
+				height: 823,
+				init: RECORD,
+				pauseAt: { text, ms: 600 },
+				before: slowPhone,
+			});
+			try {
+				const { total, shifts } = await shiftsAfterFonts(opened.page);
+				expect(total, describeShifts(shifts)).toBeLessThan(0.01);
+			} finally {
+				await opened.close();
+			}
 		},
 	);
 });

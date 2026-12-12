@@ -54,6 +54,23 @@ function compress(body: Buffer, encoding: "zstd" | "br" | "gzip" | undefined): B
 	return body;
 }
 
+/**
+ * A request header for a test of a page that arrives in two parts: `<ms> <text>` sends an HTML page uncompressed up to
+ * the first `<text>` in it, waits `<ms>`, then sends the rest, as a slow network or a busy server may. Set it with
+ * `PageOptions.pauseAt`. The live site has nothing like it.
+ */
+export const PAUSE_HEADER = "x-shipfr-test-pause";
+
+/** The pause a request's PAUSE_HEADER asks for, for an HTML page; undefined for none. */
+function pauseFor(
+	value: string | string[] | undefined,
+	type: string,
+): { ms: number; at: string } | undefined {
+	const match = typeof value === "string" ? /^(\d+) (.+)$/.exec(value) : null;
+	if (match === null || !type.startsWith("text/html")) return undefined;
+	return { ms: Number(match[1]), at: match[2] ?? "" };
+}
+
 /** The file a path serves: itself, its index.html, or `<path>.html`; undefined for a miss. */
 function fileFor(pathname: string): string | undefined {
 	const path = normalize(decodeURIComponent(pathname)).replace(/^(\.\.[/\\])+/, "");
@@ -75,15 +92,23 @@ export async function serveDist(): Promise<{ url: string; close(): Promise<void>
 		const status = file === undefined ? 404 : 200;
 		const served = file ?? join(DIST, "404.html");
 		const type = TYPES[extname(served)] ?? "application/octet-stream";
-		const encoding = COMPRESSIBLE.test(type)
-			? encodingFor(request.headers["accept-encoding"])
-			: undefined;
+		const pause = pauseFor(request.headers[PAUSE_HEADER], type);
+		const encoding =
+			COMPRESSIBLE.test(type) && pause === undefined
+				? encodingFor(request.headers["accept-encoding"])
+				: undefined;
 		response.writeHead(status, {
 			"content-type": type,
 			...(encoding === undefined ? {} : { "content-encoding": encoding, vary: "accept-encoding" }),
 		});
+		const body = readFileSync(served);
+		const at = pause === undefined ? -1 : body.indexOf(pause.at);
 		if (request.method === "HEAD") response.end();
-		else response.end(compress(readFileSync(served), encoding));
+		else if (pause === undefined || at < 0) response.end(compress(body, encoding));
+		else {
+			response.write(body.subarray(0, at));
+			setTimeout(() => response.end(body.subarray(at)), pause.ms);
+		}
 	});
 	const port = await bindTestPort(
 		(candidate) =>
@@ -160,6 +185,8 @@ export interface PageOptions {
 	readonly init?: string;
 	readonly before?: (page: Page) => Promise<void>;
 	readonly waitUntil?: "load" | "domcontentloaded";
+	/** Send the page's HTML in two parts: up to the first `text` in it, then the rest `ms` later (PAUSE_HEADER). */
+	readonly pauseAt?: { readonly text: string; readonly ms: number };
 }
 
 /** An open page, every URL it requested (not `data:`), the errors it threw, and how to close it. */
@@ -182,6 +209,10 @@ export async function openPage(path: string, options: PageOptions = {}): Promise
 		javaScriptEnabled: options.javaScript ?? true,
 	});
 	if (options.init !== undefined) await context.addInitScript(options.init);
+	if (options.pauseAt !== undefined)
+		await context.setExtraHTTPHeaders({
+			[PAUSE_HEADER]: `${options.pauseAt.ms} ${options.pauseAt.text}`,
+		});
 	const page = await context.newPage();
 	const requests: string[] = [];
 	const pageErrors: string[] = [];

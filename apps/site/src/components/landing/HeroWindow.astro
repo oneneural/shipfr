@@ -23,7 +23,11 @@
  * slow phone): the window's glow, sized from the hero's height, would move down, and from 1024 px the words beside it
  * would move up. So the typing state is there from the first paint: an inline script right after the hero takes
  * `data-static` off before anything paints, wherever hero.ts is going to type (JavaScript on, motion not reduced), and
- * the typed copy starts with what hero.ts types first, the turn at 0 s. It stays so when the browser refuses to play
+ * the typed copy starts with what hero.ts types first, the turn at 0 s. Chrome may paint a page whose HTML it is still
+ * parsing, so the landing page holds its first paint until the parser has passed that script: the empty
+ * `#hero-typed` after it is the target of the page's `<link rel="expect" blocking="render">` (layouts/Site.astro,
+ * `paintAfter`). Without it, a paint of the window alone, before the terminal slot and the script, gave the glow a
+ * shorter hero to size from, and the glow grew 29 px up as the rest arrived (SHIP-383). It stays so when the browser refuses to play
  * the video unasked: the play button waits over it. Without JavaScript and under reduced motion the whole text shows,
  * as before.
  */
@@ -95,6 +99,7 @@ const start = terminalHtml(terminalAt(0, TERMINAL, CHAPTERS), true);
 		document.currentScript.previousElementSibling.removeAttribute("data-static");
 	}
 </script>
+<span id="hero-typed" hidden></span>
 
 <style>
 	/* The glow behind the window: lime, fainter in the light theme (--hero-glow). It never takes the pointer. */
