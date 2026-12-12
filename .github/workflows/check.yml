@@ -1,13 +1,13 @@
 # The Linux checks, one definition for CI and Release: `pnpm check`'s steps, the tests split into shards, a check that the
-# Info-ZIP test passed, then the pack. Called, never run alone: ci.yml calls it on a dispatch (and, once the repo is
-# public, on every pull request and push to main), release.yml on a tag, so a CI dispatch on a branch proves what its tag
-# will run. Each job uploads what it made as an artifact of the caller's run: `test-report-Linux-<shard>` and `tarball`,
-# which smoke.yml then installs. Third-party actions are pinned to commit SHAs (the version is in the comment).
+# Info-ZIP test passed, then the pack. Called, never run alone: ci.yml calls it on every pull request, every push to
+# main and a dispatch, release.yml on a tag, so a CI run on a branch proves what its tag will run. Each job uploads
+# what it made as an artifact of the caller's run: `test-report-Linux-<shard>` and `tarball`, which smoke.yml then
+# installs. Third-party actions are pinned to commit SHAs (the version is in the comment).
 #
 # On GitHub's 2-core runner the whole suite takes about 80 minutes (CI run 48729724917's 3 shards took 30+, 29.7 and
 # 17.7 min), so it runs in 5 shards of about 16 min. Each job pays its own install and build (about 1 min each), so the
-# workflow takes about 95 Linux minutes, about $0.55 while the repo is private ($0.006/min); with the Ubuntu smoke test a
-# CI run is about 105 (about $0.63), and a Release run adds the Windows smoke test (about $0.09).
+# workflow takes about 95 Linux minutes; with the Ubuntu smoke test a CI run is about 105, and a Release run adds the
+# Windows and macOS smoke tests. A public repo's standard runners cost nothing.
 name: Check
 
 on:

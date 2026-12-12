@@ -3,8 +3,8 @@
 # SHIPFR_TEST_REPORT), so failures can be read without running it again. With suite `smoke` it instead packs the
 # tarball on Ubuntu, as the Release workflow does, and runs the smoke test on Windows on the minimum Node and the
 # toolchain's, with outbound network denied by Windows Firewall (smoke.yml, which the Release workflow calls too).
-# ADR 0036; while the repo is private every minute is paid, so only a maintainer dispatches it, one run at a time,
-# within the maintainers' budget.
+# ADR 0036; CI runs the platform suite on every pull request, and a maintainer dispatches this for the rest, one run at a
+# time.
 # Third-party actions are pinned to commit SHAs (the version is in the comment).
 name: Platforms
 
