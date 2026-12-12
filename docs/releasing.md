@@ -186,8 +186,8 @@ Then, in this order, against the installed package:
 A public repo's standard runners cost nothing. To run CI by hand on a branch, a maintainer picks the platforms (Linux alone by default), and for Windows and macOS the suite: `platform`, `full` (every test) or test files ([run the tests on Windows](#run-the-tests-on-windows)):
 
 ```bash
-gh workflow run ci.yml --ref <branch>                                     # Linux: about 105 min across its jobs
-gh workflow run ci.yml --ref <branch> -f linux=false -f windows=platform  # the platform suite on Windows: about 30 min
+gh workflow run ci.yml --ref <branch>                                     # Linux: about 15 min
+gh workflow run ci.yml --ref <branch> -f linux=false -f windows=platform  # the platform suite on Windows: about 16 min
 gh workflow run ci.yml --ref <branch> -f macos=platform                   # Linux and the platform suite on macOS
 ```
 
@@ -195,6 +195,7 @@ gh workflow run ci.yml --ref <branch> -f macos=platform                   # Linu
 
 A pull request runs CI on Linux only.
 A maintainer adds the label `ci: windows` or `ci: macos` to run that platform suite on it as well: adding the label runs that job alone, without stopping the Linux run, and each later push runs it beside Linux while the label stays.
+A push to the pull request cancels its runs on older heads, label runs included (`ci.yml`'s `cancel` job, which can't on a fork, whose token is read-only), so each head has at most one Linux run and one run per platform label.
 Any other label runs nothing, and nothing runs Windows or macOS by the paths a pull request changes: a platform break that slips through shows on `main` after the merge and is fixed there.
 CI runs on `pull_request`, so a fork's code gets a read-only token and no secrets; adding a label needs triage access, so only a maintainer starts the platform jobs on an outside pull request.
 

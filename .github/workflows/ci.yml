@@ -7,14 +7,16 @@
 # - A push to main: Linux, Windows and macOS, so main keeps proving the support claim.
 # - A pull request: Linux only. A maintainer adds the label `ci: windows` or `ci: macos` to run that platform suite on
 #   it: adding the label runs that job alone, and every later push runs it beside Linux while the label stays. Any
-#   other label runs nothing. Adding a label needs triage access, and `pull_request` gives a fork's code a read-only
+#   other label runs nothing. A push cancels the pull request's runs on its older heads, label runs included (the
+#   `cancel` job). Adding a label needs triage access, and `pull_request` gives a fork's code a read-only
 #   token and no secrets, so an outside pull request reaches Windows or macOS only when a maintainer says so.
 # - A dispatch, by hand on any branch: the parts its inputs pick, Linux alone by default:
-#   gh workflow run ci.yml --ref <branch>                                          # Linux, about 105 min across its jobs
+#   gh workflow run ci.yml --ref <branch>                                          # Linux, about 15 min
 #   gh workflow run ci.yml --ref <branch> -f linux=false -f windows=platform       # the platform suite on Windows
 #   gh workflow run ci.yml --ref <branch> -f linux=false -f windows=full           # every test on Windows
 #   gh workflow run ci.yml --ref <branch> -f linux=false -f macos="a.test.ts b.test.ts" -f node=24.16.0
-# The Linux minutes are spread over parallel jobs (5 test shards of about 16 min each), so a run ends in about 45 min.
+# Main's run 48941733977 took 15 min: the Linux test shards 7.5 to 10.7 min each, in parallel, the Windows platform
+# suite 15.5 min and the macOS one 7.2 min.
 # A public repo's standard runners cost nothing.
 name: CI
 
@@ -22,17 +24,17 @@ on:
   workflow_dispatch:
     inputs:
       linux:
-        description: "Linux: build, typecheck, lint, every test in 5 shards, the pack and the smoke test (about 105 min across its jobs)"
+        description: "Linux: build, typecheck, lint, every test in 5 shards, the pack and the smoke test (about 15 min)"
         required: false
         default: true
         type: boolean
       windows:
-        description: "Windows: empty for none, platform (the platform suite, about 30 min), full (every test), or test files separated by spaces"
+        description: "Windows: empty for none, platform (the platform suite, about 16 min), full (every test), or test files separated by spaces"
         required: false
         default: ""
         type: string
       macos:
-        description: "macOS: empty for none, platform (the platform suite, about 15 min), full (every test), or test files separated by spaces"
+        description: "macOS: empty for none, platform (the platform suite, about 7 min), full (every test), or test files separated by spaces"
         required: false
         default: ""
         type: string
@@ -51,12 +53,41 @@ permissions:
   contents: read
 
 # A label's run has a group of its own (`ci-<ref>-ci: windows`), so adding a label never cancels the pull request's Linux
-# run, and a new push still cancels the pull request's run before it.
+# run, and a new push still cancels the pull request's run before it; the push's `cancel` job cancels the label runs of
+# its older heads. So each head of a pull request has at most one Linux run and one run per platform label.
 concurrency:
   group: ci-${{ github.ref }}${{ github.event.action == 'labeled' && format('-{0}', github.event.label.name) || '' }}
   cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
+  # On a push to a pull request: cancel this pull request's CI runs on its older heads that are still queued or running,
+  # the label runs included, which their own groups keep from the push's cancel. The runs are matched by the pull
+  # request's number, not only its branch. A fork's token is read-only, so there it only tries, and never fails the run.
+  cancel:
+    if: ${{ github.event_name == 'pull_request' && github.event.action == 'synchronize' }}
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    continue-on-error: true
+    permissions:
+      actions: write # to cancel this pull request's older runs
+    steps:
+      # bash with pipefail, so a listing that fails shows in the job (continue-on-error keeps the run green).
+      - name: Cancel the runs of older heads
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ github.head_ref }}
+          NUMBER: ${{ github.event.pull_request.number }}
+          HEAD: ${{ github.event.pull_request.head.sha }}
+        run: |
+          gh api -X GET "repos/$GH_REPO/actions/workflows/ci.yml/runs" -f event=pull_request -f branch="$BRANCH" -F per_page=100 --paginate \
+            --jq '.workflow_runs[] | select(.head_sha != env.HEAD and (.status | IN("queued", "in_progress", "waiting", "requested", "pending")) and any(.pull_requests[]; .number == (env.NUMBER | tonumber))) | .id' |
+            while read -r id; do
+              echo "Cancelling run $id"
+              gh run cancel "$id" || echo "Could not cancel run $id"
+            done
+
   # The Linux checks, the same workflow the Release workflow runs on a tag (check.yml): `pnpm check`'s steps with the
   # tests in 5 shards, the Info-ZIP check and the pack.
   check:
@@ -85,8 +116,8 @@ jobs:
       || github.event_name == 'pull_request' && (github.event.action == 'labeled' && github.event.label.name == 'ci: windows'
         || (github.event.action == 'synchronize' || github.event.action == 'reopened') && contains(github.event.pull_request.labels.*.name, 'ci: windows')) }}
     runs-on: windows-latest
-    # The platform suite took 29 min there (SHIP-364's run 48713376489), every test about 15 min on 6 workers
-    # (SHIP-364.2); the test step is bounded below this.
+    # The platform suite took 15.5 min there (main's run 48941733977), every test about 15 min on 6 workers as
+    # scaled from Linux (SHIP-364.2); the test step is bounded below this.
     timeout-minutes: ${{ inputs.windows == 'full' && 150 || 45 }}
     env:
       SUITE: ${{ inputs.windows || 'platform' }}
@@ -169,7 +200,7 @@ jobs:
       || github.event_name == 'pull_request' && (github.event.action == 'labeled' && github.event.label.name == 'ci: macos'
         || (github.event.action == 'synchronize' || github.event.action == 'reopened') && contains(github.event.pull_request.labels.*.name, 'ci: macos')) }}
     runs-on: macos-latest
-    # The platform suite took about 12 min there (CI run 48934749495); the test step is bounded below this.
+    # The platform suite took 7.2 min there (main's run 48941733977); the test step is bounded below this.
     timeout-minutes: ${{ inputs.macos == 'full' && 150 || 45 }}
     env:
       SUITE: ${{ inputs.macos || 'platform' }}
