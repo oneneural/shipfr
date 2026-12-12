@@ -293,7 +293,12 @@ describe.skipIf(browser === null)(
 			expect(cookies.map((cookie) => cookie.name)).not.toContain("shipfr_recent_views");
 			const sealed = cookies.find((cookie) => cookie.name === "shipfr_recent_views_sealed");
 			expect(`${sealed?.name}=${sealed?.value}`.length).toBeLessThan(4000);
-			expect(sealed?.value).not.toContain("PRJ");
+			// No place shows in the clear: each kept place's open issue, as the plain places write it, holds `:`, which a
+			// sealed value (`v1.` and base64url) never does, so this can't fail by chance.
+			for (let n = 0; n < 18; n++) {
+				expect(value).toContain(`:PRJ${n}-128:`);
+				expect(sealed?.value).not.toContain(`:PRJ${n}-128:`);
+			}
 
 			// AC-3: the service restarts on another port (the old one held), and `shipfr open` opens Atlas's plain address
 			// in the same browser: a new origin, the same place.
