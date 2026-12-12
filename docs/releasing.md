@@ -21,7 +21,7 @@ pnpm release:pack     # builds the code and the web app, bundles and packs apps/
 pnpm release:smoke    # installs it in a temporary prefix with outbound network denied and runs it end to end (the list is below)
 ```
 
-Run both locally before every pull request: while the repo is private, CI runs only when a maintainer starts it ([what runs where](#what-runs-where)).
+Run both locally before every pull request; CI runs the same on the pull request ([what runs where](#what-runs-where)).
 The Release workflow runs `pnpm check`'s steps, the pack and the smoke test again on each tag, before it makes the release ([cut a release](#cut-a-release)).
 
 ### The network is denied
@@ -78,8 +78,7 @@ cd - && "$DIR/$FILE/bin/node" apps/shipfr/scripts/smoke.ts   # or pass a tarball
 ```
 
 Its first line names the tarball; it must end with `Smoke test passed`. The machine's own Node and global npm are untouched.
-The Release workflow does the same: it packs once on the toolchain Node, then smoke-tests that tarball on Ubuntu and on Windows, each on the toolchain Node and then on the minimum, both read from those files (`.github/workflows/smoke.yml`).
-While the repo is private macOS isn't in it, since its minutes cost six times Windows': run `pnpm release:pack && pnpm release:smoke` on a Mac before the tag.
+The Release workflow does the same: it packs once on the toolchain Node, then smoke-tests that tarball on Ubuntu and on Windows, each on the toolchain Node and then on the minimum, and on macOS on the toolchain Node, both read from those files (`.github/workflows/smoke.yml`).
 When the minimum changes, change `engines.node` (the bundle's build target follows it, `apps/shipfr/scripts/node-target.ts`), this section's example and the docs that name it, and smoke on the new minimum.
 
 ### What the smoke test runs
@@ -180,27 +179,27 @@ Then, in this order, against the installed package:
 
 | Where | When | What |
 | --- | --- | --- |
-| Your machine | Before every pull request and every tag | `pnpm check`, `pnpm release:pack` and `pnpm release:smoke`, one at a time; before a tag, the smoke test on a Mac too |
-| CI (`.github/workflows/ci.yml`) | By hand while the repo is private; on every pull request and push to `main` once it is public | Linux: `check.yml` (`pnpm check`'s steps, the tests in 5 shards, the Info-ZIP check, the pack), then the smoke test on Ubuntu. Windows and macOS: the platform suite (`test/platform.ts`) |
-| Release (`.github/workflows/release.yml`) | On a `v*` tag | The tag check, then the same `check.yml` as CI. Ubuntu and Windows: the smoke test of that tarball on the toolchain and the minimum Node. Then the GitHub Release, and, once `NPM_PUBLISH` is on, the staged publish of that tarball to npm ([publish to npm](#publish-to-npm)) |
+| Your machine | Before every pull request and every tag | `pnpm check`, `pnpm release:pack` and `pnpm release:smoke`, one at a time |
+| CI (`.github/workflows/ci.yml`) | On every pull request and push to `main`, and by hand | Linux: `check.yml` (`pnpm check`'s steps, the tests in 5 shards, the Info-ZIP check, the pack), then the smoke test on Ubuntu. Windows and macOS: the platform suite (`test/platform.ts`) |
+| Release (`.github/workflows/release.yml`) | On a `v*` tag | The tag check, then the same `check.yml` as CI. Ubuntu and Windows: the smoke test of that tarball on the toolchain and the minimum Node; macOS: on the toolchain Node. Then the GitHub Release, and, once `NPM_PUBLISH` is on, the staged publish of that tarball to npm ([publish to npm](#publish-to-npm)) |
 | Platforms (`.github/workflows/platforms.yml`) | By hand | Windows: the platform suite, every test, the files named, or the smoke test ([below](#run-the-tests-on-windows)) |
 
-While the repo is private every minute of a run is paid, so only a maintainer starts CI, picking the platforms (Linux alone by default):
+A public repo's standard runners cost nothing. To run CI by hand on a branch, a maintainer picks the platforms (Linux alone by default):
 
 ```bash
-gh workflow run ci.yml --ref <branch>                                  # Linux: about 105 min across its jobs, about $0.63
+gh workflow run ci.yml --ref <branch>                                  # Linux: about 105 min across its jobs
 gh workflow run ci.yml --ref <branch> -f linux=false -f windows=true   # the platform suite on Windows: about 30 min
 gh workflow run ci.yml --ref <branch> -f macos=true                    # Linux and the platform suite on macOS
 ```
 
 On GitHub's 2-core runner every test takes about 80 minutes, so `check.yml` runs them in 5 shards (`pnpm test --shard=<i>/5`, the files split evenly by count, not by time) beside the typecheck and lint, then packs.
-Each of its jobs pays its own install and build (about 1 min), so it takes about 95 Linux minutes (about $0.55 while the repo is private), in about 30 of wall time.
-A CI run on Linux adds the Ubuntu smoke test (about 10 min): about 105 Linux minutes, about $0.63.
-A Release run is the same plus the Windows smoke test (9 Windows minutes, about $0.09): about $0.70.
-Because both run `check.yml`, a CI dispatch on a branch proves what its tag's Release run will check.
+Each of its jobs pays its own install and build (about 1 min), so it takes about 95 Linux minutes, in about 30 of wall time.
+A CI run on Linux adds the Ubuntu smoke test (about 10 min): about 105 Linux minutes.
+A Release run is the same plus the Windows smoke test (9 Windows minutes) and the macOS one.
+Because both run `check.yml`, a CI run on a branch proves what its tag's Release run will check.
 Each job has a `timeout-minutes`, and the test and smoke steps a shorter one, so a run that hangs still leaves its log.
 The tests run with CI set, so a browser test without Chrome and the zip reader's Info-ZIP test without `zip` fail rather than skip on Linux; each test shard installs `zip` if the runner lacks it, and `check.yml`'s `report` job reads every shard's `vitest.json` and fails unless that test passed.
-`gh run download <run-id> -p 'test-report-Linux-*'` gets a CI or Release run's test reports, one folder per shard (`test-report-Windows` or `-macOS` for CI's platform suite), and `-n smoke-logs-Linux` or `-n smoke-logs-Windows` its smoke test's output.
+`gh run download <run-id> -p 'test-report-Linux-*'` gets a CI or Release run's test reports, one folder per shard (`test-report-Windows` or `-macOS` for CI's platform suite), and `-n smoke-logs-Linux`, `-n smoke-logs-Windows` or `-n smoke-logs-macOS` its smoke test's output.
 
 ## Run the release checks on a busy machine
 
@@ -224,8 +223,8 @@ A failure is still a failure: a test that fails on a busy machine and passes alo
 
 ## Run the tests on Windows
 
-Windows runs on GitHub's `windows-latest` only, and only by hand: `.github/workflows/platforms.yml` ([ADR 0036](adr/0036-windows-support-release-channels-and-publishing.md)).
-While the repository is private every minute is paid, so a maintainer dispatches it within the maintainers' budget for it, one run at a time.
+Windows runs on GitHub's `windows-latest` only. CI runs the platform suite there on every pull request; anything else runs by hand: `.github/workflows/platforms.yml` ([ADR 0036](adr/0036-windows-support-release-channels-and-publishing.md)).
+A maintainer dispatches it, one run at a time.
 
 ```bash
 gh workflow run platforms.yml -f suite=platform              # the platform suite (test/platform.ts), on .node-version's Node
@@ -252,7 +251,7 @@ gh workflow run platforms.yml -f suite=smoke                 # the smoke test on
    Update the docs' pages for what this release ships, so the site shows it as released ([apps/site](../apps/site/README.md#write-the-docs)). `git grep -nE "<ComingSoon|next release" apps/site/src/content` lists each place.
    Remove `<ComingSoon />` from its section, delete the words "from the next release" (with the comma or brackets around them) from a sentence, and delete each aside that starts "until the next release" whole: it describes the release before this one.
    Merge it once `pnpm check`, `pnpm release:pack` and `pnpm release:smoke` pass locally on its last commit, one at a time, and record the commands and their results with the release.
-   The Release workflow runs them again on the tag; running them first spares a failed tag. While the repo is private, also smoke-test on a Mac ([above](#smoke-test-on-the-oldest-supported-node)).
+   The Release workflow runs them again on the tag, the smoke test on Ubuntu, Windows and macOS; running them first spares a failed tag.
    On a machine others share, run them as [below](#run-the-release-checks-on-a-busy-machine).
 2. Tag the merge commit on `main` and push the tag:
 

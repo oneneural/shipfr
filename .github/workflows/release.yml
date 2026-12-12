@@ -1,15 +1,15 @@
 # Pushing a tag v<version> that matches apps/shipfr's version runs the Linux checks CI runs (check.yml: `pnpm check`'s
 # steps with the tests in 5 shards, the Info-ZIP check, then the pack, once, on the contributor toolchain's Node
-# (.node-version)), smoke-tests that tarball on Ubuntu and Windows on the package's minimum Node and the toolchain's
-# (smoke.yml), and only then creates the GitHub Release with the tarball and its SHA-256: a pre-release for a -pre.<n>
-# version, marked latest for the beta's -beta.<n> (ADR 0036). Then, once a maintainer has switched it on (the repository
-# variable NPM_PUBLISH set to true, a publication-day step), it stages that very tarball on npm as @oneneural/shipfr
-# under `latest`, through trusted publishing; a maintainer approves it with 2FA on npmjs.com. How to cut one:
-# docs/releasing.md. Third-party actions are pinned to commit SHAs (the version is in the comment).
+# (.node-version)), smoke-tests that tarball on Ubuntu and Windows on the package's minimum Node and the toolchain's,
+# and on macOS on the toolchain's (smoke.yml), and only then creates the GitHub Release with the tarball and its
+# SHA-256: a pre-release for a -pre.<n> version, marked latest for the beta's -beta.<n> (ADR 0036). Then, once a
+# maintainer has switched it on (the repository variable NPM_PUBLISH set to true, a publication-day step), it stages
+# that very tarball on npm as @oneneural/shipfr under `latest`, through trusted publishing; a maintainer approves it
+# with 2FA on npmjs.com. How to cut one: docs/releasing.md. Third-party actions are pinned to commit SHAs (the version
+# is in the comment).
 #
-# While the repo is private every minute is paid (decision-80, decision-82): a release is about 105 Linux minutes
-# (check.yml about 95, each job paying its own install and build, and the Ubuntu smoke job about 10), about $0.63, plus
-# the Windows smoke job's 9 Windows minutes, about $0.09: about $0.70 in all.
+# A release is about 105 Linux minutes (check.yml about 95, each job paying its own install and build, and the Ubuntu
+# smoke job about 10), the Windows smoke job's 9 and the macOS smoke job's: free on a public repo's standard runners.
 name: Release
 
 on:
@@ -47,18 +47,20 @@ jobs:
     needs: tag
     uses: ./.github/workflows/check.yml
 
-  # The same tarball on each runner, on the minimum and the toolchain Node. macOS joins once the repo is public, when its
-  # minutes cost nothing (ADR 0036); until then the founder's Mac smokes a release (decision-82, 1-A).
+  # The same tarball on each runner: Ubuntu and Windows on the minimum and the toolchain Node, macOS on the toolchain
+  # Node (ADR 0036, call 12). macOS joined when the repo went public and its minutes stopped costing; before that a Mac
+  # smoked each release before its tag (decision-82, 1-A).
   smoke:
     needs: check
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest]
+        os: [ubuntu-latest, windows-latest, macos-latest]
     uses: ./.github/workflows/smoke.yml
     with:
       os: ${{ matrix.os }}
       minimum: ${{ needs.check.outputs.minimum }}
+      toolchain-only: ${{ matrix.os == 'macos-latest' }}
 
   release:
     needs: [tag, smoke]
