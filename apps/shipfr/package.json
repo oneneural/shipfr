@@ -1,6 +1,6 @@
 {
 	"name": "shipfr",
-	"version": "0.12.0-pre.2",
+	"version": "0.13.0-beta.1",
 	"private": true,
 	"type": "module",
 	"description": "Plan, document and ship with your coding agents. Issues, docs and decisions in one place. A powerful agent harness for solo developers building complex software.",
