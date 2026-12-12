@@ -2,12 +2,15 @@
 /**
  * The landing pages' layout (everything outside /docs/): the head, with the theme script before any stylesheet, then
  * the nav, the page and the footer. A page search engines should list gives its path, for its canonical URL and its
- * sharing card; one they shouldn't (the 404 page) says `noindex` instead, and gets neither.
+ * sharing card; one they shouldn't (the 404 page) says `noindex` instead, and gets neither. A page whose first paint
+ * must wait until the parser has passed one of its elements names it with `paintAfter` (the landing page's hero,
+ * components/landing/HeroWindow.astro): Chrome holds the paint until then, and other browsers ignore it. The body
+ * starts with Inter's face (components/InterFace.astro), before any text.
  */
 import "../styles/site.css";
 import "../styles/global.css";
-import FontPreloads from "../components/FontPreloads.astro";
 import Footer from "../components/Footer.astro";
+import InterFace from "../components/InterFace.astro";
 import Nav from "../components/Nav.astro";
 import ThemeScript from "../components/ThemeScript.astro";
 import { SITE } from "../data/site.ts";
@@ -15,6 +18,8 @@ import { SITE } from "../data/site.ts";
 type Props = {
 	title: string;
 	description: string;
+	/** The id of an element the first paint waits for: `<link rel="expect" blocking="render">`. */
+	paintAfter?: string;
 } & (
 	| {
 			/** The page's path from the site's root, such as "/" or "/changelog/": its canonical URL. */
@@ -24,7 +29,7 @@ type Props = {
 	| { path?: undefined; noindex: true }
 );
 
-const { title, description, path } = Astro.props;
+const { title, description, path, paintAfter } = Astro.props;
 const canonical = path === undefined ? undefined : new URL(path, SITE.url).href;
 const image = new URL("/og.png", SITE.url).href;
 ---
@@ -35,7 +40,7 @@ const image = new URL("/og.png", SITE.url).href;
 		<meta charset="utf-8" />
 		<ThemeScript />
 		<meta name="viewport" content="width=device-width, initial-scale=1" />
-		<FontPreloads />
+		{paintAfter === undefined ? null : <link rel="expect" href={`#${paintAfter}`} blocking="render" />}
 		<title>{title}</title>
 		<meta name="description" content={description} />
 		{
@@ -62,6 +67,7 @@ const image = new URL("/og.png", SITE.url).href;
 		<link rel="sitemap" href="/sitemap-index.xml" />
 	</head>
 	<body class="flex min-h-dvh flex-col bg-background font-sans text-foreground antialiased">
+		<InterFace />
 		<a
 			href="#main"
 			class="absolute top-2 left-2 z-20 -translate-y-20 rounded-md bg-primary px-3 py-2 text-sm font-semibold text-primary-foreground focus:translate-y-0"

@@ -1,6 +1,18 @@
 /*
  * Inter and Geist Mono (SIL Open Font License 1.1), self-hosted from the Fontsource packages so no page makes a
  * third-party request. Only the Latin and Latin Extended subsets ship, as in the web app (apps/web/src/fonts.css).
+ *
+ * Inter's Latin file, the font nearly all the text is set in, is inside this stylesheet (`?inline`, a data URI, 48 KB),
+ * so it is there by the first paint on any network: the text never swaps font under the reader (SHIP-383). A file
+ * the browser fetches beside the stylesheet loses that race once the stylesheet arrives compressed, as shipfr.dev
+ * serves it: on a slow phone the 28 KB of compressed CSS is in before the 48 KB font, the page paints in the fallback
+ * and rewraps as Inter arrives. The data URI alone isn't enough: Chrome loads an @font-face only once a layout asks for
+ * it, and a data URI a task after, so the layout it paints first can still use the fallback (0.088 on a busy CI
+ * runner). The body's first script (components/InterFace.astro) makes a loaded face from these same bytes before
+ * any text, so Inter is in from the first layout. The font is cached with the stylesheet, so a change to the CSS
+ * downloads it again. The other
+ * files load only when a page uses them, and their swaps move little: the Latin Extended characters are rare, and
+ * Geist Mono's fallback is as wide and as tall.
  */
 @font-face {
 	font-family: "Inter Variable";
@@ -19,7 +31,7 @@
 	font-style: normal;
 	font-display: swap;
 	font-weight: 100 900;
-	src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2")
+	src: url("@fontsource-variable/inter/files/inter-latin-wght-normal.woff2?inline")
 		format("woff2-variations");
 	unicode-range:
 		U+0000-00FF, U+0131, U+0152-0153, U+02BB-02BC, U+02C6, U+02DA, U+02DC, U+0304, U+0308, U+0329, U+2000-206F,
@@ -52,9 +64,10 @@
 
 /*
  * Until Inter and Geist Mono arrive (font-display: swap), the text is set in a system font sized to their metrics, so a
- * late swap rewraps far less of the text and moves the page much less (SHIP-355.1). Sizing matches the average width,
- * not every line break, so a line can still wrap differently; the preload (components/FontPreloads.astro) is what keeps
- * Inter there by the first paint. The values are Capsize's, as Astro's fonts API, Next.js and fontaine compute them:
+ * late swap rewraps far less of the text and moves the page much less (SHIP-355.1): Inter's Latin Extended file, Geist
+ * Mono, and a browser that decodes the inlined Inter after its first layout. Sizing matches the average width, not
+ * every line break, so a line can still wrap differently; the inlined file is what keeps Inter there by the first
+ * paint. The values are Capsize's, as Astro's fonts API, Next.js and fontaine compute them:
  * size-adjust is Inter's average width over the fallback's, and each override Inter's own metric over the adjusted em.
  * - Regular (100 to 599): Inter's latin file at 400 (units per em 2048, ascent 1984, descent 494, average width 978)
  *   against Arial's (2048, 1854, 434, 913): 978 / 913. Liberation Sans has Arial's metrics, and Roboto (Android's

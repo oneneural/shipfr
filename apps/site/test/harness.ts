@@ -2,13 +2,15 @@ import { existsSync, readFileSync, statSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { extname, join, normalize } from "node:path";
 import { fileURLToPath } from "node:url";
+import { brotliCompressSync, gzipSync, zstdCompressSync } from "node:zlib";
 import { type Browser, chromium, type Page } from "playwright-core";
 import { afterAll } from "vitest";
 import { bindTestPort } from "../../../test/ports.ts";
 
 // The site's browser tests (`*.e2e.test.ts`) drive the installed Google Chrome with playwright-core (no browser
 // download), as apps/shipfr/test/web-harness.ts does, against the built site in apps/site/dist, served here as
-// Cloudflare serves it: a folder's index.html for its path, and 404.html with status 404 for a miss. A Chrome elsewhere
+// Cloudflare serves it: a folder's index.html for its path, 404.html with status 404 for a miss, and text compressed as
+// the browser asks (SHIP-383: the layout tests must see the page arrive as visitors get it). A Chrome elsewhere
 // can be named with SHIPFR_TEST_CHROME. In CI (`CI` set) a missing Chrome fails the run; elsewhere the suites skip.
 
 /** The built site. */
@@ -27,6 +29,47 @@ const TYPES: Record<string, string> = {
 	".xml": "application/xml",
 	".txt": "text/plain; charset=utf-8",
 };
+
+/**
+ * The types Cloudflare compresses for shipfr.dev: text, SVG and JSON, never a font, an image or a video (woff2 is
+ * compressed already). Checked on the live site on 2026-12-12: HTML, CSS and SVG come with `content-encoding`, the
+ * font with its plain `content-length`.
+ */
+const COMPRESSIBLE = /^(text\/|image\/svg\+xml|application\/(json|xml))/;
+
+/**
+ * The encoding Cloudflare picks for a request's `Accept-Encoding`, its first choice first: zstd (what Chrome gets,
+ * since it asks for `gzip, deflate, br, zstd`), then Brotli, then gzip. Undefined: the body goes as it is.
+ */
+function encodingFor(accepted: string | undefined): "zstd" | "br" | "gzip" | undefined {
+	const names = new Set((accepted ?? "").split(",").map((part) => part.split(";")[0]?.trim()));
+	return (["zstd", "br", "gzip"] as const).find((name) => names.has(name));
+}
+
+/** A body in an encoding from encodingFor, at each library's default level. */
+function compress(body: Buffer, encoding: "zstd" | "br" | "gzip" | undefined): Buffer {
+	if (encoding === "zstd") return zstdCompressSync(body);
+	if (encoding === "br") return brotliCompressSync(body);
+	if (encoding === "gzip") return gzipSync(body);
+	return body;
+}
+
+/**
+ * A request header for a test of a page that arrives in two parts: `<ms> <text>` sends an HTML page uncompressed up to
+ * the first `<text>` in it, waits `<ms>`, then sends the rest, as a slow network or a busy server may. Set it with
+ * `PageOptions.pauseAt`. The live site has nothing like it.
+ */
+const PAUSE_HEADER = "x-shipfr-test-pause";
+
+/** The pause a request's PAUSE_HEADER asks for, for an HTML page; undefined for none. */
+function pauseFor(
+	value: string | string[] | undefined,
+	type: string,
+): { ms: number; at: string } | undefined {
+	const match = typeof value === "string" ? /^(\d+) (.+)$/.exec(value) : null;
+	if (match === null || !type.startsWith("text/html")) return undefined;
+	return { ms: Number(match[1]), at: match[2] ?? "" };
+}
 
 /** The file a path serves: itself, its index.html, or `<path>.html`; undefined for a miss. */
 function fileFor(pathname: string): string | undefined {
@@ -48,10 +91,24 @@ export async function serveDist(): Promise<{ url: string; close(): Promise<void>
 		const file = fileFor(pathname);
 		const status = file === undefined ? 404 : 200;
 		const served = file ?? join(DIST, "404.html");
+		const type = TYPES[extname(served)] ?? "application/octet-stream";
+		const pause = pauseFor(request.headers[PAUSE_HEADER], type);
+		const encoding =
+			COMPRESSIBLE.test(type) && pause === undefined
+				? encodingFor(request.headers["accept-encoding"])
+				: undefined;
 		response.writeHead(status, {
-			"content-type": TYPES[extname(served)] ?? "application/octet-stream",
+			"content-type": type,
+			...(encoding === undefined ? {} : { "content-encoding": encoding, vary: "accept-encoding" }),
 		});
-		response.end(request.method === "HEAD" ? undefined : readFileSync(served));
+		const body = readFileSync(served);
+		const at = pause === undefined ? -1 : body.indexOf(pause.at);
+		if (request.method === "HEAD") response.end();
+		else if (pause === undefined || at < 0) response.end(compress(body, encoding));
+		else {
+			response.write(body.subarray(0, at));
+			setTimeout(() => response.end(body.subarray(at)), pause.ms);
+		}
 	});
 	const port = await bindTestPort(
 		(candidate) =>
@@ -128,6 +185,8 @@ export interface PageOptions {
 	readonly init?: string;
 	readonly before?: (page: Page) => Promise<void>;
 	readonly waitUntil?: "load" | "domcontentloaded";
+	/** Send the page's HTML in two parts: up to the first `text` in it, then the rest `ms` later (PAUSE_HEADER). */
+	readonly pauseAt?: { readonly text: string; readonly ms: number };
 }
 
 /** An open page, every URL it requested (not `data:`), the errors it threw, and how to close it. */
@@ -150,6 +209,10 @@ export async function openPage(path: string, options: PageOptions = {}): Promise
 		javaScriptEnabled: options.javaScript ?? true,
 	});
 	if (options.init !== undefined) await context.addInitScript(options.init);
+	if (options.pauseAt !== undefined)
+		await context.setExtraHTTPHeaders({
+			[PAUSE_HEADER]: `${options.pauseAt.ms} ${options.pauseAt.text}`,
+		});
 	const page = await context.newPage();
 	const requests: string[] = [];
 	const pageErrors: string[] = [];
