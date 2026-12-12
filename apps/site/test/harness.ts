@@ -59,7 +59,7 @@ function compress(body: Buffer, encoding: "zstd" | "br" | "gzip" | undefined): B
  * the first `<text>` in it, waits `<ms>`, then sends the rest, as a slow network or a busy server may. Set it with
  * `PageOptions.pauseAt`. The live site has nothing like it.
  */
-export const PAUSE_HEADER = "x-shipfr-test-pause";
+const PAUSE_HEADER = "x-shipfr-test-pause";
 
 /** The pause a request's PAUSE_HEADER asks for, for an HTML page; undefined for none. */
 function pauseFor(
