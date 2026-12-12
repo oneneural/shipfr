@@ -1,0 +1,63 @@
+---
+/**
+ * Makes Inter's Latin file usable from the first layout, before the page's first text: first in <body> on the landing
+ * pages (layouts/Site.astro) and in the docs (docs/SkipLink.astro). The file is inside the stylesheet as a data URI
+ * (styles/fonts.css), but Chrome still loads an @font-face only once a layout asks for it, and a data URI arrives a
+ * task later (Blink: fonts are fetched on first use, `ResourceFetcher::GetDeferPolicy`, and the loader hands a data URL
+ * over "in another task", `ResourceLoader::RequestAsynchronously`). When that layout is the one Chrome paints, the
+ * text shows in the fallback and rewraps as Inter comes in (SHIP-383: 0.088 on /docs/reference/mcp-tools/ in CI).
+ *
+ * A FontFace made from the font's bytes is decoded and loaded as it is made, and the script's faces come before the
+ * stylesheet's in font matching, so this one is used from the start. The bytes are the stylesheet's own: the script
+ * finds the @font-face with Inter's data URI and builds the face from it, with the same descriptors. As a parser-
+ * blocking script after the head's stylesheets, it runs once they have loaded, before the body has any text. Without
+ * JavaScript, or a stylesheet without the data URI (the held-fonts test load), the stylesheet's own face serves.
+ */
+---
+
+<script is:inline>
+	(() => {
+		const find = (rules) => {
+			for (const rule of rules) {
+				if (rule instanceof CSSFontFaceRule) {
+					const base64 = /data:font\/woff2;base64,([A-Za-z0-9+/=]+)/.exec(rule.style.getPropertyValue("src"))?.[1];
+					if (base64 && rule.style.getPropertyValue("font-family").includes("Inter Variable")) return { rule, base64 };
+				} else if (rule.cssRules) {
+					const found = find(rule.cssRules);
+					if (found) return found;
+				}
+			}
+			return undefined;
+		};
+		try {
+			for (const sheet of document.styleSheets) {
+				let rules;
+				try {
+					rules = sheet.cssRules;
+				} catch {
+					continue;
+				}
+				const found = find(rules);
+				if (!found) continue;
+				const { rule, base64 } = found;
+				let bytes;
+				if (Uint8Array.fromBase64) bytes = Uint8Array.fromBase64(base64);
+				else {
+					const text = atob(base64);
+					bytes = new Uint8Array(text.length);
+					for (let i = 0; i < text.length; i++) bytes[i] = text.charCodeAt(i);
+				}
+				const descriptor = (name, fallback) => rule.style.getPropertyValue(name) || fallback;
+				document.fonts.add(
+					new FontFace("Inter Variable", bytes, {
+						style: descriptor("font-style", "normal"),
+						weight: descriptor("font-weight", "100 900"),
+						display: descriptor("font-display", "swap"),
+						unicodeRange: descriptor("unicode-range", "U+0-10FFFF"),
+					}),
+				);
+				return;
+			}
+		} catch {}
+	})();
+</script>

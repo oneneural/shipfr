@@ -32,6 +32,7 @@ export default defineConfig({
 			components: {
 				ThemeProvider: "./src/components/ThemeScript.astro",
 				ThemeSelect: "./src/components/ThemeSwitch.astro",
+				SkipLink: "./src/components/docs/SkipLink.astro",
 				Header: "./src/components/docs/Header.astro",
 				PageTitle: "./src/components/docs/PageTitle.astro",
 				EditLink: "./src/components/docs/EditLink.astro",

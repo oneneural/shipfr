@@ -20,7 +20,10 @@ import { browser, DIST, js, openPage, refuseAutoplay } from "./harness.ts";
 // SHIP-383: the test server compresses the HTML, CSS and scripts as Cloudflare serves shipfr.dev (test/harness.ts).
 // Compressed, the stylesheets came in before the preloaded Inter file, the page painted in the fallback and rewrapped
 // as Inter arrived (0.145 on the Quickstart, 0.167 on the changelog), on 13 of the 17 pages. Inter's Latin file is now
-// a data URI in the stylesheet, so it can't arrive after the first paint however the page is served.
+// a data URI in the stylesheet, and the body's first script makes a loaded face from it (components/InterFace.astro):
+// Chrome loads a stylesheet's font only once a layout asks for it, a data URI a task later, so on a busy runner the
+// docs' reference painted in the fallback first (0.088). The slow-phone load checks Inter is loaded at the first frame
+// with text (INTER_AT_FIRST_TEXT), which fails on every page without the script, however fast the machine.
 //
 // The wide font is Verdana (macOS, Windows) or DejaVu Sans (Linux), the family Linux's default sans-serif comes from.
 //
@@ -84,6 +87,30 @@ const RECORD = `(() => {
 			window.__heroAtPaint = document.querySelector("[data-hero-play]")?.hasAttribute("data-state") ?? null;
 		window.__shipfrPainted?.();
 	}).observe({ type: "paint", buffered: true });
+})();`;
+
+/**
+ * Notes, at the first frame whose body has text (a script's or a style's aside), the status of each of Inter's Latin
+ * faces. An animation frame's callbacks run before its layout, so a face that isn't `loaded` then means that layout
+ * sets the text in the fallback: on a page that comes fast that frame is the first paint, and Inter's swap moves the
+ * text after it (SHIP-383, components/InterFace.astro). Chrome loads a stylesheet's @font-face only once a layout asks
+ * for it, a data URI's a task later, so its face is still `unloaded` here; the body's first script adds a loaded one.
+ */
+const INTER_AT_FIRST_TEXT = `(() => {
+	const hasText = () => {
+		if (!document.body) return false;
+		const walker = document.createTreeWalker(document.body, NodeFilter.SHOW_TEXT);
+		for (let node = walker.nextNode(); node; node = walker.nextNode())
+			if (!/^(SCRIPT|STYLE|TEMPLATE)$/.test(node.parentElement?.tagName ?? "") && /\\S/.test(node.data)) return true;
+		return false;
+	};
+	const frame = () => {
+		if (!hasText()) return void requestAnimationFrame(frame);
+		window.__interAtFirstText = [...document.fonts]
+			.filter((face) => face.family.includes("Inter Variable") && /^U\\+0-FF(,|$)/.test(face.unicodeRange))
+			.map((face) => face.status);
+	};
+	requestAnimationFrame(frame);
 })();`;
 
 /** Sets the page's sans-serif stack, from the start: a style added to the head as soon as there is one. */
@@ -225,12 +252,16 @@ describe.skipIf(browser === null)("a page on a phone, loading slowly", () => {
 			const opened = await openPage(path, {
 				width: 412,
 				height: 823,
-				init: `${RECORD}\n${sansStack(`"Inter Variable", ${WIDE}`)}`,
+				init: `${RECORD}\n${INTER_AT_FIRST_TEXT}\n${sansStack(`"Inter Variable", ${WIDE}`)}`,
 				before: slowPhone,
 			});
 			try {
 				const { total, shifts } = await shiftsAfterFonts(opened.page);
 				expect(total, describeShifts(shifts)).toBeLessThan(0.01);
+				// Inter was loaded before the first layout of any text, so no paint can come in the fallback.
+				expect(await js<string[] | undefined>(opened.page, "window.__interAtFirstText")).toContain(
+					"loaded",
+				);
 				// The page came compressed, as from shipfr.dev, and Inter's Latin file came inside the stylesheet.
 				const html = await js<{ encoded: number; decoded: number }>(
 					opened.page,
