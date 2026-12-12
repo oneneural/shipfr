@@ -174,8 +174,11 @@ jobs:
           } elseif ($suite -eq "full") {
             pnpm vitest run "--shard=$env:SHARD"
           } else {
-            $files = $suite -split '\s+' | Where-Object { $_ -ne "" }
-            pnpm vitest run @files
+            # Through pnpm's PowerShell and cmd shims the files never reached Vitest, which ran every test (run
+            # 48981809980), so node starts Vitest itself, with an array, one argument per file.
+            $files = @($suite -split '\s+' | Where-Object { $_ -ne "" })
+            Write-Output "Test files: $($files -join ' ')"
+            node node_modules/vitest/vitest.mjs run $files
           }
           exit $LASTEXITCODE
       - name: Test
