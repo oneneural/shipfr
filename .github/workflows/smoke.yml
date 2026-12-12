@@ -1,8 +1,9 @@
-# The smoke test (apps/shipfr/scripts/smoke.ts) on one runner, on the toolchain Node (.node-version) and then, unless
-# `toolchain-only`, on the package's minimum (engines.node, ADR 0002), with outbound network denied. Called, never run
-# alone: the caller packs the tarball and uploads it as the run's `tarball` artifact first (check.yml's pack job). The
-# Release workflow calls it on Ubuntu and Windows on both Node versions and on macOS on the toolchain Node (ADR 0036,
-# call 12), and CI on Ubuntu. Third-party actions are pinned to commit SHAs (the version is in the comment).
+# The smoke test (apps/shipfr/scripts/smoke.ts) on one system, on the toolchain Node (.node-version) and, unless
+# `toolchain-only`, on the package's minimum (engines.node, ADR 0002), each Node in a job of its own, side by side, with
+# outbound network denied. Called, never run alone: the caller packs the tarball and uploads it as the run's `tarball`
+# artifact first (check.yml's checks job). check.yml calls it on Ubuntu, so CI and the Release smoke-test there on both
+# Nodes; the Release also calls it on Windows on both and on macOS on the toolchain Node (ADR 0036, call 12).
+# Third-party actions are pinned to commit SHAs (the version is in the comment).
 name: Smoke test
 
 on:
@@ -27,11 +28,16 @@ permissions:
 
 jobs:
   smoke:
-    name: smoke on ${{ inputs.os }}
+    name: smoke on ${{ inputs.os }} (${{ matrix.node }} Node)
     runs-on: ${{ inputs.os }}
-    # Each smoke step is bounded below this, so a run that hangs still leaves its log (SHIP-364's runs 5 and 6). On
-    # Windows both took 9 min with the install (SHIP-364.8's run 48712129460).
-    timeout-minutes: ${{ inputs.os == 'windows-latest' && 40 || 30 }}
+    # The smoke step is bounded below this, so a run that hangs still leaves its log (SHIP-364's runs 5 and 6). On
+    # Windows both Nodes took 9 min with the install (SHIP-364.8's run 48712129460), on Ubuntu 2.1 and 1.7 min (PR 343's
+    # run 48945529931).
+    timeout-minutes: ${{ inputs.os == 'windows-latest' && 30 || 20 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        node: ${{ fromJSON(inputs.toolchain-only && '["toolchain"]' || '["toolchain", "minimum"]') }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -62,40 +68,30 @@ jobs:
         run: |
           netsh advfirewall set allprofiles state on
           netsh advfirewall show currentprofile state
+      # The minimum Node's job then puts that Node first.
+      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+        if: ${{ matrix.node == 'minimum' }}
+        with:
+          node-version: ${{ inputs.minimum }}
       # npm and the installed shipfr run on the Node that runs the script (it puts that Node first on PATH). The last
       # line must say how the network was denied, `unshare`, `windows-firewall` or `sandbox-exec` (macOS): without the
       # sandbox the smoke test passes with "NOT denied".
-      - name: Smoke-test on the toolchain Node
+      - name: Smoke-test on the ${{ matrix.node }} Node
         timeout-minutes: 15
         shell: pwsh
         env:
           DENIED: ${{ runner.os == 'Windows' && 'windows-firewall' || runner.os == 'macOS' && 'sandbox-exec' || 'unshare' }}
+          LOG: smoke-${{ matrix.node }}.log
         run: |
           node --version
-          node apps/shipfr/scripts/smoke.ts | Tee-Object -FilePath smoke-toolchain.log
+          node apps/shipfr/scripts/smoke.ts | Tee-Object -FilePath $env:LOG
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $last = Get-Content smoke-toolchain.log | Select-Object -Last 1
-          if ($last -notmatch "^Smoke test passed: .*outbound network denied \($env:DENIED") { Write-Output "The network was not denied: $last"; exit 1 }
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        if: ${{ !inputs.toolchain-only }}
-        with:
-          node-version: ${{ inputs.minimum }}
-      - name: Smoke-test on the minimum Node
-        if: ${{ !inputs.toolchain-only }}
-        timeout-minutes: 15
-        shell: pwsh
-        env:
-          DENIED: ${{ runner.os == 'Windows' && 'windows-firewall' || runner.os == 'macOS' && 'sandbox-exec' || 'unshare' }}
-        run: |
-          node --version
-          node apps/shipfr/scripts/smoke.ts | Tee-Object -FilePath smoke-minimum.log
-          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $last = Get-Content smoke-minimum.log | Select-Object -Last 1
+          $last = Get-Content $env:LOG | Select-Object -Last 1
           if ($last -notmatch "^Smoke test passed: .*outbound network denied \($env:DENIED") { Write-Output "The network was not denied: $last"; exit 1 }
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: smoke-logs-${{ runner.os }}
+          name: smoke-logs-${{ runner.os }}-${{ matrix.node }}
           path: smoke-*.log
           if-no-files-found: warn
           retention-days: 14

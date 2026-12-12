@@ -1,13 +1,15 @@
 # The Linux checks, one definition for CI and Release: `pnpm check`'s steps, the tests split into shards, a check that the
-# Info-ZIP test passed, then the pack. Called, never run alone: ci.yml calls it on every pull request (but a label's
-# run), every push to main and a dispatch, release.yml on a tag, so a CI run on a branch proves what its tag will run. Each job uploads
-# what it made as an artifact of the caller's run: `test-report-Linux-<shard>` and `tarball`, which smoke.yml then
-# installs. Third-party actions are pinned to commit SHAs (the version is in the comment).
+# Info-ZIP test passed, the pack, and the smoke test of that tarball on Ubuntu (smoke.yml). Called, never run alone: ci.yml
+# calls it on every pull request (but a label's run), every push to main and a dispatch, release.yml on a tag, so a CI
+# run on a branch proves what its tag will run. Each job uploads what it made as an artifact of the caller's run:
+# `tarball`, which smoke.yml installs, and `test-report-Linux-<shard>`. Third-party actions are pinned to commit SHAs
+# (the version is in the comment).
 #
-# On GitHub's 2-core runner the whole suite takes about 80 minutes (CI run 48729724917's 3 shards took 30+, 29.7 and
-# 17.7 min), so it runs in 5 shards of about 16 min. Each job pays its own install and build (about 1 min each), so the
-# workflow takes about 95 Linux minutes; with the Ubuntu smoke test a CI run is about 105, and a Release run adds the
-# Windows and macOS smoke tests. A public repo's standard runners cost nothing.
+# Every test takes about 90 minutes of file time on a 4-core runner (3 files at once), so they run in 10 shards split by
+# each file's time in CI (test/shards.ts, test/durations.json), about 4 min each with the install and build. The pack is
+# made by the checks job in its first minute, so the smoke test runs beside the shards, not after them (SHIP-393): a run
+# takes about 5 min. Main's run 48946988768 and PR 343's run 48945529931, with 5 shards split by count and the pack and
+# smoke after them, took 15 to 18 min. A public repo's standard runners cost nothing.
 name: Check
 
 on:
@@ -15,16 +17,20 @@ on:
     outputs:
       minimum:
         description: "The package's minimum Node (engines.node), the smoke test's second Node"
-        value: ${{ jobs.pack.outputs.minimum }}
+        value: ${{ jobs.checks.outputs.minimum }}
 
 permissions:
   contents: read
 
 jobs:
-  # Everything in `pnpm check` but the tests: the builds the typecheck reads, then the typecheck and the lint.
+  # Everything in `pnpm check` but the tests: the builds, the pack (first, so the smoke test can start), then the
+  # typecheck and the lint. The tarball is uploaded before the tests end: the Release publishes it only after every job
+  # here has passed (release.yml).
   checks:
     runs-on: ubuntu-latest
-    timeout-minutes: 30
+    timeout-minutes: 20
+    outputs:
+      minimum: ${{ steps.nodes.outputs.minimum }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -39,8 +45,24 @@ jobs:
         run: pnpm install --frozen-lockfile
       - name: Build
         run: pnpm build
+      # The pack ships the built web app.
       - name: Build the web app
         run: pnpm build:web
+      - name: Pack the tarball
+        run: node apps/shipfr/scripts/pack.ts
+      # The installed package's minimum Node (engines.node, which pack.ts has checked is `>=X.Y.Z`), the smoke test's
+      # second Node.
+      - name: Name the minimum Node
+        id: nodes
+        run: echo "minimum=$(node -p 'require("./apps/shipfr/package.json").engines.node.slice(2)')" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: tarball
+          path: |
+            apps/shipfr/release/shipfr-*.tgz
+            apps/shipfr/release/shipfr-*.tgz.sha256
+          if-no-files-found: error
+          retention-days: 7
       - name: Build the site
         run: pnpm build:site
       - name: Typecheck
@@ -55,12 +77,13 @@ jobs:
     name: test (shard ${{ matrix.shard }})
     runs-on: ubuntu-latest
     # The test step is bounded below this, so a shard that hangs still leaves its console output and report.
-    timeout-minutes: 50
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
-        # Vitest splits the files by a hash of their paths, evenly by count (111 each), not by time.
-        shard: [1, 2, 3, 4, 5]
+        # test/shards.ts splits the files by their time in CI (test/durations.json), about 210 s of tests each; refresh
+        # the table with `pnpm test:durations` when the shards drift apart (docs/releasing.md).
+        shard: [1, 2, 3, 4, 5, 6, 7, 8, 9, 10]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -85,7 +108,7 @@ jobs:
         run: command -v zip || { sudo apt-get update && sudo apt-get install -y zip; }
       # job-total is the matrix's size, so the shard count is written once, above.
       - name: Test
-        timeout-minutes: 40
+        timeout-minutes: 20
         env:
           SHIPFR_TEST_REPORT: reports
         run: pnpm test --shard=${{ matrix.shard }}/${{ strategy.job-total }}
@@ -118,40 +141,11 @@ jobs:
           echo "The Info-ZIP test (packages/store/test/zip-reader.test.ts): $status"
           test "$status" = passed
 
-  pack:
-    needs: [checks, report]
-    runs-on: ubuntu-latest
-    timeout-minutes: 20
-    outputs:
-      minimum: ${{ steps.nodes.outputs.minimum }}
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        with:
-          persist-credentials: false
-      - uses: pnpm/action-setup@73e46992e05b19abd31f2f3c20e0e7370d762115 # v6.1.1
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
-        with:
-          node-version-file: .node-version
-          cache: pnpm
-      - name: Install
-        run: pnpm install --frozen-lockfile
-      - name: Build
-        run: pnpm build
-      # The pack ships the built web app.
-      - name: Build the web app
-        run: pnpm build:web
-      - name: Pack the tarball
-        run: node apps/shipfr/scripts/pack.ts
-      # The installed package's minimum Node (engines.node, which pack.ts has checked is `>=X.Y.Z`), the smoke test's
-      # second Node.
-      - name: Name the minimum Node
-        id: nodes
-        run: echo "minimum=$(node -p 'require("./apps/shipfr/package.json").engines.node.slice(2)')" >> "$GITHUB_OUTPUT"
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: tarball
-          path: |
-            apps/shipfr/release/shipfr-*.tgz
-            apps/shipfr/release/shipfr-*.tgz.sha256
-          if-no-files-found: error
-          retention-days: 7
+  # The tarball installed and run on Ubuntu, on the toolchain Node and the minimum, beside the test shards (smoke.yml).
+  # The Release smoke-tests it on Windows and macOS too.
+  smoke:
+    needs: checks
+    uses: ./.github/workflows/smoke.yml
+    with:
+      os: ubuntu-latest
+      minimum: ${{ needs.checks.outputs.minimum }}

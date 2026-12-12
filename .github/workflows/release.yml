@@ -1,15 +1,15 @@
 # Pushing a tag v<version> that matches apps/shipfr's version runs the Linux checks CI runs (check.yml: `pnpm check`'s
-# steps with the tests in 5 shards, the Info-ZIP check, then the pack, once, on the contributor toolchain's Node
-# (.node-version)), smoke-tests that tarball on Ubuntu and Windows on the package's minimum Node and the toolchain's,
-# and on macOS on the toolchain's (smoke.yml), and only then creates the GitHub Release with the tarball and its
-# SHA-256: a pre-release for a -pre.<n> version, marked latest for the beta's -beta.<n> (ADR 0036). Then, once a
-# maintainer has switched it on (the repository variable NPM_PUBLISH set to true, a publication-day step), it stages
-# that very tarball on npm as @oneneural/shipfr under `latest`, through trusted publishing; a maintainer approves it
-# with 2FA on npmjs.com. How to cut one: docs/releasing.md. Third-party actions are pinned to commit SHAs (the version
-# is in the comment).
+# steps with the tests in 10 shards, the Info-ZIP check, the pack, once, on the contributor toolchain's Node
+# (.node-version), and the smoke test of that tarball on Ubuntu on the package's minimum Node and the toolchain's), then
+# smoke-tests the tarball on Windows on both Nodes and on macOS on the toolchain's (smoke.yml), and only then creates the
+# GitHub Release with the tarball and its SHA-256: a pre-release for a -pre.<n> version, marked latest for the beta's
+# -beta.<n> (ADR 0036). Then, once a maintainer has switched it on (the repository variable NPM_PUBLISH set to true, a
+# publication-day step), it stages that very tarball on npm as @oneneural/shipfr under `latest`, through trusted
+# publishing; a maintainer approves it with 2FA on npmjs.com. How to cut one: docs/releasing.md. Third-party actions are
+# pinned to commit SHAs (the version is in the comment).
 #
-# A release is about 105 Linux minutes (check.yml about 95, each job paying its own install and build, and the Ubuntu
-# smoke job about 10), the Windows smoke job's 9 and the macOS smoke job's: free on a public repo's standard runners.
+# check.yml takes about 5 min (its tests in 10 shards of about 4 min, the Ubuntu smoke beside them), then the Windows
+# smoke jobs about 5 min each and the macOS one: free on a public repo's standard runners.
 name: Release
 
 on:
@@ -42,20 +42,22 @@ jobs:
         id: tag
         run: node apps/shipfr/scripts/release-tag.ts "$GITHUB_REF_NAME"
 
-  # The same checks as CI's Linux job, then the pack, which uploads the `tarball` artifact the smoke test installs.
+  # The same checks as CI's Linux part: the pack, which uploads the `tarball` artifact the smoke tests install, every
+  # test, and the smoke test on Ubuntu on both Nodes.
   check:
     needs: tag
     uses: ./.github/workflows/check.yml
 
-  # The same tarball on each runner: Ubuntu and Windows on the minimum and the toolchain Node, macOS on the toolchain
-  # Node (ADR 0036, call 12). macOS joined when the repo went public and its minutes stopped costing; before that a Mac
-  # smoked each release before its tag (decision-82, 1-A).
+  # The same tarball on the other systems, once every check, test and the Ubuntu smoke test have passed: Windows on the
+  # minimum and the toolchain Node, macOS on the toolchain Node (ADR 0036, call 12). Ubuntu's is check.yml's. macOS
+  # joined when the repo went public and its minutes stopped costing; before that a Mac smoked each release before its
+  # tag (decision-82, 1-A).
   smoke:
     needs: check
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-latest, windows-latest, macos-latest]
+        os: [windows-latest, macos-latest]
     uses: ./.github/workflows/smoke.yml
     with:
       os: ${{ matrix.os }}

@@ -3,6 +3,7 @@ import { fileURLToPath } from "node:url";
 import { configDefaults, defineConfig } from "vitest/config";
 import type { InlineConfig } from "vitest/node";
 import { platformFiles } from "./test/platform.ts";
+import { TimedSequencer } from "./test/shards.ts";
 import { SkipReport } from "./test/skips.ts";
 import { PROCESS_TIMEOUT, WINDOWS_TEST_TIMEOUT } from "./test/timeouts.ts";
 import { testWorkers } from "./test/workers.ts";
@@ -103,6 +104,9 @@ export default defineConfig({
 			here("test/compile-cache.ts"),
 		],
 		setupFiles: [here("test/real-home-guard.ts")],
+		// `--shard=<i>/<n>` splits the files by their time in CI, not their count, and every run starts the longest files
+		// first (test/shards.ts, test/durations.json).
+		sequence: { sequencer: TimedSequencer },
 		projects: [
 			...Object.entries(projects)
 				.filter(([, root]) => !platform || platformFiles(root).length > 0)

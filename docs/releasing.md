@@ -180,14 +180,14 @@ Then, in this order, against the installed package:
 | Where | When | What |
 | --- | --- | --- |
 | Your machine | Before every pull request and every tag | `pnpm check`, `pnpm release:pack` and `pnpm release:smoke`, one at a time |
-| CI (`.github/workflows/ci.yml`) | On every pull request and push to `main`, and by hand | Linux: `check.yml` (`pnpm check`'s steps, the tests in 5 shards, the Info-ZIP check, the pack), then the smoke test on Ubuntu. Windows and macOS: the platform suite (`test/platform.ts`), on a push to `main`, and on a pull request only with its label ([below](#windows-and-macos-on-a-pull-request)) |
-| Release (`.github/workflows/release.yml`) | On a `v*` tag | The tag check, then the same `check.yml` as CI. Ubuntu and Windows: the smoke test of that tarball on the toolchain and the minimum Node; macOS: on the toolchain Node. Then the GitHub Release, and, once `NPM_PUBLISH` is on, the staged publish of that tarball to npm ([publish to npm](#publish-to-npm)) |
+| CI (`.github/workflows/ci.yml`) | On every pull request and push to `main`, and by hand | Linux: `check.yml` (`pnpm check`'s steps, the tests in 10 shards, the Info-ZIP check, the pack, and the smoke test on Ubuntu beside the tests). Windows and macOS: the platform suite (`test/platform.ts`) in 3 and 2 shards, on a push to `main`, and on a pull request only with its label ([below](#windows-and-macos-on-a-pull-request)) |
+| Release (`.github/workflows/release.yml`) | On a `v*` tag | The tag check, then the same `check.yml` as CI, with its Ubuntu smoke test on the toolchain and the minimum Node. Windows: the smoke test of that tarball on both Nodes; macOS: on the toolchain Node. Then the GitHub Release, and, once `NPM_PUBLISH` is on, the staged publish of that tarball to npm ([publish to npm](#publish-to-npm)) |
 
 A public repo's standard runners cost nothing. To run CI by hand on a branch, a maintainer picks the platforms (Linux alone by default), and for Windows and macOS the suite: `platform`, `full` (every test) or test files ([run the tests on Windows](#run-the-tests-on-windows)):
 
 ```bash
-gh workflow run ci.yml --ref <branch>                                     # Linux: about 15 min
-gh workflow run ci.yml --ref <branch> -f linux=false -f windows=platform  # the platform suite on Windows: about 16 min
+gh workflow run ci.yml --ref <branch>                                     # Linux: about 5 min
+gh workflow run ci.yml --ref <branch> -f linux=false -f windows=platform  # the platform suite on Windows: about 10 min
 gh workflow run ci.yml --ref <branch> -f macos=platform                   # Linux and the platform suite on macOS
 ```
 
@@ -199,14 +199,29 @@ A push to the pull request cancels its runs on older heads, label runs included 
 Any other label runs nothing, and nothing runs Windows or macOS by the paths a pull request changes: a platform break that slips through shows on `main` after the merge and is fixed there.
 CI runs on `pull_request`, so a fork's code gets a read-only token and no secrets; adding a label needs triage access, so only a maintainer starts the platform jobs on an outside pull request.
 
-On GitHub's 2-core runner every test takes about 80 minutes, so `check.yml` runs them in 5 shards (`pnpm test --shard=<i>/5`, the files split evenly by count, not by time) beside the typecheck and lint, then packs.
-Each of its jobs pays its own install and build (about 1 min), so it takes about 95 Linux minutes, in about 30 of wall time.
-A CI run on Linux adds the Ubuntu smoke test (about 10 min): about 105 Linux minutes.
-A Release run is the same plus the Windows smoke test (9 Windows minutes) and the macOS one.
+### How a run stays within minutes
+
+A pull request's run reports in about 5 minutes, a push to `main` in about 10 (15 to 18 before the shards were split by time).
+
+- **Shards split by time.** Every test is about 90 minutes of file time on a 4-core runner, which runs 3 files at once, so `check.yml` runs them in 10 shards (`pnpm test --shard=<i>/10`) of about 4 minutes each with the install and build.
+  `test/shards.ts`, Vitest's sequencer, fills the shards from `test/durations.json`, the time each file took in CI per platform, and starts the longest files first; a file the table doesn't know counts its median.
+- **The pack first.** The `checks` job builds and packs in its first minute, then typechecks and lints, so the Ubuntu smoke test (`smoke.yml`, each Node in a job of its own) runs beside the test shards.
+- **Windows and macOS in shards.** The platform suite runs in 3 shards on Windows and 2 on macOS. Windows sets `main`'s time: `apps/shipfr/test/mcp.test.ts` alone takes about 8 minutes there.
+- **Jobs at once:** at most 12 on a pull request and 17 on `main`, under the free plan's 20.
+
+Refresh the table when the shards drift apart (one shard's test step much longer than the rest), from a recent run of each platform:
+
+```bash
+gh run download <run-id> -p 'test-report-*' -D <folder>
+pnpm test:durations <folder> [<folder> ...]
+```
+
+A stale table only unbalances the shards: every shard splits the same files the same way, so each file still runs once.
+A Release run is the same `check.yml` plus the Windows and macOS smoke tests.
 Because both run `check.yml`, a CI run on a branch proves what its tag's Release run will check.
 Each job has a `timeout-minutes`, and the test and smoke steps a shorter one, so a run that hangs still leaves its log.
 The tests run with CI set, so a browser test without Chrome and the zip reader's Info-ZIP test without `zip` fail rather than skip on Linux; each test shard installs `zip` if the runner lacks it, and `check.yml`'s `report` job reads every shard's `vitest.json` and fails unless that test passed.
-`gh run download <run-id> -p 'test-report-Linux-*'` gets a CI or Release run's test reports, one folder per shard (`test-report-Windows` or `-macOS` for CI's platform suite), and `-n smoke-logs-Linux`, `-n smoke-logs-Windows` or `-n smoke-logs-macOS` its smoke test's output.
+`gh run download <run-id> -p 'test-report-Linux-*'` gets a CI or Release run's test reports, one folder per shard (`test-report-Windows-*` or `-macOS-*` for CI's platform suite), and `-p 'smoke-logs-*'` its smoke tests' output, one folder per system and Node (`smoke-logs-Linux-toolchain`, `smoke-logs-Windows-minimum`).
 
 ## Run the release checks on a busy machine
 
@@ -239,9 +254,9 @@ gh workflow run ci.yml --ref <branch> -f linux=false -f windows="packages/store/
 gh workflow run ci.yml --ref <branch> -f linux=false -f windows=platform -f node=24.16.0
 ```
 
-- **One job per system.** It installs, builds (the site too, unless the suite is `platform`), and runs the tests in PowerShell, so on Windows they meet a Windows PATH: no `sh`, no `zip`. It stops after its `timeout-minutes`; a second dispatch on the same branch waits for the first.
+- **Shards per system.** `platform` and `full` run in 3 shards on Windows and 2 on macOS, a list of files in one job. Each installs, builds (the site too, unless the suite is `platform`), and runs its tests in PowerShell, so on Windows they meet a Windows PATH: no `sh`, no `zip`. It stops after its `timeout-minutes`; a second dispatch on the same branch waits for the first.
 - **The smoke test on Windows** runs on every tag, on the minimum and the toolchain Node (the Release workflow's `smoke.yml`); there is no separate run of it by hand.
-- **Read a run without running it again.** `gh run view <run-id> --log-failed` shows the failures, and `gh run download <run-id> -n test-report-Windows` (or `-macOS`) gets `vitest.json` (Vitest's JSON report) and `skips.json` (every skipped test with its reason).
+- **Read a run without running it again.** `gh run view <run-id> --log-failed` shows the failures, and `gh run download <run-id> -p 'test-report-Windows-*'` (or `-macOS-*`) gets each shard's `vitest.json` (Vitest's JSON report) and `skips.json` (every skipped test with its reason).
 - **The same report locally:** `SHIPFR_TEST_REPORT=reports SHIPFR_TEST_SUITE=platform pnpm test`.
 
 ## Cut a release
@@ -267,8 +282,8 @@ gh workflow run ci.yml --ref <branch> -f linux=false -f windows=platform -f node
    git push origin v0.2.0-pre.1
    ```
 
-3. The Release workflow (`.github/workflows/release.yml`) runs on the tag. It checks the tag is exactly `v` plus the version, then runs CI's `check.yml` on the toolchain Node: it builds (the web app and the site too), typechecks, lints, runs every test in 5 shards, checks the Info-ZIP test passed, and packs.
-   It smoke-tests that tarball on Ubuntu and on Windows, each on the toolchain Node and the oldest supported Node ([above](#smoke-test-on-the-oldest-supported-node)).
+3. The Release workflow (`.github/workflows/release.yml`) runs on the tag. It checks the tag is exactly `v` plus the version, then runs CI's `check.yml` on the toolchain Node: it builds (the web app and the site too), typechecks, lints, packs, runs every test in 10 shards, and checks the Info-ZIP test passed.
+   It smoke-tests that tarball on Ubuntu and on Windows, each on the toolchain Node and the oldest supported Node ([above](#smoke-test-on-the-oldest-supported-node)), and on macOS on the toolchain Node.
    Only once every job has passed, it creates the release `v0.2.0-pre.1` with `shipfr-0.2.0-pre.1.tgz` and `shipfr-0.2.0-pre.1.tgz.sha256`, with notes from the merged pull requests: a pre-release for `-pre.<n>`, marked latest for `-beta.<n>`.
    Then, if `NPM_PUBLISH` is on, its `publish` job stages that tarball on npm: approve it as [below](#publish-to-npm).
    Then add the same Thanks section at the end of those notes (Edit release on GitHub, or `gh release edit v0.2.0-pre.1 --notes-file <file>` with the notes and the section).

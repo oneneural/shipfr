@@ -21,6 +21,7 @@ pnpm docs:images      # make the docs' screenshots again (docs/assets/README.md 
 pnpm docs:schemas     # write the file format's JSON Schemas, docs/format/schemas/, after changing one in contracts
 pnpm bench            # measure the performance budgets on the 19.7 fixture (docs/performance.md); not part of check
 pnpm api:reference    # write the HTTP API's reference, packages/service/docs/openapi.json, after a route, input or guard change
+pnpm test:durations   # write test/durations.json, each test file's time in CI that CI's shards are split by, from downloaded reports (docs/releasing.md)
 ```
 
 `pnpm check` runs, in order: `tsc -b`, `pnpm build:web`, `pnpm build:site`, each package's `tsc --noEmit` over its source and tests, `biome ci`, `sherif`, `knip`, the private-reference and own-keys checks, then Vitest. Run one package's tests with `pnpm vitest run --project core`.
