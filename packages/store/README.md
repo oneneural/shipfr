@@ -60,7 +60,7 @@ The filesystem adapters core runs on: the user data folder, the project registry
   `current()` says whether the folders are still the ones watched (device, inode and birth time), since a watcher can go quiet without an error after its folder moves.
   `check()` compares the stats (`lstat`: inode, size, modification and change time) of `project.md`, the workflow files, the milestone files, the epic files, the cycle files, the release files, the saved view files, each watched issue file, each comment file, each review file, each evidence file, each Git link file and each request file with its last check,
   and gives the names that differ (`comments/` when the comments folder appeared, went or was replaced), `all` when `issues/` appeared, went or was replaced, or null: it finds a change whose event a busy macOS `fseventsd` dropped.
-  It reads and writes no file's content.
+  It reads and writes no file's content, so an edit in place that keeps the size within one tick of the clock that stamps the times (15.6 ms on Windows) of the last check looks unchanged, and only its file event tells it.
   With `mounts` (core's `watchMountOf`), it also watches the mounts' documents:
   on macOS (`options.recursive`) each folder mount by one recursive watcher, dropping events under an excluded path first, since closing a watcher there blocks the event loop ([ADR 0006](../../docs/adr/0006-watching-project-files.md#2026-12-03-mounted-documents-ship-1312));
   on Windows likewise; on Linux each folder `scanMount` walks, one by one and never an excluded one, up to `MOUNT_FOLDER_CAP` (256, shallowest first; `options.mountFolderCap`).

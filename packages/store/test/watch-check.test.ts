@@ -83,7 +83,9 @@ describe("FolderWatch.check", () => {
 		expect(names(w)).toStrictEqual(["ATL-3-three.md"]);
 		expect(w.check()).toBeNull();
 
-		writeFileSync(join(issues, "ATL-1-one.md"), "z");
+		// A new size, which every system stamps at once: an edit that keeps it can share the last stats within a tick
+		// of the clock (see `pastTick`), and has its own test below.
+		writeFileSync(join(issues, "ATL-1-one.md"), "zz");
 		expect(names(w)).toStrictEqual(["ATL-1-one.md"]);
 
 		renameSync(join(issues, "ATL-2-two.md"), join(issues, "ATL-2-moved.md"));
@@ -266,7 +268,8 @@ describe("FolderWatch.check", () => {
 		writeFileSync(join(issues, "ATL-1-one.md"), "a");
 		const w = watch(root);
 		const before = Date.now() - 1_000;
-		writeFileSync(join(issues, "ATL-1-one.md"), "b");
+		// A new size, so the edit shows even within the first write's tick (15.6 ms on Windows, SHIP-394).
+		writeFileSync(join(issues, "ATL-1-one.md"), "bb");
 		writeFileSync(join(issues, "ATL-2-two.md"), "c");
 		const hint = w.check();
 		expect(hint).toMatchObject({ kind: "names", names: ["ATL-1-one.md", "ATL-2-two.md"] });
