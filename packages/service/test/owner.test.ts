@@ -1,3 +1,4 @@
+import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
@@ -8,6 +9,7 @@ import { createServiceFiles } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { bindTestPort } from "../../../test/ports.ts";
 import { skipped } from "../../../test/skips.ts";
+import { PROCESS_TIMEOUT, spawns } from "../../../test/timeouts.ts";
 import {
 	type ConnectionEnds,
 	createConnectionEnds,
@@ -823,7 +825,19 @@ describe("a running service and a connection reset after its request (ADR 0033)"
 		for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
 	});
 
-	it("checks the connection by the ends it opened with, and never runs the request", async () => {
+	/**
+	 * A service whose every API call is recorded in `ran` and whose owner check, asked with the ends of each connection
+	 * in `asked`, calls every connection another user's. `opened` resolves once the service has kept the ends of the
+	 * connection from the given port.
+	 */
+	async function serviceForResets(): Promise<{
+		port: number;
+		ran: string[];
+		asked: OwnerConnection[];
+		atApi: Promise<"api">;
+		atGate: Promise<"gate">;
+		opened: (peerPort: number) => Promise<void>;
+	}> {
 		const root = mkdtempSync(join(tmpdir(), "shipfr-owner-reset-"));
 		folders.push(root);
 		const ran: string[] = [];
@@ -846,6 +860,19 @@ describe("a running service and a connection reset after its request (ADR 0033)"
 		const atGate = new Promise<"gate">((resolve) => {
 			answered = () => resolve("gate");
 		});
+		const kept = createConnectionEnds();
+		const waiting = new Map<number, () => void>();
+		const seen = new Set<number>();
+		const connections: ConnectionEnds = {
+			opened(socket) {
+				kept.opened(socket);
+				const peerPort = socket.remotePort;
+				if (peerPort === undefined) return;
+				seen.add(peerPort);
+				waiting.get(peerPort)?.();
+			},
+			of: (socket) => kept.of(socket),
+		};
 		const result = await onTestPort({
 			api,
 			files: createServiceFiles(join(root, "data")),
@@ -858,19 +885,43 @@ describe("a running service and a connection reset after its request (ADR 0033)"
 				queueMicrotask(answered);
 				return { kind: "other" };
 			},
+			connections,
 		});
 		if (result.kind !== "started") throw new Error(result.kind);
 		running.push(result);
 		const port = Number(new URL(result.status.address ?? "").port);
+		const opened = (peerPort: number): Promise<void> =>
+			seen.has(peerPort)
+				? Promise.resolve()
+				: new Promise<void>((resolve) => {
+						waiting.set(peerPort, resolve);
+					});
+		return { port, ran, asked, atApi, atGate, opened };
+	}
 
-		// A browser's write as another page would forge it, then a reset (RST) instead of waiting for the answer.
+	/** A browser's write as another page would forge it. */
+	const forged = (port: number): string =>
+		`POST /v1/listProjects HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: http://127.0.0.1:${port}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}`;
+
+	/** Another connection's request, answered after the reset one was judged or dropped. */
+	const another = (port: number): Promise<Response> =>
+		fetch(`http://127.0.0.1:${port}/v1/listProjects`, {
+			method: "POST",
+			headers: { origin: `http://127.0.0.1:${port}`, "content-type": "application/json" },
+			body: "{}",
+		});
+
+	it("checks the connection by the ends it opened with, and never runs the request", async () => {
+		const { port, ran, asked, atApi, atGate, opened } = await serviceForResets();
+
+		// The forged write, then a reset (RST) instead of waiting for the answer, once the service has the connection: a
+		// reset that comes first leaves no ends to keep (the next test).
 		const client = createConnection(port, "127.0.0.1");
 		await new Promise<void>((resolve) => client.once("connect", resolve));
 		const clientPort = client.localPort;
-		client.write(
-			`POST /v1/listProjects HTTP/1.1\r\nHost: 127.0.0.1:${port}\r\nOrigin: http://127.0.0.1:${port}\r\nContent-Type: application/json\r\nContent-Length: 2\r\n\r\n{}`,
-			() => client.resetAndDestroy(),
-		);
+		if (clientPort === undefined) throw new Error("the client has no port");
+		await opened(clientPort);
+		client.write(forged(port), () => client.resetAndDestroy());
 		const resetEnds = {
 			remoteAddress: "127.0.0.1",
 			remotePort: clientPort,
@@ -887,15 +938,49 @@ describe("a running service and a connection reset after its request (ADR 0033)"
 		}
 		// Windows may drop what the reset connection sent before the service reads it, so neither may come. Another
 		// connection's request is answered after it: by then the reset one was judged by its opening ends, or dropped.
-		const after = await fetch(`http://127.0.0.1:${port}/v1/listProjects`, {
-			method: "POST",
-			headers: { origin: `http://127.0.0.1:${port}`, "content-type": "application/json" },
-			body: "{}",
-		});
+		const after = await another(port);
 		expect(after.status).toBe(403);
 		await new Promise<void>((resolve) => setImmediate(resolve));
 		expect(ran).toStrictEqual([]);
 		const judged = asked.filter((ends) => ends.remotePort === clientPort);
 		expect([[], [resetEnds]]).toContainEqual(judged);
 	});
+
+	it(
+		"refuses a connection reset before the service took it, which has no peer to keep",
+		spawns,
+		async () => {
+			const { port, ran, asked } = await serviceForResets();
+
+			// Another process connects, sends the forged write and resets while this loop (the service's) is blocked, so the
+			// service accepts a connection already reset: the system no longer knows its peer (macOS can order a reset this
+			// way on its own). Its bytes may still be there to read.
+			const client = spawnSync(
+				process.execPath,
+				[
+					"-e",
+					`const c = require("node:net").createConnection(${port}, "127.0.0.1");
+				c.on("connect", () => c.write(${JSON.stringify(forged(port))}, () => c.resetAndDestroy()));
+				c.on("close", () => process.exit(0));
+				c.on("error", () => process.exit(1));`,
+				],
+				{ timeout: PROCESS_TIMEOUT / 2 },
+			);
+			expect(client.status).toBe(0);
+			const after = await another(port);
+			expect(after.status).toBe(403);
+			await new Promise<void>((resolve) => setImmediate(resolve));
+			expect(ran).toStrictEqual([]);
+			// Checked with no peer, and so refused; or, where the system drops a reset connection's bytes, never asked.
+			const noPeer = {
+				remoteAddress: undefined,
+				remotePort: undefined,
+				localAddress: "127.0.0.1",
+				localPort: port,
+			};
+			const judged = asked.filter((ends) => ends.remotePort === undefined);
+			if (process.platform === "linux") expect(judged).toStrictEqual([noPeer]);
+			else expect([[], [noPeer]]).toContainEqual(judged);
+		},
+	);
 });
