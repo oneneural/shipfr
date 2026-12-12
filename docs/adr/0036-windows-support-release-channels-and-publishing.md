@@ -1,6 +1,6 @@
 # ADR 0036: Windows support, the release channels and the publishing method
 
-- **Status:** Accepted, 2026-12-09, with the coordinator's go on SHIP-364's plan (calls 4 and 7 to 12, as recommended) and the plan's calls 1, 2, 3, 5 and 6, answered in decision-77 (each as recommended). Actions minutes are spent only within the founder's spending limit (decision-76). Each part names the subtask that builds it. Nothing in this record has run on Windows yet: each Windows behaviour it names is to be confirmed by the first runner run, which SHIP-364.2 records. Windows support claimed on publication day by SHIP-364.11, once the full suite had passed on Windows ([the support claim](#the-support-claim-ship-197)).
+- **Status:** Accepted, 2026-12-09, with the coordinator's go on SHIP-364's plan (calls 4 and 7 to 12, as recommended) and the plan's calls 1, 2, 3, 5 and 6, answered in decision-77 (each as recommended). Actions minutes are spent only within the founder's spending limit (decision-76). Each part names the subtask that builds it. Nothing in this record has run on Windows yet: each Windows behaviour it names is to be confirmed by the first runner run, which SHIP-364.2 records. Windows support claimed by SHIP-364.11 for 0.13.0-beta.2, once CI on `main` had passed on Linux, Windows and macOS ([the claim, as made](#2026-12-12-the-support-claim-as-made-ship-36411)).
 - **Date:** 2026-12-09
 - **Task:** SHIP-364.1, the first subtask of M5 slice 5, install anywhere (SHIP-364); the format for SHIP-364.2 to SHIP-364.11 and catalog items SHIP-197, SHIP-198 and SHIP-321
 - **Deciders:** the maintainers
@@ -86,7 +86,7 @@ What GitHub Actions costs while the repo is private: a Windows minute counts dou
 
 ### What Windows support means (SHIP-197; calls 4, 7 to 11)
 
-Each row is what differs on Windows, the change and its test. Every row is to be confirmed by the first runner run. **Publication day:** each row's tests pass on the runner, in the platform suite (run 48713376489) and the smoke test (run 48712129460), but for four that SHIP-364.13 holds (a watch event and a Git link on a long path, a UNC path, a case-only rename); the full suite has passed there once, and the claim is [made](#the-support-claim-ship-197).
+Each row is what differs on Windows, the change and its test. Every row is to be confirmed by the first runner run. **As claimed (2026-12-12):** each row's tests pass on `windows-latest` in the platform suite, which CI runs on every push to `main` (first all green in run 48974697089), SHIP-364.13's four tests included ([the claim, as made](#2026-12-12-the-support-claim-as-made-ship-36411)).
 
 | Area | What differs on Windows | Change | Test | Call | Built by |
 | --- | --- | --- | --- | --- | --- |
@@ -523,6 +523,14 @@ A lock now says which computer and boot wrote it ([ADR 0003](0003-one-local-serv
 - **The bundle is unchanged** (ADR 0033): `mode` stays what Node read, and `shipfr.platform` tells a reader what it is worth. Judging by the access list would need a new field in `data_folder`, such as doctor's `acl`; none was added.
 - **macOS and Linux** print what they did.
 - **Tested** with a Windows bundle on every system (`packages/cli/test/diagnostics.test.ts`) and by the built CLI on each system's own files (`apps/shipfr/test/data-folder-acl.test.ts`).
+
+## 2026-12-12: The support claim, as made (SHIP-364.11)
+
+The claim is made for 0.13.0-beta.2, after publication day: decision-84 published 0.13.0-beta.1 with CI's Windows and macOS jobs red (SHIP-385 to SHIP-389, each fixed since), and merges the claim once Windows is green. What changed since [publication day, as built](#2026-12-11-publication-day-as-built-ship-36411):
+
+- **What proves it.** Since publication day CI runs on every push to `main`: every test on Linux in 10 shards and the smoke test, and the platform suite on `windows-latest` (3 shards) and `macos-latest` (2 shards). Its first run green on all three is 48974697089, at 23593da9: on Windows 59 files, 1,041 tests passed and 23 skipped, each with its reason, SHIP-364.13's four tests among those passed; on macOS 59 files, 1,042 passed and 22 skipped. The v0.13.0-beta.1 Release, run 48925993265, smoke-tested its tarball on `ubuntu-latest`, `windows-latest` and `macos-latest`.
+- **macOS on GitHub, not on a Mac.** With the repo public, CI's macOS job runs on every push to `main` and the Release's smoke matrix includes `macos-latest` on the toolchain Node, in place of decision-82's check on a Mac. The claim says what [the support claim](#the-support-claim-ship-197) first said: every change to `main` is tested on GitHub's `ubuntu-latest`, `windows-latest` and `macos-latest`, and every release is installed and run end to end on all three before it is published.
+- **Where.** As [the support claim](#the-support-claim-ship-197) lists, with the CHANGELOG's lines under 0.13.0-beta.2's Unreleased. The older records that carry this record's amendment (ADRs 0002, 0003, 0006, 0010, 0016 and 0032) point to it "from 0.13.0-beta.2".
 
 ## Sources
 

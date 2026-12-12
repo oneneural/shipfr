@@ -44,7 +44,7 @@ Doc-3 makes the service the single writer while it runs, with one service per us
 - **Since SHIP-12.2 (2026-12-02):** a write sent with an idempotency key may be sent again after its answer was lost: the key applies it at most once and the repeat returns the first result. The CLI still doesn't resend on its own; its hint says to run the same command with the same `--idempotency-key`. Unkeyed writes keep the rule above: never resent ([MCP resends a keyed one once](0004-mcp-through-the-local-service.md)).
 - **Since SHIP-12.5 (2026-12-02):** four claim routes (`/v1/claimIssue`, `/v1/renewClaim`, `/v1/releaseClaim`, `/v1/revokeClaim`). Claims live in `runtime.sqlite`, so one made in-process is honoured through the service and the reverse, and the service still exits when idle while claims are live ([ADR 0009](0009-claims-are-leases-in-the-runtime-store.md)).
 - **Since SHIP-12.6 (2026-12-02):** one more route, `/v1/resetClaims`, and `editIssue` takes an optional `holder` for the claim fence; the event `project.claims_reset` is streamed when a reset or a recovery ended live claims ([ADR 0009](0009-claims-are-leases-in-the-runtime-store.md#since-ship-126-the-fence-and-the-claim-epoch)).
-- MCP, the web UI and claims build on this service; MCP starts it on demand ([ADR 0004](0004-mcp-through-the-local-service.md)), and its writes are streamed to connected clients ([ADR 0005](0005-live-changes-from-the-local-service.md)). macOS and Linux only; Windows is untested. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#the-support-claim-ship-197) claims Windows since publication day.
+- MCP, the web UI and claims build on this service; MCP starts it on demand ([ADR 0004](0004-mcp-through-the-local-service.md)), and its writes are streamed to connected clients ([ADR 0005](0005-live-changes-from-the-local-service.md)). macOS and Linux only; Windows is untested. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#the-support-claim-ship-197) claims Windows from 0.13.0-beta.2.
 
 ## 2026-12-05: The local network, opt-in (SHIP-318)
 
@@ -56,7 +56,7 @@ The boundary stays the user, and 127.0.0.1 stays the default. Two settings in th
 
 ## 2026-12-09: The service on Windows (ADR 0036)
 
-On Windows the service's spawn sets `windowsHide`, so no console window opens, and a port Windows reserves (EACCES on bind) gets its own message and hint. The boundary, the token file and the routing are unchanged. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#what-windows-support-means-ship-197-calls-4-7-to-11) records the change, to be confirmed by the first run on a Windows runner; "Windows is untested" holds until its support claim is made, which it was on publication day ([the support claim](0036-windows-support-release-channels-and-publishing.md#the-support-claim-ship-197)).
+On Windows the service's spawn sets `windowsHide`, so no console window opens, and a port Windows reserves (EACCES on bind) gets its own message and hint. The boundary, the token file and the routing are unchanged. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#what-windows-support-means-ship-197-calls-4-7-to-11) records the change, to be confirmed by the first run on a Windows runner; "Windows is untested" holds until its support claim is made, which it was for 0.13.0-beta.2 ([the support claim](0036-windows-support-release-channels-and-publishing.md#the-support-claim-ship-197)).
 
 ## 2026-12-24: Whose lock it is after a rename (SHIP-399)
 
