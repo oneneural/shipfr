@@ -4,6 +4,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { Envelope, IssueList, WorkflowUse, WorkflowView } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { machine } from "./harness.ts";
 import { bin, shipfr } from "./service-harness.ts";
 
@@ -274,7 +275,12 @@ describe("workflow_show over MCP", () => {
 			command: process.execPath,
 			args: [bin, "mcp", "start", "--actor", "agent"],
 			cwd: w.atlas,
-			env: { PATH: process.env.PATH ?? "", HOME: w.m.home, SHIPFR_HOME: w.m.data, NO_COLOR: "1" },
+			env: childEnv({
+				PATH: process.env.PATH ?? "",
+				HOME: w.m.home,
+				SHIPFR_HOME: w.m.data,
+				NO_COLOR: "1",
+			}),
 			stderr: "pipe",
 		});
 		const client = new Client({ name: "agent", version: "0" });

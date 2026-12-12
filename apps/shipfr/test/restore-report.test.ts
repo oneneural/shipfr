@@ -13,6 +13,7 @@ import {
 } from "@shipfr/contracts";
 import { createZipWriter, openZipFile } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { main } from "../src/compose.ts";
 import { failed, machine, type Run, revisionIn, snapshot, success } from "./harness.ts";
 import { bin, serviceFiles, shipfr, startService } from "./service-harness.ts";
@@ -210,7 +211,12 @@ async function mcpAgent(m: M, cwd: string) {
 		command: process.execPath,
 		args: [bin, "mcp", "start", "--actor", "robo"],
 		cwd,
-		env: { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+		env: childEnv({
+			PATH: process.env.PATH ?? "",
+			HOME: m.home,
+			SHIPFR_HOME: m.data,
+			NO_COLOR: "1",
+		}),
 		stderr: "pipe",
 	});
 	const client = new Client({ name: "claude-code", version: "0" });

@@ -4,6 +4,7 @@ import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { machine, VERSION } from "./harness.ts";
 
 // The built `shipfr` binary, run as a person or a script would. `pnpm check` builds before it tests.
@@ -12,7 +13,7 @@ const bin = fileURLToPath(new URL("../dist/bin.js", import.meta.url));
 function shipfr(args: readonly string[], cwd: string, home: string, data: string) {
 	const result = spawnSync(process.execPath, [bin, ...args], {
 		cwd,
-		env: { PATH: process.env.PATH, HOME: home, SHIPFR_HOME: data, NO_COLOR: "1" },
+		env: childEnv({ PATH: process.env.PATH, HOME: home, SHIPFR_HOME: data, NO_COLOR: "1" }),
 		encoding: "utf8",
 	});
 	return { code: result.status, stdout: result.stdout, stderr: result.stderr };
@@ -28,7 +29,7 @@ function shipfrAsync(
 	return new Promise((resolve, reject) => {
 		const child = spawn(process.execPath, [bin, ...args], {
 			cwd,
-			env: { PATH: process.env.PATH, HOME: home, SHIPFR_HOME: data, NO_COLOR: "1" },
+			env: childEnv({ PATH: process.env.PATH, HOME: home, SHIPFR_HOME: data, NO_COLOR: "1" }),
 		});
 		let stdout = "";
 		child.stdout.on("data", (chunk: Buffer) => {

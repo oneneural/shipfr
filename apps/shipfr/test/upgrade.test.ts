@@ -18,6 +18,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { Envelope, ProjectUpgrade } from "@shipfr/contracts";
 import { openZipFile } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { failed, machine, type Run, snapshot, success } from "./harness.ts";
 import { INDEXED, READS } from "./read-commands.ts";
 import { bin, serviceFiles, shipfr, startService } from "./service-harness.ts";
@@ -213,7 +214,7 @@ function runProcess(
 	return new Promise((resolve, reject) => {
 		const child = spawn(process.execPath, [crashEntry, ...args], {
 			cwd,
-			env: {
+			env: childEnv({
 				PATH: process.env.PATH,
 				HOME: m.home,
 				SHIPFR_HOME: m.data,
@@ -221,7 +222,7 @@ function runProcess(
 				SHIPFR_ACTOR: "lee",
 				...UPGRADING,
 				...env,
-			},
+			}),
 		});
 		let stdout = "";
 		let stderr = "";
@@ -545,14 +546,14 @@ describe("project upgrade, with the test step", () => {
 			command: process.execPath,
 			args: [bin, "mcp", "start", "--actor", "robo"],
 			cwd: atlas,
-			env: {
+			env: childEnv({
 				PATH: process.env.PATH ?? "",
 				HOME: m.home,
 				SHIPFR_HOME: m.data,
 				NO_COLOR: "1",
 				// Node's compile cache would write under HOME: not a read's doing.
 				NODE_DISABLE_COMPILE_CACHE: "1",
-			},
+			}),
 			stderr: "pipe",
 		});
 		const client = new Client({ name: "claude-code", version: "0" });
@@ -617,14 +618,14 @@ describe("project upgrade, with the test step", () => {
 			command: process.execPath,
 			args: [bin, "mcp", "start", "--actor", "robo"],
 			cwd: atlas,
-			env: {
+			env: childEnv({
 				PATH: process.env.PATH ?? "",
 				HOME: m.home,
 				SHIPFR_HOME: m.data,
 				NO_COLOR: "1",
 				// Node's compile cache would write under HOME: not a read's doing.
 				NODE_DISABLE_COMPILE_CACHE: "1",
-			},
+			}),
 			stderr: "pipe",
 		});
 		const client = new Client({ name: "claude-code", version: "0" });

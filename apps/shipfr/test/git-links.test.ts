@@ -5,6 +5,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { ActivityList, Envelope, GitLinkAdd, GitLinkList, IssueShow } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { failed, machine, success } from "./harness.ts";
 import { bin, shipfr } from "./service-harness.ts";
 
@@ -178,7 +179,12 @@ describe("MCP issue_link and issue_links", () => {
 			command: process.execPath,
 			args: [bin, "mcp", "start", "--actor", "ship-cl"],
 			cwd: project,
-			env: { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+			env: childEnv({
+				PATH: process.env.PATH ?? "",
+				HOME: m.home,
+				SHIPFR_HOME: m.data,
+				NO_COLOR: "1",
+			}),
 			stderr: "pipe",
 		});
 		const client = new Client({ name: "claude-code", version: "0" });
@@ -362,7 +368,12 @@ describe("issue link --checkout (SHIP-331.2)", () => {
 			command: process.execPath,
 			args: [bin, "mcp", "start", "--actor", "ship-cl"],
 			cwd: code,
-			env: { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+			env: childEnv({
+				PATH: process.env.PATH ?? "",
+				HOME: m.home,
+				SHIPFR_HOME: m.data,
+				NO_COLOR: "1",
+			}),
 			stderr: "pipe",
 		});
 		const client = new Client({ name: "claude-code", version: "0" });
@@ -505,7 +516,12 @@ describe("changes, removal and merged proof (SHIP-331.3)", () => {
 			command: process.execPath,
 			args: [bin, "mcp", "start", "--actor", "ship-cl"],
 			cwd: project,
-			env: { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+			env: childEnv({
+				PATH: process.env.PATH ?? "",
+				HOME: m.home,
+				SHIPFR_HOME: m.data,
+				NO_COLOR: "1",
+			}),
 			stderr: "pipe",
 		});
 		const client = new Client({ name: "claude-code", version: "0" });

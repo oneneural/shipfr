@@ -4,6 +4,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { ActivityEntry, ActivityList, Envelope } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { machine } from "./harness.ts";
 import { bin, shipfr, startService, until } from "./service-harness.ts";
 
@@ -35,7 +36,12 @@ async function agent(m: M, cwd: string) {
 		command: process.execPath,
 		args: [bin, "mcp", "start", "--actor", "dana"],
 		cwd,
-		env: { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+		env: childEnv({
+			PATH: process.env.PATH ?? "",
+			HOME: m.home,
+			SHIPFR_HOME: m.data,
+			NO_COLOR: "1",
+		}),
 		stderr: "pipe",
 	});
 	const client = new Client({ name: "claude-code", version: "0" });

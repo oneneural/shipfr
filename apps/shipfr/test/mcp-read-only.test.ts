@@ -4,6 +4,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { Envelope, ServerInfo } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { machine, snapshot } from "./harness.ts";
 import { bin, shipfr, startService } from "./service-harness.ts";
 
@@ -40,13 +41,13 @@ async function connect(
 		command: process.execPath,
 		args: [bin, "mcp", "start", ...args],
 		cwd,
-		env: {
+		env: childEnv({
 			PATH: process.env.PATH ?? "",
 			HOME: m.home,
 			SHIPFR_HOME: m.data,
 			NO_COLOR: "1",
 			...extra,
-		},
+		}),
 		stderr: "pipe",
 	});
 	const client = new Client({ name: "shipfr-test", version: "0" });

@@ -5,6 +5,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { Envelope, ExecutionPost, ExecutionShow } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { machine } from "./harness.ts";
 import { bin, shipfr } from "./service-harness.ts";
 
@@ -34,13 +35,13 @@ function run(
 ): { code: number | null; stdout: string; stderr: string } {
 	const result = spawnSync(process.execPath, [bin, ...args], {
 		cwd,
-		env: {
+		env: childEnv({
 			PATH: process.env.PATH,
 			HOME: m.home,
 			SHIPFR_HOME: m.data,
 			NO_COLOR: "1",
 			SHIPFR_ACTOR: options.actor ?? "ship-cl",
-		},
+		}),
 		encoding: "utf8",
 		input: options.input ?? "",
 		timeout: 30_000,
@@ -252,7 +253,12 @@ describe("over MCP (AC1, AC2)", () => {
 			command: process.execPath,
 			args: [bin, "mcp", "start", "--actor", "dana"],
 			cwd: atlas,
-			env: { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+			env: childEnv({
+				PATH: process.env.PATH ?? "",
+				HOME: m.home,
+				SHIPFR_HOME: m.data,
+				NO_COLOR: "1",
+			}),
 			stderr: "pipe",
 		});
 		const client = new Client({ name: "claude-code", version: "0" });

@@ -11,6 +11,7 @@ import type {
 	ReadyList,
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { machine } from "./harness.ts";
 import { bin, shipfr } from "./service-harness.ts";
 
@@ -138,7 +139,12 @@ async function mcp(m: M, cwd: string): Promise<Client> {
 		command: process.execPath,
 		args: [bin, "mcp", "start", "--actor", "claude-1"],
 		cwd,
-		env: { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+		env: childEnv({
+			PATH: process.env.PATH ?? "",
+			HOME: m.home,
+			SHIPFR_HOME: m.data,
+			NO_COLOR: "1",
+		}),
 		stderr: "pipe",
 	});
 	const client = new Client({ name: "claude-1", version: "0" });

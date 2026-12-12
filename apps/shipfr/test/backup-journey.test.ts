@@ -17,6 +17,7 @@ import type {
 	SearchResult,
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { failed, machine, type Run, snapshot, success } from "./harness.ts";
 import { bin } from "./service-harness.ts";
 
@@ -34,7 +35,8 @@ import { bin } from "./service-harness.ts";
 type M = ReturnType<typeof machine> & { readonly projects: string; readonly log: string };
 
 const crashEntry = fileURLToPath(new URL("./crash-entry.ts", import.meta.url));
-const guard = fileURLToPath(new URL("./network-guard.ts", import.meta.url));
+/** The network guard, as a file URL: Node on Windows takes no `D:\` path for `--import`. */
+const guard = new URL("./network-guard.ts", import.meta.url).href;
 /** A PNG's first bytes, so each file reads as the image it is named. */
 const PNG = Buffer.from("89504e470d0a1a0a0000000d49484452", "hex");
 const ATL_41 = ".shipfr/issues/ATL-41-plan-the-trip-page.md";
@@ -55,7 +57,7 @@ function computer(): M {
 
 /** The environment every `shipfr` process of a machine runs with: its homes, the network guard, no colour. */
 function envOf(m: M, actor: string): Record<string, string> {
-	return {
+	return childEnv({
 		PATH: process.env.PATH ?? "",
 		HOME: m.home,
 		SHIPFR_HOME: m.data,
@@ -64,7 +66,7 @@ function envOf(m: M, actor: string): Record<string, string> {
 		NO_COLOR: "1",
 		NODE_OPTIONS: `--import ${guard}`,
 		SHIPFR_NETWORK_LOG: m.log,
-	};
+	});
 }
 
 /**

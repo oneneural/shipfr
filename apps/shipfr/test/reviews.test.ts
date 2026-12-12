@@ -13,6 +13,7 @@ import type {
 	ReviewPlanInput,
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { main } from "../src/compose.ts";
 import { failed, machine, revisionIn, success } from "./harness.ts";
 import { bin, serviceFiles, startService } from "./service-harness.ts";
@@ -342,7 +343,12 @@ describe("plan reviews and MCP (ADR 0026)", () => {
 			command: process.execPath,
 			args: [bin, "mcp", "start", "--actor", "ship-cl52"],
 			cwd: atlas,
-			env: { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+			env: childEnv({
+				PATH: process.env.PATH ?? "",
+				HOME: m.home,
+				SHIPFR_HOME: m.data,
+				NO_COLOR: "1",
+			}),
 			stderr: "pipe",
 		});
 		const agent = new Client({ name: "ship-cl52", version: "0" });

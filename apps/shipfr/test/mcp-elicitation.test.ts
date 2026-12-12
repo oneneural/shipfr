@@ -3,6 +3,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { Envelope, Inbox, RequestAsk, RequestShow } from "@shipfr/contracts";
 import type { Browser } from "playwright-core";
 import { afterEach, describe, expect, it, onTestFinished } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { machine } from "./harness.ts";
 import { bin, shipfr, startService } from "./service-harness.ts";
 import { browser, shows } from "./web-harness.ts";
@@ -46,7 +47,12 @@ async function connect(
 		command: process.execPath,
 		args: [bin, "mcp", "start", "--actor", "claude-1"],
 		cwd,
-		env: { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+		env: childEnv({
+			PATH: process.env.PATH ?? "",
+			HOME: m.home,
+			SHIPFR_HOME: m.data,
+			NO_COLOR: "1",
+		}),
 		stderr: "pipe",
 	});
 	const client = new Client(

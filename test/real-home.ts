@@ -7,7 +7,9 @@ import { join } from "node:path";
 // - real-home-guard.ts, a setup file of every Vitest project, runs in each worker. It wraps the `node:fs/promises`
 //   calls the home is reached through (finding its real path, listing it, reading or making a folder in it, opening a
 //   file in it), so that any of them on a path in the real ~/ShipFR is refused and logged with the test that made it.
-//   Resolving the home always lists it, so a test that resolves the real home is caught however it got there.
+//   Resolving the home always lists it, so a test that resolves the real home is caught however it got there. It also
+//   refuses a node process started with an environment not from childEnv (child-env.ts): on Windows that process
+//   would take its home from the runner's USERPROFILE, not the test's HOME (SHIP-364.20).
 // - `setup` here, a Vitest globalSetup, fails the run at its end, naming each test the log holds.
 
 /** The variable naming the run's log of refused paths, set by `setup` and read by the workers. */
@@ -35,7 +37,7 @@ export function setup(): () => void {
 				),
 			];
 			throw new Error(
-				`Tests reached the real ShipFR home ${REAL_HOME}; every test uses a temporary HOME (apps/shipfr test/harness.ts):\n${named.join("\n")}`,
+				`Tests reached the real ShipFR home ${REAL_HOME}, or started node with an environment not from childEnv, which on Windows finds the runner's own profile; every test uses a temporary HOME (apps/shipfr test/harness.ts, test/child-env.ts):\n${named.join("\n")}`,
 			);
 		} finally {
 			rmSync(folder, { recursive: true, force: true });

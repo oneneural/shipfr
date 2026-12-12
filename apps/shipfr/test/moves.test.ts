@@ -13,6 +13,7 @@ import type {
 	WorkflowUse,
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { machine } from "./harness.ts";
 import { bin, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
 
@@ -63,7 +64,12 @@ async function mcp(w: W, actor: string): Promise<Client> {
 		command: process.execPath,
 		args: [bin, "mcp", "start", "--actor", actor],
 		cwd: w.atlas,
-		env: { PATH: process.env.PATH ?? "", HOME: w.m.home, SHIPFR_HOME: w.m.data, NO_COLOR: "1" },
+		env: childEnv({
+			PATH: process.env.PATH ?? "",
+			HOME: w.m.home,
+			SHIPFR_HOME: w.m.data,
+			NO_COLOR: "1",
+		}),
 		stderr: "pipe",
 	});
 	const client = new Client({ name: actor, version: "0" });

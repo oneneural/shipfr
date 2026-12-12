@@ -7,6 +7,7 @@ import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { createServiceClient } from "@shipfr/client";
 import type { Envelope, IssueEdit, IssueList, ServiceEvent } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { machine } from "./harness.ts";
 import { bin, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
 
@@ -172,7 +173,12 @@ describe("from a second worktree of a registered project", () => {
 			command: process.execPath,
 			args: [bin, "mcp", "start", "--actor", "agent-b"],
 			cwd: wt,
-			env: { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+			env: childEnv({
+				PATH: process.env.PATH ?? "",
+				HOME: m.home,
+				SHIPFR_HOME: m.data,
+				NO_COLOR: "1",
+			}),
 			stderr: "pipe",
 		});
 		const client = new Client({ name: "shipfr-test", version: "0" });

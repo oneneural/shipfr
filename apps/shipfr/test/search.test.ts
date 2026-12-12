@@ -13,6 +13,7 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Envelope, IndexRebuild, IndexStatus, Outcome, SearchResult } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { failed, machine, snapshot, success } from "./harness.ts";
 import { bin, serviceFiles, shipfr, startService } from "./service-harness.ts";
 import { mcpCall } from "./web-harness.ts";
@@ -385,7 +386,12 @@ describe("every client", () => {
 	it("answers correctly when two processes refresh the index at once", async () => {
 		const m = machine();
 		const atlas = await atlasWithDocs(m);
-		const env = { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" };
+		const env = childEnv({
+			PATH: process.env.PATH ?? "",
+			HOME: m.home,
+			SHIPFR_HOME: m.data,
+			NO_COLOR: "1",
+		});
 		const run = (args: string[]) =>
 			new Promise<{ code: number | null; stdout: string }>((resolve) => {
 				const child = spawn(process.execPath, [bin, ...args], { cwd: atlas, env });

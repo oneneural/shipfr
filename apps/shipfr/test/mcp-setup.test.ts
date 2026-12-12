@@ -4,6 +4,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { McpDoctor, McpSetup, ServerInfo, SuccessEnvelope } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { failed, machine, snapshot, success, VERSION } from "./harness.ts";
 import { bin, shipfr, startService } from "./service-harness.ts";
 
@@ -383,7 +384,7 @@ describe("MCP server_info", () => {
 			command: process.execPath,
 			args: [bin, "mcp", "start"],
 			cwd,
-			env: { HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1", ...env },
+			env: childEnv({ HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1", ...env }),
 			stderr: "pipe",
 		});
 		const client = new Client({ name: "probe", version: "9" });

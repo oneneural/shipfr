@@ -5,7 +5,7 @@ import { COMPLETION_SHELLS, MCP_CLIENTS, SETTING_NAMES } from "@shipfr/contracts
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { skipped } from "../../../test/skips.ts";
 import { tempRoot } from "../../../test/temp.ts";
-import { spawns } from "../../../test/timeouts.ts";
+import { PROCESS_TIMEOUT, spawns } from "../../../test/timeouts.ts";
 import type { CommandTable } from "../src/commands/table.ts";
 import { completionScript } from "../src/completion.ts";
 import { buildProgram } from "../src/run.ts";
@@ -339,6 +339,9 @@ describe("PowerShell's stderr", () => {
 		]);
 	});
 });
+
+/** The time for the test that completes a line for every command, flag and value: about three times its time on Windows. */
+const EVERY_LINE = { timeout: 3 * PROCESS_TIMEOUT } as const;
 
 /**
  * pwsh is PowerShell 7 on any system; powershell is Windows PowerShell 5.1 on Windows, but on macOS's GitHub runner a
@@ -678,8 +681,10 @@ for (const shell of SHELLS) {
 			expect(found[4]).toContain("--expected-revision");
 		});
 
-		// A new command or flag is in the table, so it completes with no edit here.
-		it("every visible command, flag and fixed value in the table", spawns, () => {
+		// A new command or flag is in the table, so it completes with no edit here. One PowerShell completes every line,
+		// over 300 of them, and each completion runs the completer's script block, which builds its lookups again: on
+		// Windows' runner that took 55 s in 5.1 and 63 s in pwsh (run 48976103596), past `spawns`' 60 s (SHIP-364.20).
+		it("every visible command, flag and fixed value in the table", EVERY_LINE, () => {
 			const commands = table();
 			const visible = commands.entries.filter((entry) => !entry.hidden);
 			const lines: string[] = [];

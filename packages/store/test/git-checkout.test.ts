@@ -1,14 +1,17 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
+import { program } from "../../../test/program.ts";
 import { spawns } from "../../../test/timeouts.ts";
 import { createGitReader } from "../src/index.ts";
 import { tempFolder } from "./temp.ts";
 
 // SHIP-331.2, ADR 0028: a checkout capture and a commit read, on new temporary repositories with a temporary HOME.
-// Git runs through a wrapper that records each command, so the exact commands are checked: no log, no fetch.
+// Git runs through a wrapper that records each command, so the exact commands are checked: no log, no fetch. The
+// wrapper and the slow Git are programs Windows starts without a shell too (test/program.ts).
 
 /** What every call starts with: read-only, whatever the configuration says. */
 const READ_ONLY = "--no-optional-locks -c core.fsmonitor=false";
@@ -17,7 +20,7 @@ function scratch() {
 	const root = tempFolder();
 	const home = join(root, "home");
 	mkdirSync(home);
-	const env = { PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: "1" };
+	const env = childEnv({ PATH: process.env.PATH, HOME: home, GIT_CONFIG_NOSYSTEM: "1" });
 	const git = (cwd: string, ...args: string[]): string => {
 		const run = spawnSync(
 			"git",
@@ -52,9 +55,15 @@ function scratch() {
 	};
 	// A wrapper that records each command's arguments, one line per call, then runs Git.
 	const log = join(root, "git-calls.log");
-	const wrapper = join(root, "git-recorded");
-	writeFileSync(wrapper, `#!/bin/sh\nprintf '%s\\n' "$*" >> '${log}'\nexec git "$@"\n`);
-	chmodSync(wrapper, 0o755);
+	const wrapper = program(
+		join(root, "git-recorded"),
+		[
+			"const args = process.argv.slice(2);",
+			`process.getBuiltinModule("node:fs").appendFileSync(${JSON.stringify(log)}, \`\${args.join(" ")}\\n\`);`,
+			'const git = process.getBuiltinModule("node:child_process").spawnSync("git", args, { stdio: "inherit" });',
+			"process.exitCode = git.status ?? 1;",
+		].join("\n"),
+	);
 	const calls = (): string[] => {
 		if (!existsSync(log)) return [];
 		const lines = readFileSync(log, "utf8").split("\n").filter(Boolean);
@@ -224,9 +233,7 @@ describe("a checkout capture", spawns, () => {
 
 		const repo = s.repo("repo");
 		s.commit(repo, { "a.txt": "1" }, "start");
-		const slow = join(s.root, "git-slow");
-		writeFileSync(slow, "#!/bin/sh\nexec sleep 30\n");
-		chmodSync(slow, 0o755);
+		const slow = program(join(s.root, "git-slow"), "setTimeout(() => {}, 30_000);");
 		const timed = createGitReader({ env: s.env, command: slow, timeoutMs: 200 });
 		expect(await timed.checkout(repo, null)).toStrictEqual({
 			kind: "unavailable",
@@ -379,9 +386,7 @@ describe("where commits are (SHIP-331.3, ADR 0028 call C)", spawns, () => {
 		expect(await missing.places(s.root, ask)).toMatchObject({ kind: "unavailable" });
 		const repo = s.repo("repo");
 		s.commit(repo, { "a.txt": "1" }, "start");
-		const slow = join(s.root, "git-slow");
-		writeFileSync(slow, "#!/bin/sh\nexec sleep 30\n");
-		chmodSync(slow, 0o755);
+		const slow = program(join(s.root, "git-slow"), "setTimeout(() => {}, 30_000);");
 		const timed = createGitReader({ env: s.env, command: slow, timeoutMs: 200 });
 		expect(await timed.places(repo, ask)).toStrictEqual({
 			kind: "unavailable",

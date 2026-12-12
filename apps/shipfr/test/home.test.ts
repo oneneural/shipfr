@@ -1,4 +1,4 @@
-import { spawnSync } from "node:child_process";
+import { execFile, spawnSync } from "node:child_process";
 import {
 	cpSync,
 	existsSync,
@@ -10,6 +10,7 @@ import {
 } from "node:fs";
 import { homedir } from "node:os";
 import { join } from "node:path";
+import { promisify } from "node:util";
 import type {
 	CreateProjectResult,
 	DocList,
@@ -547,5 +548,20 @@ describe("the real ShipFR home", () => {
 		const real = createHomeFolders({ env: {}, home: homedir() });
 		expect(await refusedRealHome(() => real.list(real.fallback))).toBe(true);
 		expect(await refusedRealHome(() => real.locate("/", join(real.fallback, "x")))).toBe(true);
+	});
+
+	// SHIP-364.20: on Windows a process takes its home from USERPROFILE, so a test's node process with an environment
+	// built by hand (HOME, no USERPROFILE) found the runner's own profile. The guard refuses one on every system.
+	it("is out of reach of node started by a test: an environment of its own comes from childEnv", async () => {
+		const own = { PATH: process.env.PATH, HOME: machine().home };
+		const quiet = { env: own, stdio: "ignore" } as const;
+		expect(await refusedRealHome(async () => spawnSync(process.execPath, ["-e", ""], quiet))).toBe(
+			true,
+		);
+		expect(
+			await refusedRealHome(() => promisify(execFile)(process.execPath, ["-e", ""], quiet)),
+		).toBe(true);
+		const kept = spawnSync(process.execPath, ["-e", ""], { ...quiet, env: childEnv(own) });
+		expect(kept.status).toBe(0);
 	});
 });

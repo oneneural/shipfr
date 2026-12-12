@@ -4,6 +4,7 @@ import { join } from "node:path";
 import process from "node:process";
 import type { SiteExport, SiteManifest } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { failed, machine, snapshot, success } from "./harness.ts";
 import { bin } from "./service-harness.ts";
 import { brokenLinks, filesUnder, HOSTILE, PNG, siteProject } from "./site-fixture.ts";
@@ -245,7 +246,12 @@ describe("shipfr export site", () => {
 				],
 				{
 					cwd: m.home,
-					env: { PATH: process.env.PATH, HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+					env: childEnv({
+						PATH: process.env.PATH,
+						HOME: m.home,
+						SHIPFR_HOME: m.data,
+						NO_COLOR: "1",
+					}),
 					stdio: "ignore",
 				},
 			);

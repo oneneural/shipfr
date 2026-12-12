@@ -5,6 +5,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { Envelope, IssueList, IssueRank, IssueShow, ReadyList } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { machine } from "./harness.ts";
 import { bin, shipfr, startService } from "./service-harness.ts";
 
@@ -59,13 +60,13 @@ function running(w: W, args: readonly string[]): Promise<{ code: number | null; 
 	return new Promise((resolve) => {
 		const child = spawn(process.execPath, [bin, ...args, "--json"], {
 			cwd: w.atlas,
-			env: {
+			env: childEnv({
 				PATH: process.env.PATH,
 				HOME: w.m.home,
 				SHIPFR_HOME: w.m.data,
 				NO_COLOR: "1",
 				SHIPFR_ACTOR: "dana",
-			},
+			}),
 		});
 		let stdout = "";
 		child.stdout.on("data", (chunk: Buffer) => {
@@ -196,7 +197,12 @@ describe("issue_rank over MCP", () => {
 			command: process.execPath,
 			args: [bin, "mcp", "start", "--actor", "agent-a"],
 			cwd: w.atlas,
-			env: { PATH: process.env.PATH ?? "", HOME: w.m.home, SHIPFR_HOME: w.m.data, NO_COLOR: "1" },
+			env: childEnv({
+				PATH: process.env.PATH ?? "",
+				HOME: w.m.home,
+				SHIPFR_HOME: w.m.data,
+				NO_COLOR: "1",
+			}),
 			stderr: "pipe",
 		});
 		const client = new Client({ name: "agent-a", version: "0" });

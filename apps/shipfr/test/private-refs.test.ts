@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { checkRepo, findPrivateRefs } from "../scripts/private-refs.ts";
 
 // The examples here are made up: a public test of a check for private references must not hold any itself.
@@ -129,7 +130,7 @@ describe("the private-refs script", () => {
 	const run = (root: string) =>
 		spawnSync(process.execPath, [script, root], {
 			encoding: "utf8",
-			env: { PATH: process.env.PATH },
+			env: childEnv({ PATH: process.env.PATH }),
 		});
 
 	const clean = {

@@ -16,6 +16,7 @@ import type {
 	ServerInfo,
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { machine } from "./harness.ts";
 import { bin, shipfr, startService } from "./service-harness.ts";
 
@@ -240,7 +241,7 @@ describe("MCP in a bound repository", () => {
 			command: process.execPath,
 			args: [bin, "mcp", "start", "--actor", "agent-b"],
 			cwd: join(wt, "apps", "web"),
-			env: { HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1", ...env },
+			env: childEnv({ HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1", ...env }),
 			stderr: "pipe",
 		});
 		const client = new Client({ name: "probe", version: "9" });

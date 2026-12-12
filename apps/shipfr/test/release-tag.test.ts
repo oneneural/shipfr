@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { checkReleaseTag, releaseKind } from "../scripts/release-tag.ts";
 
 const script = fileURLToPath(new URL("../scripts/release-tag.ts", import.meta.url));
@@ -62,7 +63,7 @@ describe("the release-tag script", () => {
 	const run = (tag: string, env: Record<string, string> = {}) =>
 		spawnSync(process.execPath, [script, tag], {
 			encoding: "utf8",
-			env: { PATH: process.env.PATH, ...env },
+			env: childEnv({ PATH: process.env.PATH, ...env }),
 		});
 
 	it("exits 0 for the package's own version", () => {

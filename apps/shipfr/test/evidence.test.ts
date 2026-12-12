@@ -12,6 +12,7 @@ import type {
 	Outcome,
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { failed, machine, revisionIn, success } from "./harness.ts";
 import { bin, serviceFiles, startService } from "./service-harness.ts";
 
@@ -341,7 +342,12 @@ describe("evidence through the service and MCP (ADR 0026)", () => {
 			command: process.execPath,
 			args: [bin, "mcp", "start", "--actor", "ship-cl53"],
 			cwd: atlas,
-			env: { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+			env: childEnv({
+				PATH: process.env.PATH ?? "",
+				HOME: m.home,
+				SHIPFR_HOME: m.data,
+				NO_COLOR: "1",
+			}),
 			stderr: "pipe",
 		});
 		const agent = new Client({ name: "ship-cl53", version: "0" });

@@ -15,6 +15,7 @@ import type {
 	ServiceEvent,
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { machine } from "./harness.ts";
 import {
 	alive,
@@ -102,13 +103,13 @@ async function mcp(w: World, actor: string, name: string): Promise<Client> {
 		command: process.execPath,
 		args: [clockEntry, "mcp", "start", "--actor", actor],
 		cwd: w.atlas,
-		env: {
+		env: childEnv({
 			PATH: process.env.PATH ?? "",
 			HOME: w.m.home,
 			SHIPFR_HOME: w.m.data,
 			NO_COLOR: "1",
 			...w.env,
-		},
+		}),
 		stderr: "pipe",
 	});
 	transport.stderr?.on("data", (chunk: Buffer) => seen.push(chunk.toString("utf8")));

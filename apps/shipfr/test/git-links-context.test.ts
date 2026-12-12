@@ -14,6 +14,7 @@ import type {
 	IssueShow,
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { machine, success } from "./harness.ts";
 import { bin } from "./service-harness.ts";
 
@@ -179,7 +180,12 @@ describe("Git links in the context pack and beside evidence (SHIP-331.5)", () =>
 			command: process.execPath,
 			args: [bin, "mcp", "start", "--actor", "ship-cl"],
 			cwd: code,
-			env: { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+			env: childEnv({
+				PATH: process.env.PATH ?? "",
+				HOME: m.home,
+				SHIPFR_HOME: m.data,
+				NO_COLOR: "1",
+			}),
 			stderr: "pipe",
 		});
 		const client = new Client({ name: "claude-code", version: "0" });

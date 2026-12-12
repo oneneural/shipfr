@@ -4,6 +4,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { Envelope, IssueContext } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { failed, machine, snapshot, success } from "./harness.ts";
 import { bin, shipfr, startService } from "./service-harness.ts";
 
@@ -174,13 +175,13 @@ describe("the same pack from every surface", () => {
 			command: process.execPath,
 			args: [bin, "mcp", "start"],
 			cwd: atlas,
-			env: {
+			env: childEnv({
 				PATH: process.env.PATH ?? "",
 				HOME: m.home,
 				SHIPFR_HOME: m.data,
 				NO_COLOR: "1",
 				SHIPFR_SERVICE_PORT: String(service.port),
-			},
+			}),
 			stderr: "pipe",
 		});
 		const client = new Client({ name: "shipfr-test", version: "0" });

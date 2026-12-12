@@ -11,6 +11,7 @@ import type {
 	IssueShow,
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { machine, success } from "./harness.ts";
 import { bin } from "./service-harness.ts";
 
@@ -163,7 +164,12 @@ describe("overlap between live attempts (SHIP-335.2)", () => {
 				command: process.execPath,
 				args: [bin, "mcp", "start", "--actor", actor],
 				cwd: project,
-				env: { PATH: process.env.PATH ?? "", HOME: m.home, SHIPFR_HOME: m.data, NO_COLOR: "1" },
+				env: childEnv({
+					PATH: process.env.PATH ?? "",
+					HOME: m.home,
+					SHIPFR_HOME: m.data,
+					NO_COLOR: "1",
+				}),
 				stderr: "pipe",
 			});
 			const client = new Client({ name: "codex", version: "0" });

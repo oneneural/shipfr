@@ -1,6 +1,7 @@
 import { PassThrough } from "node:stream";
 import { SERVICE_STATUS_ROUTE } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { testPorts } from "../../../test/ports.ts";
 import { main } from "../src/compose.ts";
 import { machine } from "./harness.ts";
@@ -35,7 +36,10 @@ async function recorded(run: () => Promise<void>): Promise<readonly Sent[]> {
 	return sent;
 }
 
-/** `shipfr <argv>` in this process, able to start the service as a new process on `port`. */
+/**
+ * `shipfr <argv>` in this process, able to start the service as a new process on `port`: with childEnv's environment,
+ * which the service gets too, so on Windows its home is the test's (SHIP-364.20).
+ */
 async function shipfrHere(
 	m: M,
 	port: number,
@@ -51,13 +55,13 @@ async function shipfrHere(
 	const code = await main({
 		argv,
 		cwd,
-		env: {
+		env: childEnv({
 			HOME: m.home,
 			SHIPFR_HOME: m.data,
 			NO_COLOR: "1",
 			SHIPFR_SERVICE_PORT: String(port),
 			...options.env,
-		},
+		}),
 		platform: process.platform,
 		home: m.home,
 		stdout: { write: (text: string) => (stdout += text), isTTY: false },
