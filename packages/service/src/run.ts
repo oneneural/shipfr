@@ -22,6 +22,7 @@ import { createServiceApp } from "./app.ts";
 import { createEventLog, type EventLog } from "./event-log.ts";
 import { ANY_IPV4, machineAddresses } from "./network.ts";
 import {
+	type ConnectionEnds,
 	createConnectionEnds,
 	createOwnerCheck,
 	type OwnerCheck,
@@ -89,6 +90,8 @@ export interface RunServiceOptions {
 	readonly ownerAccount?: string;
 	/** Finds who holds a connection's other end; this platform's check for the owner by default (tests fake it). */
 	readonly ownerCheck?: OwnerCheck;
+	/** Keeps each connection's ends as it opens, for the owner check; a new one by default (tests watch it). */
+	readonly connections?: ConnectionEnds;
 	/** Reads the images documents and issue bodies show (SHIP-305.3), for `GET /v1/image`. None: no images. */
 	readonly images?: ImageReader;
 	/** The key the web app seals its private cookies with, for `GET /v1/web/key` (ADR 0033). */
@@ -205,7 +208,7 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 	};
 
 	const { watching } = options;
-	const connections = createConnectionEnds();
+	const connections = options.connections ?? createConnectionEnds();
 	const app = createServiceApp({
 		api: watching === undefined ? options.api : followProjects(options.api, watching),
 		token,
