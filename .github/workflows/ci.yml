@@ -1,7 +1,8 @@
-# On Linux, the same checks as `pnpm check` (check.yml, the web app and the site built before the tests, the tests in 5
-# shards), then the installable tarball is packed and smoke-tested on Ubuntu (smoke.yml). On Windows and macOS, the
-# platform suite (test/platform.ts, ADR 0036). The Linux part is the Release workflow's own, so a dispatch on a branch
-# proves what a tag of it will run. Third-party actions are pinned to commit SHAs (the version is in the comment).
+# On Linux, the same checks as `pnpm check` (check.yml, the web app and the site built before the tests, the tests in 10
+# shards split by time), and the installable tarball packed first and smoke-tested on Ubuntu beside the tests
+# (smoke.yml). On Windows and macOS, the platform suite (test/platform.ts, ADR 0036), in shards too. The Linux part is
+# the Release workflow's own, so a dispatch on a branch proves what a tag of it will run. Third-party actions are pinned
+# to commit SHAs (the version is in the comment).
 #
 # When each part runs (decision-87):
 # - A push to main: Linux, Windows and macOS, so main keeps proving the support claim.
@@ -11,30 +12,33 @@
 #   `cancel` job). Adding a label needs triage access, and `pull_request` gives a fork's code a read-only
 #   token and no secrets, so an outside pull request reaches Windows or macOS only when a maintainer says so.
 # - A dispatch, by hand on any branch: the parts its inputs pick, Linux alone by default:
-#   gh workflow run ci.yml --ref <branch>                                          # Linux, about 15 min
+#   gh workflow run ci.yml --ref <branch>                                          # Linux, about 5 min
 #   gh workflow run ci.yml --ref <branch> -f linux=false -f windows=platform       # the platform suite on Windows
 #   gh workflow run ci.yml --ref <branch> -f linux=false -f windows=full           # every test on Windows
 #   gh workflow run ci.yml --ref <branch> -f linux=false -f macos="a.test.ts b.test.ts" -f node=24.16.0
-# Main's run 48941733977 took 15 min: the Linux test shards 7.5 to 10.7 min each, in parallel, the Windows platform
-# suite 15.5 min and the macOS one 7.2 min.
-# A public repo's standard runners cost nothing.
+# How long (SHIP-393): a pull request's run about 5 min, Linux's 10 test shards of about 4 min each, side by side with
+# the pack and the smoke test; a push to main about 10 min, set by the Windows platform suite in 3 shards (its longest
+# file, mcp.test.ts, about 8 min alone there), macOS's in 2 about 5 min. Before, with 5 shards split by count and the
+# pack and smoke after them, PR 343's run took 15.7 min and main's run 48946988768 17.6 min (Windows' one job 16 min).
+# At most 12 jobs run at once on a pull request and 17 on main, under the free plan's 20. A public repo's standard
+# runners cost nothing.
 name: CI
 
 on:
   workflow_dispatch:
     inputs:
       linux:
-        description: "Linux: build, typecheck, lint, every test in 5 shards, the pack and the smoke test (about 15 min)"
+        description: "Linux: build, typecheck, lint, every test in 10 shards, the pack and the smoke test (about 5 min)"
         required: false
         default: true
         type: boolean
       windows:
-        description: "Windows: empty for none, platform (the platform suite, about 16 min), full (every test), or test files separated by spaces"
+        description: "Windows: empty for none, platform (the platform suite in 3 shards, about 10 min), full (every test, 3 shards), or test files separated by spaces (one job)"
         required: false
         default: ""
         type: string
       macos:
-        description: "macOS: empty for none, platform (the platform suite, about 7 min), full (every test), or test files separated by spaces"
+        description: "macOS: empty for none, platform (the platform suite in 2 shards, about 5 min), full (every test, 2 shards), or test files separated by spaces (one job)"
         required: false
         default: ""
         type: string
@@ -89,38 +93,39 @@ jobs:
             done
 
   # The Linux checks, the same workflow the Release workflow runs on a tag (check.yml): `pnpm check`'s steps with the
-  # tests in 5 shards, the Info-ZIP check and the pack.
+  # tests in 10 shards, the Info-ZIP check, the pack, and that tarball installed and run on Ubuntu on the toolchain Node
+  # and the minimum (smoke.yml). Windows and macOS smoke it on a tag only.
   check:
     # Every push and every pull request event but a label; a dispatch when its input says so.
     if: ${{ github.event_name == 'workflow_dispatch' && inputs.linux || github.event_name != 'workflow_dispatch' && github.event.action != 'labeled' }}
     uses: ./.github/workflows/check.yml
 
-  # That tarball installed and run on Ubuntu, on the toolchain Node and the minimum, as the Release workflow does
-  # (smoke.yml). Windows and macOS smoke it on a tag only.
-  smoke:
-    needs: check
-    uses: ./.github/workflows/smoke.yml
-    with:
-      os: ubuntu-latest
-      minimum: ${{ needs.check.outputs.minimum }}
-
   # On a push, or a dispatch whose input names a suite; on a pull request, when `ci: windows` is the label just added, or
   # on a later push while the PR carries it (not on `opened`: a label given at opening sends its own `labeled` event).
   # Both platform jobs run the same steps (the YAML anchor), each test in its runner's default shell: PowerShell on
-  # Windows, so the tests meet the PATH a Windows user has (no sh, no zip), and bash on macOS. Each job uploads its JSON
-  # report and its skips with their reasons.
+  # Windows, so the tests meet the PATH a Windows user has (no sh, no zip), and bash on macOS. The platform suite and
+  # every test run in shards split by time (test/shards.ts, test/durations.json, Vitest's --shard), a list of files in
+  # one job. Each job uploads its JSON report and its skips with their reasons.
   windows:
+    name: windows (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     if: >-
       ${{ github.event_name == 'push'
       || github.event_name == 'workflow_dispatch' && inputs.windows != ''
       || github.event_name == 'pull_request' && (github.event.action == 'labeled' && github.event.label.name == 'ci: windows'
         || (github.event.action == 'synchronize' || github.event.action == 'reopened') && contains(github.event.pull_request.labels.*.name, 'ci: windows')) }}
     runs-on: windows-latest
-    # The platform suite took 15.5 min there (main's run 48941733977), every test about 15 min on 6 workers as
-    # scaled from Linux (SHIP-364.2); the test step is bounded below this.
-    timeout-minutes: ${{ inputs.windows == 'full' && 150 || 45 }}
+    # The platform suite took 16 min there in one job (main's run 48946988768): mcp.test.ts 8.2 min, crash.test.ts 6.7,
+    # service-lifecycle.test.ts 5; every test about 15 min on 6 workers as scaled from Linux (SHIP-364.2). The test step
+    # is bounded below this.
+    timeout-minutes: ${{ inputs.windows == 'full' && 150 || 30 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(contains(fromJSON('["platform", "full"]'), inputs.windows || 'platform') && '[1, 2, 3]' || '[1]') }}
     env:
       SUITE: ${{ inputs.windows || 'platform' }}
+      # job-total is the matrix's size, so the shard count is written once, above.
+      SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
     steps: &suite
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -152,7 +157,7 @@ jobs:
       # two Test steps pick the same suite, each in its runner's default shell.
       - name: Test
         if: ${{ runner.os == 'Windows' }}
-        timeout-minutes: ${{ env.SUITE == 'full' && 135 || 38 }}
+        timeout-minutes: ${{ env.SUITE == 'full' && 135 || 24 }}
         shell: pwsh
         env:
           SHIPFR_TEST_REPORT: reports
@@ -163,9 +168,9 @@ jobs:
             exit 1
           } elseif ($suite -eq "platform") {
             $env:SHIPFR_TEST_SUITE = "platform"
-            pnpm vitest run
+            pnpm vitest run "--shard=$env:SHARD"
           } elseif ($suite -eq "full") {
-            pnpm vitest run
+            pnpm vitest run "--shard=$env:SHARD"
           } else {
             $files = $suite -split '\s+' | Where-Object { $_ -ne "" }
             pnpm vitest run @files
@@ -173,35 +178,41 @@ jobs:
           exit $LASTEXITCODE
       - name: Test
         if: ${{ runner.os != 'Windows' }}
-        timeout-minutes: ${{ env.SUITE == 'full' && 135 || 38 }}
+        timeout-minutes: ${{ env.SUITE == 'full' && 135 || 24 }}
         env:
           SHIPFR_TEST_REPORT: reports
         run: |
           read -ra files <<< "$SUITE" || true
           case "${files[*]}" in
             "") echo "No suite named: platform, full or test files."; exit 1 ;;
-            platform) SHIPFR_TEST_SUITE=platform pnpm vitest run ;;
-            full) pnpm vitest run ;;
+            platform) SHIPFR_TEST_SUITE=platform pnpm vitest run --shard="$SHARD" ;;
+            full) pnpm vitest run --shard="$SHARD" ;;
             *) pnpm vitest run "${files[@]}" ;;
           esac
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: always()
         with:
-          name: test-report-${{ runner.os }}
+          name: test-report-${{ runner.os }}-${{ matrix.shard }}
           path: reports/
           if-no-files-found: warn
           retention-days: 14
 
-  # As the windows job, for `ci: macos` and the `macos` input.
+  # As the windows job, for `ci: macos` and the `macos` input, in 2 shards.
   macos:
+    name: macos (shard ${{ matrix.shard }}/${{ strategy.job-total }})
     if: >-
       ${{ github.event_name == 'push'
       || github.event_name == 'workflow_dispatch' && inputs.macos != ''
       || github.event_name == 'pull_request' && (github.event.action == 'labeled' && github.event.label.name == 'ci: macos'
         || (github.event.action == 'synchronize' || github.event.action == 'reopened') && contains(github.event.pull_request.labels.*.name, 'ci: macos')) }}
     runs-on: macos-latest
-    # The platform suite took 7.2 min there (main's run 48941733977); the test step is bounded below this.
-    timeout-minutes: ${{ inputs.macos == 'full' && 150 || 45 }}
+    # The platform suite took 7.5 min there in one job (main's run 48946988768); the test step is bounded below this.
+    timeout-minutes: ${{ inputs.macos == 'full' && 150 || 30 }}
+    strategy:
+      fail-fast: false
+      matrix:
+        shard: ${{ fromJSON(contains(fromJSON('["platform", "full"]'), inputs.macos || 'platform') && '[1, 2]' || '[1]') }}
     env:
       SUITE: ${{ inputs.macos || 'platform' }}
+      SHARD: ${{ matrix.shard }}/${{ strategy.job-total }}
     steps: *suite

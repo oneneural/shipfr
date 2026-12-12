@@ -20,6 +20,7 @@
 		"lint": "biome ci . && sherif && knip && node apps/shipfr/scripts/private-refs.ts && node apps/shipfr/scripts/own-keys.ts",
 		"format": "biome check --write .",
 		"test": "vitest run",
+		"test:durations": "node apps/shipfr/scripts/test-durations.ts",
 		"check": "pnpm build && pnpm build:web && pnpm build:site && pnpm typecheck && pnpm lint && pnpm test",
 		"release:pack": "pnpm build && pnpm build:web && node apps/shipfr/scripts/pack.ts",
 		"release:smoke": "node apps/shipfr/scripts/smoke.ts",
