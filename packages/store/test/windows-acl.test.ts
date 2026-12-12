@@ -10,6 +10,7 @@ import {
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
+import { program } from "../../../test/program.ts";
 import {
 	type AclRun,
 	type AclTools,
@@ -25,6 +26,7 @@ import {
 	savedSddl,
 	whoamiSid,
 	windowsFolderGuard,
+	windowsSystemRoot,
 } from "../src/index.ts";
 
 // ADR 0036, call 9: on Windows the data folder is private by its access list, set with icacls when ShipFR creates the
@@ -239,6 +241,49 @@ describe("windowsFolderGuard", () => {
 		expect(folderGuardFor("darwin")).toBe(noFolderGuard);
 		expect(folderGuardFor("win32")).not.toBe(noFolderGuard);
 		expect(await noFolderGuard.read("/data")).toBeNull();
+	});
+
+	it("runs whoami and icacls from the system folder, never from the PATH (SHIP-364.18)", async () => {
+		// A PATH without the system folder (a test's empty one, or a person's) found neither tool: the data folder couldn't
+		// be made private and the command failed with io.failure. Stand-ins in a system folder of the test's own record
+		// what they ran; the PATH given holds nothing.
+		const root = temp();
+		const system = join(root, "System32");
+		const empty = join(root, "empty");
+		mkdirSync(system);
+		mkdirSync(empty);
+		const log = join(root, "calls.log");
+		const standIn = (tool: string, stdout: string): void => {
+			// ShipFR runs `<tool>.exe`; on Windows program() adds the `.exe` itself.
+			program(
+				join(system, process.platform === "win32" ? tool : `${tool}.exe`),
+				[
+					'const fs = process.getBuiltinModule("node:fs");',
+					`fs.appendFileSync(${JSON.stringify(log)}, JSON.stringify([${JSON.stringify(tool)}, ...process.argv.slice(2)]) + "\\n");`,
+					`process.stdout.write(${JSON.stringify(stdout)});`,
+				].join("\n"),
+			);
+		};
+		standIn("whoami", `"host\\bob","${USER}"\r\n`);
+		standIn("icacls", "Successfully processed 1 files\r\n");
+		const guard = folderGuardFor("win32", { SystemRoot: root, PATH: empty });
+		await guard.protect("C:\\data");
+		guard.protectSync("D:\\other");
+		const calls = readFileSync(log, "utf8")
+			.trim()
+			.split("\n")
+			.map((line) => JSON.parse(line) as string[]);
+		expect(calls).toStrictEqual([
+			["whoami", "/user", "/fo", "csv", "/nh"],
+			["icacls", ...protectArguments("C:\\data", USER)],
+			["icacls", ...protectArguments("D:\\other", USER)],
+		]);
+	});
+
+	it("finds the system root in SystemRoot, else windir, else C:\\Windows", () => {
+		expect(windowsSystemRoot({ SystemRoot: "D:\\WinNT", windir: "E:\\Windows" })).toBe("D:\\WinNT");
+		expect(windowsSystemRoot({ windir: "E:\\Windows" })).toBe("E:\\Windows");
+		expect(windowsSystemRoot({ SystemRoot: "", PATH: "C:\\empty" })).toBe("C:\\Windows");
 	});
 });
 

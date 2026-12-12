@@ -255,24 +255,26 @@ function failure(ran: AclRun): string {
 const TOOL_TIMEOUT_MS = 10_000;
 
 /**
- * Windows' own tools, by name from the PATH. Windows looks for a bare program name in the working folder first, where a
- * project could hold a program of that name, so they run in this user's own temporary folder, which no other user can
- * write to.
+ * Windows' own tools, by their full path in its system folder (`folder`), never by name from the PATH: a PATH may lack
+ * that folder (a test's, or a person's), and then neither tool was found and the data folder couldn't be made private
+ * (SHIP-364.18), or it may hold another program of the name first. They run in this user's own temporary folder, not
+ * in a project's.
  */
-function systemTools(): AclTools {
+function systemTools(folder: string): AclTools {
 	const options = () =>
 		({ cwd: tmpdir(), timeout: TOOL_TIMEOUT_MS, windowsHide: true, encoding: "utf8" }) as const;
+	const path = (tool: "icacls" | "whoami"): string => join(folder, `${tool}.exe`);
 	return {
 		run: (tool, args) =>
 			new Promise((resolve) => {
-				execFile(`${tool}.exe`, args, options(), (error, stdout, stderr) => {
+				execFile(path(tool), args, options(), (error, stdout, stderr) => {
 					const code = error === null ? 0 : ((error as { code?: number | string }).code ?? "error");
 					resolve({ code, stdout, stderr });
 				});
 			}),
 		runSync(tool, args) {
 			try {
-				return { code: 0, stdout: execFileSync(`${tool}.exe`, args, options()), stderr: "" };
+				return { code: 0, stdout: execFileSync(path(tool), args, options()), stderr: "" };
 			} catch (error) {
 				const { status, code, stdout, stderr } = error as {
 					status?: number | null;
@@ -286,13 +288,29 @@ function systemTools(): AclTools {
 	};
 }
 
-/** The guard for `os`: on Windows its own tools, elsewhere none. */
-export function folderGuardFor(os: NodeJS.Platform): FolderGuard {
-	return os === "win32" ? windowsFolderGuard(systemTools()) : noFolderGuard;
+/** Where Windows is (`%SystemRoot%`, else `%windir%`, else `C:\Windows`): its own tools are in `System32` there. */
+export function windowsSystemRoot(env: Readonly<Record<string, string | undefined>>): string {
+	return (
+		[env.SystemRoot, env.windir].find((root) => root !== undefined && root !== "") ?? "C:\\Windows"
+	);
 }
 
-/** This process's guard. */
-export const nodeFolderGuard: FolderGuard = folderGuardFor(platform());
+/** The guard for `os`: on Windows its own tools, from the system folder `env` names; elsewhere none. */
+export function folderGuardFor(
+	os: NodeJS.Platform,
+	env: Readonly<Record<string, string | undefined>> = {},
+): FolderGuard {
+	return os === "win32"
+		? windowsFolderGuard(systemTools(join(windowsSystemRoot(env), "System32")))
+		: noFolderGuard;
+}
+
+/**
+ * This process's guard: the system folder is the one this process's environment names. The store reads the environment
+ * here only, so every store's data folder is made private alike without each caller passing it.
+ */
+// biome-ignore lint/style/noProcessEnv: this process's own guard, made once; SystemRoot is read on Windows only.
+export const nodeFolderGuard: FolderGuard = folderGuardFor(platform(), process.env);
 
 /**
  * Makes the data folder (and its parents), 0700, and, when this call created the data folder itself, makes it private

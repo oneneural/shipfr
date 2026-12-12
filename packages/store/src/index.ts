@@ -122,6 +122,7 @@ export {
 	savedSddl,
 	whoamiSid,
 	windowsFolderGuard,
+	windowsSystemRoot,
 } from "./windows-acl.ts";
 export {
 	openZip,
