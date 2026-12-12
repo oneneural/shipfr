@@ -6,7 +6,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## 0.13.0-beta.1 (2026-12-12)
 
-- `doc rename docs/Guide.md docs/guide.md` changes only the case of a document's name where the file system ignores case (Windows, and macOS by default): the file is renamed in place, with its links and the issues that name it, where it was refused as `conflict.document_exists`. A different file at the new name is still refused, and changing a folder's case that way is refused: rename the folder yourself, then the document ([docs and decisions](https://shipfr.dev/docs/docs-and-decisions/)).
+- Renaming a document to change only the case of its name works where the file system ignores case (Windows, and macOS by default): `doc rename docs/Guide.md docs/guide.md` renames the file in place, with its links and the issues that name it, where it was refused as `conflict.document_exists`. A different file at the new name is still refused, and changing a folder's case that way is refused: rename the folder yourself, then the document ([docs and decisions](https://shipfr.dev/docs/docs-and-decisions/)).
 
 ## 0.12.0-pre.2 (2026-12-11)
 
