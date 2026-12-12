@@ -5,7 +5,7 @@ import type { Browser, BrowserContext, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { machine } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
-import { browser, js, mcpCall, shows } from "./web-harness.ts";
+import { browser, js, mcpCall, shellPath, shows } from "./web-harness.ts";
 
 // SHIP-299.3: the projects page and registering a project from the browser, in a real browser (web-harness.ts),
 // against the built binary and web build. The page lists every registered project with its health, where it lives,
@@ -153,7 +153,7 @@ describe.skipIf(browser === null)("the projects page (SHIP-299.3)", () => {
 		expect(await js(page, problem(gone?.uid ?? ""))).toContain("shipfr project relocate");
 		expect(await js(page, problem("brk!"))).toContain("`key` must be 2 to 10 characters");
 		expect(await js(page, problem("brk!"))).toContain(
-			`shipfr project show ${join(w.m.home, "dev", "broken")}`,
+			`shipfr project show ${shellPath(join(w.m.home, "dev", "broken"))}`,
 		);
 		expect(await js(page, problem("ATL"))).toBeNull();
 	});

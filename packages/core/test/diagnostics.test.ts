@@ -723,6 +723,53 @@ describe("what the bundle shows of a text", () => {
 		});
 	});
 
+	it("keeps a Windows path's place in a file URL and in JSON's escaped text, hiding as much (SHIP-364.17)", () => {
+		const home = "C:\\Users\\dana";
+		const root = `${home}\\dev\\atlas`;
+		const data = `${home}\\AppData\\Local\\shipfr`;
+		const windows = pathCleaner({
+			homes: [home],
+			projects: [{ path: root, label: "<ATL>" }],
+			dataFolder: data,
+			keys: ["ATL"],
+		});
+		for (const [text, shown] of [
+			// A file URL as a Windows path is written into one: the drive right after `file://`, or after a `/`.
+			[`open file://${home}\\acme\\x.md`, "open file://~/<path>"],
+			["open file:///C:/Users/dana/acme/x.md", "open file://~/<path>"],
+			[`open file://${home}/acme/x.md`, "open file://~/<path>"],
+			[`open file://${root}\\docs\\acme.md`, "open file://<ATL>/<folder>/<file>.md"],
+			[
+				"open file:///C:/Users/dana/dev/atlas/docs/acme%20deal.md",
+				"open file://<ATL>/<folder>/<file>.md",
+			],
+			["open file:///D:/acme/x.md and file://D:\\acme\\x.md", "open file://<path> file://<path>"],
+			// A host's file URL is still cut to its path, and a drive in a later segment is not a drive.
+			["open file://acme-server/C:/Users/dana/x", "open file://<path>"],
+			["open file://acme-server/x/C:/Users/dana/x", "open file://<path>"],
+		] as const) {
+			expect(windows.absolute(text), text).toBe(shown);
+		}
+		// A path in a JSON value has each `\` doubled in the log line: it is still the same path.
+		const json = JSON.stringify({
+			path: `${home}\\Acme\\x`,
+			doc: `${root}\\docs\\acme.md`,
+			db: `${data}\\runtime.sqlite-wal`,
+			other: "D:\\Acme\\x",
+		});
+		expect(JSON.parse(windows.absolute(json))).toEqual({
+			path: "~/<path>",
+			doc: "<ATL>/<folder>/<file>.md",
+			db: "~/AppData/Local/shipfr/runtime.sqlite-wal",
+			other: "<path>",
+		});
+		for (const text of [`open file://${home}\\acme\\x.md`, json]) {
+			const once = windows.absolute(windows.relative(text));
+			expect(/acme/i.test(once), once).toBe(false);
+			expect(windows.absolute(windows.relative(once)), text).toBe(once);
+		}
+	});
+
 	it("masks, escapes and bounds a log line again, keeping its time and code", () => {
 		expect(
 			againThroughFunnel(

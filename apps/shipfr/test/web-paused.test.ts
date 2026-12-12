@@ -7,7 +7,7 @@ import type { Browser, BrowserContext, Page } from "playwright-core";
 import { describe, expect, it } from "vitest";
 import { machine } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
-import { browser, js, PANE_COOKIE, shows } from "./web-harness.ts";
+import { browser, js, PANE_COOKIE, shellPath, shows } from "./web-harness.ts";
 
 // SHIP-289.8: whether an issue opens as a full page or in a pane beside the list, chosen in the issues' Display menu
 // by keyboard or mouse, applied at once and kept across a reload in the `shipfr_issue_view` cookie; and the notice on
@@ -185,7 +185,7 @@ describe.skipIf(browser === null)(
 				expect(text).toContain(`${atlas} is on feature, not its home branch main`);
 				expect(
 					await js(page, `${notice$}.querySelector("[data-paused-resume] code")?.textContent`),
-				).toBe(`$ git -C ${atlas} switch main`);
+				).toBe(`$ git -C ${shellPath(atlas)} switch main`);
 				expect(text).toContain("shipfr project relocate");
 				// On every screen of the project, not only its issues.
 				await page.click('a[href="/projects/ATL/docs"]');
