@@ -306,10 +306,11 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 	const host = network ? ANY_IPV4 : LOOPBACK;
 	const os = options.platform ?? platform();
 	try {
-		// Windows lets a bind on every interface succeed beside another program's on loopback alone, which then keeps
-		// the port's loopback connections, the board's own: a loopback bind of the port first, closed at once, finds it
-		// (ADR 0036). Elsewhere the bind below is refused as it is.
-		if (network && os === "win32" && options.port !== 0) {
+		// Windows and macOS let a bind on every interface succeed beside another program's on loopback alone, which then
+		// keeps the port's loopback connections, the board's own: a loopback bind of the port first, closed at once, finds
+		// it (ADR 0036). On macOS it is SO_REUSEADDR, which libuv sets on every socket and Node can't drop: BSD then
+		// refuses only a bind to the very same address. Linux refuses the bind below as it is.
+		if (network && (os === "win32" || os === "darwin") && options.port !== 0) {
 			const probe = createServer();
 			await listen(probe, options.port, LOOPBACK);
 			await new Promise<void>((resolve) => probe.close(() => resolve()));
