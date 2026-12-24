@@ -150,7 +150,7 @@ For the next tasks:
 - `shipfr export check <archive>` could check an archive against its manifest without unpacking it.
 - ZIP64, if a project ever needs more than 65,535 files or 4 GiB.
 - Images that issue bodies name outside every mount, once core finds a body's images.
-- Windows is untested, as for the rest of ShipFR; the writer uses `/` in names and the archive opens there.
+- Windows is untested, as for the rest of ShipFR; the writer uses `/` in names and the archive opens there. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#the-support-claim-ship-197) claims Windows from 0.13.0-beta.2.
 
 ## 2026-12-08: Images issue bodies name, and backups (ADR 0032)
 

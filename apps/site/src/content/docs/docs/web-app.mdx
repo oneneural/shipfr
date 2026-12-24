@@ -21,7 +21,7 @@ There is no sign-in: the board opens at `http://127.0.0.1:<port>/` in any browse
 Other web pages you visit can't use it, since the service answers only its own pages at its own addresses.
 Anyone who can reach the service can read and edit every project in it: see [Open the board from another machine](#open-the-board-from-another-machine).
 
-The web app works the same on macOS, Linux and Windows.
+The web app works the same on macOS, Linux and, from version `0.13.0-beta.2`, Windows 10 and 11 on x64.
 
 ## What's in it
 
@@ -79,6 +79,7 @@ shipfr service stop
 - It listens on 127.0.0.1 only (unless you [open it to your network](#open-the-board-from-another-machine)), needs a per-session token kept in a file only you can read, and stops by itself after 30 minutes with no request.
 - `shipfr service set --port 50445` keeps one port for every start; without it the OS picks a free one each time. `service start --port` still sets one for a single start. A port another program holds is an error, never a silent other port. So is one the system refuses: on Windows a port in an excluded range (`netsh interface ipv4 show excludedportrange protocol=tcp` lists them), elsewhere one below 1024.
 - A crash leaves nothing that blocks the next start. On macOS and Linux that holds after the computer's name changed too, from the next release. A write that was interrupted is finished or undone at the next start or the next write to that project ([the write journal](https://github.com/oneneural/shipfr/blob/main/packages/store/docs/data-folder.md#the-write-journal)).
+- On Windows, if the computer is renamed after a crash left a lock behind, the next start or write stops instead and, from the next release, the error names who wrote the lock and the files to delete.
 - Every write, from the CLI, an agent or the browser, is streamed to connected clients as a change event. Edits made outside ShipFR (your editor, `mv`, a `git checkout`) are streamed too, marked `external`, within about a second.
 
 How it works: [ADR 0003](https://github.com/oneneural/shipfr/blob/main/docs/adr/0003-one-local-service-per-user.md), [ADR 0005](https://github.com/oneneural/shipfr/blob/main/docs/adr/0005-live-changes-from-the-local-service.md), [ADR 0006](https://github.com/oneneural/shipfr/blob/main/docs/adr/0006-watching-project-files.md) and [the HTTP API](/docs/reference/http-api/).
@@ -196,5 +197,6 @@ Nothing was sent. Read it before you share it: ~/dev/atlas/shipfr-diagnostics-20
 - It leaves out titles, bodies, labels, comments, documents, names, tokens and keys. A path reads `<ATL>/…` in a project (a record's file by its ID, `ATL-42-….md`, and any folder or file name you chose as `<folder>` or `<file>.md`), `~/<path>` elsewhere in your home and `<path>` anywhere else.
 - Any secret still found is shown as `[redacted:github_token]` and counted under `redactions`, with those your project files hold.
 - Nothing is sent: you read it and decide whether to share it. An agent asked for diagnostics asks you to run the command; MCP has no tool for it.
+- On Windows, from the next release, it makes no claim about who can read the data folder's files, since Windows keeps no file modes: `shipfr doctor` checks who the folder lets in.
 
 Why: [ADR 0033](https://github.com/oneneural/shipfr/blob/main/docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#diagnostics-on-request-ship-105-ship-201-call-7).

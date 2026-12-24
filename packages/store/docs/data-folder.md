@@ -11,7 +11,7 @@ ShipFR keeps machine-local state in one user data folder. Project files never ho
 | Linux and other Unix | `$XDG_DATA_HOME/shipfr` when it is absolute, otherwise `~/.local/share/shipfr` |
 | Windows | `%LOCALAPPDATA%\shipfr` |
 
-macOS, Linux and Windows 10 and 11 on x64 are supported; Windows on ARM is untested ([ADR 0036](../../../docs/adr/0036-windows-support-release-channels-and-publishing.md#the-support-claim-ship-197)).
+macOS, Linux and, from 0.13.0-beta.2, Windows 10 and 11 on x64 are supported; Windows on ARM is untested ([ADR 0036](../../../docs/adr/0036-windows-support-release-channels-and-publishing.md#the-support-claim-ship-197)).
 A data folder or project on a network drive, a FAT32 or exFAT volume or in a OneDrive folder is not supported: FAT32 and exFAT have no hard links, which a new file is made with ([creating an issue file](#creating-an-issue-file)), a network drive may not report a file's changes, and OneDrive may leave a placeholder where a file was.
 
 The data folder is not the ShipFR home, the folder of project content (`~/ShipFR` by default, [ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md)): `SHIPFR_HOME` names the data folder, and the home has its own setting (below).
