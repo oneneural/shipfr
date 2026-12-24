@@ -7,6 +7,7 @@ import {
 	readFileSync,
 	renameSync,
 	symlinkSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { join, relative } from "node:path";
@@ -96,6 +97,11 @@ describe("shipfr export archive", () => {
 		async () => {
 			const m = machine();
 			const root = await atlas(m, false);
+			// A time ShipFR shows as the next second, :57.000, is that second in the archive too (SHIP-398).
+			const issues = join(root, ".shipfr", "issues");
+			const issue = readdirSync(issues).find((name) => name.startsWith("ATL-1-")) ?? "";
+			const at = Date.UTC(2026, 11, 12, 17, 1, 56) / 1000 + 0.9996;
+			utimesSync(join(issues, issue), at, at);
 			const before = snapshot(root);
 			const target = join(m.root, "atlas.zip");
 
