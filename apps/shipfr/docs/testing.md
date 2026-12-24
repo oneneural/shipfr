@@ -126,6 +126,8 @@ The web app's own tests and the rest of the browser tests: [apps/web/docs/testin
 `crash.test.ts` kills a real `shipfr` process with SIGKILL at each step of an issue create and edit: after the journal entry, after the temporary files, after the rename or link, before the receipt.
 It goes through `test/crash-entry.ts`: the real app with a test-only way to stop itself, which never ships.
 Before each kill it names the step on standard error, and `test/crash-point.ts` tells the kill from any other end: SIGKILL on macOS and Linux, exit code 1 and no signal on Windows.
+Every test that kills through `crash-entry.ts` checks the kill with its `diedAt`, never by the signal alone.
+On Windows a signal sent to a child only ends it, so a test of Ctrl-C there presses a real one in the child's console (`test/ctrl-c.ts`).
 The built binary then retries with the same key: one consistent file, no temporary file, exactly one receipt.
 
 It also covers:

@@ -16,6 +16,7 @@ import { budget, describeBudget } from "../../../test/budgets.ts";
 import { childEnv } from "../../../test/child-env.ts";
 import { bindTestPort, portRefused, portUnavailable, testPorts } from "../../../test/ports.ts";
 import { compileCacheFolder } from "../src/compile-cache.ts";
+import type { Ended } from "./crash-point.ts";
 
 // The built `shipfr` binary: the service runs as its own process, as it does for a person.
 export const bin = fileURLToPath(new URL("../dist/bin.js", import.meta.url));
@@ -46,6 +47,14 @@ export interface Ran {
 
 /** How each run ended, beyond its code: kept beside it, so a run still compares as `{ code, stdout, stderr }`. */
 const endings = new WeakMap<Ran, string>();
+
+/** The signal that ended each run, kept beside it for the same reason. */
+const signals = new WeakMap<Ran, NodeJS.Signals | null>();
+
+/** How a run ended, as `diedAt` (crash-point.ts) reads it. */
+export function endOf(run: Ran): Ended {
+	return { code: run.code, signal: signals.get(run) ?? null, stderr: run.stderr };
+}
 
 /**
  * Runs the built binary (or another entry, such as the crash tests') to completion with the machine's HOME and
@@ -85,6 +94,7 @@ export function shipfr(
 		ended += `\n${traced(result.output?.[3] ?? "", Number(runEnv.SHIPFR_TEST_TRACE), cache === undefined ? null : filesIn(cache))}`;
 	}
 	endings.set(ran, ended);
+	signals.set(ran, result.signal);
 	return ran;
 }
 
