@@ -57,3 +57,16 @@ The boundary stays the user, and 127.0.0.1 stays the default. Two settings in th
 ## 2026-12-09: The service on Windows (ADR 0036)
 
 On Windows the service's spawn sets `windowsHide`, so no console window opens, and a port Windows reserves (EACCES on bind) gets its own message and hint. The boundary, the token file and the routing are unchanged. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#what-windows-support-means-ship-197-calls-4-7-to-11) records the change, to be confirmed by the first run on a Windows runner; "Windows is untested" holds until its support claim is made.
+
+## 2026-12-24: Whose lock it is after a rename (SHIP-399)
+
+A lock was stale only when its host name was this computer's and its pid was gone. After a restart under another host name, which macOS can give a Mac by itself, a lock left behind blocked `service start`, `status` and `open` until someone deleted it ([issue 362](https://github.com/oneneural/shipfr/issues/362)). The same rule could break a live lock: from another process table under the same host name, a live service's pid isn't visible.
+
+- **A lock names where it was written.** Every lock file gains an optional `machine`: a hash of the computer's id, its boot and, on Linux, its process table. The [data folder](../../packages/store/docs/data-folder.md#whose-lock-it-is) has its sources and the rules. A lock is broken only when its process is certainly gone; whatever can't be told is left, and the error names who wrote it and what to delete.
+- **An id alone isn't proof.** Containers can carry their host's machine id, with a boot id mounted over the kernel's, and cloned machines share one. So a lock from another boot is broken only on this computer's own disk, and on Linux only between processes of the first process table.
+- **A container restarted under its own host name is refused now,** where its lock used to be broken: it can't be told from a container beside it that still runs. This holds after a restart of the whole computer too, since a pid from another process table says nothing here.
+- **No process starts on an uncontended write.** macOS has the id and the boot only through system tools, so a one-shot command there leaves them out of its short-lived lock, and the service, which asks once as it starts, writes them.
+- **Older locks** carry only the name. Under another one they can't be judged, so a lock left by 0.13.0-beta.1 needs one last removal by hand.
+- **Windows is refused, with the message** ([ADR 0036](0036-windows-support-release-channels-and-publishing.md#2026-12-24-a-lock-after-a-rename-on-windows-ship-399)).
+
+Not seen on a Mac: a restart with a rename. The likely cause of the lock left without a record is a shutdown that ends the service between removing its record and its lock, while it closes its file watchers.

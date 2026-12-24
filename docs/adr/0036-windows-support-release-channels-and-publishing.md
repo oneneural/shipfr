@@ -498,6 +498,14 @@ The full suite on Windows (run 48976103596) found that a command run with a `PAT
 - **Not changed here:** the service's owner check (`netstat`, `tasklist`, `whoami`) and `doctor`'s `taskkill` still find their tools through the `PATH`.
 - **Proven on Linux** by a test whose stand-in tools live only in a system folder of its own, which fails before the fix with the same `ENOENT`, **and on Windows** by run 48995627390 (`git-links.test.ts`, `data-folder-acl.test.ts` and the store's `windows-acl.test.ts`: 32 tests pass).
 
+## 2026-12-24: A lock after a rename on Windows (SHIP-399)
+
+A lock now says which computer and boot wrote it ([ADR 0003](0003-one-local-service-per-user.md#2026-12-24-whose-lock-it-is-after-a-rename-ship-399)), so on macOS and Linux one left behind is broken although the computer's name changed since. Windows is the exception.
+
+- **After a rename on Windows, ShipFR doesn't recover a lock left behind by itself.** It refuses, naming the host and pid that wrote the lock and the files to delete.
+- **Why:** Windows' `MachineGuid` is copied with a disk image, and nothing here can tell a Windows container from its host, so neither proves whose lock it is. A rename there is also something a person does.
+- **Under an unchanged name** nothing changes: a lock whose pid is gone is broken.
+
 ## Sources
 
 - SHIP-364's plan, the coordinator's go and the plan's calls answered in decision-77, 2026-12-09, in the tracker; decision-76 on Actions minutes.

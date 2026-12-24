@@ -1990,13 +1990,15 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
 - `store.registry_invalid` (`store_unavailable`): `config.json` can't be read; it is never overwritten.
 - `store.agents_invalid` (`store_unavailable`): `agents.json` can't be read, isn't valid JSON, is newer or holds a malformed or repeated profile; it is never overwritten.
 - `store.locked` (`store_unavailable`): another ShipFR process holds the registry lock or the project's lock, or (`project relocate`) the registration changed while relocating; retryable.
+  A lock written on another computer, in another container or under another host name can't be judged from here ([whose lock it is](../../store/docs/data-folder.md#whose-lock-it-is)): the message names its pid and host (`details.pid`, `details.host`) and the hint says when to delete the file.
 - `store.runtime_invalid` (`store_unavailable`): `issue create`, `issue edit` or a claim command found `runtime.sqlite` unusable: `details.reason` is `unreadable`, `not_a_file`, `not_a_database`, `damaged`, `foreign` (another program's database) or `newer_schema` (with `schema_version`).
   It is never recreated or written; nothing was written.
   Reads still work.
 - `store.browser_key_invalid` (`store_unavailable`): HTTP only, `GET /v1/web/key`: `browser.key` in the data folder isn't a regular file of 32 bytes owned by you, or can't be read or made; `details.reason` is `not_a_file`, `wrong_size`, `not_owned` or `unreadable`. It is never replaced: remove it and the next page load makes a new one ([the browser key](../../store/docs/data-folder.md#the-browser-key-browserkey)).
 - `store.git_unavailable` (`store_unavailable`): `issue create`, `issue edit`, `issue claim` or `issue renew` on a project whose registry entry records a Git repository, when `git` can't be run or the checkout is no longer in that repository: ShipFR can't tell the branch, so nothing was written.
   Install Git or fix `PATH`; if the folder left Git for good, run `shipfr project relocate` there.
-- `service.unavailable` (`store_unavailable`): a request to the running service got no answer (a reset, a 30 s timeout, or an answer that isn't ShipFR's), so it may have been applied; or a `service` command found a live process holding the service lock that doesn't answer (ShipFR never kills it).
+- `service.unavailable` (`store_unavailable`): a request to the running service got no answer (a reset, a 30 s timeout, or an answer that isn't ShipFR's), so it may have been applied; or a `service` command found a service lock whose service doesn't answer and whose process still runs or can't be judged from here (ShipFR never kills it, nor removes its files).
+  `details.pid` and `details.host` are the process that wrote the lock, and the hint names the files there are to delete once no service runs.
   Retryable once checked; `details.sent` says whether the request left.
 - `service.refused` (`store_unavailable`): the service refused the request: no or a wrong token (or, from a browser, no valid session), or a foreign Host or Origin, or on a network address a peer outside the local network; `details.reason` is `token`, `host`, `origin` or `peer`.
   The CLI reads the token from the service's own record, so this means another program's request or a record replaced by hand.

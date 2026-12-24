@@ -114,8 +114,8 @@ The user's agent profiles ([ADR 0014](../../../docs/adr/0014-agent-profiles-exec
 
 ## Writing safely
 
-- **The lock:** `config.lock` beside the registry, created with O_EXCL and holding the owner's pid, host, start time and a random token.
-  A lock whose process on this host no longer runs is removed; a live one is waited for (about 2 seconds), then `store.locked`, which is retryable.
+- **The lock:** `config.lock` beside the registry, created with O_EXCL and holding the owner's pid, host, start time, a random token and the [computer it was written on](#whose-lock-it-is).
+  A lock whose process is certainly gone is removed; any other is waited for (about 2 seconds), then `store.locked`, which is retryable.
   The lock polls and isn't first come, first served, so a writer that takes it again as soon as it lets go can keep another waiting for several of its writes: each time the lock changes hands (another token) the wait starts again, up to 10 times the timeout in all (about 20 seconds), so two agents posting checkpoints at once both get through, on a slow disk too.
   Only the token's owner removes the lock.
   Removing a lock is a single unlink on every system, never retried, and the holder is read again before each try: a retry could remove the lock another process had just made in place of a stale one.
@@ -139,11 +139,44 @@ The user's agent profiles ([ADR 0014](../../../docs/adr/0014-agent-profiles-exec
 
 - **`locks/<project-uid>.lock`** in the data folder, one per project, so nothing appears in the project or in `git status` (ADR 0001). `locks/` is created, mode 0700, by the first write; reads never create it.
 - Each write to a project's files holds its lock while core reads the files, decides and the store writes.
-  The lock file works like `config.lock`: O_EXCL, the owner's pid, host and token, a dead holder on this host broken, a live one waited for about 2 seconds (again for each new holder, about 20 seconds in all), then `store.locked` (retryable, exit 6).
+  The lock file works like `config.lock`: O_EXCL, the owner's pid, host, token and [computer](#whose-lock-it-is), a holder certainly gone broken, any other waited for about 2 seconds (again for each new holder, about 20 seconds in all), then `store.locked` (retryable, exit 6).
 - The lock keeps ShipFR processes that share a data folder from interleaving. It can't stop an editor or another program; the revision checks below cover them.
 - While the service runs, its reconcile of outside changes (ADR 0006) takes the same lock, only when it found a file that differs, while it reads those files again; a write waits for it.
   Watching itself (`watchProjectFolders`) writes nothing, in the project or the data folder, and its `check()` only lists `issues/`, `workflows/`, `milestones/`, `epics/`, `cycles/`, `releases/`, `views/`, `comments/`, `reviews/`, `evidence/` and `git-links/` and takes each file's `lstat`, opening none,
   as `checkDocuments()` only walks the mounts (as `doc list` does, `lstat` and `realpath`) and opens no document; so a project paused by a branch switch ([ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md)) is watched and checked like any other.
+
+## Whose lock it is
+
+Every lock file (the registry's, a project's, the agents', the review keys', a restore's and the service's) names its owner's pid and host name.
+A host name changes, and macOS changes it by itself, so a lock also has `machine`, where it was written ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.md#2026-12-24-whose-lock-it-is-after-a-rename-ship-399)):
+
+| Key | macOS | Linux | Windows |
+| --- | --- | --- | --- |
+| `id`: the computer, as a SHA-256, never the system's id itself | The hardware UUID (`/usr/sbin/ioreg`) | `/etc/machine-id` | None |
+| `boot`: this start of it | `kern.bootsessionuuid` (`/usr/sbin/sysctl`) | `/proc/sys/kernel/random/boot_id`, unless another file is mounted over it | None |
+| `pids`: the process table its pid belongs to | None: there is one | `/proc/self/ns/pid` | None |
+
+- **A part that can't be read is `null`,** and a lock that would have none has no `machine`, as an older ShipFR's has none. Each version reads the other's locks.
+- **What it costs.** Linux reads three small files once per process. macOS runs its two tools once per process, when a service starts or a lock is already held, never for an uncontended write: a one-shot command's lock there usually has no `machine`.
+- **It stays in the lock file:** no output, error, log line, export or diagnostics file holds it.
+
+A lock is broken only when its process is certainly gone (`judgeLock`). The first rule that fits decides:
+
+1. Another `id` is another computer's lock: never broken, even under this host name.
+2. The same `id` with another `boot` is from before a restart: broken, even if another process has its pid now.
+   This needs the data folder on this computer's own disk, since cloned machines share an id and could meet on a network's (`statfs` on Linux, `/sbin/mount` on macOS), and on Linux both `pids` to be the system's first process table, since a container can carry the machine's id and a boot id of its own.
+3. Another `pids` is another container's or sandbox's lock: never broken, since its pid can't be looked up here.
+4. The same host name: broken when the pid is gone. This is the whole rule for a lock without `machine`.
+5. Another host name: broken when the pid is gone and the `id`, `boot` and `pids` are this process's, with the data folder on this computer's own disk.
+
+Any other lock is left as it is, and the error (`store.locked`, or `service.unavailable` for the service's) names the host and pid that wrote it, says why it can't be judged and names the files to delete. Those cases, each with its way out:
+
+- **A renamed computer's lock from an older ShipFR, or on Windows:** once no ShipFR runs, delete the file the message names.
+- **A container restarted under the same host name** while its computer stayed up, or restarted with it: its old lock looks like that of a container beside it that still runs. Once the old container has stopped, delete the file the message names.
+- **A computer whose machine id changed,** such as a live system that makes a new one at each start: the same.
+
+Two limits stay. A clone with this computer's id that writes to this computer's own disk through a share looks like this computer before a restart.
+And on a network's disk, computers that share both the name and the id are told apart only by the pid, as before.
 
 ## The runtime store, `runtime.sqlite`
 
@@ -533,16 +566,17 @@ The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.
 
 | File | Holds | Written |
 | --- | --- | --- |
-| `service.lock` | The session, pid, host and start time | O_EXCL when the service starts (on Windows a lock still being removed is tried again for about 1 s), removed last when it stops |
+| `service.lock` | The session, pid, host, start time and [computer](#whose-lock-it-is) | O_EXCL when the service starts (on Windows a lock still being removed is tried again for about 1 s), removed last when it stops |
 | `service.json` | The record clients use: `schema_version` 1, the session, pid, host, `address` (`http://127.0.0.1:<port>`, also when the service listens on the network), `port`, the bearer `token`, the `read_token` ([ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#the-read-token-ship-190-call-1): a second bearer that calls only the reads; absent from an older service's record, which still reads) and the `version` | Atomically (temp, fsync, rename) once the port is bound; removed first when it stops |
 | `service.log` | One line each, through the funnel ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#private-logs-ship-105-call-6)): the start and stop lines, errors, an uncaught error's `crash` line and a library's `console` or Node's `warning` lines, secrets masked, at most 500 characters of message; never a request, a file's content or the token | Replaced at each start |
 
 - **Private whatever the data folder's mode:** `service/` is created 0700, and on every start it must be a folder (not a link) owned by this user, or the start fails; a looser mode is set back to 0700. The three files are 0600. The data folder itself is still created 0700 when missing.
 - **The live credentials** (`createLiveCredentials`): the token and the read token `service.json` holds while the service runs, read again only when the file's stats change. Core refuses a write that would put either in a project file, and the search index masks both ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#secrets-stay-out-ship-104-calls-4-5)).
 - **Reads never write:** every command reads `service.json` to find the service; neither it nor `service status` creates the folder or cleans anything.
-- **Stale files:** a lock whose pid is dead on this host, one that can't be parsed and is over 5 s old, or a lock and record whose address nothing answers (the pid was reused) are left by a stopped service.
+- **Stale files:** a lock whose process is [certainly gone](#whose-lock-it-is), one that can't be parsed and is over 5 s old, or a lock and record whose address nothing answers (the pid was reused) are left by a stopped service.
   `service start` and `service stop` remove them, only after re-reading that they are still the same session's; a record without its session's lock goes too.
 - **One service per data folder:** a second start finds the lock held by a live service and reports that service.
+- **A lock that can't be judged from here** (another computer's, another container's, or an older one under another host name) is refused by `service start`, `status`, `stop` and `open` at once, with nothing removed, unless its service answers.
 - **A lock being written:** the lock is created with O_EXCL and then written and fsynced in place, not written to a temporary file and linked, so another process can find it empty or half-written for a moment.
   A lock that can't be parsed and is under 5 s old reads as a service starting (`lockStarting`): `service start`, `status` and `stop`, and a start that lost the lock to another, wait for it (up to 10 s) and then use the service that took it.
   Over 5 s old it is a crash's and is stale (above).

@@ -31,9 +31,11 @@ import {
 } from "@shipfr/service";
 import {
 	createBrowserKey,
+	type ExaminedServiceFiles,
+	elsewhere,
 	isProcessAlive,
 	type ServiceFiles,
-	type ServiceFilesState,
+	type ServiceLock,
 	type ServiceRecord,
 	type ServiceSettingsFile,
 	staleFiles,
@@ -105,8 +107,18 @@ const PROBE_TIMEOUT_MS = 2_000;
 /** What is there now: a service that answers, files and nothing answering, or a live lock that doesn't answer. */
 type Probe =
 	| { readonly kind: "running"; readonly record: ServiceRecord; readonly status: ServiceStatus }
-	| { readonly kind: "stopped"; readonly state: ServiceFilesState; readonly unreachable: boolean }
-	| { readonly kind: "busy"; readonly state: ServiceFilesState; readonly reason: string };
+	| {
+			readonly kind: "stopped";
+			readonly state: ExaminedServiceFiles;
+			readonly unreachable: boolean;
+	  }
+	| {
+			readonly kind: "busy";
+			readonly state: ExaminedServiceFiles;
+			readonly message: string;
+			/** The lock was written where this process can't look, so waiting tells nothing more (SHIP-399). */
+			readonly elsewhere: boolean;
+	  };
 
 /** A read-only probe's (ADR 0035): a running service whose record has no read token, which it never sends the token. */
 type NoReadToken = { readonly kind: "no_read_token"; readonly record: ServiceRecord };
@@ -123,18 +135,26 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 		readOnly ? record.read_token : record.token;
 
 	const probe = async (): Promise<Probe | NoReadToken> => {
-		const state = await files.read();
+		const state = await files.examine();
 		const { record, lock } = state;
 		if (lock !== null && !state.lockDead && record?.session !== lock.session) {
+			if (state.lockFrom !== null && state.lockFrom !== "here")
+				return writtenElsewhere(state, lock);
 			return {
 				kind: "busy",
 				state,
-				reason: "holds the service lock but has written no record yet",
+				message: `Process ${lock.pid} on ${JSON.stringify(lock.host)} wrote the service lock and no service record yet. A process with that number is running.`,
+				elsewhere: false,
 			};
 		}
 		if (lock === null && state.lockStarting) {
 			// Another start created the lock with O_EXCL and hasn't written it yet (SHIP-274).
-			return { kind: "busy", state, reason: "is starting: its service lock isn't written yet" };
+			return {
+				kind: "busy",
+				state,
+				message: "A ShipFR service is starting: its service lock isn't written yet.",
+				elsewhere: false,
+			};
 		}
 		if (record === null || lock === null || state.lockDead) {
 			return { kind: "stopped", state, unreachable: false };
@@ -152,7 +172,8 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 		return {
 			kind: "busy",
 			state,
-			reason: `doesn't answer as a ShipFR service (${outcome.error.message})`,
+			message: `Process ${lock.pid} doesn't answer as a ShipFR service (${outcome.error.message}).`,
+			elsewhere: false,
 		};
 	};
 
@@ -161,7 +182,7 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 		const deadline = Date.now() + WAIT_MS;
 		for (;;) {
 			const now = await probe();
-			if (now.kind !== "busy" || Date.now() >= deadline) return now;
+			if (now.kind !== "busy" || now.elsewhere || Date.now() >= deadline) return now;
 			await sleep(POLL_MS);
 		}
 	};
@@ -177,7 +198,7 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 		);
 
 	const notRunning = (
-		state: ServiceFilesState,
+		state: ExaminedServiceFiles,
 		unreachable: boolean,
 		saved: ServiceSettings,
 	): ServiceStatus => {
@@ -513,14 +534,32 @@ const NO_PROJECT_HERE: ReadonlySet<ShipfrError["code"]> = new Set<ShipfrError["c
 	"project.not_initialized",
 ]);
 
+/** A lock written where this process can't look its pid up: another computer, container or host name (SHIP-399). */
+function writtenElsewhere(
+	state: ExaminedServiceFiles,
+	lock: ServiceLock,
+): Extract<Probe, { kind: "busy" }> {
+	const from = state.lockFrom === null || state.lockFrom === "here" ? "name" : state.lockFrom;
+	return {
+		kind: "busy",
+		state,
+		message: `The service lock was written ${elsewhere(lock, from, "service").written}.`,
+		elsewhere: true,
+	};
+}
+
 function unresponsive(
-	probe: Extract<Probe, { kind: "busy" }>,
+	{ state, message }: Extract<Probe, { kind: "busy" }>,
 	files: ServiceFiles,
 ): Outcome<never> {
-	const pid = probe.state.lock?.pid;
-	return failure("service.unavailable", `Process ${pid ?? "?"} ${probe.reason}.`, {
-		hint: `If no ShipFR service is running, remove ${files.lockPath} and ${files.recordPath}.`,
-		details: { pid: pid ?? null, lock: files.lockPath },
+	const { lock, lockFrom, present } = state;
+	const unless =
+		lock === null || lockFrom === null || lockFrom === "here"
+			? "If no ShipFR service is running"
+			: elsewhere(lock, lockFrom, "service").unless;
+	return failure("service.unavailable", message, {
+		hint: `${unless}, delete ${present.join(" and ")}, then try again.`,
+		details: { pid: lock?.pid ?? null, host: lock?.host ?? null, lock: files.lockPath },
 	});
 }
 

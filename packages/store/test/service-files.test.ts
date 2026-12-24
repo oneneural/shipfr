@@ -214,7 +214,11 @@ describe("the service files", () => {
 
 	it("keep a lock held on another host, which can't be checked", spawns, async () => {
 		const files = createServiceFiles(join(tempFolder(), "data"));
-		await files.claim({ ...lockOf("s1", deadPid()), host: "another-host" });
+		mkdirSync(files.folder, { recursive: true });
+		writeFileSync(
+			files.lockPath,
+			JSON.stringify({ ...lockOf("s1", deadPid()), host: "another-host" }),
+		);
 		expect((await files.read()).lockDead).toBe(false);
 		expect((await files.claim(lockOf("s2"))).claimed).toBe(false);
 	});
