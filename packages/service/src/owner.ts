@@ -1,6 +1,7 @@
 import { execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { endianness, platform, tmpdir, userInfo } from "node:os";
+import { windowsTool } from "@shipfr/store";
 
 /**
  * The owner check (ADR 0033): which OS user holds the other end of a connection from this machine. Only the
@@ -291,7 +292,7 @@ export function windowsOwnerCheck(
 	account: string,
 	options: { readonly run?: WindowsToolRunner; readonly timeoutMs?: number } = {},
 ): OwnerCheck {
-	const run = options.run ?? runWindowsTool;
+	const run = options.run ?? windowsTools();
 	const budget = options.timeoutMs ?? WINDOWS_TIMEOUT_MS;
 	return async (connection) => {
 		const ends = endsOf(connection);
@@ -377,7 +378,7 @@ export function tasklistHas(text: string, pid: number): boolean {
  * console's code page. Undefined when either can't be told: the service then has no owner check, as before.
  */
 export async function windowsAccount(
-	run: WindowsToolRunner = runWindowsTool,
+	run: WindowsToolRunner = windowsTools(),
 	user: () => string = () => userInfo().username,
 	timeoutMs = 10_000,
 ): Promise<string | undefined> {
@@ -394,36 +395,37 @@ export async function windowsAccount(
 }
 
 /**
- * Windows' own tools. Windows looks for a bare program name in the working folder first, so they run in the system's
- * temporary folder for this user, which no other user can write to.
+ * Windows' own tools, by their full path in the system folder `env` names (this process's environment by default),
+ * never from the PATH (`windowsTool`). They run in the system's temporary folder for this user, which no other user
+ * can write to.
  */
-function runWindowsTool(
-	tool: "netstat" | "tasklist" | "whoami",
-	args: readonly string[],
-	timeoutMs: number,
-): Promise<ToolResult> {
-	if (timeoutMs <= 0) return Promise.resolve({ kind: "timeout" });
-	return new Promise((resolve) => {
-		execFile(
-			`${tool}.exe`,
-			args,
-			{
-				cwd: tmpdir(),
-				timeout: timeoutMs,
-				windowsHide: true,
-				encoding: "utf8",
-				maxBuffer: 16 * 1024 * 1024,
-			},
-			(error, stdout) => {
-				if (error === null) return resolve({ kind: "ran", code: 0, stdout });
-				const { code, killed } = error as { code?: unknown; killed?: boolean };
-				if (code === "ENOENT") return resolve({ kind: "missing" });
-				if (killed === true) return resolve({ kind: "timeout" });
-				if (typeof code === "number") return resolve({ kind: "ran", code, stdout });
-				resolve({ kind: "error", message: String(code ?? error.message) });
-			},
-		);
-	});
+export function windowsTools(
+	env?: Readonly<Record<string, string | undefined>>,
+): WindowsToolRunner {
+	return (tool, args, timeoutMs) => {
+		if (timeoutMs <= 0) return Promise.resolve({ kind: "timeout" });
+		return new Promise((resolve) => {
+			execFile(
+				windowsTool(tool, env),
+				args,
+				{
+					cwd: tmpdir(),
+					timeout: timeoutMs,
+					windowsHide: true,
+					encoding: "utf8",
+					maxBuffer: 16 * 1024 * 1024,
+				},
+				(error, stdout) => {
+					if (error === null) return resolve({ kind: "ran", code: 0, stdout });
+					const { code, killed } = error as { code?: unknown; killed?: boolean };
+					if (code === "ENOENT") return resolve({ kind: "missing" });
+					if (killed === true) return resolve({ kind: "timeout" });
+					if (typeof code === "number") return resolve({ kind: "ran", code, stdout });
+					resolve({ kind: "error", message: String(code ?? error.message) });
+				},
+			);
+		});
+	};
 }
 
 /** An address as lsof writes it: IPv6 in brackets. */

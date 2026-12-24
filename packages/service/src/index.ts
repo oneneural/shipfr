@@ -34,6 +34,7 @@ export {
 	type WindowsToolRunner,
 	windowsAccount,
 	windowsOwnerCheck,
+	windowsTools,
 } from "./owner.ts";
 export {
 	DEFAULT_IDLE_MS,

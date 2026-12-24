@@ -498,6 +498,15 @@ The full suite on Windows (run 48976103596) found that a command run with a `PAT
 - **Not changed here:** the service's owner check (`netstat`, `tasklist`, `whoami`) and `doctor`'s `taskkill` still find their tools through the `PATH`.
 - **Proven on Linux** by a test whose stand-in tools live only in a system folder of its own, which fails before the fix with the same `ENOENT`, **and on Windows** by run 48995627390 (`git-links.test.ts`, `data-folder-acl.test.ts` and the store's `windows-acl.test.ts`: 32 tests pass).
 
+## 2026-12-24: Every Windows tool comes from the system folder (SHIP-364.28)
+
+SHIP-364.18 left the service's owner check and `shipfr mcp doctor` finding their tools through the `PATH`. A `PATH` without `System32` left the service with no owner check, and one with another `netstat` or `whoami` first ran that program in its place.
+
+- **One rule, one helper.** `windowsTool(name, env)` (`packages/store/src/windows-acl.ts`) gives a tool's full path in `System32`. The data folder's guard, the owner check (`netstat`, `tasklist`, `whoami`), the doctor (`taskkill`, `cmd`) and `shipfr open` (`rundll32`) all start their tools by it.
+- **cmd too.** The doctor starts its server in the project's folder, where Windows looks for a bare name before the `PATH`, so a `cmd.exe` in a project would have run. The entry `mcp setup` gives a client stays `cmd /c shipfr mcp start` (call 11): the client finds that one.
+- **Still from the `PATH`:** Git, `$BROWSER` and `shipfr` itself, which are the person's own programs.
+- **Tested** with other programs of the tools' names on a `PATH` that lacks the system folder: `packages/service/test/owner.test.ts`, `apps/shipfr/test/mcp-windows.test.ts` and `apps/shipfr/test/browser.test.ts`, with stand-in tools on Linux and Windows' own on Windows.
+
 ## Sources
 
 - SHIP-364's plan, the coordinator's go and the plan's calls answered in decision-77, 2026-12-09, in the tracker; decision-76 on Actions minutes.

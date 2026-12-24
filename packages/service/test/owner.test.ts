@@ -1,13 +1,14 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { API_ROUTES, type Outcome, type ServiceStatus, type ShipfrApi } from "@shipfr/contracts";
 import { createServiceFiles } from "@shipfr/store";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { bindTestPort } from "../../../test/ports.ts";
+import { program } from "../../../test/program.ts";
 import { skipped } from "../../../test/skips.ts";
 import { PROCESS_TIMEOUT, spawns } from "../../../test/timeouts.ts";
 import {
@@ -32,6 +33,7 @@ import {
 	type WindowsToolRunner,
 	windowsAccount,
 	windowsOwnerCheck,
+	windowsTools,
 } from "../src/index.ts";
 import { onTestPort } from "./listen.ts";
 import { logLines } from "./log-lines.ts";
@@ -453,6 +455,81 @@ describe("the owner check on Windows, from netstat and tasklist (ADR 0036)", () 
 		return Object.assign(run, { calls });
 	}
 	const ran = (stdout: string, code = 0): ToolResult => ({ kind: "ran", code, stdout });
+
+	it(
+		"runs whoami, netstat and tasklist from the system folder, never from the PATH (SHIP-364.28)",
+		spawns,
+		async () => {
+			// The PATH lacks the system folder and holds other programs of the tools' names, which must never run.
+			const root = mkdtempSync(join(tmpdir(), "shipfr-owner-tools-"));
+			try {
+				const system = join(root, "System32");
+				const path = join(root, "path");
+				const planted = join(root, "planted.log");
+				mkdirSync(system);
+				mkdirSync(path);
+				// ShipFR runs `<tool>.exe`; on Windows program() adds the `.exe` itself.
+				const file = (folder: string, tool: string): string =>
+					join(folder, process.platform === "win32" ? tool : `${tool}.exe`);
+				const answers = { whoami: "FV-AZ1\\runneradmin\r\n", netstat: NETSTAT, tasklist: LISTED };
+				for (const [tool, stdout] of Object.entries(answers)) {
+					program(file(system, tool), `process.stdout.write(${JSON.stringify(stdout)});`);
+					program(
+						file(path, tool),
+						`process.getBuiltinModule("node:fs").appendFileSync(${JSON.stringify(planted)}, "${tool}\\n");`,
+					);
+				}
+				vi.stubEnv("PATH", path);
+				const run = windowsTools({ SystemRoot: root, PATH: path });
+				const account = await windowsAccount(run, () => "runneradmin", PROCESS_TIMEOUT);
+				expect(account).toBe(ACCOUNT);
+				expect(
+					await windowsOwnerCheck(ACCOUNT, { run, timeoutMs: PROCESS_TIMEOUT })(conn4),
+				).toStrictEqual({ kind: "owner" });
+				expect(existsSync(planted)).toBe(false);
+				// A system folder without them: they are missing, and the PATH's are still not run.
+				const none = windowsTools({ SystemRoot: join(root, "none"), PATH: path });
+				expect(await none("netstat", [], PROCESS_TIMEOUT)).toStrictEqual({ kind: "missing" });
+				expect(existsSync(planted)).toBe(false);
+			} finally {
+				vi.unstubAllEnvs();
+				rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+			}
+		},
+	);
+
+	const notWindows =
+		process.platform === "win32" ? undefined : "netstat, tasklist and whoami are Windows' own";
+	it.skipIf(notWindows !== undefined)(
+		skipped("finds the owner of a real connection with an empty PATH (SHIP-364.28)", notWindows),
+		spawns,
+		async () => {
+			vi.stubEnv("PATH", "");
+			const server = createServer();
+			let client: Socket | undefined;
+			try {
+				const accepted = new Promise<Socket>((resolve) => server.once("connection", resolve));
+				const port = await bindTestPort(
+					(at) =>
+						new Promise<number | undefined>((bound) => {
+							server.once("error", () => bound(undefined));
+							server.listen(at, "127.0.0.1", () => bound(at));
+						}),
+				);
+				client = createConnection({ host: "127.0.0.1", port });
+				const socket = await accepted;
+				const account = await windowsAccount();
+				expect(account).toBeDefined();
+				const check = windowsOwnerCheck(account ?? "", { timeoutMs: PROCESS_TIMEOUT });
+				expect(await check(socket)).toStrictEqual({ kind: "owner" });
+				socket.destroy();
+			} finally {
+				vi.unstubAllEnvs();
+				client?.destroy();
+				server.close();
+			}
+		},
+	);
 
 	it("names the service's own account: whoami's domain, the OS's user name", async () => {
 		const whoami =
