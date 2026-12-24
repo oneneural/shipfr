@@ -10,7 +10,7 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
@@ -142,7 +142,7 @@ async function machineA(): Promise<{ a: M; root: string; backup: string; created
 	return { a, root, backup: created.path as string, created };
 }
 
-/** Every file under `root`, relative, with its SHA-256. */
+/** Every file under `root`, relative with `/` between its parts on every system, with its SHA-256. */
 function hashes(root: string): Record<string, string> {
 	const found: Record<string, string> = {};
 	const walk = (folder: string): void => {
@@ -150,7 +150,9 @@ function hashes(root: string): Record<string, string> {
 			const path = join(folder, entry.name);
 			if (entry.isDirectory()) walk(path);
 			else
-				found[relative(root, path)] = createHash("sha256").update(readFileSync(path)).digest("hex");
+				found[relative(root, path).split(sep).join("/")] = createHash("sha256")
+					.update(readFileSync(path))
+					.digest("hex");
 		}
 	};
 	walk(root);
@@ -317,8 +319,11 @@ describe("backup restore on another machine (AC-1)", () => {
 			await b.run(["issue", "reviews", "ATL-42", "--json"], target),
 		).data;
 		expect(reviews.reviews[0]).toMatchObject({ id: "ATL-42-r1", unverified: null });
-		expect(statSync(join(b.data, "review-keys", `${KEY_ID}.key`)).mode & 0o777).toBe(0o400);
-		expect(statSync(join(b.data, "review-keys")).mode & 0o777).toBe(0o700);
+		// Windows has no mode bits: there the data folder's access list keeps the key private (data-folder-acl.test.ts).
+		if (process.platform !== "win32") {
+			expect(statSync(join(b.data, "review-keys", `${KEY_ID}.key`)).mode & 0o777).toBe(0o400);
+			expect(statSync(join(b.data, "review-keys")).mode & 0o777).toBe(0o700);
+		}
 		expect(existsSync(join(b.data, "review.key"))).toBe(false);
 
 		// The index is built: a body word is found.
