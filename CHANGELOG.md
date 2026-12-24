@@ -18,6 +18,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## 0.13.0-beta.1 (2026-12-12)
 
+- The first public beta. The repository is public, and ShipFR is on npm as `@oneneural/shipfr`: a release's workflow stages the GitHub Release's own tarball there, with no npm token stored anywhere, and a maintainer approves it with 2FA. How that day went, step by step, is in [the releasing guide as it was at this version](https://github.com/oneneural/shipfr/blob/v0.13.0-beta.1/docs/releasing.md#publication-day).
 - Renaming a document to change only the case of its name works where the file system ignores case (Windows, and macOS by default): `doc rename docs/Guide.md docs/guide.md` renames the file in place, with its links and the issues that name it, where it was refused as `conflict.document_exists`. A different file at the new name is still refused, and changing a folder's case that way is refused: rename the folder yourself, then the document ([docs and decisions](https://shipfr.dev/docs/docs-and-decisions/)).
 
 ## 0.12.0-pre.2 (2026-12-11)

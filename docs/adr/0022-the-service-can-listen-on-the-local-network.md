@@ -18,7 +18,7 @@ With network listening on, the service answers for this machine's own IPv4 addre
 
 [ADR 0003](0003-one-local-service-per-user.md) made the user the boundary: the service listens on 127.0.0.1 only, on a port the OS picks at each start, and refuses requests for any other host (DNS rebinding) or from any other page. [ADR 0007](0007-the-web-app-packaging-and-sign-in.md) signs the browser in with a one-time code swapped for an HttpOnly cookie, so the token never reaches a page.
 
-On a home server the founder wanted to open the board from other machines on the home network, the way other self-hosted tools there are reached (decision-60, 2026-12-05): "can we add a feature for shipfr port to be configurable and implement it, make sure we also expose the posrt from this machine so i can access it from 192.168.1.10:{port} like dagu". Today the only way in is a tunnel, and its port changes after every restart. Reaching ShipFR from other machines had been planned for the shared server (M6); decision-60 brings in only this: one person's own service, reached from their own network, still signed in.
+On a home server the founder wanted to open the board from other machines on the home network, the way other self-hosted tools there are reached (decision-60, 2026-12-05): "can we add a feature for shipfr port to be configurable and implement it, make sure we also expose the posrt from this machine so i can access it from 192.168.1.10:{port} like dagu". Today the only way in is a tunnel, and its port changes after every restart. Reaching ShipFR from other machines had been planned for the shared server; decision-60 brings in only this: one person's own service, reached from their own network, still signed in.
 
 ## Decision
 
@@ -75,13 +75,13 @@ On a home server the founder wanted to open the board from other machines on the
 - **Accept any Host when network listening is on.** Simplest, and it would let any web page the person visits reach the service through a DNS name rebound to this machine. Refused.
 - **Accept named hosts** (`server.lan`, mDNS names). They are what DNS rebinding uses; a list of allowed names could come later as its own setting.
 - **No peer check.** On a machine with a public address, network listening would open the board to the internet behind only the sign-in link. The private ranges cost one check and keep "local network" true.
-- **TLS.** Certificates a browser trusts for a LAN address need a local CA or a domain; that is M6's work. The guide states the plain-HTTP trade-off instead.
+- **TLS.** Certificates a browser trusts for a LAN address need a local CA or a domain; that is the shared server's work. The guide states the plain-HTTP trade-off instead.
 - **Keep the idle stop.** The board would disappear after 30 quiet minutes, and nothing on another machine can start it again.
 
 ## Consequences
 
 - One person's own service can be reached from their own network, signed in, over plain HTTP. Anyone on that network can see the traffic, cookie included, and can reach the port: the guide says so, and shows a firewall rule limited to the local network.
-- Authenticated multi-user access, scoped access, TLS and remote MCP stay in M6.
+- Authenticated multi-user access, scoped access, TLS and remote MCP stay with the shared server.
 - The default is unchanged: with no `service` key the service listens on 127.0.0.1 only, refuses other hosts and stops when idle, as [ADR 0003](0003-one-local-service-per-user.md) decided.
 - `config.json` has a third top-level key a person can write by hand; a bad value stops every command until it is fixed, as a bad `home` does.
 

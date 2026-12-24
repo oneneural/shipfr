@@ -63,7 +63,7 @@ So `created_at: !!timestamp 2026-11-29T10:00:00Z` is `validation.wrong_type`, `e
 These rules, and the ones for [unknown keys](#unknown-keys-and-extensions), hold for every kind but import config files.
 An import config is read only to run an import, which writes.
 So any key it doesn't define, a required key that is missing, and any value of the wrong type or form, is the error `import.config_invalid`, naming the key, never a `validation.*` code or a note.
-Its keys are in [ADR 0019](../adr/0019-importing-from-any-source.md) until the spec's page on imports.
+Its keys are on the [import config files](imports.md#keys) page.
 
 - **A required key** must be present and not null. Otherwise it is `validation.missing_key`.
 - **Omitted and null mean the same:** no value. `key: null`, `key: ~` and `key:` with nothing after it are null.

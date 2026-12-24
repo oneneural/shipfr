@@ -242,7 +242,7 @@ The issue's current links from these files are `ATL-44-g2` and `ATL-44-g3`: `ATL
 
 - **Keys in the issue, or a data-folder table:** above (call A).
 - **Editing one record per link in place,** with its revision: a PR's later state would rewrite a file another writer may hold open, and lose the history of who said what. A new record per change keeps both, as comments do.
-- **Reading a PR's state from its host:** needs the network and credentials, which ShipFR never uses (AGENTS.md); M6's hosted integrations may add it as a separate source.
+- **Reading a PR's state from its host:** needs the network and credentials, which ShipFR never uses (AGENTS.md); the shared server's hosted integrations may add it as a separate source.
 - **Finding links by scanning commit messages and branch names for issue IDs:** the brief rules it out; it is a convention, and a scan grows with history.
 - **Treating a branch whose name contains the issue ID as merged when it is gone:** a branch name is not proof (brief 15.5).
 

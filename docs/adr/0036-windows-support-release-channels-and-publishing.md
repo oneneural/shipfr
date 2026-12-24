@@ -429,7 +429,7 @@ SHIP-364.10 builds [the npm package](#the-npm-package-ship-198-decision-71), [th
 
 - **The manifest in one place.** `apps/shipfr/scripts/npm-package.ts` holds the name, the repository URL and the staged manifest; `pack.ts` writes it and fails if `apps/shipfr/package.json`'s `repository.url` isn't exactly the one trusted publishing checks. The source's `repository.directory` is kept.
 - **The release's kind comes from `release-tag.ts`.** The tag job writes `kind=prerelease` or `kind=latest` to its outputs, and the release job passes `--prerelease` or `--latest`. `-beta.<n>` and a version without a pre-release part are latest; `-pre.<n>` and any other form stay pre-releases.
-- **The publish job is off until switched on.** It runs only when the repository variable `NPM_PUBLISH` is `true`. Unset, a tag makes its GitHub Release and skips the job, so no tag before publication day tries an OIDC publish the private repo can't make. A variable rather than the `-beta` form: a `-beta` tag before the repo is public would otherwise fail. Setting it is a publication-day step, after the trusted publisher ([releasing](../releasing.md#switch-it-on)).
+- **The publish job is off until switched on.** It runs only when the repository variable `NPM_PUBLISH` is `true`. Unset, a tag makes its GitHub Release and skips the job, so no tag before publication day tries an OIDC publish the private repo can't make. A variable rather than the `-beta` form: a `-beta` tag before the repo is public would otherwise fail. Setting it is a publication-day step, after the trusted publisher ([releasing](https://github.com/oneneural/shipfr/blob/v0.13.0-beta.1/docs/releasing.md#switch-it-on)).
 - **The Release's bytes, checked.** The job downloads `shipfr-<version>.tgz` and its `.sha256` from the GitHub Release itself and checks them before `npm stage publish`, rather than taking the workflow's artifact, so what npm gets is what the Release holds.
 - **npm.** The job runs on the toolchain Node, checks `npm --version` against 11.15.0 and installs npm 11.20.0 if it is older.
 - **The trusted publisher** is added allowed to stage a publish (npm's `--allow-stage-publish`); npm recommends leaving plain publish off for it.
@@ -438,7 +438,7 @@ SHIP-364.10 builds [the npm package](#the-npm-package-ship-198-decision-71), [th
 
 ## 2026-12-11: Publication day, as built (SHIP-364.11)
 
-SHIP-364.11 writes [the publication-day order](#when-the-repo-goes-public-call-5) into [`docs/releasing.md`](../releasing.md#publication-day) and prepares [the support claim](#the-support-claim-ship-197) in a pull request of its own, merged only on that day. The decision stands; these are the details the docs settled:
+SHIP-364.11 writes [the publication-day order](#when-the-repo-goes-public-call-5) into [`docs/releasing.md`](https://github.com/oneneural/shipfr/blob/v0.13.0-beta.1/docs/releasing.md#publication-day) and prepares [the support claim](#the-support-claim-ship-197) in a pull request of its own, merged only on that day. The decision stands; these are the details the docs settled:
 
 - **What proves Windows so far.** The whole platform suite passed on the runner in run 48713376489 (1,044 tests in 57 files: 1,021 passed, 23 skipped, each with its reason), the smoke test on both Node versions in run 48712129460 (350 checks, the network denied by Windows Firewall rules), and v0.12.0-pre.2's Release run 48734551773 smoke-tested its tarball on Windows again. The table's four tests SHIP-364.13 holds are still to come.
 - **The full suite on Windows runs on publication day, before the claim.** It hasn't run there yet: SHIP-364.2 estimated it at 70 to 160 Windows minutes, more than the slice's Actions budget (decision-80) has left while the repo is private, and free once it is public. The site deploys every merge to `main`, so the claim's pull request merges only after that run passes: until then every page keeps "Windows hasn't been tested yet", as [the support claim](#the-support-claim-ship-197) says. A failure is filed as an M5 issue and fixed first.
@@ -450,7 +450,7 @@ SHIP-364.11 writes [the publication-day order](#when-the-repo-goes-public-call-5
 
 ## 2026-12-11: The path tests SHIP-364.3 left, as built (SHIP-364.13)
 
-SHIP-364.13 writes the four tests [paths, as built](#2026-12-10-paths-as-built-ship-3643) left, in the platform suite's paths area (`test/platform.ts`). Each passes on Linux; their Windows result is to be confirmed by publication day's full-suite run ([`docs/releasing.md`](../releasing.md#publication-day), step 5), with no paid run before it.
+SHIP-364.13 writes the four tests [paths, as built](#2026-12-10-paths-as-built-ship-3643) left, in the platform suite's paths area (`test/platform.ts`). Each passes on Linux; their Windows result is to be confirmed by publication day's full-suite run ([`docs/releasing.md`](https://github.com/oneneural/shipfr/blob/v0.13.0-beta.1/docs/releasing.md#publication-day), step 5), with no paid run before it.
 
 | Test | What it shows | Where it runs |
 | --- | --- | --- |
