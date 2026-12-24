@@ -16,8 +16,9 @@ import type {
 	BundleImportReport,
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
+import { diedAt } from "./crash-point.ts";
 import { failed, machine, success } from "./harness.ts";
-import { shipfr, startService } from "./service-harness.ts";
+import { endOf, ranAs, shipfr, startService } from "./service-harness.ts";
 
 // ADR 0034, SHIP-357.7: `shipfr import markdown` imports a folder of Markdown files (an issue per file), one file split
 // by heading, and a TODO split by task item, with the bundle readers' modes: --init, the dry run, --apply and
@@ -241,20 +242,17 @@ describe("shipfr import markdown", () => {
 		const { m, work, imports } = await setUp();
 		const source = sourceHash(work);
 		// The real binary, as a person runs it after a kill (crash.test.ts does the same).
-		const run = (args: readonly string[], env: Record<string, string> = {}, via?: string) => {
-			const ran = shipfr(args, work, m, env, via);
+		const run = (args: readonly string[]) => {
+			const ran = shipfr(args, work, m);
 			return { ...ran, code: ran.code ?? -1 };
 		};
 		const todo = ["import", "markdown", "TODO.md", "--project", "OPS"];
 		expect(run([...todo, "--init"]).code).toBe(0);
 		const first = success<BundleImportReport>(run([...todo, "--dry-run", "--json"])).data;
-		// Killed (SIGKILL) as its first file lands: the origin is recorded, the issues are not all written.
-		const killed = run(
-			[...todo, ...applyArgs(first, false)],
-			{ SHIPFR_TEST_CRASH: "renamed" },
-			entry,
-		);
-		expect(killed.code, killed.stderr).toBe(-1);
+		// Killed as its first file lands: the origin is recorded, the issues are not all written.
+		const apply = [...todo, ...applyArgs(first, false)];
+		const killed = shipfr(apply, work, m, { SHIPFR_TEST_CRASH: "renamed" }, entry);
+		expect(diedAt(endOf(killed), "renamed", process.platform), ranAs(killed)).toBe(true);
 		expect(readFileSync(join(imports, "markdown.md"), "utf8")).toContain("started_at");
 		const again = success<BundleImportReport>(run([...todo, "--dry-run", "--json"])).data;
 		expect(again.resumes).toBe(true);

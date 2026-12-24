@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import type { IssueBulkEdit } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
+import { diedAt } from "./crash-point.ts";
 import { failed, machine, type Run, success } from "./harness.ts";
 import { bin } from "./service-harness.ts";
 
@@ -84,7 +85,7 @@ function run(
 	args: readonly string[],
 	cwd: string,
 	crash?: string,
-): Promise<Run & { signal: string | null }> {
+): Promise<Run & { signal: NodeJS.Signals | null }> {
 	return new Promise((resolve, reject) => {
 		const child = spawn(process.execPath, [crash === undefined ? bin : crashEntry, ...args], {
 			cwd,
@@ -106,7 +107,8 @@ function run(
 			stderr += chunk.toString("utf8");
 		});
 		child.once("error", reject);
-		child.once("exit", (code, signal) => resolve({ code: code ?? -1, signal, stdout, stderr }));
+		// On close, not exit: the line a killed process ends with may still be in the pipe at its exit.
+		child.once("close", (code, signal) => resolve({ code: code ?? -1, signal, stdout, stderr }));
 	});
 }
 
@@ -275,7 +277,7 @@ describe("shipfr issue bulk", () => {
 				"--json",
 			];
 			const killed = await run(m, args, atlas, point);
-			expect(killed.signal, killed.stderr).toBe("SIGKILL");
+			expect(diedAt(killed, point, process.platform), killed.stderr).toBe(true);
 			expect(read(atlas, ATL_43)).not.toContain("priority: low");
 
 			const resent = await run(m, args, atlas);

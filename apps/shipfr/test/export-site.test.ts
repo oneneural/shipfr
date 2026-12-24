@@ -5,6 +5,7 @@ import process from "node:process";
 import type { SiteExport, SiteManifest } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
+import { ctrlC } from "../../../test/ctrl-c.ts";
 import { failed, machine, snapshot, success } from "./harness.ts";
 import { bin } from "./service-harness.ts";
 import { brokenLinks, filesUnder, HOSTILE, PNG, siteProject } from "./site-fixture.ts";
@@ -231,8 +232,11 @@ describe("shipfr export site", () => {
 	it("leaves nothing at the target when Ctrl-C or SIGTERM stops it, and the next export clears a killed one's folder (review r1)", async () => {
 		const m = machine();
 		await siteProject(m);
-		/** Starts an export, signals it once its hidden folder appears, and answers the signal it ended by. */
-		const stopped = async (target: string, signal: NodeJS.Signals): Promise<string | null> => {
+		const windows = process.platform === "win32";
+		/** Starts an export, signals it once its hidden folder appears, and answers how it ended. */
+		const stopped = async (target: string, signal: NodeJS.Signals) => {
+			// On Windows a kill runs no handler, whatever its signal, so there Ctrl-C is a real one.
+			const keys = windows && signal === "SIGINT" ? await ctrlC() : null;
 			const child = spawn(
 				process.execPath,
 				[
@@ -255,30 +259,41 @@ describe("shipfr export site", () => {
 						SHIPFR_HOME: m.data,
 						NO_COLOR: "1",
 					}),
-					stdio: "ignore",
+					stdio: ["ignore", "ignore", "pipe"],
+					windowsHide: true,
 				},
 			);
-			const ended = new Promise<string | null>((done) =>
-				child.on("close", (_code, by) => done(by)),
+			let stderr = "";
+			child.stderr.on("data", (chunk: Buffer) => {
+				stderr += chunk.toString("utf8");
+			});
+			const ended = new Promise<{ code: number | null; by: string | null; stderr: string }>(
+				(done) => child.on("close", (code, by) => done({ code, by, stderr })),
 			);
+			await keys?.join(child.pid ?? 0);
 			const mark = `.site-${signal}.${child.pid}.`;
 			let seen = false;
 			const deadline = Date.now() + 30_000;
 			while (!seen && Date.now() < deadline && child.exitCode === null) {
 				seen = readdirSync(m.root).some((name) => name.startsWith(mark));
-				if (seen) child.kill(signal);
+				if (seen && keys !== null) await keys.press();
+				else if (seen) child.kill(signal);
 				else await new Promise((next) => setImmediate(next));
 			}
-			const by = await ended;
+			const end = await ended;
 			expect(seen, `${signal}: the export finished before its hidden folder was seen`).toBe(true);
-			return by;
+			return end;
 		};
-		for (const signal of ["SIGINT", "SIGTERM"] as const) {
-			expect(await stopped(join(m.root, `site-${signal}`), signal)).toBe(signal);
+		// Windows has no SIGTERM to send: a program there ends another only by terminating it, as SIGKILL does below.
+		for (const signal of windows ? (["SIGINT"] as const) : (["SIGINT", "SIGTERM"] as const)) {
+			// The export's handler clears up, then ends its own process by the signal: on Windows that is exit code 1.
+			expect(await stopped(join(m.root, `site-${signal}`), signal)).toEqual(
+				windows ? { code: 1, by: null, stderr: "" } : { code: null, by: signal, stderr: "" },
+			);
 			expect(readdirSync(m.root).filter((name) => name.includes(`site-${signal}`))).toEqual([]);
 		}
 		const target = join(m.root, "site-SIGKILL");
-		expect(await stopped(target, "SIGKILL")).toBe("SIGKILL");
+		expect((await stopped(target, "SIGKILL")).by).toBe("SIGKILL");
 		expect(readdirSync(m.root).filter((name) => name.startsWith(".site-SIGKILL."))).toHaveLength(1);
 		const again = await m.run([
 			"export",

@@ -16,6 +16,7 @@ import type {
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
+import { diedAt } from "./crash-point.ts";
 import { machine } from "./harness.ts";
 import { bin, serviceFiles, shipfr, startService } from "./service-harness.ts";
 
@@ -87,7 +88,8 @@ function background(
 			stderr += chunk.toString("utf8");
 		});
 		child.once("error", reject);
-		child.once("exit", (code, signal) => resolve({ code: code ?? -1, signal, stdout, stderr }));
+		// On close, not exit: the line a killed process ends with may still be in the pipe at its exit.
+		child.once("close", (code, signal) => resolve({ code: code ?? -1, signal, stdout, stderr }));
 	});
 }
 
@@ -412,7 +414,7 @@ describe("a dispatch key across restarts and kills (AC-3)", () => {
 			const { m, atlas } = await registered();
 			const args = ["execution", "start", "ATL-42", "--dispatch-key", `kill-${point}`, "--json"];
 			const killed = await background(m, args, atlas, "ship-k", { crash: point, via: entry });
-			expect(killed.signal).toBe("SIGKILL");
+			expect(diedAt(killed, point, process.platform), killed.stderr).toBe(true);
 			const resent = await background(m, args, atlas, "ship-k");
 			const outcome = data(JSON.parse(resent.stdout) as Envelope<ExecutionStart>);
 			// Killed before its file landed, the attempt the runtime store recorded is ended when the write is settled, so the
