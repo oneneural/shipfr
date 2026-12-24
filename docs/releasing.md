@@ -264,7 +264,7 @@ The CI and Release workflows run `pnpm build:web` before the pack, and `pnpm bui
 
 ### Check a downloaded tarball
 
-`release:smoke` takes an optional path, so it also checks a downloaded tarball: `node apps/shipfr/scripts/smoke.ts ~/Downloads/shipfr-0.13.0-beta.1.tgz`.
+`release:smoke` takes an optional path, so it also checks a downloaded tarball: `node apps/shipfr/scripts/smoke.ts ~/Downloads/shipfr-0.13.0-beta.2.tgz`.
 It needs only Node and npm, and this checkout, for its fixtures and `playwright-core` (`pnpm install`).
 It uses a temporary HOME, npm prefix, npm cache and `SHIPFR_HOME`, a dead registry address and npm's offline mode, and removes them when it passes.
 

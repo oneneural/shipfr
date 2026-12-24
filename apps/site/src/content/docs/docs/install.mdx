@@ -133,7 +133,7 @@ Upgrade by running the install command again. npm installs the release tagged `l
 npm install -g @oneneural/shipfr
 ```
 
-To install an exact version, name it: `npm install -g @oneneural/shipfr@0.13.0-beta.1`. Each release is also on [GitHub's releases page](https://github.com/oneneural/shipfr/releases) as `shipfr-<version>.tgz` with its SHA-256, the same bytes npm holds: check it with `shasum -a 256 -c shipfr-<version>.tgz.sha256`, then `npm install -g ./shipfr-<version>.tgz`.
+To install an exact version, name it: `npm install -g @oneneural/shipfr@0.13.0-beta.2`. Each release is also on [GitHub's releases page](https://github.com/oneneural/shipfr/releases) as `shipfr-<version>.tgz` with its SHA-256, the same bytes npm holds: check it with `shasum -a 256 -c shipfr-<version>.tgz.sha256`, then `npm install -g ./shipfr-<version>.tgz`.
 
 If you installed a pre-release from its tarball, that package is `shipfr`, and npm refuses `@oneneural/shipfr` beside it with `EEXIST`, since both own the `shipfr` command. Remove the old one first. Your projects and ShipFR's data folder stay as they are.
 
