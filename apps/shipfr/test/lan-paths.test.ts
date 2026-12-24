@@ -13,9 +13,10 @@ import {
 	type ShipfrApi,
 } from "@shipfr/contracts";
 import { createEventLog, createServiceApp } from "@shipfr/service";
-import { describe, expect, it, onTestFinished } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { createServing } from "../src/compose.ts";
 import { machine, NO_GIT_MAINTENANCE } from "./harness.ts";
+import { inJson, tilded } from "./tilde.ts";
 
 // ADR 0034 (2026-12-09): with the network setting on, a page off loopback is told no place on the machine ShipFR runs
 // on. The service answers it every read it may call, through the real core, with no absolute path, no home and no data
@@ -38,13 +39,16 @@ const SIDE = "My Projects/side atlas";
 const PLACE_KEY = /^(?:path|folder|dir|root|checkout|cwd|worktree|.+_(?:path|folder|dir|root))$/;
 const ABSOLUTE = /^(?:\/|~|[A-Za-z]:[\\/]|\\\\)/;
 
-/** What a page's answer gives away of this machine: its places by name, in a field or in words. */
+/** What a page's answer, as JSON text, gives away of this machine: its places by name, in a field or in words. */
 function leaks(text: string, root: string): string[] {
 	const found: string[] = [];
-	if (text.includes(root)) found.push(`names a path: ${around(text, root)}`);
+	const place = inJson(root);
+	if (text.includes(place)) found.push(`names a path: ${around(text, place)}`);
 	if (text.includes("side atlas"))
 		found.push(`names part of a folder: ${around(text, "side atlas")}`);
-	if (text.includes("~/")) found.push(`names a home path: ${around(text, "~/")}`);
+	for (const tilde of new Set(["~/", inJson(tilded(""))])) {
+		if (text.includes(tilde)) found.push(`names a home path: ${around(text, tilde)}`);
+	}
 	const walk = (value: unknown, at: string): void => {
 		if (Array.isArray(value)) {
 			for (const [index, item] of value.entries()) walk(item, `${at}[${index}]`);
@@ -140,13 +144,19 @@ async function workspace(m: M): Promise<void> {
 	await ok(m, ["issue", "claim", "ATL-43", "--actor", "agent", "--start"], atlas);
 }
 
+/** Closed here, before the harness's own afterEach removes the machine: Windows removes no file still open. */
+const serving: { close(): unknown }[] = [];
+afterEach(async () => {
+	for (const served of serving.splice(0)) await served.close();
+});
+
 /** The service app over the real core, listening on the network, as `shipfr service start` makes it with the setting on. */
 function service(m: M) {
 	const served = createServing(
 		{ env: { HOME: m.home, SHIPFR_HOME: m.data }, platform: process.platform, home: m.home },
 		() => undefined,
 	)(createEventLog());
-	onTestFinished(() => served.close());
+	serving.push(served);
 	const events = createEventLog();
 	const status = (requests: number): ServiceStatus => ({
 		running: true,
@@ -326,7 +336,7 @@ describe("a page on the network is told no place on the ShipFR machine (AC-1, AC
 			for (const leak of leaks(text, m.root)) problems.push(`${method}: ${leak}`);
 			const loopback = await page("loopback", API_ROUTES[method], input);
 			const shown = await loopback.text();
-			if (shown.includes(m.root)) withPaths.push(method);
+			if (shown.includes(inJson(m.root))) withPaths.push(method);
 			for (const difference of differences(JSON.parse(shown), JSON.parse(text), m.root)) {
 				problems.push(`${method}: differs from loopback beyond its paths at ${difference}`);
 			}
@@ -371,14 +381,14 @@ describe("a page on the network is told no place on the ShipFR machine (AC-1, AC
 		expect(lan.value.home.path).toBe("");
 		const gone = lan.value.projects.find((project) => project.state === "missing");
 		expect(gone?.path).toBe("");
-		expect(JSON.stringify(gone?.diagnostics)).not.toContain(m.root);
+		expect(JSON.stringify(gone?.diagnostics)).not.toContain(inJson(m.root));
 		// The paused project's warning names its folder, spaces and all, on loopback; on the network, none of it.
 		// A search warns of it, an answer that names no place of that project's own.
 		const paused = async (where: "lan" | "loopback"): Promise<string | undefined> => {
 			const text = await (await page(where, API_ROUTES.search, INPUTS.search ?? {})).text();
 			return (text.match(/"code":"project\.branch_switched"[^}]*?"message":"([^"]*)"/) ?? [])[1];
 		};
-		expect(await paused("loopback")).toContain(join(m.home, "dev", SIDE));
+		expect(await paused("loopback")).toContain(inJson(join(m.home, "dev", SIDE)));
 		expect(await paused("lan")).toBe(
 			"a folder on the machine ShipFR runs on is on spike, not its home branch main: these are that branch's files, and ShipFR's writes and claims are paused until it switches back.",
 		);
@@ -408,14 +418,14 @@ describe("a page on the network is told no place on the ShipFR machine (AC-1, AC
 		const archived = await page("lan", API_ROUTES.archiveProject, { cwd: "/", ref: "NOT" });
 		const text = await archived.text();
 		expect(archived.status).toBe(200);
-		expect(text).not.toContain(m.root);
+		expect(text).not.toContain(inJson(m.root));
 		expect(
 			(JSON.parse(text) as Outcome<ProjectArchiveResult>).ok && JSON.parse(text).value.project.path,
 		).toBe("");
 		const created = await page("lan", API_ROUTES.createIssue, { scope, title: "From the network" });
 		const createdText = await created.text();
 		expect(created.status).toBe(200);
-		expect(createdText).not.toContain(m.root);
+		expect(createdText).not.toContain(inJson(m.root));
 	});
 
 	it("streams a page on the network each change with no path, and loopback with its path", async () => {
@@ -440,7 +450,7 @@ describe("a page on the network is told no place on the ShipFR machine (AC-1, AC
 		const lan = await framesUntil(lanStream, changed);
 		const loopback = await framesUntil(loopbackStream, changed);
 		expect(lan).toContain('"key":"ATL","path":""');
-		expect(lan).not.toContain(m.root);
-		expect(loopback).toContain(join(m.home, "dev", "atlas"));
+		expect(lan).not.toContain(inJson(m.root));
+		expect(loopback).toContain(inJson(join(m.home, "dev", "atlas")));
 	});
 });

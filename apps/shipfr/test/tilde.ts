@@ -31,6 +31,11 @@ export function shellPath(path: string): string {
 	return process.platform === "win32" ? `'${path}'` : path;
 }
 
+/** A path as JSON text holds it, without its quotes: as it is, or with each `\` doubled on Windows. */
+export function inJson(path: string): string {
+	return JSON.stringify(path).slice(1, -1);
+}
+
 /**
  * Output a docs page shows, with its `~/…` paths as ShipFR prints them here for the test's `home`: `pasted` after
  * `shipfr import <reader>`, `tilded` elsewhere. On macOS and Linux it is the page's text as it is.

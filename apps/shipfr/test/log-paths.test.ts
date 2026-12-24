@@ -1,5 +1,5 @@
 import { readdirSync, readFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 
@@ -100,7 +100,7 @@ describe("the log funnel's guard", () => {
 		for (const folder of SOURCES) {
 			for (const file of sources(join(root, folder))) {
 				const count = readFileSync(file, "utf8").match(DIRECT)?.length ?? 0;
-				if (count > 0) found[relative(root, file)] = count;
+				if (count > 0) found[relative(root, file).split(sep).join("/")] = count;
 			}
 		}
 		expect(found).toStrictEqual(ALLOWED);

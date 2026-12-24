@@ -1,8 +1,9 @@
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { machine } from "./harness.ts";
+import { inJson } from "./tilde.ts";
 
 // ADR 0031 ("Without planning records, offline"): a project without epics reads and writes as before. Each command's
 // `--json` on the Atlas fixture is compared with what ShipFR printed before epics existed (recorded from main at
@@ -28,9 +29,15 @@ const COMMANDS: readonly (readonly [string, readonly string[]])[] = [
 	["issue-list-after", ["issue", "list"]],
 ];
 
-/** The output with the machine's folder and every modification time replaced, pretty-printed for review. */
+/**
+ * The output with the machine's folder and every modification time replaced, pretty-printed for review. A path under that
+ * folder is written with `/`, as the golden files have it, on Windows too.
+ */
 function normalized(stdout: string, root: string): string {
-	const value = JSON.parse(stdout.split(root).join("<root>")) as unknown;
+	const text = stdout
+		.replaceAll(inJson(root), "<root>")
+		.replace(/<root>[^"]*/g, (path) => path.replaceAll(inJson(sep), "/"));
+	const value = JSON.parse(text) as unknown;
 	const walk = (node: unknown): unknown => {
 		if (Array.isArray(node)) return node.map(walk);
 		if (node === null || typeof node !== "object") return node;

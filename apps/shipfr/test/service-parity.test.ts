@@ -15,6 +15,7 @@ import { describe, expect, it } from "vitest";
 import { main } from "../src/compose.ts";
 import { machine, type Run } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
+import { inJson } from "./tilde.ts";
 
 // AC3: with the service running, every command gives the same output, exit code and file bytes as in-process.
 // Two identical machines run the same steps, one with the service running; every command runs readable and with
@@ -182,6 +183,7 @@ function normaliser(m: Machine, since: number) {
 	const recent = (ms: number): boolean => ms >= since - 1000 && ms <= Date.now() + 1000;
 	const base = (text: string): string =>
 		text
+			.replaceAll(inJson(m.root), "<root>")
 			.replaceAll(m.root, "<root>")
 			.replace(/\b[0-9a-f]{8}-[0-9a-f]{4}-7[0-9a-f]{3}-[89ab][0-9a-f]{3}-[0-9a-f]{12}\b/g, (uid) =>
 				recent(Number.parseInt(uid.replace("-", "").slice(0, 12), 16)) ? "<uid>" : uid,

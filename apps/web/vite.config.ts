@@ -1,6 +1,6 @@
 import { Buffer } from "node:buffer";
 import { realpathSync } from "node:fs";
-import { join, resolve } from "node:path";
+import { join, resolve, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import tailwindcss from "@tailwindcss/vite";
 import react from "@vitejs/plugin-react";
@@ -19,7 +19,7 @@ export function bundledFiles(): Plugin {
 	const files = new Set<string>();
 	const add = (id: string): void => {
 		const path = resolve(root, id.replace(/[?#].*$/, ""));
-		if (path.includes("/node_modules/")) files.add(path);
+		if (path.includes(`${sep}node_modules${sep}`)) files.add(path);
 	};
 	return {
 		name: "shipfr-bundled-files",

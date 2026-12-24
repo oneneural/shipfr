@@ -11,7 +11,7 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { TrustRecord } from "@shipfr/contracts";
 import type { ClaimDecision, ClaimRecord } from "@shipfr/core";
@@ -189,7 +189,7 @@ describe("a restore's folders", () => {
 		const folders = createRestoreFolders(tempFolder());
 		expect(await folders.inspect(target)).toStrictEqual({ kind: "missing" });
 		const staging = await folders.stage(target);
-		expect(staging.path).toMatch(/\/\.atlas\.restore-[0-9a-f]{8}$/);
+		expect(relative(home, staging.path)).toMatch(/^\.atlas\.restore-[0-9a-f]{8}$/);
 		const bytes = new TextEncoder().encode("# Atlas\n");
 		const sha = await staging.file(".shipfr/project.md", bytes, AT);
 		expect(sha).toBe(createHash("sha256").update(bytes).digest("hex"));

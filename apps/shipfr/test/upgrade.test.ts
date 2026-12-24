@@ -10,7 +10,7 @@ import {
 	statSync,
 	writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
@@ -151,8 +151,7 @@ async function upgradable(m: M): Promise<string> {
 	const atlas = m.project("atlas");
 	const write = (path: string, text: string): void => {
 		const at = join(atlas, ".shipfr", path);
-		const folder = at.slice(0, at.lastIndexOf("/"));
-		mkdirSync(folder, { recursive: true });
+		mkdirSync(dirname(at), { recursive: true });
 		writeFileSync(at, text);
 	};
 	write("issues/ATL-50-keep-every-byte.md", KEPT);
