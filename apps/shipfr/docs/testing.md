@@ -48,6 +48,8 @@ The end-to-end tests copy the byte-exact projects in `test/fixtures/` into a new
 
 The temporary folder is a real path from the root's `test/temp.ts` (`tempRoot`), as ShipFR records one: the native real path, which on Windows also expands an 8.3 short name such as `RUNNER~1`.
 A test that expects a path in ShipFR's output takes it from `test/tilde.ts`, which writes it as this system shows it: `tilded` for `~/dev/atlas` (`~\dev\atlas` on Windows), `pasted` and `shellPath` for one in a command to paste (whole on Windows), `documented` for output a docs page shows, and `inJson` for one inside JSON text (each `\` doubled on Windows).
+A test that expects a file's mode uses `test/private.ts`: `expectPrivate` for a file in a data folder ShipFR made (the mode, and on Windows the access list), `expectMode` for any other (on Windows only the read-only attribute is left of a mode).
+A folder that can't be written or listed comes from `test/read-only-folder.ts`, since `chmod` on a folder keeps no one out on Windows.
 
 They run every command in-process and check:
 

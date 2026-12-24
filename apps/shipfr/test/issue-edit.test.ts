@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { IssueEdit, IssueShow } from "@shipfr/contracts";
 import type { FileOps } from "@shipfr/store";
 import { describe, expect, it } from "vitest";
+import { readOnlyFolder } from "../../../test/read-only-folder.ts";
 import { failed, fixtureBytes, machine, snapshot, success } from "./harness.ts";
 import { tilded } from "./tilde.ts";
 
@@ -336,13 +337,13 @@ describe("shipfr issue edit --status", () => {
 			const { m, atlas } = await registered();
 			const folder = join(atlas, ISSUES);
 			const before = snapshot(atlas);
-			chmodSync(folder, 0o555);
+			const writable = readOnlyFolder(folder);
 			try {
 				const run = await m.run(["issue", "edit", "ATL-43", "--status", "done", "--json"], atlas);
 				expect(run.code).toBe(6);
 				expect(failed(run).error).toMatchObject({ code: "io.failure", category: "io_failure" });
 			} finally {
-				chmodSync(folder, 0o755);
+				writable();
 			}
 			expect(snapshot(atlas)).toStrictEqual(before);
 		},

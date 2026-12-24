@@ -1,12 +1,4 @@
-import {
-	appendFileSync,
-	chmodSync,
-	lstatSync,
-	readdirSync,
-	readFileSync,
-	renameSync,
-	statSync,
-} from "node:fs";
+import { appendFileSync, lstatSync, readdirSync, readFileSync, renameSync } from "node:fs";
 import { join } from "node:path";
 import {
 	DIAGNOSTICS_SECTIONS,
@@ -16,6 +8,8 @@ import {
 	type Outcome,
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
+import { expectMode } from "../../../test/private.ts";
+import { unlistableFolder } from "../../../test/read-only-folder.ts";
 import { main } from "../src/compose.ts";
 import { failed, machine, success } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
@@ -70,9 +64,9 @@ function snapshot(folder: string): Record<string, string> {
 }
 
 /** Folders a test made unreadable, given back after it so the machine can be removed. */
-const unlock: string[] = [];
+const unlock: (() => void)[] = [];
 afterEach(() => {
-	for (const path of unlock.splice(0)) chmodSync(path, 0o700);
+	for (const undo of unlock.splice(0)) undo();
 });
 
 async function registered(): Promise<{ m: M; atlas: string }> {
@@ -107,7 +101,7 @@ describe("shipfr diagnostics", () => {
 		expect(run.code).toBe(0);
 		const file = join(atlas, NAME);
 		expect(bundles(m.root)).toEqual([file]);
-		expect(statSync(file).mode & 0o777).toBe(0o600);
+		expectMode(file, 0o600);
 		const bundle = read(file);
 		expect(bundle.format).toBe("shipfr-diagnostics");
 		expect(bundle.version).toBe(1);
@@ -143,7 +137,7 @@ describe("shipfr diagnostics", () => {
 		);
 		expect(named.data.path).toBe(join(atlas, "named.json"));
 		expect(named.data.sections.map((section) => section.name)).toEqual([...DIAGNOSTICS_SECTIONS]);
-		expect(statSync(named.data.path).mode & 0o777).toBe(0o600);
+		expectMode(named.data.path, 0o600);
 		const piped = await m.run(["diagnostics", "--output", "-"], atlas);
 		expect(piped.code).toBe(0);
 		expect((JSON.parse(piped.stdout) as DiagnosticsBundle).format).toBe("shipfr-diagnostics");
@@ -337,8 +331,7 @@ describe("shipfr diagnostics", () => {
 		);
 		expect(files).toContain(".shipfr/issues/<file>.md");
 
-		chmodSync(issues, 0o000);
-		unlock.push(issues);
+		unlock.push(unlistableFolder(issues));
 		const run = await m.run(["diagnostics", "--output", "unreadable.json"], atlas);
 		expect(run.code, run.stderr).toBe(0);
 		const [atl] = read(join(atlas, "unreadable.json")).projects;

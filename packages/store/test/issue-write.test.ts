@@ -15,6 +15,7 @@ import { join } from "node:path";
 import { PortFailure } from "@shipfr/core";
 import { revisionOf } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
+import { keptMode } from "../../../test/private.ts";
 import { readOnlyFolder } from "../../../test/read-only-folder.ts";
 import { skipped } from "../../../test/skips.ts";
 import { createFileContentStore, createFileProjectLocks, type FileOps } from "../src/index.ts";
@@ -40,11 +41,6 @@ const NAME = "ATL-42-add-email-sign-in.md";
 const PROJECT_UID = "019b3fa1-2ce8-7000-8000-000000000001";
 const isRoot = process.getuid?.() === 0;
 const ROOT_WRITES = isRoot ? "root writes any file, in any folder" : undefined;
-/**
- * The mode a file or folder given `mode` reads back: Windows keeps only the read-only attribute, so a writable one
- * reads 0666 whatever it was given (who else may read it is the ACL's, SHIP-364.6).
- */
-const kept = (mode: number): number => (process.platform === "win32" ? 0o666 : mode);
 
 function project(text = ISSUE): { root: string; file: string; original: Buffer } {
 	const root = tempFolder();
@@ -112,7 +108,7 @@ describe("setting an issue's status on disk", () => {
 			body: "New\r\n",
 			modifiedAt: statSync(file).mtime.toISOString(),
 		});
-		expect(statSync(file).mode & 0o777).toBe(kept(0o640));
+		expect(statSync(file).mode & 0o777).toBe(keptMode(0o640));
 		expect(entries(root)).toStrictEqual([NAME]);
 	});
 
@@ -163,7 +159,7 @@ describe("setting an issue's status on disk", () => {
 			body: null,
 			modifiedAt: statSync(file).mtime.toISOString(),
 		});
-		expect(statSync(file).mode & 0o7777).toBe(kept(0o640));
+		expect(statSync(file).mode & 0o7777).toBe(keptMode(0o640));
 		expect(entries(root)).toStrictEqual([NAME]);
 	});
 
@@ -171,7 +167,7 @@ describe("setting an issue's status on disk", () => {
 		const { root, file, original } = project();
 		chmodSync(file, mode);
 		await createFileContentStore().editIssueFields(root, NAME, edit(original));
-		expect(statSync(file).mode & 0o7777).toBe(kept(mode));
+		expect(statSync(file).mode & 0o7777).toBe(keptMode(mode));
 	});
 
 	it("writes nothing when the bytes already hold the status", async () => {
@@ -373,7 +369,7 @@ describe("project locks", () => {
 			during = existsSync(join(data, "locks", `${UID}.lock`));
 		});
 		expect(during).toBe(true);
-		expect(statSync(join(data, "locks")).mode & 0o777).toBe(kept(0o700));
+		expect(statSync(join(data, "locks")).mode & 0o777).toBe(keptMode(0o700));
 		expect(readdirSync(join(data, "locks"))).toStrictEqual([]);
 	});
 

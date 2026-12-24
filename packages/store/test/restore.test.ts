@@ -17,6 +17,7 @@ import type { TrustRecord } from "@shipfr/contracts";
 import type { ClaimDecision, ClaimRecord } from "@shipfr/core";
 import { PortFailure } from "@shipfr/core";
 import { afterEach, describe, expect, it } from "vitest";
+import { expectMode } from "../../../test/private.ts";
 import {
 	createFileRuntimeStore,
 	createRestoreFolders,
@@ -316,9 +317,9 @@ describe("trusted review keys", () => {
 		const keys = createTrustedKeys(data);
 		await keys.trust(KEY, KEY_ID, project([review]));
 		const folder = join(data, "review-keys");
-		expect(statSync(folder).mode & 0o777).toBe(0o700);
-		expect(statSync(join(folder, `${KEY_ID}.key`)).mode & 0o777).toBe(0o400);
-		expect(statSync(join(folder, `${KEY_ID}.json`)).mode & 0o777).toBe(0o600);
+		expectMode(folder, 0o700);
+		expectMode(join(folder, `${KEY_ID}.key`), 0o400);
+		expectMode(join(folder, `${KEY_ID}.json`), 0o600);
 		expect(readFileSync(join(folder, `${KEY_ID}.key`)).equals(KEY)).toBe(true);
 		expect(await keys.read(KEY_ID)).toStrictEqual({
 			schema_version: 1,

@@ -7,7 +7,6 @@ import {
 	readdirSync,
 	readFileSync,
 	rmSync,
-	statSync,
 	writeFileSync,
 } from "node:fs";
 import { dirname, join } from "node:path";
@@ -16,9 +15,10 @@ import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { Envelope, ProjectUpgrade } from "@shipfr/contracts";
-import { openZipFile } from "@shipfr/store";
+import { nodeFolderGuard, openZipFile } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
+import { expectPrivate } from "../../../test/private.ts";
 import { diedAt } from "./crash-point.ts";
 import { failed, machine, type Run, snapshot, success } from "./harness.ts";
 import { INDEXED, READS } from "./read-commands.ts";
@@ -328,7 +328,7 @@ describe("project upgrade, with the test step", () => {
 		const path = result.snapshot?.path ?? "";
 		expect(path.startsWith(join(m.data, "backups", "ATL-"))).toBe(true);
 		expect(path).toMatch(/-\d{8}T\d{6}Z-pre-upgrade\.zip$/);
-		expect(statSync(path).mode & 0o777).toBe(0o600);
+		await expectPrivate(path, 0o600, nodeFolderGuard.read);
 		// The snapshot holds the files as they were before the first write, and no review key.
 		const zip = await openZipFile(path);
 		try {
