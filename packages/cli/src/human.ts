@@ -1,4 +1,4 @@
-// Human output, one module per command group (packages/cli/README.md says where a new one goes). Commands call it as
+// Human output, one module per command group (packages/cli/docs/code.md says where a new one goes). Commands call it as
 // `human.<renderer>`.
 export * from "./human/activity.ts";
 export * from "./human/agent.ts";

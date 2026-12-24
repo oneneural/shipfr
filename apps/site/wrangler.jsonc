@@ -1,5 +1,5 @@
 // shipfr.dev on Cloudflare Workers: static assets only, no Worker script (decision-71). Workers Builds runs the build
-// and deploys dist on every merge to main; README.md gives the build settings. This file is the source of truth for
+// and deploys dist on a merge to main that changes a watch path; docs/deploy.md gives the build settings. This file is the source of truth for
 // where the Worker answers, so a deploy keeps it: shipfr.dev as its custom domain, and its workers.dev and preview URLs
 // on (both default on, said here so a deploy doesn't warn), because preview links serve pull requests. `previews` is
 // what `wrangler preview`, the build's preview command, needs to run at all; empty, it keeps the defaults.
