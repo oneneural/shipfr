@@ -530,7 +530,7 @@ The claim starts with 0.13.0-beta.2, not on publication day: decision-84 publish
 
 - **The platform suite, on every push to `main`,** on `windows-latest` (3 shards) and `macos-latest` (2 shards), beside every test on Linux. The first run green on all three is 48974697089, at 23593da9: on Windows 59 files, 1,041 tests passed and 23 skipped, each with its reason, SHIP-364.13's four tests among those passed; on macOS 59 files, 1,042 passed and 22 skipped.
 - **The smoke test, on every release.** The v0.13.0-beta.1 Release, run 48925993265, installed its tarball and ran it on `ubuntu-latest`, `windows-latest` and `macos-latest`. macOS runs on GitHub now that the repo is public, in place of decision-82's check on a Mac.
-- **Every test on Windows, once,** which [the claim waits for](#summary). The first full run, 48976103596 at 1a3433cb, failed 196 tests in 73 files; SHIP-364.15 to SHIP-364.26 and SHIP-364.29 fixed what it showed, in the product and in the tests. FULL_WINDOWS_RUN
+- **Every test on Windows, once,** which [the claim waits for](#summary). The first full run, 48976103596 at 1a3433cb, failed 196 tests in 73 files; SHIP-364.15 to SHIP-364.26, SHIP-364.29 and SHIP-364.30 fixed what it showed, in the product and in the tests. The second, 51589914901 at 7b525dfd, had one failure left (9,089 passed, 1 failed, 55 skipped), a test that checks a Unix mode, which SHIP-364.30 fixed. The third, 51605458542, is on that fix, the same tree as `main` at 9c456ca1: FULL_WINDOWS_RUN
 
 What a person can meet on Windows, said on [the web app's page](https://shipfr.dev/docs/web-app/):
 
