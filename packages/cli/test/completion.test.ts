@@ -428,6 +428,8 @@ describe.skipIf(!HAS.zsh)(named("zsh", "zsh completes"), () => {
 	/**
 	 * The line zsh leaves after completing each line, run by compsys in an interactive zsh on a terminal (zpty): a key
 	 * runs complete-word, then writes the line to a file. The driver waits for every line to arrive, at most 30 s.
+	 * The key is Ctrl-G, which no terminal takes for itself: the lines are typed while zsh starts, and until then a
+	 * Mac's terminal swallows its status key, Ctrl-T.
 	 */
 	const zsh = (lines: readonly string[]): string[] => {
 		const out = join(root, "zsh-lines");
@@ -439,10 +441,10 @@ describe.skipIf(!HAS.zsh)(named("zsh", "zsh completes"), () => {
 				[
 					`autoload -U compinit; compinit -u -D; source ${shQuote(scripts.zsh)}`,
 					`_t() { zle complete-word; print -r -- "$BUFFER" >> ${shQuote(out)}; BUFFER=; }`,
-					"zle -N _t; bindkey '^T' _t",
+					"zle -N _t; bindkey '^G' _t",
 				].join("; "),
 			)}`,
-			...lines.map((line) => `zpty -w -n z ${shQuote(line)}$'\\C-t'`),
+			...lines.map((line) => `zpty -w -n z ${shQuote(line)}$'\\C-g'`),
 			`for i in {1..300}; do (( $(wc -l < ${shQuote(out)}) >= ${lines.length} )) && break; sleep 0.1; done`,
 			"zpty -d z",
 		].join("\n");
