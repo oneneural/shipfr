@@ -68,7 +68,7 @@ The filesystem adapters core runs on: the user data folder, the project registry
   It hints `documents` with project-relative paths, or `all` when a folder came or went.
   `checkDocuments()` walks the mounts again and compares each document's stats and the set of folders, naming the paths in folders beyond the cap as `unwatched`; `mounts(next)` follows new mounts, opening and closing only the folders that differ; `folders()` counts them.
 - `scanMount(root, mount, filter)` (in `documents.ts`): the one synchronous walk of a mount that `listMount` (doc list and search), the watcher and its check share.
-- `isProcessAlive(pid)`: whether a process with that pid runs on this host, the same check the locks use for a dead holder; `shipfr service stop` uses it to answer only once the service has exited.
+- `isProcessAlive(pid)`: whether a process with that pid runs on this host, the check the locks use for a holder [on this computer](docs/data-folder.md#whose-lock-it-is); `shipfr service stop` uses it to answer only once the service has exited.
 
 - `readClientConfig(path, format)`, `entryState`, `planEntry`, `writeClientEntry({ path, format, name, entry, replace })` (in `client-config.ts`):
   an MCP client's own file, Claude Code's `.mcp.json` (`json`) or Codex's `config.toml` (`toml`), for `shipfr mcp setup` and `mcp doctor` ([ADR 0015](../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#with---write-add-the-entry-and-nothing-else)).

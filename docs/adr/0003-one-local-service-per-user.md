@@ -57,3 +57,17 @@ The boundary stays the user, and 127.0.0.1 stays the default. Two settings in th
 ## 2026-12-09: The service on Windows (ADR 0036)
 
 On Windows the service's spawn sets `windowsHide`, so no console window opens, and a port Windows reserves (EACCES on bind) gets its own message and hint. The boundary, the token file and the routing are unchanged. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#what-windows-support-means-ship-197-calls-4-7-to-11) records the change, to be confirmed by the first run on a Windows runner; "Windows is untested" holds until its support claim is made.
+
+## 2026-12-24: Whose lock it is after a rename (SHIP-399)
+
+A lock was stale only when its host name was this computer's and its pid was gone. After a restart under another host name, which macOS can give a Mac by itself, a lock left behind blocked `service start`, `status` and `open` until someone deleted it ([issue 362](https://github.com/oneneural/shipfr/issues/362)). The same rule could break a live lock: from another process table under the same host name, a live service's pid isn't visible.
+
+- **A lock names where it was written.** Every lock file gains an optional `machine`: a hash of the computer's id, its boot and, on Linux, its process table and network. The [data folder](../../packages/store/docs/data-folder.md#whose-lock-it-is) has its sources and the rules. A lock is broken only when its process is certainly gone; whatever can't be told is left, and the error names who wrote it and what to delete.
+- **An id alone isn't proof.** Containers can carry their host's machine id, and cloned machines share one. So a lock from another boot is broken only on this computer's own disk, and a boot id mounted over the kernel's isn't read as one. Two boots that differ are then two kernels' or one computer restarted, and a sandboxed kernel (gVisor, Kata) shares a folder only over 9p, FUSE or virtiofs, never an own disk.
+- **Process tables are compared within one boot only.** WSL2 and containers get another one at each start, so after a restart they say nothing, and a lock left there is recovered as before.
+- **A container restarted under its own host name while the computer stays up is refused now,** where its lock used to be broken: it can't be told from a container beside it that still runs. A service's lock with its record is still recovered in the same network, where a refused connection shows that nothing runs.
+- **Nothing answering proves nothing elsewhere.** A record whose address answered nothing had its lock removed, whoever wrote it, so `service stop` or `start` on one computer removed the files of a service running on another that shares the data folder, or in another network of the same one. That counts now only for a lock written on this computer and in this network (`machine.net` on Linux).
+- **Older locks** carry only the name. Under another one they can't be judged, so a lock left by 0.13.0-beta.1 needs one last removal by hand.
+- **Windows is refused, with the message** ([ADR 0036](0036-windows-support-release-channels-and-publishing.md#2026-12-24-a-lock-after-a-rename-on-windows-ship-399)).
+
+Not seen on a Mac: a restart with a rename. The likely cause of the lock left without a record is a shutdown that ends the service between removing its record and its lock, while it closes its file watchers.

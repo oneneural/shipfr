@@ -1,16 +1,20 @@
 import { randomBytes } from "node:crypto";
 import { readFile } from "node:fs/promises";
 import { hostname, platform } from "node:os";
+import { dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { PortFailure } from "@shipfr/core";
 import { type FileOps, heldOnWindows, plainFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
+import { type LockMachine, type Machine, parseLockMachine, thisMachine } from "./machine.ts";
 
 export interface LockHolder {
 	readonly pid: number;
 	readonly host: string;
 	readonly created_at: string;
 	readonly token: string;
+	/** Where it was written (SHIP-399); absent when its writer couldn't tell, or was an older ShipFR. */
+	readonly machine?: LockMachine;
 }
 
 export interface LockOptions {
@@ -28,6 +32,8 @@ export interface LockOptions {
 	readonly platform?: NodeJS.Platform;
 	/** The time now in milliseconds, for the deadline; tests pass a fake clock. */
 	readonly now?: () => number;
+	/** This computer, named in the lock and used to judge another's; tests pass their own. */
+	readonly machine?: Machine;
 }
 
 /**
@@ -38,8 +44,8 @@ export interface LockOptions {
 const LONGEST_WAITS = 10;
 
 /**
- * Runs `work` holding an exclusive lock file at `path`: created with O_EXCL and holding the owner's pid, host and a
- * token. A lock left by a process on this host that no longer runs is broken; a live one is waited for, then
+ * Runs `work` holding an exclusive lock file at `path`: created with O_EXCL and holding the owner's pid, host, computer
+ * and a token. A lock left by a process that no longer runs (`judgeLock`) is broken; any other is waited for, then
  * reported as `store.locked`; a new holder, one that took the lock as the last let go, is waited for afresh, within
  * `LONGEST_WAITS` timeouts in all. Only the owner's token releases the lock.
  */
@@ -53,13 +59,17 @@ export async function withLock<T>(
 		open: create = plainFileOps.open,
 		platform: os = platform(),
 		now = Date.now,
+		machine = thisMachine,
 	}: LockOptions = {},
 ): Promise<T> {
+	// Only what is known already: an uncontended write never starts a process.
+	const known = machine.known();
 	const holder: LockHolder = {
 		pid: process.pid,
 		host: hostname(),
 		created_at: new Date().toISOString(),
 		token: randomBytes(8).toString("hex"),
+		...(known === null ? {} : { machine: known }),
 	};
 	const start = now();
 	const longest = start + timeoutMs * LONGEST_WAITS;
@@ -68,27 +78,25 @@ export async function withLock<T>(
 	for (;;) {
 		if (await tryCreate(path, holder, create, os)) break;
 		const current = await readHolder(path);
-		const stale = current !== null && isStale(current);
-		// A stale lock that can't be removed (Windows refuses while another program has it open) waits as a live one;
-		// the next pass reads its holder again before trying once more.
-		if (stale && (await removeIfToken(path, current.token, unlink))) continue;
 		if (current !== null && current.token !== seen) {
 			// Another token: the holder waited for let go, and this one took the lock first. The wait is for it now.
 			if (seen !== null) deadline = Math.min(now() + timeoutMs, longest);
 			seen = current.token;
 		}
-		if (now() >= deadline) {
-			const who =
-				current === null
-					? ""
-					: ` (pid ${current.pid} on ${current.host}, since ${current.created_at}${stale ? ", no longer running" : ""})`;
-			throw new PortFailure({
-				code: "store.locked",
-				message: `${stale ? "A ShipFR process that no longer runs left" : "Another ShipFR process holds"} ${path}${who}.`,
-				hint: "Try again in a moment. If no ShipFR process is running, delete the lock file.",
-				details: { path, ...(current === null ? {} : { pid: current.pid, host: current.host }) },
-			});
+		const late = now() >= deadline;
+		let judged: JudgedLock | null = null;
+		if (current !== null) {
+			const me = machine.known();
+			// macOS' tools are asked only where their answer can change what happens: not while a live holder has its
+			// wait, which a slow answer would use up.
+			const all = late || !isProcessAlive(current.pid) ? await machine.load() : me;
+			judged = await judgeLock(current, dirname(path), all, machine);
 		}
+		const stale = judged?.dead === true;
+		// A stale lock that can't be removed (Windows refuses while another program has it open) waits as a live one;
+		// the next pass reads its holder again before trying once more.
+		if (stale && current !== null && (await removeIfToken(path, current.token, unlink))) continue;
+		if (late) throw locked(path, current, judged);
 		await sleep(retryMs);
 	}
 	try {
@@ -96,6 +104,31 @@ export async function withLock<T>(
 	} finally {
 		await removeIfToken(path, holder.token, unlink);
 	}
+}
+
+/** The `store.locked` failure for the lock at `path`, as its holder was last judged. */
+function locked(path: string, holder: LockHolder | null, judged: JudgedLock | null): PortFailure {
+	const details = { path, ...(holder === null ? {} : { pid: holder.pid, host: holder.host }) };
+	if (holder !== null && judged !== null && judged.from !== "here") {
+		const { written, unless } = elsewhere(holder, judged.from, "process");
+		return new PortFailure({
+			code: "store.locked",
+			message: `${path} was written at ${holder.created_at} ${written}.`,
+			hint: `${unless}, delete the lock file, then try again.`,
+			details,
+		});
+	}
+	const stale = judged?.dead === true;
+	const who =
+		holder === null
+			? ""
+			: ` (pid ${holder.pid} on ${holder.host}, since ${holder.created_at}${stale ? ", no longer running" : ""})`;
+	return new PortFailure({
+		code: "store.locked",
+		message: `${stale ? "A ShipFR process that no longer runs left" : "Another ShipFR process holds"} ${path}${who}.`,
+		hint: "Try again in a moment. If no ShipFR process is running, delete the lock file.",
+		details,
+	});
 }
 
 /**
@@ -127,7 +160,10 @@ async function tryCreate(
 async function readHolder(path: string): Promise<LockHolder | null> {
 	try {
 		const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
-		return isHolder(parsed) ? parsed : null;
+		if (!isHolder(parsed)) return null;
+		const { pid, host, created_at, token } = parsed;
+		const machine = parseLockMachine((parsed as { machine?: unknown }).machine);
+		return { pid, host, created_at, token, ...(machine === null ? {} : { machine }) };
 	} catch {
 		return null;
 	}
@@ -144,9 +180,96 @@ function isHolder(value: unknown): value is LockHolder {
 	);
 }
 
-/** A lock is stale only when its holder ran on this host and that process is gone. */
-export function isStale(holder: LockHolder): boolean {
-	return holder.host === hostname() && !isProcessAlive(holder.pid);
+/**
+ * Where a lock was written, as seen from here: `here`, where its pid can be looked up; on another `computer`; in another
+ * `container` or sandbox, with a process table of its own; or under another host `name`, which may be this computer's
+ * earlier one or another computer's.
+ */
+export type LockFrom = "here" | "computer" | "container" | "name";
+
+export interface JudgedLock {
+	/** Its process is certainly gone, so the lock may be broken. */
+	readonly dead: boolean;
+	readonly from: LockFrom;
+	/**
+	 * Its service would answer at 127.0.0.1 here if it ran: the lock was written on this computer, in this process's
+	 * network. Only then does a refused connection there show that it is gone, its pid another process's now or in a
+	 * process table that can't be looked up.
+	 */
+	readonly answersHere: boolean;
+}
+
+/**
+ * Whether the process that wrote a lock in `folder` is gone, and where it ran (SHIP-399). `me` is this computer as
+ * `machine` knows it. A lock is dead only when that is certain; whatever can't be told is live:
+ *
+ * - Another computer's (its id differs) never is, even under this host name.
+ * - One from another boot of this computer is, whatever its pid and process table: that boot has ended, since a boot id
+ *   mounted over the kernel's is never taken for one (`createMachine`). The folder must be on this computer's own disk:
+ *   cloned machines share an id too, and could meet on a network's; and a sandbox with a kernel of its own (gVisor,
+ *   Kata) has a boot id of its own, and reaches a folder it shares over 9p, FUSE or virtiofs, never an own disk.
+ * - One from another process table of the same boot, or where a boot isn't known, can't be looked up here. The tables of
+ *   two boots can't be compared: WSL2 and a container get another one at each start.
+ * - Any other is when its pid is gone and it was written here: under this host name, or in this very boot and process
+ *   table under another name, on this computer's own disk.
+ */
+export async function judgeLock(
+	{ pid, host, machine: its }: Pick<LockHolder, "pid" | "host" | "machine">,
+	folder: string,
+	me: LockMachine | null,
+	{ os, ownDisk }: Pick<Machine, "os" | "ownDisk">,
+): Promise<JudgedLock> {
+	const differs = (part: keyof LockMachine): boolean =>
+		(its?.[part] ?? null) !== null && (me?.[part] ?? null) !== null && its?.[part] !== me?.[part];
+	const same = (part: keyof LockMachine): boolean =>
+		(its?.[part] ?? null) !== null && its?.[part] === me?.[part];
+
+	if (differs("id")) return { dead: false, from: "computer", answersHere: false };
+	const restarted = differs("boot");
+	if (same("id") && restarted && (await ownDisk(folder)))
+		return { dead: true, from: "here", answersHere: false };
+	const named = host === hostname();
+	if (!restarted && differs("pids")) {
+		// A listener in this very network would accept, whatever its process table.
+		const near = same("boot") && same("net") && (named || (same("id") && (await ownDisk(folder))));
+		return { dead: false, from: "container", answersHere: near };
+	}
+	// macOS has one process table.
+	const table = same("id") && same("boot") && (os === "darwin" || same("pids"));
+	if (!named && !(table && (await ownDisk(folder))))
+		return { dead: false, from: "name", answersHere: false };
+	return { dead: !isProcessAlive(pid), from: "here", answersHere: restarted || !differs("net") };
+}
+
+/**
+ * How a message says who wrote a lock that can't be judged from here, and the start of its hint: when its files may be
+ * deleted. `what` runs there: a "process", or the "service".
+ */
+export function elsewhere(
+	{ pid, host }: Pick<LockHolder, "pid" | "host">,
+	from: Exclude<LockFrom, "here">,
+	what: "process" | "service",
+): { readonly written: string; readonly unless: string } {
+	const its = JSON.stringify(host);
+	const by = `by process ${pid} on ${its}`;
+	const told = "so ShipFR can't tell whether that process still runs";
+	switch (from) {
+		case "computer":
+			return {
+				written: `${by}, another computer by its machine id, ${told}`,
+				unless: `If no ShipFR ${what} runs on that computer`,
+			};
+		case "container":
+			return {
+				written: `${by}, in another container or sandbox or outside this one, ${told}`,
+				unless: `If no ShipFR ${what} runs there any more`,
+			};
+		case "name":
+			return {
+				written: `${by}, and this computer is ${JSON.stringify(hostname())}, ${told}`,
+				unless: `If ${its} is this computer's earlier name and no ShipFR ${what} is running, or none runs on that computer`,
+			};
+	}
 }
 
 /**

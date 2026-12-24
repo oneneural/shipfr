@@ -507,6 +507,14 @@ SHIP-364.18 left the service's owner check and `shipfr mcp doctor` finding their
 - **Still from the `PATH`:** Git, `$BROWSER` and `shipfr` itself, which are the person's own programs.
 - **Tested** with other programs of the tools' names on a `PATH` that lacks the system folder: `packages/service/test/owner.test.ts`, `apps/shipfr/test/mcp-windows.test.ts` and `apps/shipfr/test/browser.test.ts`, with stand-in tools on Linux and Windows' own on Windows.
 
+## 2026-12-24: A lock after a rename on Windows (SHIP-399)
+
+A lock now says which computer and boot wrote it ([ADR 0003](0003-one-local-service-per-user.md#2026-12-24-whose-lock-it-is-after-a-rename-ship-399)), so on macOS and Linux one left behind is broken although the computer's name changed since. Windows is the exception.
+
+- **After a rename on Windows, ShipFR doesn't recover a lock left behind by itself.** It refuses, naming the host and pid that wrote the lock and the files to delete.
+- **Why:** Windows' `MachineGuid` is copied with a disk image, and nothing here can tell a Windows container from its host, so neither proves whose lock it is. A rename there is also something a person does.
+- **Under an unchanged name** nothing changes: a lock whose pid is gone is broken.
+
 ## Sources
 
 - SHIP-364's plan, the coordinator's go and the plan's calls answered in decision-77, 2026-12-09, in the tracker; decision-76 on Actions minutes.

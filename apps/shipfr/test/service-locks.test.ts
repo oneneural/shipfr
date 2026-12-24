@@ -83,6 +83,11 @@ describe("the service and an in-process CLI", () => {
 		await startService(m);
 		const path = join(atlas, ISSUE);
 		const original = readFileSync(path);
+		// One in-process edit before the count. On GitHub's Macs a process's first edit has held the project lock for over
+		// 3 s, longer than the 2 s another writer waits, which is then refused with `store.locked`. That is left out here,
+		// since a slow holder is no failure of the lock: this test is about two edits that both get their turn.
+		const first = await run(m, ["issue", "edit", "ATL-42", "--status", "review"], atlas, "off");
+		expect(first.code, first.stderr).toBe(0);
 		const r0 = requests(m);
 		const winners = { "in-process": 0, service: 0 };
 
@@ -103,7 +108,14 @@ describe("the service and an in-process CLI", () => {
 				run(m, edit("in_progress"), atlas, "off"),
 				run(m, edit("review"), atlas),
 			]);
-			expect([local.code, remote.code].sort()).toStrictEqual([0, 4]);
+			const codes = [local.code, remote.code].sort();
+			// A refusal's code and message, and the service's log, say why on a runner no one can look at afterwards.
+			const log = join(m.data, "service", "service.log");
+			const said = codes.join() === "0,4" ? "" : readFileSync(log, "utf8");
+			expect(
+				codes,
+				`round ${round}\nin-process: ${local.stdout}\nservice: ${remote.stdout}\nlog: ${said}`,
+			).toStrictEqual([0, 4]);
 			const loser = local.code === 0 ? remote : local;
 			expect(JSON.parse(loser.stdout).error.code).toBe("conflict.stale_revision");
 			const status = local.code === 0 ? "in_progress" : "review";

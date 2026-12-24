@@ -58,7 +58,7 @@ export {
 	INDEX_SCHEMA_VERSION,
 	type SearchIndexOptions,
 } from "./index-store.ts";
-export { isProcessAlive } from "./lock.ts";
+export { elsewhere, isProcessAlive, type LockFrom } from "./lock.ts";
 export { createMachinePaths } from "./machine-paths.ts";
 export { createFileProjectLocks } from "./project-locks.ts";
 export {
@@ -83,6 +83,7 @@ export {
 export {
 	createLiveCredentials,
 	createServiceFiles,
+	type ExaminedServiceFiles,
 	type ServiceClaim,
 	type ServiceFiles,
 	type ServiceFilesState,

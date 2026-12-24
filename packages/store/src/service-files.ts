@@ -22,7 +22,8 @@ import {
 	type WriteHandle,
 } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
-import { isStale } from "./lock.ts";
+import { type JudgedLock, judgeLock, type LockFrom } from "./lock.ts";
+import { type LockMachine, type Machine, parseLockMachine, thisMachine } from "./machine.ts";
 import { makeDataFolder } from "./windows-acl.ts";
 
 /** Who holds the service lock: one running service, for its whole life. */
@@ -54,7 +55,7 @@ export interface ServiceRecord extends ServiceLock {
 export interface ServiceFilesState {
 	readonly record: ServiceRecord | null;
 	readonly lock: ServiceLock | null;
-	/** The lock's holder ran on this host and is gone. */
+	/** The lock's holder is certainly gone (`judgeLock`). */
 	readonly lockDead: boolean;
 	/** A lock file that can't be read as one and is older than a few seconds: a crash while it was written. */
 	readonly lockBroken: boolean;
@@ -63,6 +64,16 @@ export interface ServiceFilesState {
 	 * writing it, so it is starting.
 	 */
 	readonly lockStarting: boolean;
+}
+
+/** What is there now, with the lock judged by all that can be learned of this computer. */
+export interface ExaminedServiceFiles extends ServiceFilesState {
+	/** Where the lock was written, as seen from here; null when no lock can be read. */
+	readonly lockFrom: LockFrom | null;
+	/** The lock's service would answer at its record's address here if it ran (`judgeLock`). */
+	readonly answersHere: boolean;
+	/** The paths of the lock and the record that exist, readable or not. */
+	readonly present: readonly string[];
 }
 
 /** Which files are left by a service that no longer runs. */
@@ -84,7 +95,13 @@ export interface ServiceFiles {
 	readonly logPath: string;
 	/** What is there now. Never creates anything, not even the data folder. */
 	read(): Promise<ServiceFilesState>;
-	/** Takes the lock for `lock.session` (O_EXCL), breaking one left by a dead process on this host. */
+	/**
+	 * The same, for the service's own commands: on macOS it asks the system's tools which computer and boot this is, so a
+	 * lock whose pid another process has since got, or from before a rename, is found dead too. `read`, which every
+	 * command calls, starts no process.
+	 */
+	examine(): Promise<ExaminedServiceFiles>;
+	/** Takes the lock for `lock.session` (O_EXCL), breaking one left by a process that is gone. */
 	claim(lock: ServiceLock): Promise<ServiceClaim>;
 	/** Writes the record atomically, mode 0600. */
 	writeRecord(record: ServiceRecord): Promise<void>;
@@ -94,7 +111,8 @@ export interface ServiceFiles {
 	releaseLock(session: string): Promise<void>;
 	/**
 	 * Removes files left by a service that no longer runs. `unreachable` says a client found nothing answering at the
-	 * record's address, which proves a live-looking lock stale (its pid was reused). Returns whether anything went.
+	 * record's address, which proves a live-looking lock stale (its pid was reused) if it was written here, in this
+	 * process's network; another computer's service never answers at 127.0.0.1 here. Returns whether anything went.
 	 */
 	removeStale(options: { readonly unreachable: boolean }): Promise<boolean>;
 	/** Opens the log for a new service, replacing the last one's, mode 0600. */
@@ -116,12 +134,15 @@ export function createServiceFiles(
 		fileOps,
 		platform: os = platform(),
 		heldBoundMs = HELD_FILE_BOUND_MS,
+		machine = thisMachine,
 	}: {
 		readonly fileOps?: FileOps;
 		/** Whose rules: on win32 a lock create refused as held is tried again for a moment. Default: this system's. */
 		readonly platform?: NodeJS.Platform;
 		/** How long that create is tried again; `HELD_FILE_BOUND_MS` when omitted. */
 		readonly heldBoundMs?: number;
+		/** This computer, named in the lock and used to judge another's; tests pass their own. */
+		readonly machine?: Machine;
 	} = {},
 ): ServiceFiles {
 	const ops = fileOps ?? nodeFileOps;
@@ -130,20 +151,33 @@ export function createServiceFiles(
 	const lockPath = join(folder, "service.lock");
 	const logPath = join(folder, "service.log");
 
-	const read = async (): Promise<ServiceFilesState> => {
-		const record = parseRecord(await readText(recordPath));
+	const look = async (me: LockMachine | null): Promise<ExaminedServiceFiles> => {
+		const recordText = await readText(recordPath);
 		const lockText = await readText(lockPath);
 		const lock = parseLock(lockText);
 		const unreadable = lockText !== null && lock === null;
 		const lockBroken = unreadable && (await olderThan(lockPath));
+		let judged: JudgedLock | null = null;
+		if (lock !== null) {
+			const its = parseLockMachine(parseJson(lockText)?.machine);
+			const holder = { ...lock, ...(its === null ? {} : { machine: its }) };
+			judged = await judgeLock(holder, folder, me, machine);
+		}
 		return {
-			record,
+			record: parseRecord(recordText),
 			lock,
-			lockDead: lock !== null && isStale({ ...lock, token: "", created_at: lock.started_at }),
+			lockDead: judged?.dead === true,
 			lockBroken,
 			lockStarting: unreadable && !lockBroken,
+			lockFrom: judged?.from ?? null,
+			answersHere: judged?.answersHere === true,
+			present: [
+				...(lockText === null ? [] : [lockPath]),
+				...(recordText === null ? [] : [recordPath]),
+			],
 		};
 	};
+	const examine = async (): Promise<ExaminedServiceFiles> => look(await machine.load());
 
 	const unlinkIf = async (path: string, session: string, parse: typeof parseLock) => {
 		const current = parse(await readText(path));
@@ -158,13 +192,24 @@ export function createServiceFiles(
 		recordPath,
 		lockPath,
 		logPath,
-		read,
+		async read() {
+			const {
+				lockFrom: _from,
+				answersHere: _answers,
+				present: _present,
+				...state
+			} = await look(machine.known());
+			return state;
+		},
+		examine,
 
 		async claim(lock) {
 			await ensureFolder(dataFolder, folder);
+			const me = await machine.load();
+			const written = me === null ? lock : { ...lock, machine: me };
 			for (let attempt = 0; attempt < 5; attempt += 1) {
-				if (await tryCreate(ops, lockPath, lock, os, heldBoundMs)) return { claimed: true };
-				const state = await read();
+				if (await tryCreate(ops, lockPath, written, os, heldBoundMs)) return { claimed: true };
+				const state = await examine();
 				if (state.lock !== null && state.lockDead) {
 					await unlinkIf(lockPath, state.lock.session, parseLock);
 					continue;
@@ -175,7 +220,7 @@ export function createServiceFiles(
 				}
 				return { claimed: false, holder: state.lock };
 			}
-			return { claimed: false, holder: (await read()).lock };
+			return { claimed: false, holder: (await examine()).lock };
 		},
 
 		async writeRecord(record) {
@@ -198,7 +243,7 @@ export function createServiceFiles(
 		},
 
 		async removeStale({ unreachable }) {
-			const state = await read();
+			const state = await examine();
 			const stale = staleFiles(state, { unreachable });
 			let removed = false;
 			if (stale.lock) {
@@ -236,19 +281,20 @@ export function createServiceFiles(
 
 /**
  * Which files a service that no longer runs left behind. A lock is stale when its holder is gone, when it can't be
- * read (a crash while writing it), or when its record's address answers nothing (the pid was reused). A record is
+ * read (a crash while writing it), or when its record's address answers nothing though its service would answer here
+ * (the pid was reused); another computer's or container's address is not this one's. A record is
  * stale when no lock of its session remains: the service writes its lock before its record and removes its record
  * before its lock.
  */
 export function staleFiles(
-	state: ServiceFilesState,
+	state: ServiceFilesState & Pick<ExaminedServiceFiles, "answersHere">,
 	{ unreachable }: { readonly unreachable: boolean },
 ): StaleFiles {
 	const { lock, record } = state;
 	const lockStale =
 		(lock !== null && state.lockDead) ||
 		(lock === null && state.lockBroken) ||
-		(lock !== null && unreachable && record?.session === lock.session);
+		(lock !== null && unreachable && state.answersHere && record?.session === lock.session);
 	const lockRemains = lock !== null && !lockStale;
 	const recordStale = record !== null && !(lockRemains && lock?.session === record.session);
 	return { lock: lockStale, record: recordStale };
@@ -312,7 +358,7 @@ async function ensureFolder(dataFolder: string, folder: string): Promise<void> {
 async function tryCreate(
 	ops: FileOps,
 	path: string,
-	lock: ServiceLock,
+	lock: ServiceLock & { readonly machine?: LockMachine },
 	os: NodeJS.Platform,
 	boundMs: number,
 ): Promise<boolean> {
