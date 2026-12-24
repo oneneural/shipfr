@@ -15,12 +15,14 @@ import { crc32 } from "node:zlib";
 import type { ClaimDecision, ClaimRecord } from "@shipfr/core";
 import { PortFailure } from "@shipfr/core";
 import { afterEach, describe, expect, it } from "vitest";
+import { expectMode, expectPrivate, keptMode } from "../../../test/private.ts";
 import {
 	createBackupFolder,
 	createBackupKeyReader,
 	createFileRuntimeStore,
 	createZipWriter,
 	type FileRuntimeStore,
+	nodeFolderGuard,
 	RUNTIME_FILE,
 } from "../src/index.ts";
 import { tempFolder } from "./temp.ts";
@@ -113,7 +115,7 @@ describe("a backup's zip", () => {
 			],
 			{ private: true },
 		);
-		expect(statSync(target).mode & 0o777).toBe(0o600);
+		expectMode(target, 0o600);
 		const modes = modesOf(new Uint8Array(readFileSync(target)));
 		expect(modes.get("atlas/a.md")).toBe(0o644);
 		expect(modes.get("atlas/")).toBe(0o755);
@@ -135,7 +137,7 @@ describe("the data folder's backups/", () => {
 		expect(await backups.list()).toStrictEqual([]);
 		expect(existsSync(data)).toBe(false);
 		await backups.ensure();
-		expect(statSync(backups.path).mode & 0o777).toBe(0o700);
+		await expectPrivate(backups.path, 0o700, nodeFolderGuard.read);
 		await backups.ensure();
 		expect(statSync(backups.path).isDirectory()).toBe(true);
 	});
@@ -147,7 +149,7 @@ describe("the data folder's backups/", () => {
 			mkdirSync(path, { recursive: true });
 			chmodSync(path, mode);
 			expect(await createBackupFolder(data).ensure()).toBe(realpathSync(path));
-			expect(statSync(path).mode & 0o7777).toBe(0o700);
+			expect(statSync(path).mode & 0o7777).toBe(keptMode(0o700));
 		}
 	});
 
@@ -157,7 +159,7 @@ describe("the data folder's backups/", () => {
 		mkdirSync(elsewhere, { mode: 0o755 });
 		symlinkSync(elsewhere, join(data, "backups"));
 		await expect(createBackupFolder(data).ensure()).rejects.toBeInstanceOf(PortFailure);
-		expect(statSync(elsewhere).mode & 0o777).toBe(0o755);
+		expectMode(elsewhere, 0o755);
 	});
 
 	it("refuses a backups that isn't a folder", async () => {

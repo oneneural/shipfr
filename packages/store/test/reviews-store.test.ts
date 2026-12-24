@@ -5,7 +5,6 @@ import {
 	mkdirSync,
 	readdirSync,
 	readFileSync,
-	statSync,
 	symlinkSync,
 	unlinkSync,
 	writeFileSync,
@@ -13,10 +12,12 @@ import {
 import { join } from "node:path";
 import { type NewIssueFile, PortFailure, type WritePlan } from "@shipfr/core";
 import { describe, expect, it } from "vitest";
+import { expectMode, expectPrivate, LOOSER_MODE } from "../../../test/private.ts";
 import {
 	createFileContentStore,
 	createReviewSeals,
 	createSealChecks,
+	nodeFolderGuard,
 	REVIEW_KEY_FILE,
 } from "../src/index.ts";
 import { tempFolder } from "./temp.ts";
@@ -37,7 +38,7 @@ describe("the review key", () => {
 		const seal = await seals.seal(MESSAGE);
 		const key = readFileSync(join(data, REVIEW_KEY_FILE));
 		expect(key).toHaveLength(32);
-		expect(statSync(join(data, REVIEW_KEY_FILE)).mode & 0o777).toBe(0o600);
+		await expectPrivate(join(data, REVIEW_KEY_FILE), 0o600, nodeFolderGuard.read);
 		expect(seal).toBe(hmac(key, MESSAGE));
 		expect(seal).not.toContain(key.toString("hex"));
 		expect(await seals.check(MESSAGE, seal)).toBe("verified");
@@ -51,12 +52,12 @@ describe("the review key", () => {
 		const data = join(tempFolder(), "data");
 		const seal = await createReviewSeals(data).seal(MESSAGE);
 		const path = join(data, REVIEW_KEY_FILE);
-		chmodSync(path, 0o644);
+		chmodSync(path, LOOSER_MODE);
 		expect(await createSealChecks(data).check(MESSAGE, seal)).toBe("verified");
-		expect(statSync(path).mode & 0o777).toBe(0o644);
+		expectMode(path, LOOSER_MODE);
 		// The seals' own check repairs it.
 		expect(await createReviewSeals(data).check(MESSAGE, seal)).toBe("verified");
-		expect(statSync(path).mode & 0o777).toBe(0o600);
+		expectMode(path, 0o600);
 	});
 
 	it("is the same key for two writers sealing at once", async () => {
@@ -96,9 +97,9 @@ describe("the review key", () => {
 		await expect(seals.seal(MESSAGE)).rejects.toBeInstanceOf(PortFailure);
 		unlinkSync(path);
 		writeFileSync(path, Buffer.alloc(32, 1));
-		chmodSync(path, 0o644);
+		chmodSync(path, LOOSER_MODE);
 		expect(await seals.seal(MESSAGE)).toBe(hmac(Buffer.alloc(32, 1), MESSAGE));
-		expect(statSync(path).mode & 0o777).toBe(0o600);
+		expectMode(path, 0o600);
 	});
 });
 

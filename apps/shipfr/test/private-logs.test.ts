@@ -1,13 +1,19 @@
 import { spawn } from "node:child_process";
-import { mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type Server } from "node:net";
 import { join } from "node:path";
 import type { ShipfrApi } from "@shipfr/contracts";
 import { runService, type WatchFolders } from "@shipfr/service";
-import { createServiceFiles, createServiceSettings, watchProjectFolders } from "@shipfr/store";
+import {
+	createServiceFiles,
+	createServiceSettings,
+	nodeFolderGuard,
+	watchProjectFolders,
+} from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { bindTestPort, portRefused, portUnavailable, testPorts } from "../../../test/ports.ts";
+import { expectPrivate } from "../../../test/private.ts";
 import { createLogFunnel, createServing, main } from "../src/compose.ts";
 import { createServiceControl } from "../src/service-control.ts";
 import { machine, VERSION } from "./harness.ts";
@@ -144,7 +150,7 @@ describe("service.log (AC-1)", () => {
 		expect(leaks(written, token)).toStrictEqual([]);
 		expect(written).not.toContain(readToken);
 		expect(longLines(written)).toStrictEqual([]);
-		expect(statSync(log).mode & 0o777).toBe(0o600);
+		await expectPrivate(log, 0o600, nodeFolderGuard.read);
 	});
 
 	it("masks what each logging path is handed: the run, the owner check and the watcher", async () => {

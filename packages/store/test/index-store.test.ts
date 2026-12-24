@@ -13,6 +13,7 @@ import { DatabaseSync } from "node:sqlite";
 import type { IndexEntry, IndexFilter, IndexQuery, IndexSession } from "@shipfr/core";
 import { PortFailure } from "@shipfr/core";
 import { describe, expect, it } from "vitest";
+import { expectMode } from "../../../test/private.ts";
 import { createFileSearchIndex, INDEX_FILE, INDEX_SCHEMA_VERSION } from "../src/index.ts";
 import { LINKS, marked, unmarked } from "../src/index-store.ts";
 import { snapshot, tempFolder } from "./temp.ts";
@@ -106,7 +107,7 @@ describe("the index file", () => {
 		expect(session).toMatchObject({ mode: "file", notes: [] });
 		index.close();
 		const path = join(folder, INDEX_FILE);
-		expect(statSync(path).mode & 0o777).toBe(0o600);
+		expectMode(path, 0o600);
 		expect(header(path)).toStrictEqual({ id: 0x53485049, version: INDEX_SCHEMA_VERSION });
 		// A rollback journal: no -wal or -shm files beside it.
 		expect(readdirSync(folder).sort()).toStrictEqual([INDEX_FILE]);

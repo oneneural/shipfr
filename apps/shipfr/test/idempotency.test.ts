@@ -1,7 +1,9 @@
-import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { IssueCreate, IssueEdit } from "@shipfr/contracts";
+import { nodeFolderGuard } from "@shipfr/store";
 import { describe, expect, it } from "vitest";
+import { expectPrivate } from "../../../test/private.ts";
 import { failed, machine, snapshot, success } from "./harness.ts";
 import { startService } from "./service-harness.ts";
 
@@ -39,7 +41,7 @@ describe("shipfr issue create --idempotency-key", () => {
 		expect(text.stdout).toContain("ATL-44");
 		expect(text.stderr).toContain("warning: Already done");
 		expect(names(atlas)).toHaveLength(before.length + 1);
-		expect(statSync(runtime).mode & 0o777).toBe(0o600);
+		await expectPrivate(runtime, 0o600, nodeFolderGuard.read);
 	});
 
 	it("gives the same receipt in-process and through the service, whichever ran first", async () => {

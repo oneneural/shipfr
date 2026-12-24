@@ -1,8 +1,9 @@
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { IssueEdit, IssueShow } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
+import { readOnlyFolder } from "../../../test/read-only-folder.ts";
 import { failed, fixtureBytes, machine, snapshot, success } from "./harness.ts";
 import { tilded } from "./tilde.ts";
 
@@ -454,13 +455,13 @@ describe("shipfr issue edit: title, priority, assignee and due", () => {
 			const { m, atlas } = await registered();
 			const folder = join(atlas, ISSUES);
 			const before = snapshot(atlas);
-			chmodSync(folder, 0o555);
+			const writable = readOnlyFolder(folder);
 			try {
 				const run = await m.run(["issue", "edit", "ATL-43", "--title", "New", "--json"], atlas);
 				expect(run.code).toBe(6);
 				expect(failed(run).error.code).toBe("io.failure");
 			} finally {
-				chmodSync(folder, 0o755);
+				writable();
 			}
 			expect(snapshot(atlas)).toStrictEqual(before);
 		},

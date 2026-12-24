@@ -6,7 +6,6 @@ import {
 	readdirSync,
 	readFileSync,
 	renameSync,
-	statSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -14,6 +13,7 @@ import { join } from "node:path";
 import type { WritePlan } from "@shipfr/core";
 import { revisionOf } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
+import { expectMode } from "../../../test/private.ts";
 import { createFileContentStore } from "../src/index.ts";
 import { tempFolder } from "./temp.ts";
 
@@ -55,7 +55,7 @@ describe("the files an upgrade replaces", () => {
 			),
 		).toStrictEqual({ kind: "written", revision: revisionOf(bytes(UPGRADED)) });
 		expect(readFileSync(path, "utf8")).toBe(UPGRADED);
-		expect(statSync(path).mode & 0o777).toBe(0o640);
+		expectMode(path, 0o640);
 		expect(plans).toHaveLength(1);
 		expect(plans[0]?.file).toBe("issues/ATL-1-a.md");
 		expect(plans[0]?.temps).toHaveLength(1);
