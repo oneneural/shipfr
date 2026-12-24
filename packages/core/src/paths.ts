@@ -32,6 +32,7 @@ const TEXT_PATHS: MachinePaths = {
 		}
 		return `/${parts.join("/")}`;
 	},
+	absolute: (path) => path.startsWith("/"),
 	same: (a, b) => a === b,
 	inside: isInside,
 	join: (folder, ...parts) => [folder.replace(/[/\\]+$/, ""), ...parts].join("/"),

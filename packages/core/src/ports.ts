@@ -177,6 +177,8 @@ export type IssueStampsRead =
 export interface MachinePaths {
 	/** `ref` from `cwd` as an absolute path, worked out from the text alone: `.` and `..` resolved, no trailing separator. */
 	resolve(cwd: string, ref: string): string;
+	/** True when a path as text is absolute on this system: `C:\work`, `\\server` or `\work` only on Windows, `/work` on all. */
+	absolute(path: string): boolean;
 	/** True when two absolute paths name the same place. */
 	same(a: string, b: string): boolean;
 	/** True when `path` is `root` or inside it. */

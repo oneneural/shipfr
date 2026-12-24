@@ -14,6 +14,7 @@ const fold = (path: string): string =>
 
 export const WINDOWS_PATHS: MachinePaths = {
 	resolve: (cwd, ref) => win32.resolve(cwd, ref),
+	absolute: (path) => win32.isAbsolute(path),
 	same: (a, b) => fold(a) === fold(b),
 	inside: (root, path) => fold(path) === fold(root) || fold(path).startsWith(`${fold(root)}\\`),
 	join: (folder, ...parts) => win32.join(folder, ...parts),

@@ -241,7 +241,7 @@ function buildShipfr(ports: Ports): Shipfr {
 		if (!runner.ok) return runner;
 		const dispatch = parseDispatch(input);
 		if (!dispatch.ok) return dispatch;
-		const place = await readPlace(ports.git, cwd, {
+		const place = await readPlace(ports.git, pathsOf(ports.content), cwd, {
 			workspace: input.workspace as ExecutionWorkspaceInput | undefined,
 			folder: input.folder as string | undefined,
 			read: "always",
@@ -270,7 +270,7 @@ function buildShipfr(ports: Ports): Shipfr {
 		cwd: string,
 		read: "always" | "checkout",
 	): Promise<Outcome<PlaceRead>> =>
-		readPlace(ports.git, cwd, {
+		readPlace(ports.git, pathsOf(ports.content), cwd, {
 			workspace: input.workspace as ExecutionWorkspaceInput | undefined,
 			folder: input.folder as string | undefined,
 			checkout: input.checkout as boolean | undefined,

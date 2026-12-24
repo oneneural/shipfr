@@ -86,6 +86,30 @@
 			}
 		},
 		{
+			"includes": ["packages/core/src/**"],
+			"linter": {
+				"rules": {
+					"correctness": {
+						"noNodejsModules": "error"
+					},
+					"style": {
+						"noRestrictedImports": {
+							"level": "error",
+							"options": {
+								"patterns": [
+									{
+										"group": ["node:*", "node:*/**"],
+										"message": "Core imports nothing from Node, not even a type: take what it needs through a port (packages/core/src/ports.ts)."
+									}
+								]
+							}
+						},
+						"useNodejsImportProtocol": "error"
+					}
+				}
+			}
+		},
+		{
 			"includes": ["**/*.astro"],
 			"linter": {
 				"rules": {

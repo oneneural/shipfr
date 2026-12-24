@@ -1,7 +1,7 @@
 import type { ClaimHolder, Outcome, ShipfrError } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { createShipfr } from "../src/index.ts";
-import type { CheckoutRead } from "../src/ports.ts";
+import type { CheckoutRead, MachinePaths } from "../src/ports.ts";
 import {
 	ATLAS_UID,
 	descriptorText,
@@ -11,6 +11,7 @@ import {
 	memoryPorts,
 	uid,
 } from "./memory-ports.ts";
+import { WINDOWS_PATHS } from "./windows-paths.ts";
 
 // SHIP-335.1, ADR 0030: what runs an attempt (the `runner` frontmatter mapping) and where it works (`## Workspace <n>`
 // entries), checked and written by core. Git is a fake here; the app's tests run the real one.
@@ -22,7 +23,7 @@ const HEAD = "4f2c9e1d0a7b3e5f60c1d2e3f4a5b6c7d8e9f001";
 const START = Date.parse("2026-12-07T10:00:00.000Z");
 const A: ClaimHolder = { token: "a".repeat(43), actor: "dana", via: "cli" };
 
-function atlas() {
+function atlas(paths?: MachinePaths) {
 	const content = new MemoryContent()
 		.descriptor(
 			ROOT,
@@ -34,6 +35,7 @@ function atlas() {
 		)
 		.issue(ROOT, "ATL-42-login.md", issueText(42))
 		.issue(ROOT, "ATL-43-other.md", issueText(43));
+	if (paths !== undefined) Object.assign(content, { paths });
 	const ports = memoryPorts(
 		content,
 		new MemoryRegistry().with({
@@ -432,6 +434,42 @@ describe("the workspace (ADR 0030)", () => {
 			});
 		}
 		expect(t.file()).toBe(before);
+	});
+
+	it("takes a folder that is absolute on this system, and refuses any other", async () => {
+		const drive = "C:\\work\\wt17";
+		const share = "\\\\server\\share\\wt17";
+		const systems: [MachinePaths | undefined, string[], string[]][] = [
+			[
+				WINDOWS_PATHS,
+				[drive, "c:/work/wt17", share, "\\work\\wt17", "/work/wt17"],
+				["C:work\\wt17", "C:", "work\\wt17", "work/wt17", ""],
+			],
+			[undefined, ["/work/wt17", "//work/wt17"], [drive, "c:/work/wt17", share, "work/wt17", ""]],
+		];
+		for (const [paths, taken, refused] of systems) {
+			const t = atlas(paths);
+			const start = (folder: string) =>
+				t.api.startExecution({ scope: { cwd: ROOT }, ref: "ATL-42", holder: A, folder });
+			for (const folder of refused) {
+				expect(error(await start(folder)), folder).toMatchObject({
+					code: "invalid_input",
+					details: { field: "folder" },
+				});
+			}
+			value(await start(taken[0] as string));
+			for (const folder of taken) {
+				const posted = await t.api.postProgress({
+					scope: { cwd: ROOT },
+					ref: "ATL-42",
+					holder: A,
+					summary: "x",
+					checkout: true,
+					folder,
+				});
+				expect(posted.ok, folder).toBe(true);
+			}
+		}
 	});
 
 	it("puts the submitting folder's workspace just before Submitted", async () => {
