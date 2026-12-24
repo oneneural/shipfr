@@ -103,7 +103,14 @@ describe("the service and an in-process CLI", () => {
 				run(m, edit("in_progress"), atlas, "off"),
 				run(m, edit("review"), atlas),
 			]);
-			expect([local.code, remote.code].sort()).toStrictEqual([0, 4]);
+			const codes = [local.code, remote.code].sort();
+			// A refusal's code and message, and the service's log, say why on a runner no one can look at afterwards.
+			const log = join(m.data, "service", "service.log");
+			const said = codes.join() === "0,4" ? "" : readFileSync(log, "utf8");
+			expect(
+				codes,
+				`round ${round}\nin-process: ${local.stdout}\nservice: ${remote.stdout}\nlog: ${said}`,
+			).toStrictEqual([0, 4]);
 			const loser = local.code === 0 ? remote : local;
 			expect(JSON.parse(loser.stdout).error.code).toBe("conflict.stale_revision");
 			const status = local.code === 0 ? "in_progress" : "review";
