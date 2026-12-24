@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { IssueList, IssueShow } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { failed, machine, success } from "./harness.ts";
+import { tilded } from "./tilde.ts";
 
 const uid = (n: number): string => `019b3fa1-2ce8-7000-8000-${String(n).padStart(12, "0")}`;
 
@@ -22,7 +23,7 @@ describe("shipfr issue list", () => {
 		expect(await m.run(["issue", "list"], join(atlas, "src"))).toStrictEqual({
 			code: 0,
 			stdout: [
-				"ATL  Atlas  ~/dev/atlas",
+				`ATL  Atlas  ${tilded("dev", "atlas")}`,
 				"",
 				"ID      STATUS       PRIORITY  TITLE",
 				"ATL-9   Review       -         Write the README",
@@ -70,7 +71,7 @@ describe("shipfr issue list", () => {
 		const run = await m.run(["issue", "list", "--status", "In Progress,review"], atlas);
 		expect(run.stdout).toBe(
 			[
-				"ATL  Atlas  ~/dev/atlas",
+				`ATL  Atlas  ${tilded("dev", "atlas")}`,
 				"",
 				"ID      STATUS       PRIORITY  TITLE",
 				"ATL-9   Review       -         Write the README",
@@ -94,7 +95,7 @@ describe("shipfr issue list", () => {
 		const research = m.folder("dev/research");
 		await m.run(["project", "add", "--init", "--key", "RES"], research);
 		expect((await m.run(["issue", "list"], research)).stdout).toBe(
-			"RES  research  ~/dev/research\n\nNo issues yet: each issue is a Markdown file in .shipfr/issues/ (file format v1).\n",
+			`RES  research  ${tilded("dev", "research")}\n\nNo issues yet: each issue is a Markdown file in .shipfr/issues/ (file format v1).\n`,
 		);
 		const uidLine = (await m.run(["project", "show", "--json"], research)).stdout.match(
 			/"uid": "([^"]+)"/,
@@ -105,7 +106,7 @@ describe("shipfr issue list", () => {
 			`---\nschema_version: 1\nuid: "${uid(701)}"\nid: "RES-1"\nproject_uid: "${uidLine}"\ntitle: "Done"\nstatus: done\ncreated_at: "2026-11-29T10:00:00Z"\n---\n`,
 		);
 		expect((await m.run(["issue", "list", "--status", "todo"], research)).stdout).toBe(
-			"RES  research  ~/dev/research\n\nNo issues match (To Do); the project has 1 issue.\n",
+			`RES  research  ${tilded("dev", "research")}\n\nNo issues match (To Do); the project has 1 issue.\n`,
 		);
 	});
 
@@ -126,7 +127,7 @@ describe("shipfr issue list", () => {
 		expect(run.stderr).toBe("");
 		expect(run.stdout).toBe(
 			[
-				"MSY  Messy  ~/dev/messy",
+				`MSY  Messy  ${tilded("dev", "messy")}`,
 				"",
 				"ID      STATUS       PRIORITY  TITLE",
 				"MSY-1   To Do        -         Waits on an issue that isn't here",
@@ -268,7 +269,7 @@ describe("shipfr issue show", () => {
 				"Plan      none",
 				"Created   2026-11-29T10:05:00Z",
 				`UID       ${uid(42)}`,
-				"Project   ATL  Atlas  ~/dev/atlas",
+				`Project   ATL  Atlas  ${tilded("dev", "atlas")}`,
 				`File      .shipfr/issues/ATL-42-add-email-sign-in.md  ${revision.slice(0, 19)}`,
 				"",
 				"Acceptance criteria  0/2 checked (self-reported)",

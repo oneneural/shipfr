@@ -5,6 +5,7 @@ import type { IssueCreate, IssueShow } from "@shipfr/contracts";
 import type { FileOps } from "@shipfr/store";
 import { describe, expect, it } from "vitest";
 import { failed, fixtureBytes, machine, snapshot, success } from "./harness.ts";
+import { tilded } from "./tilde.ts";
 
 const ISSUES = ".shipfr/issues";
 const ATLAS_UID = "019b3fa1-2ce8-7000-8000-000000000001";
@@ -58,7 +59,7 @@ describe("shipfr issue create", () => {
 		expect(run).toStrictEqual({
 			code: 0,
 			stdout: [
-				"ATL  Atlas  ~/dev/atlas",
+				`ATL  Atlas  ${tilded("dev", "atlas")}`,
 				"",
 				"Created ATL-44  Add a packing list",
 				"Status    To Do",

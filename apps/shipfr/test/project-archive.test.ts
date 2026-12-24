@@ -9,6 +9,7 @@ import type {
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { failed, machine, snapshot, success } from "./harness.ts";
+import { shellPath, tilded, tildedPattern } from "./tilde.ts";
 
 // SHIP-300.7: archive, unarchive and unregister a project from the CLI, run in a project folder, and an unavailable
 // project shown as unavailable (ADR 0013). Only the registry changes; every project file stays byte for byte.
@@ -37,7 +38,7 @@ describe("shipfr project archive, unarchive and unregister", () => {
 		expect(archived).toStrictEqual({
 			code: 0,
 			stdout: [
-				"Archived ATL  ~/dev/atlas. Its issues stay readable; writes and claims are refused until it is unarchived.",
+				`Archived ATL  ${tilded("dev", "atlas")}. Its issues stay readable; writes and claims are refused until it is unarchived.`,
 				"No project file was written: only this machine's registry.",
 				"Undo: shipfr project unarchive ATL",
 				"",
@@ -53,7 +54,9 @@ describe("shipfr project archive, unarchive and unregister", () => {
 			["ATL", NOW],
 			["RES", null],
 		]);
-		expect((await m.run(["project", "list"])).stdout).toContain("~/dev/atlas     archived");
+		expect((await m.run(["project", "list"])).stdout).toContain(
+			`${tilded("dev", "atlas")}     archived`,
+		);
 
 		const back = success<ProjectArchiveResult>(
 			await m.run(["project", "unarchive", "ATL", "--json"], atlas),
@@ -128,8 +131,8 @@ describe("shipfr project archive, unarchive and unregister", () => {
 		expect(run).toStrictEqual({
 			code: 0,
 			stdout: [
-				"Unregistered ATL  ~/dev/atlas. Its files are untouched; ShipFR no longer lists or searches it on this machine.",
-				`Undo: shipfr project add ${atlas}`,
+				`Unregistered ATL  ${tilded("dev", "atlas")}. Its files are untouched; ShipFR no longer lists or searches it on this machine.`,
+				`Undo: shipfr project add ${shellPath(atlas)}`,
 				"",
 			].join("\n"),
 			stderr: "",
@@ -159,7 +162,7 @@ describe("an unavailable project (SHIP-108)", () => {
 		renameSync(atlas, away);
 
 		const list = await m.run(["project", "list"]);
-		expect(list.stdout).toMatch(/~\/dev\/atlas\s+unavailable/);
+		expect(list.stdout).toMatch(new RegExp(`${tildedPattern("dev", "atlas")}\\s+unavailable`));
 		expect(success<ProjectList>(await m.run(["project", "list", "--json"])).data.projects).toEqual(
 			expect.arrayContaining([expect.objectContaining({ uid: ATLAS_UID, state: "missing" })]),
 		);
@@ -190,7 +193,7 @@ describe("an unavailable project (SHIP-108)", () => {
 		const forgotten = success<ProjectUnregisterResult>(
 			await m.run(["project", "unregister", atlas, "--json"]),
 		);
-		expect(forgotten.data.undo).toBe(`shipfr project add ${atlas}`);
+		expect(forgotten.data.undo).toBe(`shipfr project add ${shellPath(atlas)}`);
 		renameSync(away, atlas);
 		expect((await m.run(["project", "add", atlas])).code).toBe(0);
 	});

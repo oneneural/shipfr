@@ -32,6 +32,7 @@ import { childEnv } from "../../../test/child-env.ts";
 import { main } from "../src/compose.ts";
 import { failed, machine, type Run, revisionIn, snapshot, success } from "./harness.ts";
 import { bin, serviceFiles, shipfr, startService } from "./service-harness.ts";
+import { tilded } from "./tilde.ts";
 
 // SHIP-345.4, ADR 0032: `shipfr backup restore` on another machine, two temporary HOME and SHIPFR_HOME pairs. A
 // restore writes only a new folder, registers it, imports the runtime rows and moves the claim epoch on (no claim
@@ -279,7 +280,7 @@ describe("backup restore on another machine (AC-1)", () => {
 		expect(restored.code, restored.stderr).toBe(0);
 		expect(restored.stdout).toContain(`The backup's review key ${KEY_ID} verifies 1 review of ATL`);
 		expect(restored.stdout).toContain("ATL-42-r1");
-		expect(restored.stdout).toContain("Restored ATL  Atlas to ~/ShipFR/atlas.");
+		expect(restored.stdout).toContain(`Restored ATL  Atlas to ${tilded("ShipFR", "atlas")}.`);
 		expect(restored.stdout).toContain("1 of 1 verified review verified here");
 		expect(restored.stdout).toContain("No claim is live");
 		expect(restored.stderr).not.toContain("restore.seal_unverified");

@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { machine } from "./harness.ts";
 import { bin, shipfr, startService } from "./service-harness.ts";
+import { tilded, tildedPattern } from "./tilde.ts";
 
 // SHIP-282.4, ADR 0016: a project in the home binds the code repository it is about, so commands and MCP servers
 // started in that repository, any of its worktrees or a folder inside its path_base reach the project. Real
@@ -121,11 +122,13 @@ describe("shipfr project bind", () => {
 		}
 		const human = shipfr(["issue", "list"], join(wt, "apps"), m);
 		expect(human.code).toBe(0);
-		expect(human.stdout).toContain("(bound repository code, ~/dev/code-wt)");
+		expect(human.stdout).toContain(`(bound repository code, ${tilded("dev", "code-wt")})`);
 
 		const shown = shipfr(["project", "show"], code, m);
 		expect(shown.stdout).toMatch(
-			/Repositories\n {2}code +github\.com\/example\/code +whole repository +bound here, ~\/dev\/code\n/,
+			new RegExp(
+				`Repositories\\n {2}code +github\\.com/example/code +whole repository +bound here, ${tildedPattern("dev", "code")}\\n`,
+			),
 		);
 		expect(shown.stdout).toContain("Reached");
 

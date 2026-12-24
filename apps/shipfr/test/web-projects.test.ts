@@ -6,7 +6,8 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { unlistableFolder } from "../../../test/read-only-folder.ts";
 import { machine } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
-import { browser, js, mcpCall, shellPath, shows } from "./web-harness.ts";
+import { shellPath } from "./tilde.ts";
+import { browser, js, mcpCall, shows } from "./web-harness.ts";
 
 // SHIP-299.3: the projects page and registering a project from the browser, in a real browser (web-harness.ts),
 // against the built binary and web build. The page lists every registered project with its health, where it lives,

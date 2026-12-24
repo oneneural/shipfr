@@ -17,6 +17,7 @@ import { childEnv } from "../../../test/child-env.ts";
 import { main } from "../src/compose.ts";
 import { failed, machine, type Run, revisionIn, snapshot, success } from "./harness.ts";
 import { bin, serviceFiles, shipfr, startService } from "./service-harness.ts";
+import { tilded } from "./tilde.ts";
 
 // SHIP-345.5, ADR 0032's link audit and restore report, on two temporary HOME and SHIPFR_HOME pairs: the report the
 // same through the CLI, MCP and HTTP (AC-1); a dry run on the target listing every link that resolved on the source
@@ -395,7 +396,9 @@ describe("the restore report (AC-1)", () => {
 		// As a person reads it.
 		const human = await b.run(["backup", "restore", backup, "--verify"]);
 		expect(human.code, human.stderr).toBe(0);
-		expect(human.stdout).toContain("Verified ATL  Atlas at ~/ShipFR/atlas against the backup.");
+		expect(human.stdout).toContain(
+			`Verified ATL  Atlas at ${tilded("ShipFR", "atlas")} against the backup.`,
+		);
 		expect(human.stdout).toContain("each with the backup's UID and ID");
 		expect(human.stdout).toContain("Work to pick up (1):");
 		expect(human.stdout).toContain(
