@@ -1,10 +1,11 @@
-import { chmodSync, existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { existsSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { delimiter, dirname, join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { McpDoctor, McpSetup, ServerInfo, SuccessEnvelope } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
+import { shipfrShim } from "../../../test/shipfr-shim.ts";
 import { failed, machine, snapshot, success, VERSION } from "./harness.ts";
 import { bin, shipfr, startService } from "./service-harness.ts";
 
@@ -12,6 +13,15 @@ import { bin, shipfr, startService } from "./service-harness.ts";
 // built binary. HOME, CODEX_HOME and SHIPFR_HOME are temporary: no test reads or writes a real client's file.
 
 const ATLAS_UID = "019b3fa1-2ce8-7000-8000-000000000001";
+
+// On Windows a client starts npm's `shipfr.cmd` only through `cmd /c` (ADR 0036, call 11): Codex's own file gets that
+// entry, and setup names Claude Code's command for a local one, while the project's shared `.mcp.json` stays the same.
+const WINDOWS = process.platform === "win32";
+
+/** The start of Codex's entry as setup writes it on this system, up to `mcp start`'s arguments. */
+const CODEX_ENTRY = WINDOWS
+	? 'command = "cmd"\nargs = ["/c", "shipfr", '
+	: 'command = "shipfr"\nargs = [';
 
 async function registered() {
 	const m = machine();
@@ -42,7 +52,22 @@ describe("shipfr mcp setup claude-code", () => {
 				"mcp",
 				"start",
 			],
-			local_command: null,
+			local_command: WINDOWS
+				? [
+						"claude",
+						"mcp",
+						"add",
+						"--scope",
+						"local",
+						"shipfr",
+						"--",
+						"cmd",
+						"/c",
+						"shipfr",
+						"mcp",
+						"start",
+					]
+				: null,
 			config: {
 				path: join(atlas, ".mcp.json"),
 				scope: "project",
@@ -58,7 +83,7 @@ describe("shipfr mcp setup claude-code", () => {
 		expect(text.code).toBe(0);
 		expect(text.stdout).toContain("claude mcp add --scope project shipfr -- shipfr mcp start");
 		expect(text.stdout).toContain(
-			"File: ~/dev/atlas/.mcp.json (this project's file, shared through its repository)",
+			`File: ${join("~", "dev", "atlas", ".mcp.json")} (this project's file, shared through its repository)`,
 		);
 	});
 
@@ -149,10 +174,13 @@ describe("shipfr mcp setup codex", () => {
 		expect(data.write).toMatchObject({ change: "added" });
 		expect(meta.warnings).toMatchObject([{ code: "scope.no_project" }]);
 		expect(readFileSync(path, "utf8")).toBe(
-			'[mcp_servers.shipfr]\ncommand = "shipfr"\nargs = ["mcp", "start"]\n',
+			`[mcp_servers.shipfr]\n${CODEX_ENTRY}"mcp", "start"]\n`,
 		);
-		expect(statSync(path).mode & 0o777).toBe(0o600);
-		expect(statSync(dirname(path)).mode & 0o777).toBe(0o700);
+		// Windows has no such modes: there the file is private as the profile folder it is in is.
+		if (!WINDOWS) {
+			expect(statSync(path).mode & 0o777).toBe(0o600);
+			expect(statSync(dirname(path)).mode & 0o777).toBe(0o700);
+		}
 		const again = success<McpSetup>(
 			await m.run(["mcp", "setup", "codex", "--write", "--json"], m.home),
 		);
@@ -170,7 +198,7 @@ describe("shipfr mcp setup codex", () => {
 		);
 		expect(named.meta.warnings).toStrictEqual([]);
 		expect(readFileSync(path, "utf8")).toBe(
-			`${text}\n[mcp_servers.sf]\ncommand = "shipfr"\nargs = ["mcp", "start"]\n`,
+			`${text}\n[mcp_servers.sf]\n${CODEX_ENTRY}"mcp", "start"]\n`,
 		);
 		const bad = await m.run(["mcp", "setup", "codex", "--name", "a b", "--json"], atlas);
 		expect(bad.code).toBe(2);
@@ -192,11 +220,10 @@ afterEach(async () => {
 async function onPath() {
 	const { m, atlas } = await registered();
 	const folder = m.folder("bin");
-	writeFileSync(join(folder, "shipfr"), `#!/bin/sh\nexec "${process.execPath}" "${bin}" "$@"\n`);
-	chmodSync(join(folder, "shipfr"), 0o755);
+	shipfrShim(folder, bin);
 	const service = await startService(m);
 	const env = {
-		PATH: `${folder}:${process.env.PATH ?? ""}`,
+		PATH: `${folder}${delimiter}${process.env.PATH ?? ""}`,
 		SHIPFR_SERVICE_PORT: String(service.port),
 		CODEX_HOME: join(m.home, "codex-home"),
 	};
@@ -285,9 +312,21 @@ describe("shipfr mcp setup and mcp doctor --read-only", () => {
 		);
 		expect(codex.code, codex.stderr).toBe(0);
 		expect(readFileSync(join(env.CODEX_HOME, "config.toml"), "utf8")).toBe(
-			'[mcp_servers.shipfr]\ncommand = "shipfr"\nargs = ["mcp", "start", "--read-only", "--agent", "ship-cl"]\n',
+			`[mcp_servers.shipfr]\n${CODEX_ENTRY}"mcp", "start", "--read-only", "--agent", "ship-cl"]\n`,
 		);
 		expect(codex.stdout).toContain("Check it with `shipfr mcp doctor --read-only --client codex`");
+		// On Windows the shared entry can't start: the person runs the local command setup gave, whose entry Claude Code
+		// keeps in ~/.claude.json and uses instead.
+		if (WINDOWS) {
+			const local = claude.data.local_command ?? [];
+			const [command, ...args] = local.slice(local.indexOf("--") + 1);
+			writeFileSync(
+				join(m.home, ".claude.json"),
+				JSON.stringify({
+					projects: { [atlas]: { mcpServers: { shipfr: { type: "stdio", command, args } } } },
+				}),
+			);
+		}
 
 		const run = shipfr(
 			["mcp", "doctor", "--read-only", "--client", "claude-code", "--json"],

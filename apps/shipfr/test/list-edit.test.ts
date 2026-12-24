@@ -4,6 +4,7 @@ import { join } from "node:path";
 import type { IssueEdit, IssueShow } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { failed, fixtureBytes, machine, snapshot, success } from "./harness.ts";
+import { tilded } from "./tilde.ts";
 
 // Set SHIPFR_UPDATE_GOLDEN=1 to write missing golden files; read every new one against its fixture before committing.
 const update = process.env.SHIPFR_UPDATE_GOLDEN === "1";
@@ -346,7 +347,7 @@ describe("shipfr issue edit: labels, estimate and body", () => {
 		expect(run).toStrictEqual({
 			code: 0,
 			stdout: [
-				"ATL  Atlas  ~/dev/atlas",
+				`ATL  Atlas  ${tilded("dev", "atlas")}`,
 				"",
 				"ATL-42  Add email sign-in",
 				"Labels    backend, security -> security, ux",

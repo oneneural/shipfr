@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { machine, VERSION } from "./harness.ts";
+import { tilded } from "./tilde.ts";
 
 // The built `shipfr` binary, run as a person or a script would. `pnpm check` builds before it tests.
 const bin = fileURLToPath(new URL("../dist/bin.js", import.meta.url));
@@ -54,7 +55,7 @@ describe("the shipfr binary", () => {
 		});
 		const list = shipfr(["project", "list"], atlas, m.home, m.data);
 		expect(list).toMatchObject({ code: 0, stderr: "" });
-		expect(list.stdout).toContain("ATL  Atlas  5       folder  ~/dev/atlas");
+		expect(list.stdout).toContain(`ATL  Atlas  5       folder  ${tilded("dev", "atlas")}`);
 	});
 
 	it("prints only the envelope on stdout with --json, and nothing on stderr", () => {

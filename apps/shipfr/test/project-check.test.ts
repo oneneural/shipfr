@@ -6,6 +6,7 @@ import type { Envelope, ProjectCheck } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { caseNames, differences, expectedOf, projectFolder } from "../../../test/conformance.ts";
 import { failed, machine, type Run, snapshot, success } from "./harness.ts";
+import { tilded } from "./tilde.ts";
 
 // SHIP-365.3, ADR 0037 (call 3): `shipfr project check [<folder>]` judges every file of a folder against the file
 // format, registered or not, and writes nothing. Its `--json` answer is what the conformance corpus compares, so a
@@ -70,7 +71,9 @@ describe("shipfr project check", () => {
 		]);
 		const text = await m.run(["project", "check"], atlas);
 		expect(text.code).toBe(0);
-		expect(text.stdout).toContain("Checked ~/dev/atlas: 6 files (6 valid); 0 errors, 0 warnings");
+		expect(text.stdout).toContain(
+			`Checked ${tilded("dev", "atlas")}: 6 files (6 valid); 0 errors, 0 warnings`,
+		);
 		expect(text.stdout).toMatch(/No errors; nothing was changed\.\n$/);
 		expect(text.stderr).toBe("");
 	});

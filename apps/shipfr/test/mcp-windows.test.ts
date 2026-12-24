@@ -1,4 +1,4 @@
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
@@ -11,8 +11,9 @@ import type {
 	ShipfrApi,
 } from "@shipfr/contracts";
 import type { McpClientRead } from "@shipfr/core";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
+import { program } from "../../../test/program.ts";
 import { skipped } from "../../../test/skips.ts";
 import { tempRoot } from "../../../test/temp.ts";
 import { claudeCodeFolders, readMcpClient, sameWindowsFolder } from "../src/mcp-clients.ts";
@@ -29,7 +30,7 @@ const fake = fileURLToPath(new URL("./fake-mcp-entry.ts", import.meta.url));
 
 const roots: string[] = [];
 afterEach(() => {
-	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
+	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 5 });
 });
 
 /** A temporary home, a project folder in it, and Codex's folder. */
@@ -417,14 +418,99 @@ describe("mcp doctor's client check on Windows", () => {
 
 describe("what mcp doctor starts", () => {
 	it("is the entry through cmd on Windows, and the shipfr found on PATH elsewhere", () => {
-		expect(doctorCommand("win32", "C:\\npm\\shipfr", "ship-cl", true)).toStrictEqual({
-			command: "cmd",
+		const env = { SystemRoot: "D:\\WinNT", PATH: "C:\\npm" };
+		expect(doctorCommand("win32", "C:\\npm\\shipfr", "ship-cl", true, env)).toStrictEqual({
+			command: join("D:\\WinNT", "System32", "cmd.exe"),
 			args: ["/c", "shipfr", ...START, "--read-only", "--agent", "ship-cl"],
 		});
-		expect(doctorCommand("linux", "/usr/local/bin/shipfr", undefined, false)).toStrictEqual({
+		expect(doctorCommand("linux", "/usr/local/bin/shipfr", undefined, false, {})).toStrictEqual({
 			command: "/usr/local/bin/shipfr",
 			args: START,
 		});
+	});
+});
+
+// SHIP-364.28: cmd and taskkill are Windows' own, from its system folder. The PATH lacks it and holds other programs of
+// those names, as does the project's folder, where Windows looks for a bare name first; none of them may run. On
+// Windows the tools are the real ones; elsewhere stand-ins in a system folder of the test's own: cmd is the scripted
+// server itself, and taskkill ends the process it is given.
+describe("mcp doctor's Windows tools", () => {
+	const WINDOWS = process.platform === "win32";
+
+	function planted(mode: "ok" | "hangs") {
+		const at = folders();
+		const root = join(at.home, "Windows");
+		const system = join(root, "System32");
+		const bin = join(at.home, "npm");
+		const log = join(at.home, "planted.log");
+		const killed = join(at.home, "killed.log");
+		mkdirSync(system, { recursive: true });
+		mkdirSync(bin);
+		const set = `set FAKE_MCP=${mode}\r\nset FAKE_MCP_UID=${UID}`;
+		writeFileSync(
+			join(bin, "shipfr.cmd"),
+			`@echo off\r\n${set}\r\n"${process.execPath}" "${fake}" %*\r\n`,
+			{ mode: 0o755 },
+		);
+		const append = (file: string, text: string): string =>
+			`process.getBuiltinModule("node:fs").appendFileSync(${JSON.stringify(file)}, ${text} + "\\n");`;
+		for (const tool of ["cmd", "taskkill"]) {
+			for (const folder of [bin, at.project]) {
+				program(join(folder, tool), append(log, JSON.stringify(tool)));
+			}
+		}
+		if (!WINDOWS) {
+			program(
+				join(system, "cmd.exe"),
+				`Object.assign(process.env, ${JSON.stringify({ FAKE_MCP: mode, FAKE_MCP_UID: UID })});\nimport(${JSON.stringify(new URL("./fake-mcp-entry.ts", import.meta.url).href)});`,
+			);
+			program(
+				join(system, "taskkill.exe"),
+				`${append(killed, 'process.argv.slice(2).join(" ")')}\nprocess.kill(Number(process.argv[3]), "SIGKILL");`,
+			);
+		}
+		vi.stubEnv("PATH", bin);
+		return {
+			log,
+			killed,
+			deps: {
+				cwd: at.project,
+				env: childEnv({
+					PATH: bin,
+					HOME: at.home,
+					...(WINDOWS ? {} : { SystemRoot: root }),
+				}),
+				home: at.home,
+				version: "1.0.0",
+				api: api(at.project),
+				service: running,
+				platform: "win32",
+			} as const,
+		};
+	}
+	afterEach(() => {
+		vi.unstubAllEnvs();
+	});
+
+	it("starts the server through the system folder's cmd", async () => {
+		const { deps, log } = planted("ok");
+		const outcome = await mcpDoctor(deps, {});
+		expect(outcome.ok ? outcome.value.checks.at(-1) : outcome.error).toMatchObject({
+			name: "mcp",
+			status: "ok",
+		});
+		expect(existsSync(log)).toBe(false);
+	});
+
+	it("ends a server that outlives its input with the system folder's taskkill", async () => {
+		const { deps, log, killed } = planted("hangs");
+		const outcome = await mcpDoctor({ ...deps, handshakeMs: 500, exitMs: 100 }, {});
+		expect(outcome).toMatchObject({
+			ok: false,
+			error: { code: "mcp.handshake_failed", details: { reason: "timeout" } },
+		});
+		expect(existsSync(log)).toBe(false);
+		if (!WINDOWS) expect(readFileSync(killed, "utf8")).toMatch(/^\/pid \d+ \/T \/F\n$/);
 	});
 });
 

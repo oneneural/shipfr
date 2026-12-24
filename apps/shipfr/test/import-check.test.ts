@@ -6,6 +6,7 @@ import { describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { failed, machine, snapshot, success } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
+import { documented } from "./tilde.ts";
 
 // SHIP-293.2: `shipfr import schema` prints the import bundle's JSON Schema, and `shipfr import check <bundle>` checks a
 // bundle against it line by line, writing nothing (ADR 0019).
@@ -198,6 +199,6 @@ describe("the converter author's guide (the site's Importing page)", () => {
 			/```console\n\$ node to-bundle\.mjs export\.csv > bundle\.jsonl\n\$ shipfr import check bundle\.jsonl\n([\s\S]*?)```/.exec(
 				doc,
 			)?.[1];
-		expect(text.stdout).toBe(shown);
+		expect(text.stdout).toBe(documented(shown ?? "", m.home));
 	});
 });

@@ -124,6 +124,7 @@ export {
 	whoamiSid,
 	windowsFolderGuard,
 	windowsSystemRoot,
+	windowsTool,
 } from "./windows-acl.ts";
 export {
 	openZip,

@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { ProjectDetail, ProjectList, WorkspaceInfo } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { failed, machine, success, VERSION } from "./harness.ts";
+import { tilded } from "./tilde.ts";
 
 const ATLAS_UID = "019b3fa1-2ce8-7000-8000-000000000001";
 
@@ -38,10 +39,10 @@ describe("shipfr project list", () => {
 			code: 0,
 			stdout: [
 				"KEY  NAME      ISSUES  IN      PATH",
-				"ATL  Atlas     5       folder  ~/dev/atlas",
-				"RES  Research  0       folder  ~/dev/research",
+				`ATL  Atlas     5       folder  ${tilded("dev", "atlas")}`,
+				`RES  Research  0       folder  ${tilded("dev", "research")}`,
 				"",
-				"2 projects, 0 in the home (~/ShipFR)",
+				`2 projects, 0 in the home (${tilded("ShipFR")})`,
 				"",
 			].join("\n"),
 			stderr: "",
@@ -89,23 +90,23 @@ describe("shipfr project list", () => {
 		expect(run.stdout).toBe(
 			[
 				"KEY  NAME      ISSUES  IN      PATH",
-				"ATL  Atlas     5       folder  ~/dev/atlas",
-				"inv  -         0       folder  ~/dev/invalid   invalid",
-				"NEW  Newer     0       folder  ~/dev/newer     read-only",
-				"RES  Research  0       folder  ~/dev/research",
-				"-    -         -       folder  ~/dev/gone      unavailable",
+				`ATL  Atlas     5       folder  ${tilded("dev", "atlas")}`,
+				`inv  -         0       folder  ${tilded("dev", "invalid")}   invalid`,
+				`NEW  Newer     0       folder  ${tilded("dev", "newer")}     read-only`,
+				`RES  Research  0       folder  ${tilded("dev", "research")}`,
+				`-    -         -       folder  ${tilded("dev", "gone")}      unavailable`,
 				"",
-				"5 projects, 0 in the home (~/ShipFR), 3 with problems",
+				`5 projects, 0 in the home (${tilded("ShipFR")}), 3 with problems`,
 				"",
-				"inv  ~/dev/invalid",
+				`inv  ${tilded("dev", "invalid")}`,
 				'  error   line 4   `key` must be 2 to 10 characters: an uppercase letter, then uppercase letters or digits (ATL); found "inv". (validation.bad_value)',
 				'  error   line 5   `name` must be a non-empty string without line breaks; found "". (validation.bad_value)',
 				'  error   line 6   `created_at` must be an RFC 3339 UTC timestamp such as "2026-11-29T10:05:00Z"; found "2026-02-30T10:00:00Z". (validation.bad_value)',
 				"  error   line 8   `extensions` must be a mapping of namespaces such as acme or com.example.sync; the shipfr namespace is reserved; found a mapping. (validation.bad_value)",
 				"  note    line 7   `owner` is not a ShipFR key; it is kept as written. Third-party data belongs under `extensions`. (metadata.unknown_key)",
-				"NEW  ~/dev/newer",
+				`NEW  ${tilded("dev", "newer")}`,
 				"  warning line 2   The descriptor uses schema_version 2; this ShipFR supports 1. It is shown read-only and never written. (schema.unsupported)",
-				"~/dev/gone",
+				tilded("dev", "gone"),
 				`  error            There is no .shipfr/project.md at ${gone}. The folder was moved, deleted or is not mounted. If it moved, run \`shipfr project relocate\` in its new folder. (registry.project_missing)`,
 				"",
 			].join("\n"),
@@ -143,7 +144,7 @@ describe("shipfr project show", () => {
 		expect(run.stdout).toBe(
 			[
 				"ATL  Atlas",
-				"Path         ~/dev/atlas",
+				`Path         ${tilded("dev", "atlas")}`,
 				`UID          ${ATLAS_UID}`,
 				"State        ok",
 				"Issues       5",
@@ -220,8 +221,8 @@ describe("shipfr project show", () => {
 		expect(run.stderr).toBe(
 			[
 				`error: 2 registered projects use the key ATL: ${atlas}, ${twin}. (scope.ambiguous)`,
-				`  ATL  Atlas  ~/dev/atlas      ${ATLAS_UID}`,
-				"  ATL  Atlas  ~/dev/atlas-two  019b3fa1-2ce8-7000-8000-0000000000a2",
+				`  ATL  Atlas  ${tilded("dev", "atlas")}      ${ATLAS_UID}`,
+				`  ATL  Atlas  ${tilded("dev", "atlas-two")}  019b3fa1-2ce8-7000-8000-0000000000a2`,
 				"hint: Pass the project's path or UID to --project instead.",
 				"",
 			].join("\n"),
@@ -265,10 +266,10 @@ describe("shipfr workspace", () => {
 		expect(await m.run(["workspace"])).toStrictEqual({
 			code: 0,
 			stdout: [
-				"Data folder  ~/shipfr-data",
-				"Registry     ~/shipfr-data/config.json (not created yet: the first `shipfr project add` creates it)",
+				`Data folder  ${tilded("shipfr-data")}`,
+				`Registry     ${tilded("shipfr-data", "config.json")} (not created yet: the first \`shipfr project add\` creates it)`,
 				"Projects     0",
-				"Home         ~/ShipFR (the default)",
+				`Home         ${tilded("ShipFR")} (the default)`,
 				"",
 			].join("\n"),
 			stderr: "",

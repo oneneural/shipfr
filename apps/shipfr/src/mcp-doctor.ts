@@ -22,7 +22,7 @@ import {
 } from "@shipfr/contracts";
 import { pathCheck } from "@shipfr/core";
 import { MCP_PROTOCOL_VERSIONS } from "@shipfr/mcp";
-import { findShipfr, isProcessAlive } from "@shipfr/store";
+import { findShipfr, isProcessAlive, windowsTool } from "@shipfr/store";
 import { type ClaudeCodeFolders, claudeCodeFolders, readMcpClient } from "./mcp-clients.ts";
 import { windowsEntry } from "./mcp-setup.ts";
 
@@ -389,13 +389,15 @@ interface Handshake {
 
 /**
  * What the doctor starts: the `shipfr` found on PATH with `mcp start`, or on Windows the entry `mcp setup` gives there,
- * `cmd /c shipfr mcp start`, which finds npm's `shipfr.cmd` on PATH as a client's entry does (ADR 0036, call 11).
+ * `cmd /c shipfr mcp start`, which finds npm's `shipfr.cmd` on PATH as a client's entry does (ADR 0036, call 11). cmd
+ * itself is the system folder's, never one from the PATH or the project's folder (SHIP-364.28).
  */
 export function doctorCommand(
 	platform: NodeJS.Platform,
 	found: string,
 	agent: string | undefined,
 	readOnly: boolean,
+	env: McpDoctorDeps["env"],
 ): { readonly command: string; readonly args: string[] } {
 	const args = [
 		"mcp",
@@ -405,7 +407,7 @@ export function doctorCommand(
 	];
 	if (platform !== "win32") return { command: found, args };
 	const entry = windowsEntry({ command: "shipfr", args });
-	return { command: entry.command, args: [...entry.args] };
+	return { command: windowsTool("cmd", env), args: [...entry.args] };
 }
 
 /**
@@ -420,7 +422,7 @@ async function handshakeWith(
 ): Promise<Outcome<Handshake>> {
 	const os = deps.platform ?? osPlatform();
 	const transport = new StdioClientTransport({
-		...doctorCommand(os, found, agent, readOnly),
+		...doctorCommand(os, found, agent, readOnly, deps.env),
 		cwd: deps.cwd,
 		env: definedOnly(deps.env),
 		stderr: "pipe",
@@ -491,7 +493,7 @@ async function handshakeWith(
 			: failed("protocol", `shipfr mcp start spoke no protocol the doctor agrees with: ${message}`);
 	} finally {
 		clearTimeout(timer);
-		await closeServer(client, transport, deps.exitMs ?? 5_000, os);
+		await closeServer(client, transport, deps.exitMs ?? 5_000, os, deps.env);
 	}
 }
 
@@ -504,6 +506,7 @@ async function closeServer(
 	transport: StdioClientTransport,
 	ms: number,
 	os: NodeJS.Platform,
+	env: McpDoctorDeps["env"],
 ): Promise<void> {
 	const pid = transport.pid;
 	let timer: NodeJS.Timeout | undefined;
@@ -517,7 +520,8 @@ async function closeServer(
 	if (pid === null || !isProcessAlive(pid)) return;
 	if (os === "win32") {
 		await new Promise((resolve) => {
-			execFile("taskkill", ["/pid", String(pid), "/T", "/F"], { windowsHide: true }, resolve);
+			const taskkill = windowsTool("taskkill", env);
+			execFile(taskkill, ["/pid", String(pid), "/T", "/F"], { windowsHide: true }, resolve);
 		});
 		return;
 	}

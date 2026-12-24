@@ -6,6 +6,7 @@ import type { IssueEdit, IssueShow } from "@shipfr/contracts";
 import type { FileOps } from "@shipfr/store";
 import { describe, expect, it } from "vitest";
 import { failed, fixtureBytes, machine, snapshot, success } from "./harness.ts";
+import { tilded } from "./tilde.ts";
 
 const revision = (bytes: Uint8Array): string =>
 	`sha256:${createHash("sha256").update(bytes).digest("hex")}`;
@@ -76,7 +77,7 @@ describe("shipfr issue edit --status", () => {
 		expect(run).toStrictEqual({
 			code: 0,
 			stdout: [
-				"ATL  Atlas  ~/dev/atlas",
+				`ATL  Atlas  ${tilded("dev", "atlas")}`,
 				"",
 				"ATL-42  Add email sign-in",
 				"Status    To Do -> In Progress",
@@ -121,7 +122,7 @@ describe("shipfr issue edit --status", () => {
 		expect(run).toStrictEqual({
 			code: 0,
 			stdout: [
-				"ATL  Atlas  ~/dev/atlas",
+				`ATL  Atlas  ${tilded("dev", "atlas")}`,
 				"",
 				"ATL-31 already has these values; nothing written.",
 				`Revision  ${short(revision(readFileSync(file)))}`,

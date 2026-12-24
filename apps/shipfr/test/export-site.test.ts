@@ -8,6 +8,7 @@ import { childEnv } from "../../../test/child-env.ts";
 import { failed, machine, snapshot, success } from "./harness.ts";
 import { bin } from "./service-harness.ts";
 import { brokenLinks, filesUnder, HOSTILE, PNG, siteProject } from "./site-fixture.ts";
+import { tilded } from "./tilde.ts";
 
 // SHIP-357.8, ADR 0034: `shipfr export site` writes the selected issues, documents and decisions as static pages whose
 // links stay inside the folder (AC-1); the same selection gives the same bytes, and an existing target, a planted
@@ -186,7 +187,9 @@ describe("shipfr export site", () => {
 			m.home,
 		);
 		expect(run.code, run.stderr).toBe(0);
-		expect(run.stdout).toContain("Exported Atlas to ~/out-site: 1 issue, 0 documents, 1 image.");
+		expect(run.stdout).toContain(
+			`Exported Atlas to ${tilded("out-site")}: 1 issue, 0 documents, 1 image.`,
+		);
 		expect(run.stdout).toContain("index.html in a browser");
 		expect(run.stdout).toContain("ATL-2");
 	});

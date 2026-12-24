@@ -11,6 +11,7 @@ import { describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { failed, machine, snapshot, success } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
+import { documented } from "./tilde.ts";
 
 // SHIP-293.5: `shipfr import bundle` imports a converter's bundle into an empty project through
 // `.shipfr/imports/<name>.md`: --init writes it pre-filled, the dry run refuses while a value is undecided, --apply
@@ -129,7 +130,9 @@ describe("the converter author's walkthrough (the site's Importing page)", () =>
 					expect(run.code, command).toBe(0);
 					continue;
 				}
-				expect(`${run.stdout}${run.stderr}`, command).toMatch(shown(output.replace(/\n$/, "")));
+				expect(`${run.stdout}${run.stderr}`, command).toMatch(
+					shown(documented(output.replace(/\n$/, ""), m.home)),
+				);
 			}
 		}
 		expect(commands).toBe(6);

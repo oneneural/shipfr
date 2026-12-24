@@ -9,6 +9,7 @@ import type {
 import { describe, expect, it } from "vitest";
 import { failed, machine, snapshot, success } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
+import { pasted } from "./tilde.ts";
 
 // SHIP-293.4: `shipfr import csv` and `shipfr import json` import a spreadsheet or a JSON export through the config's
 // columns or paths, with the bundle's modes: --init writes the config pre-filled, the dry run reports, --apply writes
@@ -89,7 +90,7 @@ describe("shipfr import csv", () => {
 		);
 		expect(init.stdout).toMatch(/Customer +\? +1 +Acme/);
 		expect(init.stdout).toContain(
-			"then run the dry run: shipfr import csv ~/work/tickets.csv --project OPS --dry-run",
+			`then run the dry run: shipfr import csv ${pasted(m.home, "work", "tickets.csv")} --project OPS --dry-run`,
 		);
 		const config = join(imports, "csv.md");
 		expect(readFileSync(config, "utf8")).toContain(
@@ -114,7 +115,7 @@ describe("shipfr import csv", () => {
 		const text = await m.run([...CSV, "--dry-run"], folder);
 		const apply = /^Import it: shipfr (.*)$/m.exec(text.stdout)?.[1];
 		expect(apply).toContain(
-			"import csv ~/work/tickets.csv --project OPS --apply --source-revision sha256:",
+			`import csv ${pasted(m.home, "work", "tickets.csv")} --project OPS --apply --source-revision sha256:`,
 		);
 		const applied = success<BundleImportApplied>(
 			await m.run(

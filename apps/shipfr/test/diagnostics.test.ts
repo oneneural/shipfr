@@ -19,6 +19,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { main } from "../src/compose.ts";
 import { failed, machine, success } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
+import { tilded } from "./tilde.ts";
 
 // SHIP-346.6, ADR 0033: `shipfr diagnostics` from a project folder, in-process, through the service and over HTTP. It
 // is the only thing that makes a bundle: one 0600 JSON file, never over one, with each section printed and nothing
@@ -112,12 +113,16 @@ describe("shipfr diagnostics", () => {
 		expect(bundle.version).toBe(1);
 		expect(bundle.projects.map((project) => project.key)).toEqual(["ATL"]);
 		const lines = run.stdout.split("\n");
-		expect(lines[0]).toBe(`Wrote the diagnostics to ~/dev/atlas/${NAME} (readable only by you):`);
+		expect(lines[0]).toBe(
+			`Wrote the diagnostics to ${tilded("dev", "atlas", NAME)} (readable only by you):`,
+		);
 		expect(
 			lines.slice(2, 2 + DIAGNOSTICS_SECTIONS.length).map((line) => line.trim().split(/\s+/)[0]),
 		).toEqual([...DIAGNOSTICS_SECTIONS]);
 		expect(
-			run.stdout.endsWith(`\nNothing was sent. Read it before you share it: ~/dev/atlas/${NAME}\n`),
+			run.stdout.endsWith(
+				`\nNothing was sent. Read it before you share it: ${tilded("dev", "atlas", NAME)}\n`,
+			),
 		).toBe(true);
 
 		// Run again in the same second: the file is there, so it is refused and left as it was.
@@ -194,7 +199,7 @@ describe("shipfr diagnostics", () => {
 		const run = shipfr(["diagnostics", "--output", "d.json"], atlas, m);
 		expect(run.code, run.stderr).toBe(0);
 		expect(run.stdout).toContain(
-			"Nothing was sent. Read it before you share it: ~/dev/atlas/d.json",
+			`Nothing was sent. Read it before you share it: ${tilded("dev", "atlas", "d.json")}`,
 		);
 		const text = readFileSync(join(atlas, "d.json"), "utf8");
 		for (const kept of [
