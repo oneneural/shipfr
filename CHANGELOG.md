@@ -4,7 +4,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## Unreleased
 
-## 0.13.0-beta.2 (2026-12-24)
+## 0.13.0-beta.2 (2026-12-25)
 
 - ShipFR supports Windows 10 and 11 on x64, beside macOS and Linux (WSL counts as Linux), with Node 24.16 or later. Locking, safe writes, paths, file watching, the local service and its owner check pass their tests on Windows, and every release is installed and run end to end on all three systems before it is published. Windows on ARM is untested, and a project on a network drive, a FAT32 or exFAT volume or in a OneDrive folder isn't supported ([install](https://shipfr.dev/docs/install/)). An earlier version installs on Windows, but isn't supported there. If PowerShell's execution policy blocks npm's `shipfr.ps1`, run `shipfr.cmd`.
 - ShipFR starts after a restart even when the computer's name has changed, which macOS can do by itself. A lock a service or a write left behind blocked `service start`, `service status` and `open`, or every write to the project, until you deleted it by hand; on macOS and Linux it is now removed, since a lock says which computer and boot wrote it. A lock left by 0.13.0-beta.1 or earlier under the old name still needs that one last deletion. On Windows, after a rename, ShipFR doesn't remove it: it says which files to delete.
