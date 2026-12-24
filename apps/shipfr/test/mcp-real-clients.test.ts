@@ -1,18 +1,11 @@
 import { spawnSync } from "node:child_process";
-import {
-	accessSync,
-	chmodSync,
-	constants,
-	mkdirSync,
-	readFileSync,
-	statSync,
-	writeFileSync,
-} from "node:fs";
+import { accessSync, constants, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { arch, platform } from "node:os";
 import { delimiter, join } from "node:path";
 import { stripVTControlCharacters } from "node:util";
 import type { McpDoctor, McpSetup, SuccessEnvelope } from "@shipfr/contracts";
 import { beforeAll, describe, expect, it } from "vitest";
+import { shipfrShim } from "../../../test/shipfr-shim.ts";
 import { machine } from "./harness.ts";
 import { bin, shipfr, startService } from "./service-harness.ts";
 
@@ -64,8 +57,7 @@ async function prepared() {
 	const atlas = m.project("atlas");
 	await m.run(["project", "add"], atlas);
 	const folder = m.folder("bin");
-	writeFileSync(join(folder, "shipfr"), `#!/bin/sh\nexec "${process.execPath}" "${bin}" "$@"\n`);
-	chmodSync(join(folder, "shipfr"), 0o755);
+	shipfrShim(folder, bin);
 	const service = await startService(m);
 	const env = clientEnv(m, folder, service.port);
 	return { m, atlas, env };

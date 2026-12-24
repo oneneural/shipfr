@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { cpSync, existsSync, readFileSync, writeFileSync } from "node:fs";
+import { delimiter, dirname, join } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
@@ -17,6 +17,7 @@ import type {
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
+import { shipfrShim } from "../../../test/shipfr-shim.ts";
 import { machine } from "./harness.ts";
 import { bin, shipfr, startService } from "./service-harness.ts";
 
@@ -224,11 +225,10 @@ describe("MCP in a bound repository", () => {
 		const s = setup();
 		ok(json<BindingResult>(["project", "bind", "--project", "ATL"], s.code, s.m));
 		const folder = s.m.folder("bin");
-		writeFileSync(join(folder, "shipfr"), `#!/bin/sh\nexec "${process.execPath}" "${bin}" "$@"\n`);
-		chmodSync(join(folder, "shipfr"), 0o755);
+		shipfrShim(folder, bin);
 		const service = await startService(s.m);
 		const env = {
-			PATH: `${folder}:${process.env.PATH ?? ""}`,
+			PATH: `${folder}${delimiter}${process.env.PATH ?? ""}`,
 			SHIPFR_SERVICE_PORT: String(service.port),
 			CODEX_HOME: join(s.m.home, "codex-home"),
 		};
@@ -298,6 +298,10 @@ describe("MCP in a bound repository", () => {
 		expect(dirname(join(code, ".mcp.json"))).toBe(code);
 	});
 
+	// On Windows the file's `shipfr mcp start` can't start there (npm's shipfr.cmd needs `cmd /c`), so the doctor names
+	// the entry it read as one that differs, and the fix is the person's own local entry (ADR 0036, call 11).
+	const windows = process.platform === "win32";
+
 	it("mcp doctor --client claude-code reads the repository's .mcp.json, in the checkout and in a worktree once Git brings it (SHIP-284)", async () => {
 		const { m, code, wt, env } = await onPath();
 		expect(shipfr(["mcp", "setup", "claude-code", "--write"], code, m, env).code).toBe(0);
@@ -309,26 +313,31 @@ describe("MCP in a bound repository", () => {
 		};
 
 		const inCheckout = doctor(join(code, "apps"));
-		expect(inCheckout.warnings).toStrictEqual([]);
+		const read = windows ? ["mcp.client_entry_differs"] : [];
+		expect(inCheckout.warnings.map((w) => w.code)).toStrictEqual(read);
 		expect(inCheckout.client).toMatchObject({
 			name: "client",
-			status: "ok",
+			status: windows ? "warn" : "ok",
 			details: { path: join(code, ".mcp.json"), name: "shipfr" },
 		});
 
 		// The worktree has no .mcp.json yet: the doctor says where it is and how the worktree gets it.
 		const before = doctor(join(wt, "apps", "web"));
 		expect(before.warnings.map((w) => w.code)).toStrictEqual(["mcp.client_not_configured"]);
-		expect(before.client?.message).toContain(`${join(code, ".mcp.json")}, the bound checkout's`);
-		expect(before.client?.hint).toMatch(/^Commit /);
+		if (windows) {
+			expect(before.client?.hint).toContain("claude mcp add --scope local shipfr -- cmd /c shipfr");
+		} else {
+			expect(before.client?.message).toContain(`${join(code, ".mcp.json")}, the bound checkout's`);
+			expect(before.client?.hint).toMatch(/^Commit /);
+		}
 
 		git(m, code, "add", ".mcp.json");
 		git(m, code, "commit", "-q", "-m", "mcp");
 		git(m, wt, "merge", "-q", "--ff-only", "main");
 		const after = doctor(join(wt, "apps", "web"));
-		expect(after.warnings).toStrictEqual([]);
+		expect(after.warnings.map((w) => w.code)).toStrictEqual(read);
 		expect(after.client).toMatchObject({
-			status: "ok",
+			status: windows ? "warn" : "ok",
 			details: { path: join(wt, ".mcp.json"), name: "shipfr" },
 		});
 	});

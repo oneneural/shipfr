@@ -23,6 +23,7 @@ import type {
 import { nodeFolderGuard, protectArguments } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
+import { shipfrShim } from "../../../test/shipfr-shim.ts";
 import { skipped } from "../../../test/skips.ts";
 import { main } from "../src/compose.ts";
 import { diedAt } from "./crash-point.ts";
@@ -62,28 +63,15 @@ const gitFolder = ((): string => {
 
 /**
  * A folder holding this checkout's built `shipfr`, so `install/path` finds one and a pasted fix runs ShipFR, as on a
- * person's machine: npm's `shipfr.cmd` on Windows, which cmd and PowerShell find; an sh script elsewhere.
+ * person's machine.
  */
 function binFolder(m: M): string {
 	const folder = join(m.root, "bin");
 	if (!existsSync(folder)) {
 		mkdirSync(folder);
-		writeShim(shim(folder, bin));
+		shipfrShim(folder, bin);
 	}
 	return folder;
-}
-
-/** A `shipfr` in `folder` that runs `entry` with this Node: its path and text. */
-function shim(folder: string, entry: string): [string, string] {
-	return WINDOWS
-		? [join(folder, "shipfr.cmd"), `@"${process.execPath}" "${entry}" %*\r\n`]
-		: [join(folder, "shipfr"), `#!/bin/sh\nexec "${process.execPath}" "${entry}" "$@"\n`];
-}
-
-/** Writes `shim`'s file, executable. */
-function writeShim([path, text]: [string, string]): void {
-	writeFileSync(path, text);
-	chmodSync(path, 0o755);
 }
 
 /** The command in a fix: the text in its first backticks, or the whole fix when it has none. */
@@ -408,11 +396,9 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 		// The fix's example, pasted: npm's global prefix (a fake npm's) goes first on PATH.
 		const prefix = m.folder("npm-prefix");
 		const npm = m.folder("npm-bin");
-		writeShim(
-			WINDOWS
-				? [join(npm, "npm.cmd"), `@echo ${prefix}\r\n`]
-				: [join(npm, "npm"), `#!/bin/sh\necho ${prefix}\n`],
-		);
+		const fakeNpm = join(npm, WINDOWS ? "npm.cmd" : "npm");
+		writeFileSync(fakeNpm, WINDOWS ? `@echo ${prefix}\r\n` : `#!/bin/sh\necho ${prefix}\n`);
+		chmodSync(fakeNpm, 0o755);
 		const added = paste(
 			m,
 			`${commandOf(missing.fix)}; ${WINDOWS ? "[Console]::Out.Write($env:Path)" : 'printf %s "$PATH"'}`,
@@ -448,7 +434,7 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 		};
 		expect(await report()).toMatchObject({ status: "warn", code: "mcp.path_mismatch" });
 		// The fix: the one on PATH is a wrapper that runs this one, as a package manager's shim does.
-		writeShim(shim(binFolder(m), entry));
+		shipfrShim(binFolder(m), entry);
 		expect(await report()).toMatchObject({ status: "ok", code: null });
 		expect(one((await doctor(m, atlas)).report, "path").status).toBe("ok");
 	});
