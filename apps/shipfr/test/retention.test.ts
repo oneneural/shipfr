@@ -19,6 +19,7 @@ import type {
 import { describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { spawns } from "../../../test/timeouts.ts";
+import { diedAt } from "./crash-point.ts";
 import { failed, machine, type Run, success } from "./harness.ts";
 
 // SHIP-346.8, ADR 0033: retention a person chooses in config.json's `retention`. Activity follows it; `shipfr prune`
@@ -123,7 +124,7 @@ function killedAt(
 	args: readonly string[],
 	cwd: string,
 	crash: string,
-): Promise<Run & { signal: string | null }> {
+): Promise<Run & { signal: NodeJS.Signals | null }> {
 	return new Promise((resolve, reject) => {
 		const child = spawn(process.execPath, [entry, ...args], {
 			cwd,
@@ -144,7 +145,8 @@ function killedAt(
 			stderr += chunk.toString("utf8");
 		});
 		child.once("error", reject);
-		child.once("exit", (code, signal) => resolve({ code: code ?? -1, signal, stdout, stderr }));
+		// On close, not exit: the line a killed process ends with may still be in the pipe at its exit.
+		child.once("close", (code, signal) => resolve({ code: code ?? -1, signal, stdout, stderr }));
 	});
 }
 
@@ -325,7 +327,7 @@ describe("a killed prune settles (AC-2)", spawns, () => {
 		const { m, project } = await atlas();
 		await prunable(m, project);
 		const killed = await killedAt(m, args, project, "renamed");
-		expect(killed.signal).toBe("SIGKILL");
+		expect(diedAt(killed, "renamed", process.platform), killed.stderr).toBe(true);
 		expect(evidenceNames(project)).toHaveLength(1);
 		expect(evidenceNames(project)[0]).toMatch(/^\.ATL-43-ev1\.md\..+\.tmp$/);
 		// The next write to the project settles it.
@@ -336,7 +338,8 @@ describe("a killed prune settles (AC-2)", spawns, () => {
 	it("rolls back a removal killed before the move aside, and lists the file again", async () => {
 		const { m, project } = await atlas();
 		await prunable(m, project);
-		expect((await killedAt(m, args, project, "temp")).signal).toBe("SIGKILL");
+		const killed = await killedAt(m, args, project, "temp");
+		expect(diedAt(killed, "temp", process.platform), killed.stderr).toBe(true);
 		expect(evidenceNames(project)).toStrictEqual([EV]);
 		const listed = success<ProjectPrune>(
 			await m.run(["prune", "--dry-run", "--evidence", "--older-than", "30", "--json"], project),
@@ -349,7 +352,8 @@ describe("a killed prune settles (AC-2)", spawns, () => {
 	it("blocks a file restored beside its moved copy, until a prune that lists it now", async () => {
 		const { m, project } = await atlas();
 		await prunable(m, project);
-		expect((await killedAt(m, args, project, "renamed")).signal).toBe("SIGKILL");
+		const killed = await killedAt(m, args, project, "renamed");
+		expect(diedAt(killed, "renamed", process.platform), killed.stderr).toBe(true);
 		const [temp] = evidenceNames(project);
 		copyFileSync(join(project, ...EVIDENCE, temp ?? ""), join(project, ...EVIDENCE, EV));
 		// Other writes go on, and both files stay.

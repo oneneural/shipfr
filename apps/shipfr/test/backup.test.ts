@@ -22,9 +22,10 @@ import {
 	type ExportManifest,
 } from "@shipfr/contracts";
 import type { BackupRowsReader } from "@shipfr/core";
-import { BROWSER_KEY_FILE, createBrowserKey } from "@shipfr/store";
+import { BROWSER_KEY_FILE, createBrowserKey, nodeFolderGuard } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
+import { expectMode, expectPrivate } from "../../../test/private.ts";
 import { main } from "../src/compose.ts";
 import { failed, machine, snapshot, success } from "./harness.ts";
 import { bin, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
@@ -174,8 +175,8 @@ describe("shipfr backup create and backup list", () => {
 			expect(result.path).toBe(join(backups, "ATL-20261129T120000Z.zip"));
 			expect(envelope.meta.warnings.map((w) => w.code)).toContain("backup.holds_review_key");
 			const zip = result.path as string;
-			expect(statSync(backups).mode & 0o777).toBe(0o700);
-			expect(statSync(zip).mode & 0o777).toBe(0o600);
+			await expectPrivate(backups, 0o700, nodeFolderGuard.read);
+			await expectPrivate(zip, 0o600, nodeFolderGuard.read);
 			expect(result.size).toBe(statSync(zip).size);
 			expect(result.review_key).toEqual({ included: true, key_id: KEY_ID });
 
@@ -276,7 +277,7 @@ describe("shipfr backup create and backup list", () => {
 		const target = join(out, "atlas.zip");
 		expect(result.path).toBe(target);
 		expect(result.review_key).toEqual({ included: false, key_id: null });
-		expect(statSync(target).mode & 0o777).toBe(0o600);
+		expectMode(target, 0o600);
 		expect(success<BackupCreated>(run).meta.warnings.map((w) => w.code)).not.toContain(
 			"backup.holds_review_key",
 		);
@@ -463,7 +464,7 @@ describe("shipfr backup create and backup list", () => {
 			expect(made.status).toBe(200);
 			const created = (made.body as unknown as { value: BackupCreated }).value;
 			expect(created.path?.startsWith(join(m.data, "backups", "ATL-"))).toBe(true);
-			expect(statSync(created.path as string).mode & 0o777).toBe(0o600);
+			await expectPrivate(created.path as string, 0o600, nodeFolderGuard.read);
 			expect(unzipped(created.path as string, "shipfr-backup/review.key")).toEqual(KEY);
 
 			// No route writes a path its caller names.
@@ -586,6 +587,6 @@ describe("shipfr backup create and the browser key", () => {
 			{ what: "browser_key", why: BACKUP_LEFT_OUT.browser_key },
 		]);
 		expect(readFileSync(path)).toEqual(key);
-		expect(statSync(path).mode & 0o777).toBe(0o600);
+		await expectPrivate(path, 0o600, nodeFolderGuard.read);
 	});
 });

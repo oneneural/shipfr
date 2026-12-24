@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, readdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { DatabaseSync } from "node:sqlite";
@@ -15,8 +15,11 @@ import type {
 	LiveClaimList,
 	ServiceEvent,
 } from "@shipfr/contracts";
+import { nodeFolderGuard } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
+import { expectPrivate } from "../../../test/private.ts";
+import { unlistableFolder } from "../../../test/read-only-folder.ts";
 import { main } from "../src/compose.ts";
 import { machine, snapshot } from "./harness.ts";
 import {
@@ -286,10 +289,10 @@ describe("shipfr issue claim, renew, release and revoke (AC1)", () => {
 		// Claims live only in the data folder: the project is byte for byte as it was.
 		expect(snapshot(atlas)).toStrictEqual(before);
 		const holders = join(m.data, "holders");
-		expect(statSync(holders).mode & 0o777).toBe(0o700);
+		await expectPrivate(holders, 0o700, nodeFolderGuard.read);
 		expect(readdirSync(holders)).toHaveLength(2);
 		for (const name of readdirSync(holders)) {
-			expect(statSync(join(holders, name)).mode & 0o777).toBe(0o600);
+			await expectPrivate(join(holders, name), 0o600, nodeFolderGuard.read);
 		}
 		expectNoToken(m, seen);
 	});
@@ -657,14 +660,14 @@ describe("who is active across the projects (SHIP-337.3)", () => {
 		async () => {
 			const { m, atlas, plain } = await heldAcross();
 			const folders = [join(atlas, ".shipfr", "issues"), join(plain, ".shipfr", "issues")];
-			for (const folder of folders) chmodSync(folder, 0o000);
+			const listable = folders.map(unlistableFolder);
 			try {
 				const all = data(json<LiveClaimList>(["claim", "list", "--all"], m.home, m));
 				expect(all.holders).toStrictEqual(["claude-1", "codex-1"]);
 				expect(all.total).toBe(3);
 				expect(byProject(all)).toStrictEqual(ACROSS);
 			} finally {
-				for (const folder of folders) chmodSync(folder, 0o755);
+				for (const undo of listable) undo();
 			}
 		},
 	);

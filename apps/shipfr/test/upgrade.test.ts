@@ -7,18 +7,19 @@ import {
 	readdirSync,
 	readFileSync,
 	rmSync,
-	statSync,
 	writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import type { Envelope, ProjectUpgrade } from "@shipfr/contracts";
-import { openZipFile } from "@shipfr/store";
+import { nodeFolderGuard, openZipFile } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
+import { expectPrivate } from "../../../test/private.ts";
+import { diedAt } from "./crash-point.ts";
 import { failed, machine, type Run, snapshot, success } from "./harness.ts";
 import { INDEXED, READS } from "./read-commands.ts";
 import { bin, serviceFiles, shipfr, startService } from "./service-harness.ts";
@@ -151,8 +152,7 @@ async function upgradable(m: M): Promise<string> {
 	const atlas = m.project("atlas");
 	const write = (path: string, text: string): void => {
 		const at = join(atlas, ".shipfr", path);
-		const folder = at.slice(0, at.lastIndexOf("/"));
-		mkdirSync(folder, { recursive: true });
+		mkdirSync(dirname(at), { recursive: true });
 		writeFileSync(at, text);
 	};
 	write("issues/ATL-50-keep-every-byte.md", KEPT);
@@ -234,7 +234,8 @@ function runProcess(
 		});
 		child.stdin.end("");
 		child.once("error", reject);
-		child.once("exit", (code, signal) => resolve({ code: code ?? -1, signal, stdout, stderr }));
+		// On close, not exit: the line a killed process ends with may still be in the pipe at its exit.
+		child.once("close", (code, signal) => resolve({ code: code ?? -1, signal, stdout, stderr }));
 	});
 }
 
@@ -327,7 +328,7 @@ describe("project upgrade, with the test step", () => {
 		const path = result.snapshot?.path ?? "";
 		expect(path.startsWith(join(m.data, "backups", "ATL-"))).toBe(true);
 		expect(path).toMatch(/-\d{8}T\d{6}Z-pre-upgrade\.zip$/);
-		expect(statSync(path).mode & 0o777).toBe(0o600);
+		await expectPrivate(path, 0o600, nodeFolderGuard.read);
 		// The snapshot holds the files as they were before the first write, and no review key.
 		const zip = await openZipFile(path);
 		try {
@@ -432,7 +433,7 @@ describe("project upgrade, with the test step", () => {
 			atlas,
 			{ SHIPFR_TEST_UPGRADE_KILL: "3" },
 		);
-		expect(killed.signal).toBe("SIGKILL");
+		expect(diedAt(killed, "upgrade file 3", process.platform), killed.stderr).toBe(true);
 		const now = versions(atlas);
 		expect(PLANNED.filter((p) => now[p] === 2)).toEqual(PLANNED.slice(0, 3));
 		// The descriptor moves last: the project still reads as needing the upgrade.
@@ -470,7 +471,7 @@ describe("project upgrade, with the test step", () => {
 				atlas,
 				{ SHIPFR_TEST_CRASH: step },
 			);
-			expect(killed.signal).toBe("SIGKILL");
+			expect(diedAt(killed, step, process.platform), killed.stderr).toBe(true);
 			expect(openWrites(m)).toBe(1);
 			const first = PLANNED[0] as string;
 			// `temp`: the file is as it was, its temporary file beside it; `renamed`: it landed.

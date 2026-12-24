@@ -18,6 +18,30 @@ export async function expectPrivate(path: string, mode: number, read: AclReader)
 	expect((statSync(path).mode & 0o777).toString(8), path).toBe(mode.toString(8));
 }
 
+/**
+ * The mode a file or folder given `mode` reads back: `mode` on macOS and Linux. Windows keeps only the read-only
+ * attribute, so there it is 0666, or 0444 when `mode` takes the owner's write away. Who may read it is the access
+ * list's to say (`expectPrivate`).
+ */
+export function keptMode(mode: number): number {
+	if (process.platform !== "win32") return mode;
+	return (mode & 0o200) === 0 ? 0o444 : 0o666;
+}
+
+/**
+ * Asserts `path` has the mode `mode`, as far as this system keeps one (`keptMode`). For a file outside a data folder
+ * ShipFR made, whose access list is its own folder's; inside one, `expectPrivate` says more.
+ */
+export function expectMode(path: string, mode: number): void {
+	expect((statSync(path).mode & 0o777).toString(8), path).toBe(keptMode(mode).toString(8));
+}
+
+/**
+ * A mode looser than 0600 that this system keeps, for a test that sees it left alone or set back: 0644, and on Windows
+ * 0444, read-only, the one change of mode it keeps.
+ */
+export const LOOSER_MODE = process.platform === "win32" ? 0o444 : 0o644;
+
 /** Why a test that loosens a file's mode and expects it set back can't run here; undefined where it can. */
 export const NO_MODE_TO_LOOSEN =
 	process.platform === "win32"

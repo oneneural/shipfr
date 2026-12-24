@@ -13,6 +13,7 @@ export function createMachinePaths(platform: NodeJS.Platform): MachinePaths {
 	if (platform !== "win32") {
 		return {
 			resolve: (cwd, ref) => posix.resolve(cwd, ref),
+			absolute: (path) => posix.isAbsolute(path),
 			same: (a, b) => a === b,
 			inside: (root, path) => {
 				if (path === root) return true;
@@ -23,6 +24,7 @@ export function createMachinePaths(platform: NodeJS.Platform): MachinePaths {
 	}
 	return {
 		resolve: (cwd, ref) => trimmed(win32.resolve(cwd, ref)),
+		absolute: (path) => win32.isAbsolute(path),
 		same: (a, b) => folded(a) === folded(b),
 		inside: (root, path) => {
 			const top = folded(root);

@@ -56,6 +56,7 @@ function workflowFile(w: { atlas: string }, name: string, text: string): void {
 	writeFileSync(join(w.atlas, ".shipfr", "workflows", name), text);
 }
 
+/** A workflow with keys that look like hooks; the command is a JSON string, which YAML reads, a Windows path in it too. */
 const DELIVERY = (hook: string) => `---
 schema_version: 1
 name: "Atlas delivery"
@@ -64,7 +65,7 @@ states:
     label: "Triage"
     category: backlog
     next: [ready, canceled]
-    on_enter: "${hook}"
+    on_enter: ${JSON.stringify(hook)}
   - slug: ready
     label: "Ready"
     category: unstarted
@@ -87,7 +88,7 @@ states:
     category: canceled
     next: [triage]
 hooks:
-  after_move: "${hook}"
+  after_move: ${JSON.stringify(hook)}
 definition_of_done:
   - "Tests cover the change"
 ---
@@ -235,7 +236,8 @@ describe("workflow show, use and validate from a project folder", () => {
 	it("keeps hook-like keys as unknown keys and never runs them (SHIP-106)", async () => {
 		const w = await registered();
 		const marker = join(w.m.root, "ran");
-		const hook = `touch ${marker}`;
+		// A command every shell runs, cmd and PowerShell too, so the marker would show it ran.
+		const hook = `echo ran > ${marker}`;
 		workflowFile(w, "delivery.md", DELIVERY(hook));
 		const before = readFileSync(join(w.atlas, ".shipfr", "workflows", "delivery.md"), "utf8");
 		const valid = data(cli<WorkflowView>(w, ["workflow", "validate", "delivery.md"]).envelope);

@@ -1,6 +1,6 @@
 import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
 import { constants, enableCompileCache } from "node:module";
-import { join, win32 } from "node:path";
+import { join, posix, win32 } from "node:path";
 
 // Node's compile cache for everything the entry imports after it (SHIP-148.4, the data folder doc's "The compile
 // cache"). This file is part of the entry, loaded before the rest of shipfr, so it imports Node's modules only.
@@ -28,14 +28,18 @@ export function compileCacheFolder({
 		nonEmpty(env.NODE_COMPILE_CACHE) !== undefined
 	)
 		return undefined;
-	if (platform === "darwin") return join(home, "Library", "Caches", "shipfr", "compile");
+	if (platform === "darwin") return posix.join(home, "Library", "Caches", "shipfr", "compile");
 	if (platform === "win32") {
 		const local = nonEmpty(env.LOCALAPPDATA) ?? win32.join(home, "AppData", "Local");
 		return win32.join(local, "shipfr-cache", "compile");
 	}
 	const xdg = nonEmpty(env.XDG_CACHE_HOME);
 	// The XDG spec ignores a relative XDG_CACHE_HOME.
-	return join(xdg?.startsWith("/") === true ? xdg : join(home, ".cache"), "shipfr", "compile");
+	return posix.join(
+		xdg?.startsWith("/") === true ? xdg : posix.join(home, ".cache"),
+		"shipfr",
+		"compile",
+	);
 }
 
 /**

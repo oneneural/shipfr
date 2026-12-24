@@ -13,6 +13,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
+import { keptMode } from "../../../test/private.ts";
 import { createDiagnosticsFiles, DIAGNOSTICS_DATA_FILES } from "../src/index.ts";
 
 // ADR 0033, SHIP-346.6: what `shipfr diagnostics` reads of the data folder. Files are looked at, never followed or
@@ -104,6 +105,7 @@ describe("the data folder for diagnostics", () => {
 		const before = contents(data);
 		const folder = await createDiagnosticsFiles(data).inspectDataFolder();
 		const byName = new Map(folder.files.map((file) => [file.name, file]));
+		const mode = (given: number): string => `0${keptMode(given).toString(8)}`;
 		const owned = process.getuid === undefined ? null : true;
 		expect(folder.exists).toBe(true);
 		expect(byName.get("config.json")).toEqual({
@@ -111,7 +113,7 @@ describe("the data folder for diagnostics", () => {
 			credential: false,
 			kind: "file",
 			size: 34,
-			mode: "0644",
+			mode: mode(0o644),
 			owned,
 		});
 		expect(byName.get("review.key")).toEqual({
@@ -119,14 +121,14 @@ describe("the data folder for diagnostics", () => {
 			credential: true,
 			kind: "file",
 			size: null,
-			mode: "0600",
+			mode: mode(0o600),
 			owned,
 		});
 		// A link's own mode (0777 on Linux) says nothing about who can read what it points at.
 		expect(byName.get("browser.key")).toMatchObject({ kind: "link", mode: null, size: null });
 		expect(byName.get("holders/")).toMatchObject({
 			kind: "folder",
-			mode: "0755",
+			mode: mode(0o755),
 			credential: true,
 		});
 		expect(byName.get("service/service.json")).toMatchObject({

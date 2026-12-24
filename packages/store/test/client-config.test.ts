@@ -4,7 +4,6 @@ import {
 	lstatSync,
 	mkdirSync,
 	readFileSync,
-	statSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -12,6 +11,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { McpEntry } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
+import { expectMode } from "../../../test/private.ts";
 import {
 	type ClientConfigFormat,
 	entrySnippet,
@@ -84,8 +84,8 @@ describe("Codex's config.toml", () => {
 		expect(readFileSync(path, "utf8")).toBe(
 			'[mcp_servers.shipfr]\ncommand = "shipfr"\nargs = ["mcp", "start"]\n',
 		);
-		expect(statSync(path).mode & 0o777).toBe(0o600);
-		expect(statSync(join(path, "..")).mode & 0o777).toBe(0o700);
+		expectMode(path, 0o600);
+		expectMode(join(path, ".."), 0o700);
 	});
 
 	it("adds a final newline and one blank line before the table, keeping comments and other tables", async () => {
@@ -264,7 +264,7 @@ describe("writing", () => {
 		await write(link, "toml");
 		expect(lstatSync(link).isSymbolicLink()).toBe(true);
 		expect(readFileSync(target, "utf8")).toContain("[mcp_servers.shipfr]");
-		expect(statSync(target).mode & 0o777).toBe(0o640);
+		expectMode(target, 0o640);
 	});
 
 	it("writes nothing when another program changed the file meanwhile", async () => {

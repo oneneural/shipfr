@@ -11,6 +11,7 @@ import {
 	renameSync,
 	rmSync,
 	symlinkSync,
+	utimesSync,
 	writeFileSync,
 } from "node:fs";
 import { open } from "node:fs/promises";
@@ -188,17 +189,18 @@ describe("createZipWriter", () => {
 			encoding: "utf8",
 		});
 		expect(result.status).toBe(0);
+		// As JSON, which is ASCII: on Windows Python prints CRLF, and other characters in the system's code page.
 		const names = spawnSync(
 			"python3",
 			[
 				"-I",
 				"-c",
-				"import sys, zipfile; print('\\n'.join(zipfile.ZipFile(sys.argv[1]).namelist()))",
+				"import json, sys, zipfile; print(json.dumps(zipfile.ZipFile(sys.argv[1]).namelist()))",
 				target,
 			],
 			{ encoding: "utf8" },
 		);
-		expect(names.stdout.trim().split("\n")).toEqual(ENTRIES.map((e) => e.path));
+		expect(JSON.parse(names.stdout)).toEqual(ENTRIES.map((e) => e.path));
 	});
 
 	it("never replaces a file at the target", async () => {
@@ -391,6 +393,22 @@ describe("createShipfrFilesReader", () => {
 			});
 		}
 		expect(snapshot(root)).toStrictEqual(before);
+	});
+
+	it("gives a file's time rounded to the millisecond, as the listing and every other read do", async () => {
+		const root = tempFolder();
+		const path = ".shipfr/issues/ATL-1-a.md";
+		write(root, path, "one");
+		// The last half millisecond of a second: cut instead of rounded, it is a second early in an archive (SHIP-398).
+		const at = Date.UTC(2026, 11, 12, 17, 1, 56) / 1000 + 0.9996;
+		utimesSync(join(root, path), at, at);
+		const reader = createShipfrFilesReader();
+		const modifiedAt = "2026-12-12T17:01:57.000Z";
+		expect(await reader.readShipfrFile(root, path, 100)).toMatchObject({
+			kind: "read",
+			modifiedAt,
+		});
+		expect(await reader.listShipfrFiles(root)).toMatchObject({ entries: [{ path, modifiedAt }] });
 	});
 
 	// Windows has no O_NOFOLLOW: an open there follows a link. These opens drop it, so the cases run on every system.

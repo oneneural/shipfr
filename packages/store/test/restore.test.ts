@@ -11,12 +11,13 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { join, relative } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { TrustRecord } from "@shipfr/contracts";
 import type { ClaimDecision, ClaimRecord } from "@shipfr/core";
 import { PortFailure } from "@shipfr/core";
 import { afterEach, describe, expect, it } from "vitest";
+import { expectMode } from "../../../test/private.ts";
 import {
 	createFileRuntimeStore,
 	createRestoreFolders,
@@ -189,7 +190,7 @@ describe("a restore's folders", () => {
 		const folders = createRestoreFolders(tempFolder());
 		expect(await folders.inspect(target)).toStrictEqual({ kind: "missing" });
 		const staging = await folders.stage(target);
-		expect(staging.path).toMatch(/\/\.atlas\.restore-[0-9a-f]{8}$/);
+		expect(relative(home, staging.path)).toMatch(/^\.atlas\.restore-[0-9a-f]{8}$/);
 		const bytes = new TextEncoder().encode("# Atlas\n");
 		const sha = await staging.file(".shipfr/project.md", bytes, AT);
 		expect(sha).toBe(createHash("sha256").update(bytes).digest("hex"));
@@ -316,9 +317,9 @@ describe("trusted review keys", () => {
 		const keys = createTrustedKeys(data);
 		await keys.trust(KEY, KEY_ID, project([review]));
 		const folder = join(data, "review-keys");
-		expect(statSync(folder).mode & 0o777).toBe(0o700);
-		expect(statSync(join(folder, `${KEY_ID}.key`)).mode & 0o777).toBe(0o400);
-		expect(statSync(join(folder, `${KEY_ID}.json`)).mode & 0o777).toBe(0o600);
+		expectMode(folder, 0o700);
+		expectMode(join(folder, `${KEY_ID}.key`), 0o400);
+		expectMode(join(folder, `${KEY_ID}.json`), 0o600);
 		expect(readFileSync(join(folder, `${KEY_ID}.key`)).equals(KEY)).toBe(true);
 		expect(await keys.read(KEY_ID)).toStrictEqual({
 			schema_version: 1,

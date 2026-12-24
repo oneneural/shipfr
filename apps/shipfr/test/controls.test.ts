@@ -18,6 +18,7 @@ import type {
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
+import { diedAt } from "./crash-point.ts";
 import { machine } from "./harness.ts";
 import { bin, serviceFiles, shipfr, startService } from "./service-harness.ts";
 
@@ -93,7 +94,8 @@ function background(
 			stderr += chunk.toString("utf8");
 		});
 		child.once("error", reject);
-		child.once("exit", (code, signal) => resolve({ code: code ?? -1, signal, stdout, stderr }));
+		// On close, not exit: the line a killed process ends with may still be in the pipe at its exit.
+		child.once("close", (code, signal) => resolve({ code: code ?? -1, signal, stdout, stderr }));
 	});
 }
 
@@ -419,7 +421,7 @@ describe("controls across kills and races (AC-3)", () => {
 				"--json",
 			];
 			const killed = await background(m, args, atlas, "dana", { crash: point, via: entry });
-			expect(killed.signal).toBe("SIGKILL");
+			expect(diedAt(killed, point, process.platform), killed.stderr).toBe(true);
 			// Settling the killed write moves the project to its next claim epoch, which ends the attempt.
 			const resent = JSON.parse(
 				(await background(m, args, atlas, "dana")).stdout,
@@ -445,9 +447,8 @@ describe("controls across kills and races (AC-3)", () => {
 				`ack-${point}`,
 				"--json",
 			];
-			expect((await background(m, ack, atlas, "herdr", { crash: point, via: entry })).signal).toBe(
-				"SIGKILL",
-			);
+			const ackKilled = await background(m, ack, atlas, "herdr", { crash: point, via: entry });
+			expect(diedAt(ackKilled, point, process.platform), ackKilled.stderr).toBe(true);
 			const acked = data(
 				JSON.parse((await background(m, ack, atlas, "herdr")).stdout) as Envelope<ControlAck>,
 			);
@@ -491,7 +492,7 @@ describe("controls across kills and races (AC-3)", () => {
 			const { m, atlas } = await registered();
 			const args = [...way, ...HERDR, "--dispatch-key", `claimed-${how}`, "--json"];
 			const killed = await background(m, args, atlas, "ship-k", { crash: "claimed", via: entry });
-			expect(killed.signal, how).toBe("SIGKILL");
+			expect(diedAt(killed, "claimed", process.platform), `${how}: ${killed.stderr}`).toBe(true);
 			expect(executions(atlas), how).toEqual([]);
 			const resent = await background(m, args, atlas, "ship-k");
 			expect(resent.code, `${how}: ${resent.stdout}`).toBe(0);

@@ -1,4 +1,3 @@
-import { isAbsolute } from "node:path";
 import {
 	type Diagnostic,
 	EXECUTION_CONTROLS,
@@ -16,7 +15,7 @@ import {
 import type { NestedMapping, NewExecutionEntry } from "@shipfr/markdown";
 import { branchProblem, pathProblem } from "./git-links.ts";
 import { failure, success } from "./outcome.ts";
-import type { CheckoutRead, ExecutionMachinePlace, GitReader } from "./ports.ts";
+import type { CheckoutRead, ExecutionMachinePlace, GitReader, MachinePaths } from "./ports.ts";
 import { normalizeRemote } from "./repositories.ts";
 import { isSingleLine, RUNNER_NAME } from "./values.ts";
 
@@ -138,6 +137,7 @@ const NOTHING: PlaceRead = { kind: "none", warnings: [] };
  */
 export async function readPlace(
 	git: GitReader,
+	paths: MachinePaths,
 	callerFolder: string,
 	input: {
 		readonly workspace?: ExecutionWorkspaceInput | undefined;
@@ -153,7 +153,7 @@ export async function readPlace(
 	if (input.folder !== undefined) {
 		if (
 			typeof input.folder !== "string" ||
-			!isAbsolute(input.folder) ||
+			!paths.absolute(input.folder) ||
 			!isSingleLine(input.folder)
 		) {
 			return invalid("folder", "folder is an absolute path on this machine, one line.");

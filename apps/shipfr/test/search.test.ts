@@ -5,15 +5,16 @@ import {
 	mkdirSync,
 	readFileSync,
 	rmSync,
-	statSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { Envelope, IndexRebuild, IndexStatus, Outcome, SearchResult } from "@shipfr/contracts";
+import { nodeFolderGuard } from "@shipfr/store";
 import { describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
+import { expectPrivate } from "../../../test/private.ts";
 import { failed, machine, snapshot, success } from "./harness.ts";
 import { bin, serviceFiles, shipfr, startService } from "./service-harness.ts";
 import { mcpCall } from "./web-harness.ts";
@@ -199,7 +200,7 @@ describe("shipfr search", () => {
 		}
 		expect(snapshot(join(m.home, "dev"))).toStrictEqual(project);
 		expect(snapshot(runtime)).toStrictEqual(runtimeBefore);
-		expect(statSync(INDEX(m)).mode & 0o777).toBe(0o600);
+		await expectPrivate(INDEX(m), 0o600, nodeFolderGuard.read);
 	});
 });
 

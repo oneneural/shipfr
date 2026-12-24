@@ -30,6 +30,7 @@ import { createZipWriter, openZipFile } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { main } from "../src/compose.ts";
+import { diedAt } from "./crash-point.ts";
 import { failed, machine, type Run, revisionIn, snapshot, success } from "./harness.ts";
 import { bin, serviceFiles, shipfr, startService } from "./service-harness.ts";
 import { tilded } from "./tilde.ts";
@@ -254,7 +255,8 @@ function runProcess(
 		});
 		child.stdin.end(input ?? "");
 		child.once("error", reject);
-		child.once("exit", (code, signal) => resolve({ code: code ?? -1, signal, stdout, stderr }));
+		// On close, not exit: the line a killed process ends with may still be in the pipe at its exit.
+		child.once("close", (code, signal) => resolve({ code: code ?? -1, signal, stdout, stderr }));
 	});
 }
 
@@ -446,7 +448,7 @@ describe("a restore killed after each step is finished by the same command (AC-3
 			const b = machine();
 			const args = ["backup", "restore", backup, "--json"];
 			const killed = await runProcess(b, args, b.home, { step, via: crashEntry });
-			expect(killed.signal, killed.stderr).toBe("SIGKILL");
+			expect(diedAt(killed, `restore ${step}`, process.platform), killed.stderr).toBe(true);
 			const target = join(b.home, "ShipFR", "atlas");
 			if (step === "files") {
 				// The temporary folder is left beside the target, and the target isn't there.
@@ -502,7 +504,9 @@ describe("a restore killed after each step is finished by the same command (AC-3
 			input: "yes\n",
 			via: crashEntry,
 		});
-		expect(killed.signal, killed.stdout + killed.stderr).toBe("SIGKILL");
+		expect(diedAt(killed, "restore key", process.platform), killed.stdout + killed.stderr).toBe(
+			true,
+		);
 		expect(readdirSync(join(b.data, "review-keys")).sort()).toStrictEqual([
 			`${KEY_ID}.json`,
 			`${KEY_ID}.key`,
@@ -522,7 +526,7 @@ describe("a restore killed after each step is finished by the same command (AC-3
 		const b = machine();
 		const args = ["backup", "restore", backup, "--json"];
 		const killed = await runProcess(b, args, b.home, { step: "rename", via: crashEntry });
-		expect(killed.signal).toBe("SIGKILL");
+		expect(diedAt(killed, "restore rename", process.platform), killed.stderr).toBe(true);
 		const target = join(b.home, "ShipFR", "atlas");
 		expect((await b.run(["project", "add"], target)).code).toBe(0);
 		const again = await runProcess(b, args, b.home);
@@ -984,7 +988,7 @@ describe("the project.restored entry (review r2, 1)", () => {
 		await unregister();
 		const args = ["backup", "restore", backup, "--into", folder("valid4"), "--json"];
 		const killed = await runProcess(b, args, b.home, { step: "registry", via: crashEntry });
-		expect(killed.signal, killed.stderr).toBe("SIGKILL");
+		expect(diedAt(killed, "restore registry", process.platform), killed.stderr).toBe(true);
 		expect(await count(folder("valid4"))).toBe(3);
 		expect((await runProcess(b, args, b.home)).code).toBe(0);
 		expect(await count(folder("valid4"))).toBe(4);

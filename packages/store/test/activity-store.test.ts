@@ -1,12 +1,10 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
 import {
-	chmodSync,
 	existsSync,
 	mkdirSync,
 	readFileSync,
 	renameSync,
-	statSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -14,8 +12,15 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import type { ActivityRecord } from "@shipfr/core";
 import { afterEach, describe, expect, it } from "vitest";
+import { expectPrivate } from "../../../test/private.ts";
+import { readOnlyFolder } from "../../../test/read-only-folder.ts";
 import { spawns } from "../../../test/timeouts.ts";
-import { ACTIVITY_FILE, createFileActivityStore, type FileActivityStore } from "../src/index.ts";
+import {
+	ACTIVITY_FILE,
+	createFileActivityStore,
+	type FileActivityStore,
+	nodeFolderGuard,
+} from "../src/index.ts";
 import { tempFolder } from "./temp.ts";
 
 // SHIP-314.3, ADR 0024: the activity log, `activity.sqlite` in the data folder. Recording never fails a write, and a
@@ -263,8 +268,8 @@ describe("recording and reading", () => {
 		for (const record of [entry(1), moved, doc, ended]) {
 			expect(store.record(record)).toStrictEqual({ kind: "recorded" });
 		}
-		expect(statSync(join(data, ACTIVITY_FILE)).mode & 0o777).toBe(0o600);
-		expect(statSync(data).mode & 0o777).toBe(0o700);
+		await expectPrivate(join(data, ACTIVITY_FILE), 0o600, nodeFolderGuard.read);
+		await expectPrivate(data, 0o700, nodeFolderGuard.read);
 		const read = await store.read(all);
 		expect(read).toStrictEqual({
 			kind: "read",
@@ -513,12 +518,12 @@ describe("a log ShipFR can't use", () => {
 
 	it("skips the entry when the data folder can't be written, and the caller goes on", () => {
 		const parent = tempFolder();
-		chmodSync(parent, 0o500);
+		const writable = readOnlyFolder(parent);
 		try {
 			const recorded = open(join(parent, "data")).record(entry(1));
 			expect(recorded.kind).toBe("skipped");
 		} finally {
-			chmodSync(parent, 0o700);
+			writable();
 		}
 	});
 

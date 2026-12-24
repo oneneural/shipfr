@@ -1,4 +1,4 @@
-import { chmodSync, cpSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type {
 	BacklogImportApplied,
@@ -6,6 +6,7 @@ import type {
 	BacklogImportReport,
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
+import { readOnlyFolder } from "../../../test/read-only-folder.ts";
 import { failed, machine, snapshot, success } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
 import { pasted } from "./tilde.ts";
@@ -241,7 +242,7 @@ describe("shipfr import backlog --apply and --verify", () => {
 		// decision fails.
 		const decisions = join(atlas, "decisions");
 		mkdirSync(decisions, { recursive: true });
-		chmodSync(decisions, 0o555);
+		const writable = readOnlyFolder(decisions);
 		try {
 			const before = contents(atlas);
 			const run = await m.run([...IMPORT, "--apply", "--source-revision", given, "--json"]);
@@ -251,7 +252,7 @@ describe("shipfr import backlog --apply and --verify", () => {
 			expect(error.details).toMatchObject({ undone: true, left: [] });
 			expect(contents(atlas)).toStrictEqual(before);
 		} finally {
-			chmodSync(decisions, 0o755);
+			writable();
 		}
 		// Nothing of it is left: the import runs as if for the first time.
 		const run = await m.run([...IMPORT, "--apply", "--source-revision", given, "--json"]);

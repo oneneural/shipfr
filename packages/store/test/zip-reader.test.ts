@@ -795,9 +795,13 @@ describe("refusing unsafe archives", () => {
 		expect(control.problem).toBe("control_character");
 		expect(raw.test(control.message)).toBe(false);
 		expect(control.message).toContain("\\u0007\\u001b[31m");
-		// The archive's own path is escaped too, C0 included.
+		// The archive's own path is escaped too, C0 included; a Windows file name can hold no C0, so there it is a C1.
 		const folder = tempFolder();
-		const path = join(folder, "evil\u001b[31m\u202e.zip");
+		const [name, escaped] =
+			process.platform === "win32"
+				? ["evil\u009b31m\u202e.zip", "evil\\u009b31m\\u202e.zip"]
+				: ["evil\u001b[31m\u202e.zip", "evil\\u001b[31m\\u202e.zip"];
+		const path = join(folder, name);
 		writeFileSync(path, new Uint8Array(10));
 		const failure = await openZipFile(path).catch((error: unknown) => error);
 		expect((failure as PortFailure).error.details).toMatchObject({
@@ -805,7 +809,7 @@ describe("refusing unsafe archives", () => {
 			path,
 		});
 		expect(raw.test((failure as PortFailure).error.message)).toBe(false);
-		expect((failure as PortFailure).error.message).toContain("evil\\u001b[31m\\u202e.zip");
+		expect((failure as PortFailure).error.message).toContain(escaped);
 	});
 
 	it("refuses a read whose limit isn't a whole number of bytes", async () => {
