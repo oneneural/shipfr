@@ -56,7 +56,7 @@ Run `shipfr doctor` first: it checks your install, data folder, service and proj
    <details>
    <summary>The output as text</summary>
 
-   The run in the picture, a project in `~/atlas` whose entry names the agent profile `claude-1`. The paths are shortened to `~` here; the doctor prints them in full.
+   The run in the picture, a project in `~/atlas`, with `SHIPFR_AGENT=claude-1` set (the `agent` line shows only with it or `--agent`). The paths are shortened to `~` here; the doctor prints them in full.
 
    ```console
    $ shipfr mcp doctor --client claude-code
@@ -207,13 +207,14 @@ A profile is a label, not proof ([ADR 0014](https://github.com/oneneural/shipfr/
 ## When the doctor fails
 
 The doctor starts `shipfr mcp start` from `PATH`, as the client would, and talks to it with the MCP SDK's client.
-Without `--client` it checks `shipfr`, the project, the service and `mcp start`; with `--client claude-code` or `--client codex` it also checks the client has the entry.
+Without `--client` it checks `shipfr`, the project, the service and `mcp start`; with `--client claude-code` or `--client codex` it also checks the client has the entry. With `--agent <name>`, or `SHIPFR_AGENT` set, it checks that agent profile too.
 The first failed check is the command's error, with its fix:
 
 | Fails with | When | Fix |
 | --- | --- | --- |
 | `mcp.not_on_path` (exit 3) | No `shipfr` on `PATH` | Install ShipFR so `shipfr` is on `PATH` |
 | `scope.no_project` (exit 3), `scope.ambiguous` (exit 4) | The folder is in no registered project, or in more than one | Run it in the project's folder, or `shipfr project add` |
+| `invalid_input` (exit 2) | `--agent` or `SHIPFR_AGENT` names no agent profile | `shipfr agent add <name>`, or pick one from `shipfr agent list` |
 | `validation.failed` (exit 5) | The project's descriptor is invalid | `shipfr project show` lists why |
 | `service.start_failed`, `service.version_mismatch` (exit 6) | The local service doesn't start, or runs another version | `shipfr service stop`, then run the doctor again |
 | `mcp.handshake_failed` (exit 6) | `mcp start` exited, timed out (10 s) or resolved another project; `details.stderr` has its last 2 KiB. With `--read-only`, the server didn't say `access: "read"` (`details.reason: "access"`) | Run `shipfr mcp start` there yourself and read its stderr; check `shipfr --version` |
