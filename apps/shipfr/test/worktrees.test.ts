@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { machine } from "./harness.ts";
 import { bin, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
+import { tilded } from "./tilde.ts";
 
 // SHIP-12.4, ADR 0008: every Git worktree of a registered project works on the registered checkout's queue, and a
 // branch switch on that checkout pauses writes and claims. Real temporary repositories, a temporary HOME, and the
@@ -90,7 +91,9 @@ describe("from a second worktree of a registered project", () => {
 
 		const text = shipfr(["issue", "list"], wt, m);
 		expect(text.code).toBe(0);
-		expect(text.stdout.split("\n")[0]).toBe("ATL  Atlas  ~/dev/atlas  (from worktree ~/dev/wt-b)");
+		expect(text.stdout.split("\n")[0]).toBe(
+			`ATL  Atlas  ${tilded("dev", "atlas")}  (from worktree ${tilded("dev", "wt-b")})`,
+		);
 
 		expect(ok(json(["issue", "show", "ATL-42"], wt, m)).meta.worktree).toBe(wt);
 		expect(ok(json(["project", "show"], wt, m))).toMatchObject({
@@ -144,7 +147,7 @@ describe("from a second worktree of a registered project", () => {
 		expect(list.data.project.path).toBe(repo);
 		expect(list.meta.worktree).toBe(wt);
 		expect(text.stdout.split("\n")[0]).toBe(
-			"ATL  Atlas  ~/dev/atlas  (from worktree ~/dev/atlas/.claude/worktrees/wt-b)",
+			`ATL  Atlas  ${tilded("dev", "atlas")}  (from worktree ${tilded("dev", "atlas", ".claude", "worktrees", "wt-b")})`,
 		);
 	});
 

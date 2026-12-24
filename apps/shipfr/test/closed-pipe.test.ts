@@ -7,6 +7,7 @@ import { describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { main } from "../src/compose.ts";
 import { machine } from "./harness.ts";
+import { tilded } from "./tilde.ts";
 
 // A reader that stops early (`shipfr issue list | head -1`) closes the pipe: Node then reports EPIPE on the
 // stream. shipfr drops the rest of the output and finishes with its own exit code, without a stack trace.
@@ -208,7 +209,7 @@ describe("the shipfr binary with a closed stdout", () => {
 			env,
 			encoding: "utf8",
 		});
-		expect(result.stdout).toBe("ATL  Atlas  ~/dev/atlas\n");
+		expect(result.stdout).toBe(`ATL  Atlas  ${tilded("dev", "atlas")}\n`);
 		expect(result.stderr).toBe("");
 		expect(readFileSync(codeFile, "utf8")).toBe("0\n");
 	});

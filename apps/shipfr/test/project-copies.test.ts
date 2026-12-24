@@ -14,6 +14,7 @@ import type {
 import type { FileOps } from "@shipfr/store";
 import { describe, expect, it } from "vitest";
 import { failed, machine, snapshot, success } from "./harness.ts";
+import { tilded } from "./tilde.ts";
 
 // SHIP-357.6 (ADR 0034, calls 6 and 7): a copy of a registered project, attached as another checkout of it or forked
 // into a new project, through the CLI with the real stores.
@@ -87,7 +88,7 @@ describe("attach (ADR 0034, call 6)", () => {
 		expect(readFileSync(join(atlas, created.data.issue.file), "utf8")).toContain("From the copy");
 		expect(snapshot(copy)).toStrictEqual(before);
 		const listed = await m.run(["issue", "list"], copy);
-		expect(listed.stdout.split("\n")[0]).toContain(`(from checkout ~/copy/atlas)`);
+		expect(listed.stdout.split("\n")[0]).toContain(`(from checkout ${tilded("copy", "atlas")})`);
 		expect(listed.stdout).toContain("From the copy");
 
 		const detached = await m.run(["project", "detach", "--json"], copy);
