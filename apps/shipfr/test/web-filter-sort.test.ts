@@ -235,7 +235,11 @@ describe.skipIf(browser === null)("filtering and sorting in the browser (SHIP-28
 			"Assignee",
 			"Milestone",
 		]);
-		for (let i = 0; i < 4; i++) await page.keyboard.press("ArrowDown");
+		// Each press waits for the one before it to land, so a lost one is named.
+		for (const field of ["state", "blocked", "claimed", "labels"]) {
+			await page.keyboard.press("ArrowDown");
+			await shows(page, `document.activeElement?.dataset.filterField === "${field}"`);
+		}
 		await page.keyboard.press("ArrowRight");
 		await page.waitForSelector("[data-filter-value]");
 		const labels = await js<string[]>(
@@ -252,7 +256,10 @@ describe.skipIf(browser === null)("filtering and sorting in the browser (SHIP-28
 		]);
 		// The submenu takes focus on its first value, "none".
 		await shows(page, `document.activeElement?.dataset.filterValue === "labels:none"`);
-		for (let i = 0; i < 5; i++) await page.keyboard.press("ArrowDown");
+		for (const label of ["auth", "backend", "docs", "security", "ui"]) {
+			await page.keyboard.press("ArrowDown");
+			await shows(page, `document.activeElement?.dataset.filterValue === "labels:${label}"`);
+		}
 		await page.keyboard.press(" ");
 		await showsRows(page, ["ATL-43", "ATL-44", "ATL-31"]);
 		await closeMenus(page);

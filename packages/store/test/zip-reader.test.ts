@@ -1,6 +1,6 @@
 import { execFileSync, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, readFileSync, utimesSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { setFlagsFromString } from "node:v8";
 import { runInNewContext } from "node:vm";
@@ -288,12 +288,31 @@ describe("reading back archives", () => {
 		async () => {
 			if (!ZIP) throw new Error("zip isn't installed (CI needs it for this test)");
 			const folder = tempFolder();
-			const files = project(folder);
+			let files = project(folder);
 			const target = join(folder, "zip.zip");
-			execFileSync("zip", ["-q", "-r", target, "atlas"], {
-				cwd: folder,
-				env: { ...process.env, LC_ALL: "C.UTF-8", TZ: "UTC" },
-			});
+			const zip = (): void => {
+				execFileSync("zip", ["-q", "-r", target, "atlas"], {
+					cwd: folder,
+					env: { ...process.env, LC_ALL: "C.UTF-8", TZ: "UTC" },
+				});
+			};
+			zip();
+			if (process.platform === "darwin") {
+				// The Mac's zip doesn't mark a name as UTF-8, so the reader refuses one outside ASCII, as data-folder.md
+				// says. The rest reads back.
+				expect(await refusal(readFileSync(target))).toMatchObject({
+					reason: "unsafe_entry",
+					problem: "name_encoding",
+				});
+				const ascii = (path: string): boolean => /^[\x20-\x7e]+$/.test(path);
+				for (const f of files) if (!ascii(f.path)) rmSync(join(folder, f.path));
+				files = files.filter((f) => ascii(f.path));
+				// Removing the file moved its folder's time.
+				const docs = new Date(files.find((f) => f.path === "atlas/docs/")?.modifiedAt ?? "");
+				utimesSync(join(folder, "atlas/docs"), docs, docs);
+				rmSync(target);
+				zip();
+			}
 			const archive = await openZipFile(target, { topFolders: ["atlas"] });
 			try {
 				const read = await readBack(archive);

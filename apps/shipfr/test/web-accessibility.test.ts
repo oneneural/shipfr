@@ -231,7 +231,7 @@ describe.skipIf(browser === null)("accessibility in a browser (SHIP-149)", () =>
 		expect(await ring(page)).toBe("ring");
 		await page.keyboard.press("Enter");
 		await shows(page, `document.activeElement?.tagName === "INPUT"`);
-		await page.keyboard.press("Control+a");
+		await page.keyboard.press("ControlOrMeta+a");
 		await page.keyboard.type("Show trip dates in the page header");
 		await page.keyboard.press("Enter");
 		await until(() => show(m, atlas, "ATL-43").title === "Show trip dates in the page header");
