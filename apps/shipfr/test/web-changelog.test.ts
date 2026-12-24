@@ -4,7 +4,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { machine } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
-import { browser, js, shows, showsLive } from "./web-harness.ts";
+import { browser, copiedBy, js, shows, showsLive } from "./web-harness.ts";
 
 // ADR 0031: the changelog in a real browser (web-harness.ts) against the built binary and web build. G then L opens the
 // Changelog view: before a ship it says none has shipped; a ship from the CLI shows its release live with the notes
@@ -86,16 +86,18 @@ describe.skipIf(browser === null)("the changelog in the browser (ADR 0031)", () 
 			await accessible(page, "the changelog");
 
 			// Copy Markdown copies what the CLI prints, marker line and all.
-			await page.getByRole("button", { name: "Copy Markdown" }).click();
-			await shows(
-				page,
-				`[...document.querySelectorAll("button")].some((b) => b.textContent.includes("Copied"))`,
-			);
+			const copied = await copiedBy(page, async () => {
+				await page.getByRole("button", { name: "Copy Markdown" }).click();
+				await shows(
+					page,
+					`[...document.querySelectorAll("button")].some((b) => b.textContent.includes("Copied"))`,
+				);
+			});
 			const printed = JSON.parse(
 				shipfr(["release", "changelog", "--json"], atlas, m).stdout,
 			) as Envelope<ReleaseChangelog>;
 			if (!printed.ok) throw new Error(JSON.stringify(printed.error));
-			expect(await js<string>(page, "navigator.clipboard.readText()")).toBe(printed.data.markdown);
+			expect(copied).toBe(printed.data.markdown);
 
 			// A roll back from the CLI marks it live.
 			run(m, atlas, ["release", "rollback", "0.12.0", "--reason", "Broke sign-in"]);

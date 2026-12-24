@@ -3,7 +3,7 @@ import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { type Browser, type BrowserContext, chromium, type Page } from "playwright-core";
-import { afterAll } from "vitest";
+import { afterAll, expect } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { ARRIVAL_MS, diagnosed, type Witness } from "../../../test/file-events.ts";
 import { bin, droppedMs, liveChange, liveMs, type Machine } from "./service-harness.ts";
@@ -117,6 +117,30 @@ export async function shows(page: Page, expression: string, ms = ARRIVAL_MS): Pr
 		if (Date.now() > deadline) throw new Error(`not shown within ${ms} ms: ${expression}`);
 		await new Promise((resolve) => setTimeout(resolve, 50));
 	}
+}
+
+/**
+ * What the page copied: does `copy` (a press, and a wait until the page says "Copied"), checks that the clipboard holds
+ * the text the page gave it, and answers that text. On Windows, Chrome writes the clipboard's lines with CRLF,
+ * whatever the page gave, so the text read back there can't tell which line ends the page copied (SHIP-364.25).
+ */
+export async function copiedBy(page: Page, copy: () => Promise<void>): Promise<string> {
+	await js(
+		page,
+		`(() => {
+			const { clipboard } = navigator;
+			clipboard.writeText = (text) => {
+				globalThis.givenToClipboard = text;
+				delete clipboard.writeText;
+				return clipboard.writeText(text);
+			};
+		})()`,
+	);
+	await copy();
+	const given = await js<string>(page, "globalThis.givenToClipboard");
+	const held = await js<string>(page, "navigator.clipboard.readText()");
+	expect(held).toBe(process.platform === "win32" ? given.replaceAll(/\r?\n/g, "\r\n") : given);
+	return given;
 }
 
 /**

@@ -189,17 +189,18 @@ describe("createZipWriter", () => {
 			encoding: "utf8",
 		});
 		expect(result.status).toBe(0);
+		// As JSON, which is ASCII: on Windows Python prints CRLF, and other characters in the system's code page.
 		const names = spawnSync(
 			"python3",
 			[
 				"-I",
 				"-c",
-				"import sys, zipfile; print('\\n'.join(zipfile.ZipFile(sys.argv[1]).namelist()))",
+				"import json, sys, zipfile; print(json.dumps(zipfile.ZipFile(sys.argv[1]).namelist()))",
 				target,
 			],
 			{ encoding: "utf8" },
 		);
-		expect(names.stdout.trim().split("\n")).toEqual(ENTRIES.map((e) => e.path));
+		expect(JSON.parse(names.stdout)).toEqual(ENTRIES.map((e) => e.path));
 	});
 
 	it("never replaces a file at the target", async () => {

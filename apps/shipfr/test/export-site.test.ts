@@ -199,8 +199,10 @@ describe("shipfr export site", () => {
 		const m = machine();
 		const root = await siteProject(m);
 		writeFileSync(join(root, "docs", "100% done.md"), "# Done\n\nAll of it.\n");
+		// A Windows file name can hold no `?`, so there the page's name has only the `#`.
+		const [odd, encoded] = process.platform === "win32" ? ["q#a", "q%23a"] : ["q#a?", "q%23a%3F"];
 		writeFileSync(
-			join(root, "docs", "q#a?.md"),
+			join(root, "docs", `${odd}.md`),
 			"# Odd name\n\nBefore <!-- never closed\n\nAfter it.\n",
 		);
 		const target = join(m.root, "site");
@@ -220,12 +222,12 @@ describe("shipfr export site", () => {
 		expect(
 			warnings.map((warning) => [warning.code, warning.message.split(" was")[0]]),
 		).toContainEqual(["file.unreadable", "docs/100% done.md"]);
-		expect(filesUnder(target)).toContain("docs/docs/q#a?.html");
+		expect(filesUnder(target)).toContain(`docs/docs/${odd}.html`);
 		expect(brokenLinks(target)).toEqual([]);
 		const index = readFileSync(join(target, "index.html"), "utf8");
-		expect(index).toContain('href="docs/docs/q%23a%3F.html"');
+		expect(index).toContain(`href="docs/docs/${encoded}.html"`);
 		expect(index).toContain(
-			'"page":"docs/docs/q%23a%3F.html","text":"Odd name\\nBefore \\u003c!-- never closed\\nAfter it."',
+			`"page":"docs/docs/${encoded}.html","text":"Odd name\\nBefore \\u003c!-- never closed\\nAfter it."`,
 		);
 	});
 
