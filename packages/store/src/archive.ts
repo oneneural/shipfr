@@ -124,7 +124,9 @@ export function createShipfrFilesReader({
 				if (info.size > BigInt(limit)) return { kind: "refused", reason: "too_large" };
 				const bytes = new Uint8Array(readFileSync(fd));
 				if (bytes.length > limit) return { kind: "refused", reason: "too_large" };
-				return { kind: "read", bytes, modifiedAt: info.mtime.toISOString() };
+				// A plain stat's time, as every other read gives it: Node rounds it to the millisecond, and cuts a bigint one,
+				// which put a file changed in the last half millisecond of a second a second early in an archive.
+				return { kind: "read", bytes, modifiedAt: fstatSync(fd).mtime.toISOString() };
 			} catch {
 				return { kind: "refused", reason: "unreadable" };
 			} finally {
