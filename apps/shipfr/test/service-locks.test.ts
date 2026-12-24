@@ -83,6 +83,11 @@ describe("the service and an in-process CLI", () => {
 		await startService(m);
 		const path = join(atlas, ISSUE);
 		const original = readFileSync(path);
+		// One in-process edit before the count. On GitHub's Macs a process's first edit has held the project lock for over
+		// 3 s, longer than the 2 s another writer waits, which is then refused with `store.locked`. That is left out here,
+		// since a slow holder is no failure of the lock: this test is about two edits that both get their turn.
+		const first = await run(m, ["issue", "edit", "ATL-42", "--status", "review"], atlas, "off");
+		expect(first.code, first.stderr).toBe(0);
 		const r0 = requests(m);
 		const winners = { "in-process": 0, service: 0 };
 
