@@ -1,16 +1,16 @@
 import { spawn } from "node:child_process";
 import { once } from "node:events";
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, platform } from "node:os";
 import { join } from "node:path";
 import { PortFailure } from "@shipfr/core";
 import { beforeAll, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { PROCESS_TIMEOUT, spawns } from "../../../test/timeouts.ts";
+import { plainFileOps } from "../src/file-ops.ts";
 import { createFileProjectLocks, createServiceFiles, elsewhere } from "../src/index.ts";
 import {
 	createMachine,
-	FIRST_PIDS,
 	type LockMachine,
 	localMount,
 	type Machine,
@@ -27,6 +27,8 @@ import { tempFolder } from "./temp.ts";
 
 const UID = "019b3fa1-2ce8-7000-8000-000000000001";
 const OLD_NAME = `${hostname()}-before`;
+/** The first process table of a Linux boot; a container's or a WSL2 distribution's has another number. */
+const FIRST_PIDS = "pid:[4026531836]";
 const MINE: LockMachine = { id: "computer-a", boot: "boot-2", pids: FIRST_PIDS, net: "net:[1]" };
 /** A container's process table, as the coordinator's `unshare` case showed one. */
 const CONTAINER = "pid:[4026533070]";
@@ -114,6 +116,32 @@ const CASES: readonly Case[] = [
 		result: "broken",
 	},
 	{ name: "one name, the same boot", lock: { machine: MINE }, result: "broken" },
+	// A WSL2 distribution and a container get another process table at each start.
+	{
+		name: "WSL2's after a restart, its pid another process's now",
+		lock: { pid: () => running, machine: { ...MINE, boot: "boot-1", pids: "pid:[4026532255]" } },
+		me: { ...MINE, pids: "pid:[4026532281]" },
+		result: "broken",
+	},
+	{
+		name: "WSL2's after a restart, without a machine id",
+		lock: { machine: { ...MINE, id: null, boot: "boot-1", pids: "pid:[4026532255]" } },
+		me: { ...MINE, id: null, pids: "pid:[4026532281]" },
+		result: "broken",
+	},
+	{
+		name: "a container's after its computer restarted, under the same name on a network's disk",
+		lock: { machine: { ...MINE, boot: "boot-1", pids: CONTAINER } },
+		me: { ...MINE, pids: "pid:[4026532281]" },
+		ownDisk: false,
+		result: "broken",
+	},
+	{
+		name: "a renamed container's after its computer restarted",
+		lock: { host: OLD_NAME, machine: { ...MINE, boot: "boot-1", pids: CONTAINER } },
+		me: { ...MINE, pids: "pid:[4026532281]" },
+		result: "broken",
+	},
 	// Live, or not known to be gone.
 	{
 		name: "renamed while it runs",
@@ -140,21 +168,35 @@ const CASES: readonly Case[] = [
 		lock: { machine: { ...MINE, id: null, pids: CONTAINER } },
 		result: ELSEWHERE,
 	},
+
+	// A container manager mounted a file over the boot id, so neither side takes it for one (`createMachine`).
 	{
-		name: "a container's with this machine id and a boot id of its own",
-		lock: { host: OLD_NAME, machine: { ...MINE, boot: "boot-of-its-own", pids: CONTAINER } },
+		name: "a container's whose boot id is masked, with this machine id and this name",
+		lock: { machine: { ...MINE, boot: null, pids: CONTAINER } },
 		result: ELSEWHERE,
 	},
 	{
-		name: "a container's with this machine id, a boot id of its own and this name",
-		lock: { machine: { ...MINE, boot: "boot-of-its-own", pids: CONTAINER } },
+		name: "a container's whose boot id is masked, under another name",
+		lock: { host: OLD_NAME, machine: { ...MINE, boot: null, pids: CONTAINER } },
 		result: ELSEWHERE,
 	},
 	{
-		name: "this kernel's, seen from a container with a boot id of its own",
+		name: "this kernel's, seen from a container whose boot id is masked",
 		lock: { machine: MINE },
-		me: { ...MINE, boot: "boot-of-its-own", pids: CONTAINER },
+		me: { ...MINE, boot: null, pids: CONTAINER },
 		result: ELSEWHERE,
+	},
+	// gVisor and Kata give a sandbox a kernel, so a boot id, of its own; a folder it shares is 9p, FUSE or virtiofs there.
+	{
+		name: "a sandboxed kernel's, on a folder it shares",
+		lock: { host: OLD_NAME, machine: { ...MINE, boot: "boot-of-its-own", pids: CONTAINER } },
+		ownDisk: false,
+		result: NAME,
+	},
+	{
+		name: "a container's without a machine id under another name, from another boot",
+		lock: { host: OLD_NAME, machine: { ...MINE, id: null, boot: "boot-1", pids: CONTAINER } },
+		result: NAME,
 	},
 	{
 		name: "a cloned machine's, on a disk they share",
@@ -168,11 +210,7 @@ const CASES: readonly Case[] = [
 		ownDisk: false,
 		result: NAME,
 	},
-	{
-		name: "a Linux lock that names no process table",
-		lock: { host: OLD_NAME, machine: { ...MINE, boot: "boot-1", pids: null } },
-		result: NAME,
-	},
+
 	// Today's rule where a lock or this computer can't say (old locks, Windows, no machine id): the name and the pid.
 	{ name: "an older ShipFR's under another name", lock: { host: OLD_NAME }, result: NAME },
 	{ name: "an older ShipFR's under this name", lock: {}, result: "broken" },
@@ -325,15 +363,30 @@ describe("a service whose record's address answers nothing here", () => {
 		expect(await removed({}, { me: null })).toBe(true);
 	});
 
+	it("is gone in this network and boot whatever its process table: a listener would answer (WSL2, --network=host)", async () => {
+		expect(await removed({ machine: { ...MINE, pids: CONTAINER } })).toBe(true);
+	});
+
+	it("is gone after a restart, on a disk that isn't its own, though the numbers of its network differ", async () => {
+		const earlier = { ...MINE, boot: "boot-1", pids: CONTAINER, net: "net:[2]" };
+		expect(await removed({ machine: earlier }, { ownDisk: false })).toBe(true);
+	});
+
 	it("keeps its files when it was written elsewhere, where 127.0.0.1 is another place", async () => {
 		// Another computer's, one older than SHIP-399, one of this name, and a clone on a shared disk.
 		expect(await removed({ host: OLD_NAME, machine: { ...MINE, id: "computer-b" } })).toBe(false);
 		expect(await removed({ host: OLD_NAME })).toBe(false);
 		expect(await removed({ machine: { ...MINE, id: "computer-b" } })).toBe(false);
 		expect(await removed({ host: OLD_NAME, machine: MINE }, { ownDisk: false })).toBe(false);
-		// A container's, and a sandbox's that has only a network of its own.
-		expect(await removed({ machine: { ...MINE, pids: CONTAINER } })).toBe(false);
-		expect(await removed({ machine: { ...MINE, net: "net:[2]" } })).toBe(false);
+		// A container's with a network of its own, a sandbox's that has only that, and one whose boot id is masked.
+		const other = "net:[2]";
+		expect(await removed({ machine: { ...MINE, pids: CONTAINER, net: other } })).toBe(false);
+		expect(await removed({ machine: { ...MINE, net: other } })).toBe(false);
+		expect(await removed({ machine: { ...MINE, boot: null, pids: CONTAINER } })).toBe(false);
+		// One that doesn't say which network, and a clone's of the same snapshot.
+		expect(await removed({ machine: { ...MINE, pids: CONTAINER, net: null } })).toBe(false);
+		const clone = { host: OLD_NAME, machine: { ...MINE, pids: CONTAINER } };
+		expect(await removed(clone, { ownDisk: false })).toBe(false);
 	});
 });
 
@@ -370,6 +423,49 @@ describe("the computer a lock names", () => {
 		);
 		expect(Object.keys(held)).toStrictEqual(["pid", "host", "created_at", "token"]);
 		expect(machine.loads()).toBe(0);
+	});
+
+	it("is asked for only once a holder is gone or has had its wait: a slow answer costs a writer nothing", async () => {
+		const data = join(tempFolder(), "data");
+		mkdirSync(join(data, "locks"), { recursive: true });
+		const path = join(data, "locks", `${UID}.lock`);
+		const holder = { pid: running, host: hostname(), created_at: "now", token: "theirs" };
+		writeFileSync(path, JSON.stringify({ ...holder, machine: { ...MINE, pids: null } }));
+		let clock = 0;
+		let tries = 0;
+		let loads = 0;
+		// macOS' tools, slower than the whole wait, in a process that hasn't asked them yet.
+		const mac: Machine = {
+			...fake(null, { os: "darwin" }),
+			load: async () => {
+				loads += 1;
+				clock += 5000;
+				return { ...MINE, pids: null };
+			},
+		};
+		const locks = createFileProjectLocks(data, {
+			timeoutMs: 100,
+			retryMs: 0,
+			machine: mac,
+			now: () => clock,
+			open: async (file, flags, mode) => {
+				tries += 1;
+				clock += 20;
+				// The live holder lets go within the wait.
+				if (tries === 3) rmSync(path);
+				return plainFileOps.open(file, flags, mode);
+			},
+		});
+		expect(await locks.withProjectLock(UID, async () => "written")).toBe("written");
+		expect(loads).toBe(0);
+		// One that keeps it is judged by all there is to learn before it is reported.
+		writeFileSync(
+			path,
+			JSON.stringify({ ...holder, machine: { ...MINE, boot: "boot-1", pids: null } }),
+		);
+		tries = 3;
+		expect(await locks.withProjectLock(UID, async () => "written")).toBe("written");
+		expect(loads).toBe(1);
 	});
 
 	it("reads as none when it isn't what a lock writes", () => {

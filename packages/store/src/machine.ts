@@ -51,9 +51,6 @@ export interface MachineSystem {
 	run(tool: string, args: readonly string[]): Promise<string>;
 }
 
-/** The first process table of every Linux boot (`PROC_PID_INIT_INO`); a container's has another number. */
-export const FIRST_PIDS = "pid:[4026531836]";
-
 const BOOT_ID = "/proc/sys/kernel/random/boot_id";
 
 /**
@@ -101,7 +98,8 @@ export function createMachine(system: MachineSystem = nodeSystem): Machine {
 	const linux = (): LockMachine =>
 		({
 			id: hashed(orNull(() => system.readText("/etc/machine-id"))),
-			// A container manager may mount a file of its own over the boot id: that says nothing of the kernel's boot.
+			// A container manager may mount a file of its own over the boot id, which says nothing of the kernel's boot.
+			// It isn't taken for one: two boots that differ then prove that the earlier one has ended (`judgeLock`).
 			boot: orNull(() =>
 				system.device(BOOT_ID) === system.device("/proc") ? uuid(system.readText(BOOT_ID)) : null,
 			),

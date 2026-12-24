@@ -6,13 +6,7 @@ import { setTimeout as sleep } from "node:timers/promises";
 import { PortFailure } from "@shipfr/core";
 import { type FileOps, heldOnWindows, plainFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
-import {
-	FIRST_PIDS,
-	type LockMachine,
-	type Machine,
-	parseLockMachine,
-	thisMachine,
-} from "./machine.ts";
+import { type LockMachine, type Machine, parseLockMachine, thisMachine } from "./machine.ts";
 
 export interface LockHolder {
 	readonly pid: number;
@@ -84,22 +78,25 @@ export async function withLock<T>(
 	for (;;) {
 		if (await tryCreate(path, holder, create, os)) break;
 		const current = await readHolder(path);
-		const judged =
-			current === null
-				? null
-				: await judgeLock(current, dirname(path), await machine.load(), machine);
-		const stale = judged?.dead === true;
-		// A stale lock that can't be removed (Windows refuses while another program has it open) waits as a live one;
-		// the next pass reads its holder again before trying once more.
-		if (stale && current !== null && (await removeIfToken(path, current.token, unlink))) continue;
 		if (current !== null && current.token !== seen) {
 			// Another token: the holder waited for let go, and this one took the lock first. The wait is for it now.
 			if (seen !== null) deadline = Math.min(now() + timeoutMs, longest);
 			seen = current.token;
 		}
-		if (now() >= deadline) {
-			throw locked(path, current, judged);
+		const late = now() >= deadline;
+		let judged: JudgedLock | null = null;
+		if (current !== null) {
+			const me = machine.known();
+			// macOS' tools are asked only where their answer can change what happens: not while a live holder has its
+			// wait, which a slow answer would use up.
+			const all = late || !isProcessAlive(current.pid) ? await machine.load() : me;
+			judged = await judgeLock(current, dirname(path), all, machine);
 		}
+		const stale = judged?.dead === true;
+		// A stale lock that can't be removed (Windows refuses while another program has it open) waits as a live one;
+		// the next pass reads its holder again before trying once more.
+		if (stale && current !== null && (await removeIfToken(path, current.token, unlink))) continue;
+		if (late) throw locked(path, current, judged);
 		await sleep(retryMs);
 	}
 	try {
@@ -195,8 +192,9 @@ export interface JudgedLock {
 	readonly dead: boolean;
 	readonly from: LockFrom;
 	/**
-	 * Its service would answer at 127.0.0.1 here if it ran: the lock was written here, in this process's network. Only
-	 * then does nothing answering there show that it is gone (its pid another process's now).
+	 * Its service would answer at 127.0.0.1 here if it ran: the lock was written on this computer, in this process's
+	 * network. Only then does a refused connection there show that it is gone, its pid another process's now or in a
+	 * process table that can't be looked up.
 	 */
 	readonly answersHere: boolean;
 }
@@ -206,10 +204,12 @@ export interface JudgedLock {
  * `machine` knows it. A lock is dead only when that is certain; whatever can't be told is live:
  *
  * - Another computer's (its id differs) never is, even under this host name.
- * - One from an earlier boot of this computer is, whatever its pid: that boot has ended. On Linux both must be in the
- *   first process table, since a container can carry this machine's id and a boot id of its own; and the folder must be
- *   on this computer's own disk, since cloned machines share an id too and could reach a network's.
- * - One from another process table can't be looked up here.
+ * - One from another boot of this computer is, whatever its pid and process table: that boot has ended, since a boot id
+ *   mounted over the kernel's is never taken for one (`createMachine`). The folder must be on this computer's own disk:
+ *   cloned machines share an id too, and could meet on a network's; and a sandbox with a kernel of its own (gVisor,
+ *   Kata) has a boot id of its own, and reaches a folder it shares over 9p, FUSE or virtiofs, never an own disk.
+ * - One from another process table of the same boot, or where a boot isn't known, can't be looked up here. The tables of
+ *   two boots can't be compared: WSL2 and a container get another one at each start.
  * - Any other is when its pid is gone and it was written here: under this host name, or in this very boot and process
  *   table under another name, on this computer's own disk.
  */
@@ -225,17 +225,20 @@ export async function judgeLock(
 		(its?.[part] ?? null) !== null && its?.[part] === me?.[part];
 
 	if (differs("id")) return { dead: false, from: "computer", answersHere: false };
-	if (same("id") && differs("boot")) {
-		// macOS has one process table.
-		const first = os === "darwin" || (its?.pids === FIRST_PIDS && me?.pids === FIRST_PIDS);
-		if (first && (await ownDisk(folder))) return { dead: true, from: "here", answersHere: false };
+	const restarted = differs("boot");
+	if (same("id") && restarted && (await ownDisk(folder)))
+		return { dead: true, from: "here", answersHere: false };
+	const named = host === hostname();
+	if (!restarted && differs("pids")) {
+		// A listener in this very network would accept, whatever its process table.
+		const near = same("boot") && same("net") && (named || (same("id") && (await ownDisk(folder))));
+		return { dead: false, from: "container", answersHere: near };
 	}
-	if (differs("pids")) return { dead: false, from: "container", answersHere: false };
-	const here =
-		host === hostname() ||
-		(same("id") && same("boot") && (os === "darwin" || same("pids")) && (await ownDisk(folder)));
-	if (!here) return { dead: false, from: "name", answersHere: false };
-	return { dead: !isProcessAlive(pid), from: "here", answersHere: !differs("net") };
+	// macOS has one process table.
+	const table = same("id") && same("boot") && (os === "darwin" || same("pids"));
+	if (!named && !(table && (await ownDisk(folder))))
+		return { dead: false, from: "name", answersHere: false };
+	return { dead: !isProcessAlive(pid), from: "here", answersHere: restarted || !differs("net") };
 }
 
 /**

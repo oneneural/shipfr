@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, readlinkSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, platform } from "node:os";
 import { join } from "node:path";
 import type { Envelope } from "@shipfr/contracts";
@@ -24,10 +24,6 @@ const ISSUE = ".shipfr/issues/ATL-42-add-email-sign-in.md";
 const noProof =
 	platform() === "win32"
 		? "a renamed Windows computer's lock is refused, not broken (ADR 0036)"
-		: undefined;
-const inContainer =
-	platform() === "linux" && readlinkSync("/proc/self/ns/pid") !== "pid:[4026531836]"
-		? "a container can't tell that a boot has ended"
 		: undefined;
 
 function deadPid(): number {
@@ -108,11 +104,8 @@ describe("a lock left by a computer that has another name now", () => {
 		},
 	);
 
-	it.skipIf((noProof ?? inContainer) !== undefined)(
-		skipped(
-			"and restarted since is broken though another process has its pid now",
-			noProof ?? inContainer,
-		),
+	it.skipIf(noProof !== undefined)(
+		skipped("and restarted since is broken though another process has its pid now", noProof),
 		async () => {
 			const m = machine();
 			const lock = await killedWhileStopping(m);
@@ -123,6 +116,26 @@ describe("a lock left by a computer that has another name now", () => {
 			const { pid } = await startService(m);
 			const opened = shipfr(["open", "--no-browser"], m.home, m);
 			expect(opened.code, ranAs(opened)).toBe(0);
+			expect(json(lockPath(m))).toMatchObject({ pid });
+		},
+	);
+
+	it.skipIf(platform() !== "linux")(
+		skipped(
+			"of a WSL2 distribution or a container is broken after a restart, its process table another one",
+			platform() === "linux" ? undefined : "only Linux has process tables",
+		),
+		async () => {
+			const m = machine();
+			const lock = await killedWhileStopping(m);
+			const boot = "00000000-0000-4000-8000-000000000001";
+			for (const id of [(lock.machine as Json).id, null]) {
+				const its = { ...(lock.machine as Json), id, boot, pids: "pid:[4026532255]" };
+				write(lockPath(m), { ...lock, machine: its });
+				const status = shipfr(["service", "status"], m.home, m);
+				expect(status.code, ranAs(status)).toBe(0);
+			}
+			const { pid } = await startService(m);
 			expect(json(lockPath(m))).toMatchObject({ pid });
 		},
 	);
@@ -191,9 +204,11 @@ describe("a service on another computer that shares the data folder", () => {
 		const lock = { ...json(lockPath(m)), pid: deadPid(), host: OLD_NAME };
 		// One of this version, whose lock names its computer, and one from before.
 		const theirs = { ...lock, machine: { id: "f".repeat(32), boot: null, pids: null, net: null } };
+		const NAMES = /and this computer is /;
 		for (const [its, says] of [
-			[theirs, /another computer by its machine id/],
-			[{ ...lock, machine: undefined }, /and this computer is /],
+			// Windows doesn't know its own id, so it can't tell theirs from it.
+			[theirs, platform() === "win32" ? NAMES : /another computer by its machine id/],
+			[{ ...lock, machine: undefined }, NAMES],
 		] as const) {
 			write(lockPath(m), its);
 			write(recordPath(m), {

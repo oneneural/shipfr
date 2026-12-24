@@ -164,16 +164,20 @@ A host name changes, and macOS changes it by itself, so a lock also has `machine
 A lock is broken only when its process is certainly gone (`judgeLock`). The first rule that fits decides:
 
 1. Another `id` is another computer's lock: never broken, even under this host name.
-2. The same `id` with another `boot` is from before a restart: broken, even if another process has its pid now.
-   This needs the data folder on this computer's own disk, since cloned machines share an id and could meet on a network's (`statfs` on Linux, `/sbin/mount` on macOS), and on Linux both `pids` to be the system's first process table, since a container can carry the machine's id and a boot id of its own.
-3. Another `pids` is another container's or sandbox's lock: never broken, since its pid can't be looked up here.
+2. The same `id` with another `boot` is from before a restart: broken, whatever its pid and `pids`.
+   This needs the data folder on this computer's own disk (`statfs` on Linux, `/sbin/mount` on macOS): cloned machines share an id and could meet on a network's.
+   A sandbox with a kernel of its own (gVisor, Kata) has a boot of its own too, but reaches a shared folder over 9p, FUSE or virtiofs, which isn't an own disk.
+3. Another `pids` in the same `boot`, or where a `boot` isn't known, is another container's or sandbox's lock: never broken by its pid, which can't be looked up here.
+   The process tables of two boots aren't compared: WSL2 and a container get another one at each start.
 4. The same host name: broken when the pid is gone. This is the whole rule for a lock without `machine`.
 5. Another host name: broken when the pid is gone and the `id`, `boot` and `pids` are this process's, with the data folder on this computer's own disk.
 
 Any other lock is left as it is, and the error (`store.locked`, or `service.unavailable` for the service's) names the host and pid that wrote it, says why it can't be judged and names the files to delete. Those cases, each with its way out:
 
 - **A renamed computer's lock from an older ShipFR, or on Windows:** once no ShipFR runs, delete the file the message names.
-- **A container restarted under the same host name** while its computer stayed up, or restarted with it: its old lock looks like that of a container beside it that still runs. Once the old container has stopped, delete the file the message names.
+- **A container restarted under the same host name while its computer stayed up:** its old lock looks like that of a container beside it that still runs. Once the old container has stopped, delete the file the message names.
+  After a restart of the computer the lock is broken as any other, unless the container's boot id is masked by a file mounted over it.
+  A service's lock with its record is also recovered when the container shares this process's network and nothing listens at the record's address (`wsl --terminate`, a container with the host's network).
 - **A computer whose machine id changed,** such as a live system that makes a new one at each start: the same.
 
 Two limits stay. A clone with this computer's id that writes to this computer's own disk through a share looks like this computer before a restart.
@@ -575,7 +579,7 @@ The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.
 - **The live credentials** (`createLiveCredentials`): the token and the read token `service.json` holds while the service runs, read again only when the file's stats change. Core refuses a write that would put either in a project file, and the search index masks both ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#secrets-stay-out-ship-104-calls-4-5)).
 - **Reads never write:** every command reads `service.json` to find the service; neither it nor `service status` creates the folder or cleans anything.
 - **Stale files:** a lock whose process is [certainly gone](#whose-lock-it-is), one that can't be parsed and is over 5 s old, or a lock and record whose address nothing answers (the pid was reused) are left by a stopped service.
-  Nothing answering counts only for a lock written on this computer, in this process's network (`answersHere`): another computer's or container's 127.0.0.1 is not this one's, so its files stay.
+  Nothing answering, a refused connection and never a timeout, counts only for a lock written on this computer, in this process's network (`answersHere`), whatever its process table: another computer's or container's 127.0.0.1 is not this one's, so its files stay.
   `service start` and `service stop` remove them, only after re-reading that they are still the same session's; a record without its session's lock goes too.
 - **One service per data folder:** a second start finds the lock held by a live service and reports that service.
 - **A lock that can't be judged from here** (another computer's, another container's, or an older one under another host name) is refused by `service start`, `status`, `stop` and `open` at once, with nothing removed, unless its service answers.
