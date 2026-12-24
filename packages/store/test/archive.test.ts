@@ -172,7 +172,8 @@ describe("createZipWriter", () => {
 		const target = join(folder, "atlas.zip");
 		await writeArchive(target);
 		const listed = execFileSync("bsdtar", ["-tf", target], { encoding: "utf8" });
-		expect(listed.trim().split("\n")).toEqual(ENTRIES.map((e) => e.path));
+		// The Mac's bsdtar prints names decomposed (NFD), whatever the archive holds; the first test checks its own names.
+		expect(listed.normalize("NFC").trim().split("\n")).toEqual(ENTRIES.map((e) => e.path));
 		const out = join(folder, "out");
 		mkdirSync(out);
 		execFileSync("bsdtar", ["-xf", target, "-C", out]);

@@ -1,7 +1,7 @@
 import { spawnSync } from "node:child_process";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { join, relative, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
@@ -18,8 +18,10 @@ import type {
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
+import { expectMode } from "../../../test/private.ts";
 import { failed, machine, type Run, snapshot, success } from "./harness.ts";
 import { bin } from "./service-harness.ts";
+import { tilded } from "./tilde.ts";
 
 // SHIP-345.7: back up, restore and upgrade, end to end (SHIP-345 plan 1.9, ADR 0032), the way a person does it on
 // two machines. Each machine is its own temporary HOME, SHIPFR_HOME and SHIPFR_PROJECTS_HOME, and every step is a real
@@ -130,7 +132,7 @@ async function mcpAgent(m: M, cwd: string, agent: string) {
 	};
 }
 
-/** Every file under `root`, relative, with its SHA-256. */
+/** Every file under `root`, relative with `/` between its parts on every system, with its SHA-256. */
 function hashes(
 	root: string,
 	keep: (path: string) => boolean = () => true,
@@ -139,9 +141,10 @@ function hashes(
 	const walk = (folder: string): void => {
 		for (const entry of readdirSync(folder, { withFileTypes: true })) {
 			const path = join(folder, entry.name);
+			const name = relative(root, path).split(sep).join("/");
 			if (entry.isDirectory()) walk(path);
-			else if (keep(relative(root, path)))
-				found[relative(root, path)] = createHash("sha256").update(readFileSync(path)).digest("hex");
+			else if (keep(name))
+				found[name] = createHash("sha256").update(readFileSync(path)).digest("hex");
 		}
 	};
 	walk(root);
@@ -257,7 +260,7 @@ async function machineA() {
 
 	const created = data<BackupCreated>(a, ["backup", "create"], atlas);
 	expect(created.review_key.included).toBe(true);
-	expect(statSync(created.path as string).mode & 0o777).toBe(0o600);
+	expectMode(created.path as string, 0o600);
 	return { a, atlas, bags, backup: created.path as string };
 }
 
@@ -287,7 +290,7 @@ describe("back up, restore and upgrade on two machines (SHIP-345.7)", () => {
 			input: "yes\n",
 			actor: "lee",
 		});
-		expect(restored.stdout).toContain("Restored ATL  Atlas to ~/Projects/atlas.");
+		expect(restored.stdout).toContain(`Restored ATL  Atlas to ${tilded("Projects", "atlas")}.`);
 		expect(restored.stdout).toContain("1 of 1 verified review verified here");
 		expect(restored.stdout).toContain("No claim is live");
 
@@ -367,7 +370,7 @@ describe("back up, restore and upgrade on two machines (SHIP-345.7)", () => {
 			target,
 			{ upgrading: true, actor: "lee" },
 		);
-		expect(applied.snapshot?.path).toMatch(/\/backups\/ATL-\d{8}T\d{6}Z-pre-upgrade\.zip$/);
+		expect(applied.snapshot?.path).toMatch(/[\\/]backups[\\/]ATL-\d{8}T\d{6}Z-pre-upgrade\.zip$/);
 		expect(existsSync(applied.snapshot?.path ?? "")).toBe(true);
 		const upgraded = versions(target);
 		for (const file of plan.files) expect(upgraded[file.path], file.path).toBe(2);
