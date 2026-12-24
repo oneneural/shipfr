@@ -5,7 +5,7 @@ import type { Browser, Page, Request } from "playwright-core";
 import { describe, expect, it } from "vitest";
 import { machine } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
-import { browser, js, shows } from "./web-harness.ts";
+import { browser, copiedBy, js, shows } from "./web-harness.ts";
 
 // SHIP-273.5: the Markdown extras in a real browser (web-harness.ts), against the built binary and web build: issue
 // IDs as links with their live status, GitHub's callouts, `<details>` sections, code blocks' Copy button and heading
@@ -281,9 +281,11 @@ describe.skipIf(browser === null)("Markdown extras in a browser (SHIP-273.5)", (
 		}
 		expect(await js(page, `document.activeElement === ${copy}`)).toBe(true);
 		await shows(page, `getComputedStyle(${copy}).opacity === "1"`);
-		await page.keyboard.press("Enter");
-		await shows(page, `${copy}.getAttribute("aria-label") === "Copied"`);
-		expect(await js(page, "navigator.clipboard.readText()")).toBe("shipfr issue show ATL-41\n");
+		const copied = await copiedBy(page, async () => {
+			await page.keyboard.press("Enter");
+			await shows(page, `${copy}.getAttribute("aria-label") === "Copied"`);
+		});
+		expect(copied).toBe("shipfr issue show ATL-41\n");
 
 		// The heading far below starts out of view; its anchor scrolls it to the top of the page's body.
 		const heading = `document.getElementById("md-far-below")`;

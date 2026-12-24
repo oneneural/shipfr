@@ -165,7 +165,9 @@ describe("readMarkdown", () => {
 		// A linked folder and a link of any name are named too, as is an entry neither a file nor a folder.
 		symlinkSync(join(root, "team-notes"), join(root, "notes", "shared"));
 		symlinkSync(join(root, "outside.md"), join(root, "notes", "deep", "plain"));
-		execFileSync("mkfifo", [join(root, "notes", "pipe.md")]);
+		// Windows has no FIFOs, so there the folder holds none.
+		const fifo = process.platform !== "win32";
+		if (fifo) execFileSync("mkfifo", [join(root, "notes", "pipe.md")]);
 		const before = snapshot(root);
 		const read = await createBundleReader().readMarkdown(root, "notes");
 		expect(snapshot(root)).toStrictEqual(before);
@@ -184,7 +186,7 @@ describe("readMarkdown", () => {
 			skipped: [
 				{ path: "deep/plain", reason: expect.stringContaining("symbolic link") },
 				{ path: "link.md", reason: expect.stringContaining("symbolic link") },
-				{ path: "pipe.md", reason: "it is not a regular file or a folder" },
+				...(fifo ? [{ path: "pipe.md", reason: "it is not a regular file or a folder" }] : []),
 				{ path: "shared", reason: expect.stringContaining("symbolic link") },
 			],
 			revision: revision(files),

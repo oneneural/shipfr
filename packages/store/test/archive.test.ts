@@ -199,7 +199,8 @@ describe("createZipWriter", () => {
 			],
 			{ encoding: "utf8" },
 		);
-		expect(names.stdout.trim().split("\n")).toEqual(ENTRIES.map((e) => e.path));
+		// Python prints CRLF on Windows.
+		expect(names.stdout.trim().split(/\r?\n/)).toEqual(ENTRIES.map((e) => e.path));
 	});
 
 	it("never replaces a file at the target", async () => {

@@ -14,6 +14,7 @@ import type { IndexEntry, IndexFilter, IndexQuery, IndexSession } from "@shipfr/
 import { PortFailure } from "@shipfr/core";
 import { describe, expect, it } from "vitest";
 import { expectMode } from "../../../test/private.ts";
+import { skipped } from "../../../test/skips.ts";
 import { createFileSearchIndex, INDEX_FILE, INDEX_SCHEMA_VERSION } from "../src/index.ts";
 import { LINKS, marked, unmarked } from "../src/index-store.ts";
 import { snapshot, tempFolder } from "./temp.ts";
@@ -23,6 +24,10 @@ import { snapshot, tempFolder } from "./temp.ts";
 
 const P = "019b3fa1-2ce8-7000-8000-000000000001";
 const Q = "019b3fa1-2ce8-7000-8000-000000000002";
+
+/** Why the test that deletes an open index is skipped here; the one after it covers what Windows does instead. */
+const NO_OPEN_DELETE =
+	process.platform === "win32" ? "Windows deletes no file SQLite holds open" : undefined;
 
 function entry(path: string, body: string, extra: Partial<IndexEntry> = {}): IndexEntry {
 	const issue = path.endsWith(".md") && !path.includes("/");
@@ -267,17 +272,20 @@ describe("the index file", () => {
 		expect(snapshot(folder)).toStrictEqual(before);
 	});
 
-	it("opens again when the file is deleted while open", async () => {
-		const folder = tempFolder();
-		const index = createFileSearchIndex(folder);
-		await put(await index.open(), entry("docs/a.md", "an import"));
-		rmSync(join(folder, INDEX_FILE));
-		const session = await index.open();
-		expect(session.mode).toBe("file");
-		expect(await session.stamps(P)).toStrictEqual(new Map());
-		index.close();
-		expect(existsSync(join(folder, INDEX_FILE))).toBe(true);
-	});
+	it.skipIf(NO_OPEN_DELETE !== undefined)(
+		skipped("opens again when the file is deleted while open", NO_OPEN_DELETE),
+		async () => {
+			const folder = tempFolder();
+			const index = createFileSearchIndex(folder);
+			await put(await index.open(), entry("docs/a.md", "an import"));
+			rmSync(join(folder, INDEX_FILE));
+			const session = await index.open();
+			expect(session.mode).toBe("file");
+			expect(await session.stamps(P)).toStrictEqual(new Map());
+			index.close();
+			expect(existsSync(join(folder, INDEX_FILE))).toBe(true);
+		},
+	);
 
 	// The service keeps the file open, and Windows deletes no open file: a rebuild must empty it in place on the handle
 	// it holds, never delete it and make it again (ADR 0036, SHIP-364.8).
@@ -1023,8 +1031,10 @@ describe("the lookup by UID (SHIP-300.3)", () => {
 		);
 		v3.close();
 		expect(await createFileSearchIndex(folder).issueLinks(P)).toBeNull();
-		const session = await createFileSearchIndex(folder).open();
+		const index = createFileSearchIndex(folder);
+		const session = await index.open();
 		expect(session.notes).toMatchObject([{ kind: "rebuilt", reason: "older" }]);
+		index.close();
 		expect(header(path).version).toBe(INDEX_SCHEMA_VERSION);
 	});
 });
@@ -1223,8 +1233,10 @@ describe("comments (SHIP-300.4, ADR 0021)", () => {
 			"CREATE TABLE projects (uid TEXT PRIMARY KEY, indexed_at TEXT NOT NULL); CREATE TABLE entries (id INTEGER PRIMARY KEY, project_uid TEXT, kind TEXT, path TEXT, stamp TEXT); PRAGMA application_id = 1397248073; PRAGMA user_version = 4;",
 		);
 		v4.close();
-		const session = await createFileSearchIndex(folder).open();
+		const index = createFileSearchIndex(folder);
+		const session = await index.open();
 		expect(session.notes).toMatchObject([{ kind: "rebuilt", reason: "older" }]);
+		index.close();
 		expect(header(path).version).toBe(INDEX_SCHEMA_VERSION);
 	});
 
