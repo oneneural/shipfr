@@ -50,7 +50,7 @@ The home is the first of:
 | --- | --- |
 | `SHIPFR_PROJECTS_HOME`, when set and not empty | Its value, which must be an absolute path; a relative one is `invalid_input` for every command that uses the home |
 | `home` in the data folder's `config.json` | An absolute path, written by `shipfr home set` |
-| The default | `~/ShipFR` (on Windows, a later target, `%USERPROFILE%\ShipFR`) |
+| The default | `~/ShipFR` (on Windows, a later target, `%USERPROFILE%\ShipFR`; [claimed](0036-windows-support-release-channels-and-publishing.md#the-support-claim-ship-197) from 0.13.0-beta.2) |
 
 - **One name each.** Docs and output always say "the home" for this folder and "the data folder" for `SHIPFR_HOME`'s (decision-43, 1-A). The variable's name says what it holds: where projects live.
 - **Reads never create the home.** Only `project create` does, with the person's umask (it is the person's content, like any folder in `~`, not a private one like the data folder).

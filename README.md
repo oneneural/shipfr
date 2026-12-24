@@ -33,7 +33,11 @@ ShipFR skips the ceremony: issues in Markdown, agents that claim work, and you r
 
 ## Install
 
-You need Node 24.16.0 or later. From the beta, `0.13.0-beta.1`, ShipFR is on npm as `@oneneural/shipfr`, and the command it installs is `shipfr`:
+ShipFR runs on macOS, Linux (WSL included) and Windows 10 and 11 on x64, with Node 24.16.0 or later. CI tests `main` on all three, and every release is installed and run end to end on each before it is published.
+Windows is supported from version `0.13.0-beta.2`: an earlier one installs there, but isn't supported.
+Windows on ARM is untested, and a project on a network drive, a FAT32 or exFAT volume or in a OneDrive folder is not supported ([install](https://shipfr.dev/docs/install/)).
+
+From the beta, `0.13.0-beta.1`, ShipFR is on npm as `@oneneural/shipfr`, and the command it installs is `shipfr`:
 
 ```bash
 npm install -g @oneneural/shipfr          # the release tagged latest

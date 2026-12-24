@@ -9,7 +9,10 @@ ShipFR keeps machine-local state in one user data folder. Project files never ho
 | Any, when `SHIPFR_HOME` is set and not empty | `$SHIPFR_HOME` |
 | macOS | `~/Library/Application Support/shipfr` |
 | Linux and other Unix | `$XDG_DATA_HOME/shipfr` when it is absolute, otherwise `~/.local/share/shipfr` |
-| Windows (later target) | `%LOCALAPPDATA%\shipfr` |
+| Windows | `%LOCALAPPDATA%\shipfr` |
+
+macOS, Linux and, from 0.13.0-beta.2, Windows 10 and 11 on x64 are supported; Windows on ARM is untested ([ADR 0036](../../../docs/adr/0036-windows-support-release-channels-and-publishing.md#the-support-claim-ship-197)).
+A data folder or project on a network drive, a FAT32 or exFAT volume or in a OneDrive folder is not supported: FAT32 and exFAT have no hard links, which a new file is made with ([creating an issue file](#creating-an-issue-file)), a network drive may not report a file's changes, and OneDrive may leave a placeholder where a file was.
 
 The data folder is not the ShipFR home, the folder of project content (`~/ShipFR` by default, [ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md)): `SHIPFR_HOME` names the data folder, and the home has its own setting (below).
 `shipfr workspace` prints it.
@@ -618,7 +621,7 @@ Every `shipfr` process, a command, the service or the MCP server, starts by turn
 | --- | --- |
 | Linux and other Unix | `$XDG_CACHE_HOME/shipfr/compile/<version>` when it is absolute, otherwise `~/.cache/shipfr/compile/<version>` |
 | macOS | `~/Library/Caches/shipfr/compile/<version>` |
-| Windows (later target) | `%LOCALAPPDATA%\shipfr-cache\compile\<version>` |
+| Windows | `%LOCALAPPDATA%\shipfr-cache\compile\<version>` |
 
 - **Never in the data folder, a project or the ShipFR home:** it is the one thing any command writes, read commands included, and it holds only Node's compiled code. `SHIPFR_HOME` doesn't move it: entries are checked against the code they came from, so data folders can share it.
 - **Node's variables come first:** with `NODE_DISABLE_COMPILE_CACHE` set (to anything, as Node reads it) there is no cache and nothing is created; with `NODE_COMPILE_CACHE` set, Node uses that folder and ShipFR creates and removes nothing.

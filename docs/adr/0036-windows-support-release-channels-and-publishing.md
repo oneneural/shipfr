@@ -1,6 +1,6 @@
 # ADR 0036: Windows support, the release channels and the publishing method
 
-- **Status:** Accepted, 2026-12-09, with the coordinator's go on SHIP-364's plan (calls 4 and 7 to 12, as recommended) and the plan's calls 1, 2, 3, 5 and 6, answered in decision-77 (each as recommended). Actions minutes are spent only within the founder's spending limit (decision-76). Each part names the subtask that builds it. Nothing in this record has run on Windows yet: each Windows behaviour it names is to be confirmed by the first runner run, which SHIP-364.2 records.
+- **Status:** Accepted, 2026-12-09, with the coordinator's go on SHIP-364's plan (calls 4 and 7 to 12, as recommended) and the plan's calls 1, 2, 3, 5 and 6, answered in decision-77 (each as recommended). Actions minutes are spent only within the founder's spending limit (decision-76). Each part names the subtask that builds it. Nothing in this record has run on Windows yet: each Windows behaviour it names is to be confirmed by the first runner run, which SHIP-364.2 records. SHIP-364.11 claims Windows support from 0.13.0-beta.2 ([the claim, as made](#2026-12-24-the-support-claim-as-made-ship-36411)).
 - **Date:** 2026-12-09
 - **Task:** SHIP-364.1, the first subtask of M5 slice 5, install anywhere (SHIP-364); the format for SHIP-364.2 to SHIP-364.11 and catalog items SHIP-197, SHIP-198 and SHIP-321
 - **Deciders:** the maintainers
@@ -86,7 +86,7 @@ What GitHub Actions costs while the repo is private: a Windows minute counts dou
 
 ### What Windows support means (SHIP-197; calls 4, 7 to 11)
 
-Each row is what differs on Windows, the change and its test. Every row is to be confirmed by the first runner run.
+Each row is what differs on Windows, the change and its test. Every row is to be confirmed by the first runner run. **As claimed (2026-12-24):** each row's tests pass on `windows-latest` in the platform suite, which CI runs on every push to `main` (first all green in run 48974697089), SHIP-364.13's four tests included ([the claim, as made](#2026-12-24-the-support-claim-as-made-ship-36411)).
 
 | Area | What differs on Windows | Change | Test | Call | Built by |
 | --- | --- | --- | --- | --- | --- |
@@ -523,6 +523,21 @@ A lock now says which computer and boot wrote it ([ADR 0003](0003-one-local-serv
 - **The bundle is unchanged** (ADR 0033): `mode` stays what Node read, and `shipfr.platform` tells a reader what it is worth. Judging by the access list would need a new field in `data_folder`, such as doctor's `acl`; none was added.
 - **macOS and Linux** print what they did.
 - **Tested** with a Windows bundle on every system (`packages/cli/test/diagnostics.test.ts`) and by the built CLI on each system's own files (`apps/shipfr/test/data-folder-acl.test.ts`).
+
+## 2026-12-24: The support claim, as made (SHIP-364.11)
+
+The claim starts with 0.13.0-beta.2, not on publication day: decision-84 published 0.13.0-beta.1 with CI's Windows and macOS jobs red (SHIP-385 to SHIP-389, each fixed since) and left the claim until Windows is green. Each page names the version, since the site deploys on the merge, before that release. What proves it:
+
+- **The platform suite, on every push to `main`,** on `windows-latest` (3 shards) and `macos-latest` (2 shards), beside every test on Linux. The first run green on all three is 48974697089, at 23593da9: on Windows 59 files, 1,041 tests passed and 23 skipped, each with its reason, SHIP-364.13's four tests among those passed; on macOS 59 files, 1,042 passed and 22 skipped.
+- **The smoke test, on every release.** The v0.13.0-beta.1 Release, run 48925993265, installed its tarball and ran it on `ubuntu-latest`, `windows-latest` and `macos-latest`. macOS runs on GitHub now that the repo is public, in place of decision-82's check on a Mac.
+- **Every test on Windows, once,** which [the claim waits for](#summary). The first full run, 48976103596 at 1a3433cb, failed 196 tests in 73 files; SHIP-364.15 to SHIP-364.26, SHIP-364.29 and SHIP-364.30 fixed what it showed, in the product and in the tests. The second, 51589914901 at 7b525dfd, had one failure left (9,089 passed, 1 failed, 55 skipped), a test that checks a Unix mode, which SHIP-364.30 fixed. The third, 51605458542 at 4045d76f, the same tree as `main` at 9c456ca1, passed: all 561 files, 9,090 tests passed, 0 failed and 55 skipped.
+
+What a person can meet on Windows, said on [the web app's page](https://shipfr.dev/docs/web-app/):
+
+- **After a rename,** a lock left behind under the old name isn't recovered: the error names the files to delete ([why](#2026-12-24-a-lock-after-a-rename-on-windows-ship-399)).
+- **`shipfr diagnostics`** claims nothing about who can read a file; `shipfr doctor` reads the data folder's access list.
+
+**Where.** As [the support claim](#the-support-claim-ship-197) lists, with the CHANGELOG's Unreleased lines. The older records that say Windows is untested (ADRs 0002, 0003, 0004, 0005, 0006, 0010, 0016, 0025 and 0032) point to it, 0004, 0005 and 0025 too, which [publication day, as built](#2026-12-11-publication-day-as-built-ship-36411) left as written.
 
 ## Sources
 

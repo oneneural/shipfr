@@ -54,7 +54,7 @@ A spike on macOS (Node 26.13.1) showed that `fs.watch` names the file for an ato
 - An open client sees an outside change within about half a second; within 5 s while the system drops file events, then within about a second ([dropped events](#2026-12-02-dropped-events-ship-1311)); and a watcher that went quiet is restarted within a minute.
 - Changes made while no service runs are not reported: the next start takes the files as they are. A CLI write made in-process while a service runs (only tests do this) is reported as external.
 - A rename spread across two comparisons (more than 250 ms apart) is a delete and a create. An outside edit says that the file changed, not which fields.
-- Every file of every project is read once a minute while the service runs, and its stats taken every 5 s (every second while events go missing). Windows is untested.
+- Every file of every project is read once a minute while the service runs, and its stats taken every 5 s (every second while events go missing). Windows is untested. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#the-support-claim-ship-197) claims Windows from 0.13.0-beta.2.
 
 ## 2026-12-02: Dropped events (SHIP-13.11)
 

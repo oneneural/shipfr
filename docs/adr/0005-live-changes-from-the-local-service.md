@@ -46,4 +46,4 @@ Doc-3's write path ends with "publish the event that refreshes every connected c
 - A client sees each change made through the service within one round trip and refetches only what it shows.
 - Events are lost when the service stops, and a reconnecting client resyncs. Writes made in-process while no service runs produce no event; changes made outside ShipFR while it runs do since SHIP-11.3 ([ADR 0006](0006-watching-project-files.md)), with `origin: "external"`. Clients start from a full read, so that is safe.
 - A forgotten browser tab keeps the service running, as doc-3 intends for connected clients. An idle MCP session still does not.
-- The bundle grew by about 16 kB unminified, with no new dependency. macOS and Linux only; Windows is untested.
+- The bundle grew by about 16 kB unminified, with no new dependency. macOS and Linux only; Windows is untested. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#the-support-claim-ship-197) claims Windows from 0.13.0-beta.2.
