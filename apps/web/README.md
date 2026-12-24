@@ -1,38 +1,44 @@
 # @shipfr/web
 
+## What it is
+
 The ShipFR web app: Home, the inbox, My work and the agents at work across projects, each project's issues as a list or a board, an issue as a full page or in a pane, milestones, docs, search and a command palette, all live and keyboard first.
-It is a single-page app built with Vite, React, TanStack Router and Query, Tailwind CSS and shadcn/ui, and it follows [DESIGN.md](../../DESIGN.md).
-The local service serves it and `shipfr open` opens it, with no sign-in ([ADR 0007](../../docs/adr/0007-the-web-app-packaging-and-sign-in.md), [ADR 0023](../../docs/adr/0023-the-board-opens-without-signing-in.md)). What a user sees: [the docs](https://shipfr.dev/docs/web-app/).
+It is a single-page app built with Vite, React, TanStack Router and Query, Tailwind CSS and shadcn/ui.
 
-It is private: never published on its own. `vite build` writes the app into `apps/shipfr/web/`, which the `shipfr` package ships and the service serves from beside its code.
-A second build (`vite.static.config.ts`) writes `apps/shipfr/static/render.js` from `src/static/render.tsx`: the renderer `shipfr export site` loads to turn records into static pages with this app's own `Markdown` ([markdown](docs/markdown.md#static-pages)).
+## How it fits
 
-## Run it
+- **Uses** `@shipfr/client`, `@shipfr/contracts` and `@shipfr/markdown/wiki-links`. The local service serves it, with no sign-in ([ADR 0023](../../docs/adr/0023-the-board-opens-without-signing-in.md)).
+- **Ships in** the `shipfr` package, never on its own. The build writes the app into `apps/shipfr/web/`, and a second build writes `apps/shipfr/static/render.js`, which `shipfr export site` renders static pages with ([markdown](docs/markdown.md#static-pages)).
+- **Owns** screens, routes, the query cache, live updates from the event stream, the design tokens (`src/styles.css`) and the shadcn components (`src/components/ui/`).
+- **Never** imports core, the store, the service, `node:*` or the rest of `@shipfr/markdown`; sees the service token; or talks to the service other than through `@shipfr/client`.
+
+## Use
+
+`shipfr open` starts the service if none runs and opens the app on the project you are in. From a clone:
 
 ```bash
 pnpm install && pnpm build && pnpm build:web
-node apps/shipfr/dist/bin.js open                  # starts the service and opens the app
-pnpm --filter @shipfr/web exec vite build --watch  # while you work: rebuild on every change, then reload
+node apps/shipfr/dist/bin.js open
 ```
 
-The service reads the files on each request. A service restart signs the browser out: run `shipfr open` again. Use a temporary `HOME` and `SHIPFR_HOME` to try it with throwaway projects.
+What a person sees in it: [the docs](https://shipfr.dev/docs/web-app/). Use a temporary `HOME` and `SHIPFR_HOME` to try it with throwaway projects.
 
-## Test it
+## Develop and test
+
+From the repo root:
 
 ```bash
-pnpm exec vitest run --project web   # the pure parts and the Markdown rendering
-pnpm --filter @shipfr/web typecheck  # the app with its own tsconfig.json
+pnpm --filter @shipfr/web exec vite build --watch  # rebuilds on every change; reload the page to see it
+pnpm exec vitest run --project web                 # the pure parts and the Markdown rendering
+pnpm --filter @shipfr/web typecheck
 ```
 
-The browser tests are `apps/shipfr/test/web-*.test.ts`: they drive the installed Google Chrome against the built app, so run `pnpm build && pnpm build:web` first. Details: [docs/testing.md](docs/testing.md).
+The service reads the built files on each request, so it needs no restart. The browser tests are `apps/shipfr/test/web-*.test.ts`: they drive the installed Google Chrome against the built app, so run `pnpm build && pnpm build:web` first.
+A change to how the app looks follows [DESIGN.md](../../DESIGN.md) and updates it.
 
-## Owns, and never
-
-- **Owns:** screens, routes, the query cache, live updates from the event stream, the design tokens (`src/styles.css`) and the shadcn components (`src/components/ui/`).
-- **Never:** imports core, the store, the service or `node:*`; sees the service token; talks to the service other than through `@shipfr/client`.
-
-## More
+## Links
 
 - [docs/structure.md](docs/structure.md): how it is built, every file and every screen.
 - [docs/markdown.md](docs/markdown.md): how issue bodies and documents are rendered, safely.
 - [docs/testing.md](docs/testing.md): what the unit and browser tests cover.
+- [DESIGN.md](../../DESIGN.md) and [ADR 0007](../../docs/adr/0007-the-web-app-packaging-and-sign-in.md): the design system, and how the app is packaged.

@@ -1,30 +1,42 @@
 # @shipfr/mcp
 
-ShipFR's MCP server: [the tools](docs/tools.md) coding agents call, over `ShipfrApi`, on the official MCP TypeScript SDK (v2) and its stdio transport.
-`shipfr mcp start` runs it ([ADR 0004](../../docs/adr/0004-mcp-through-the-local-service.md)).
+## What it is
 
-## Interface
+ShipFR's MCP server: the tools coding agents call, over `ShipfrApi`, on the official MCP TypeScript SDK and its stdio transport ([ADR 0004](../../docs/adr/0004-mcp-through-the-local-service.md)).
 
-- `createMcpServer({ api, cwd, version, holder, serviceVersion?, log? })`: an `McpServer` with every tool in [docs/tools.md](docs/tools.md), the server instructions and the pinned protocol versions, not yet connected.
-  `cwd` is the scope of a call that names no project.
-  `holder` (`token`, `actor`) is who this session's claims belong to: the app makes a random token per process, and no tool takes or returns it.
-  `serviceVersion()` gives `server_info` the running service's version (null when none runs; none given reads as null).
-  `runMcpServer` settles the session's claims when the connection closes: one with a live execution is kept until its lease ends, so a new session can resume it with `execution_resume`, and `log` (a `LogSink`: a code and a message for the app's funnel, ADR 0033) says so; the others are released.
-- `runMcpServer({ api, cwd, version, transport, onError? })`: serves both protocol eras on the transport until it closes. Returns `closed` (resolves when the client went away or `close()` was called) and `close()`.
-- `stdioTransport(input, output)`: the SDK's stdio transport over the given streams; nothing but newline-delimited JSON-RPC goes to `output`.
-- `TOOLS`, `MCP_PROTOCOL_VERSIONS` (`2026-07-28`, `2025-11-25`, `2025-06-18`), `envelopeOf(command, outcome)`.
+## How it fits
 
-What each tool takes and answers, pagination and the error codes: [docs/tools.md](docs/tools.md). Starting agents on ready work without two taking one issue: [docs/launch-recipe.md](docs/launch-recipe.md).
+- **Uses** `@shipfr/contracts`, `@modelcontextprotocol/server` and Zod. **Used by** `apps/shipfr`, which runs it for `shipfr mcp start` and gives it an API that goes through the local service (`apps/shipfr/src/mcp-api.ts`).
+- **Owns** the tool names, their input schemas (typed against the contracts' inputs), the mapping from arguments to `ShipfrApi` calls, the envelope each result carries, pagination and the protocol versions.
+- **Never** finds or starts the service, reads the filesystem or `process`, or decides a rule.
 
-## Owns, and never
+## Use
 
-- **Owns:** the tool names, their input schemas (Zod, typed against the contracts inputs), the mapping from arguments to `ShipfrApi` calls, the envelope each result carries, pagination and the protocol versions.
-- **Never:** finds or starts the service, reads the filesystem or `process`, or decides a rule. It gets a `ShipfrApi`; in the app that one always goes through the local service (`apps/shipfr/src/mcp-api.ts`).
+From a project's folder, connect a coding agent and check the connection:
 
-## Use it from an agent
+```bash
+shipfr mcp setup claude-code --write     # or codex
+shipfr mcp doctor --client claude-code
+```
 
-Add `shipfr mcp start` to the agent's MCP configuration as a stdio server; [the docs](https://shipfr.dev/docs/connect-an-agent/) have the lines for common clients.
+Any other client runs `shipfr mcp start` as a stdio server. The setup guide: [Connect an agent](https://shipfr.dev/docs/connect-an-agent/).
 
-## Test
+In code, `runMcpServer(options)` serves the tools on a transport until it closes: [docs/interface.md](docs/interface.md).
 
-`pnpm exec vitest run --project mcp` from the repo root: the SDK's own `Client` over its `InMemoryTransport`, with a fake `ShipfrApi`. The built binary is driven end to end in `apps/shipfr/test/mcp.test.ts`, and from the installed tarball by `pnpm release:smoke`.
+## Develop and test
+
+From the repo root:
+
+```bash
+pnpm install && pnpm build                     # a package's tests read the others' built code
+pnpm exec vitest run --project mcp
+pnpm --filter @shipfr/mcp typecheck
+```
+
+The tests drive the server with the SDK's own `Client` over its in-memory transport and a fake `ShipfrApi`. The built binary is driven end to end in `apps/shipfr/test/mcp.test.ts`, and from the installed tarball by `pnpm release:smoke`.
+
+## Links
+
+- [docs/tools.md](docs/tools.md): every tool, its arguments and its answer, pagination and the error codes.
+- [docs/launch-recipe.md](docs/launch-recipe.md): starting agents on ready work without two taking one issue.
+- [docs/interface.md](docs/interface.md): the functions and their options.

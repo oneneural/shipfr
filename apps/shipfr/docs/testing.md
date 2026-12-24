@@ -11,7 +11,7 @@ The packed tarball is tested by `pnpm release:smoke`, with the network denied, b
 ## The two projects
 
 - **`shipfr`** holds every test that doesn't wait for file events.
-- **`shipfr-watch`** holds the files that do: `events`, `external-edits`, `external-doc-edits`, `web-issues`, `web-issue-page`, `web-doc-live`, `web-doc-edit-live` and `web-workflow-live`. They run after the rest of the suite, one file at a time, since the suite's own writes make a busy macOS `fseventsd` slow or drop events.
+- **`shipfr-watch`** holds the files that do, such as `events`, `external-edits` and `web-issues` (`fileEvents` in `vitest.config.ts` lists them). They run after the rest of the suite, one file at a time, since the suite's own writes make a busy macOS `fseventsd` slow or drop events.
 
 Their 2 s live checks are the product's budget, with the documented 5 s for a change the system was late with: the service's log says a stat check found it, or the test's own watcher heard it late.
 

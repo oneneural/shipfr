@@ -1,0 +1,15 @@
+# Interface
+
+How an app builds ShipFR from core, and what an adapter gives it. `src/index.ts` lists every export.
+
+- `createShipfr(ports)`: ShipFR in-process (`Shipfr`): every method of `ShipfrApi` ([`api.ts`](../../contracts/src/api.ts) in `@shipfr/contracts` lists them all), and what only a caller in the same process can use:
+  `readImage`, `exportArchive`, `exportSite`, `writeBackup`, `restoreBackupInto` and `trustBackupKey`.
+  Read operations get only the reading half of each port, so they can't write; `showIssue` and `issueContext` also get the search index, which they write only to repair its issue rows.
+- **Ports** that adapters implement: `ContentStore` (`ContentReader` and `ContentWriter`), `Registry` (`RegistryReader` and `RegistryWriter`), `AgentStore` (the user's agent profiles), `GitReader` (which work tree, repository and branch a folder is in), `ProjectLocks`, `Clock`, `IdGenerator`,
+  `RuntimeStore` (receipts of keyed writes: `reserveKey`, `completeKey`, `releaseKey`; the write journal; claims: `updateClaim`, and `readClaim` and `readClaims` (a project's held claims in one read) from its reading half, `ClaimReader`; executions: their rows change in `updateClaim`'s transaction,
+  `touchExecution`, and `readExecutions` from `ClaimReader`), the `ContentStore`'s execution files (`listExecutionFiles`, `readExecutionFile`, `readExecutionTexts`, `createExecutionFile`, `appendExecutionFile`, `settleExecutionWrite`) and comment files (`listCommentFiles`, `readCommentFile`, `stampCommentFiles`,
+  `createCommentFile`, `settleCommentWrite`; [comments](comments.md); `listGitLinkFiles`, `readGitLinkFile`, `stampGitLinkFiles`, `createGitLinkFile`, `settleGitLinkWrite`; [Git links](git-links.md)) and review files (`listReviewFiles`, `readReviewFile`, `stampReviewFiles`, `createReviewFile`, `settleReviewWrite`) and evidence files (`listEvidenceFiles`, `readEvidenceFile`, `stampEvidenceFiles`, `createEvidenceFile`, `settleEvidenceWrite`; [evidence](evidence.md)) and request files (`listRequestFiles`, `readRequestFile`, `stampRequestFiles`, `createRequestFile`, `settleRequestWrite`; [requests](requests.md)) and control files (`listControlFiles`, `readControlFile`, `stampControlFiles`, `createControlFile`, `settleControlWrite`; [controls](controls.md)), `ReviewSeals` (`seal` and `check` with the data folder's review key; [reviews](reviews.md)), and the optional `EventSink`: each write that changed something calls `publish` once with its `Change`, after the write and under the project lock where it holds one (the service passes its event log and the activity log's sink, `fanOut(createActivitySink(...), log)`;
+  in-process, the activity log's sink alone), and the optional `ActivityStore` (`record`, `read`; [ADR 0024](../../../docs/adr/0024-activity-is-a-machine-local-log.md)).
+  A failed, refused or unchanged write publishes nothing, and a sink that throws never fails the write.
+  Each `Change` names its `origin` (`shipfr` for these) and, for an issue, its `file`.
+  A port reports an expected failure by throwing `PortFailure` with a `ShipfrError`; anything else becomes `internal`.
