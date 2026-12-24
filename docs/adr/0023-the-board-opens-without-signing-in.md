@@ -7,7 +7,7 @@
 
 ## Summary
 
-The browser sign-in is gone. The board opens at `http://127.0.0.1:<port>/` and, with network listening on, at `http://<machine address>:<port>/`, with no sign-in link, cookie or signed-out page. `shipfr open` opens that address. The checks that keep other web pages and other networks out stay, because they need nothing from the person. The service token stays for the CLI and MCP. Authentication comes back with teams and sync, in M6 (Shared server).
+The browser sign-in is gone. The board opens at `http://127.0.0.1:<port>/` and, with network listening on, at `http://<machine address>:<port>/`, with no sign-in link, cookie or signed-out page. `shipfr open` opens that address. The checks that keep other web pages and other networks out stay, because they need nothing from the person. The service token stays for the CLI and MCP. Authentication comes back with teams and sync, in the shared server.
 
 The trade-off: anyone who can reach the service can read and edit every project in it, as the local user.
 
@@ -59,7 +59,7 @@ A request with `Authorization` is judged on the token alone, as before: a wrong 
 - What a browser may change is still only ADR 0020's list. Stopping the service, claims, executions, mounts, imports, bindings and the home still need the token.
 - Other web pages the person visits still can't use the service: a DNS name is refused, a foreign `Origin` or cross-site request is refused, and the browser's preflight blocks a JSON POST from another origin.
 - A restart no longer signs anyone out. A board left open reconnects when the service comes back on the same port (a saved port, [ADR 0022](0022-the-service-can-listen-on-the-local-network.md)).
-- Authentication, scoped access and TLS come back in M6, for teams and sync.
+- Authentication, scoped access and TLS come back with the shared server, for teams and sync.
 
 ## 2026-12-08: Another user on this machine is refused (ADR 0033)
 
@@ -67,6 +67,6 @@ The consequence "On this machine, it is any other user account" no longer holds 
 
 ## 2026-12-09: A read token, and what it can't stop (ADR 0035)
 
-The service keeps its token for the CLI and MCP and adds a second, `read_token`, made at each start beside it in `service.json`, which may call only the read methods ([ADR 0035](0035-read-only-agents-and-a-versioned-http-api.md#the-read-token-ship-190-call-1)). It isn't the authentication this record left for M6: both tokens are per start and per user, with no names or scopes.
+The service keeps its token for the CLI and MCP and adds a second, `read_token`, made at each start beside it in `service.json`, which may call only the read methods ([ADR 0035](0035-read-only-agents-and-a-versioned-http-api.md#the-read-token-ship-190-call-1)). It isn't the authentication this record left for the shared server: both tokens are per start and per user, with no names or scopes.
 
 This record's trade-off still holds, and is why read-only is [not a sandbox](0035-read-only-agents-and-a-versioned-http-api.md#what-read-only-does-not-stop): a program on this machine that sends the page's headers can call the browser's routes without a token, so read-only limits ShipFR's own connections, not a program with a shell.

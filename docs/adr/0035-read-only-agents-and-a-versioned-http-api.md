@@ -443,7 +443,7 @@ The browser's list of methods is unchanged by read-only. A page never holds eith
 
 ## Amendment to ADR 0023: a second token
 
-The service keeps the token for the CLI and MCP and adds a read token, which calls only the read methods ([the read token](#the-read-token-ship-190-call-1)). This is not the authentication ADR 0023 left for M6: both tokens are per start and per user, with no names or scopes.
+The service keeps the token for the CLI and MCP and adds a read token, which calls only the read methods ([the read token](#the-read-token-ship-190-call-1)). This is not the authentication ADR 0023 left for the shared server: both tokens are per start and per user, with no names or scopes.
 The trade-off it accepted stays, and is why read-only is [not a sandbox](#what-read-only-does-not-stop): a program on this machine can still call the service as the page does.
 
 ## Amendment to ADR 0031: removing a view, and replacing a body, need the revision
@@ -464,7 +464,7 @@ The routes ADR 0034 added, `checkHealth` as a read and `addProject`, `mountDocs`
 
 | # | Call | Chosen |
 | --- | --- | --- |
-| 1 | How read-only is chosen and carried | A: a second per-start `read_token` in `service.json`, chosen by `--read-only` or `SHIPFR_READ_ONLY`. B, the full token plus a self-declared header, is only a promise by the caller; C, lasting named tokens per agent, is M6's scoped access |
+| 1 | How read-only is chosen and carried | A: a second per-start `read_token` in `service.json`, chosen by `--read-only` or `SHIPFR_READ_ONLY`. B, the full token plus a self-declared header, is only a promise by the caller; C, lasting named tokens per agent, is the shared server's scoped access |
 | 2 | The error | A: `access.read_only`, `validation_failed`, HTTP 403, exit 5. B, a new category `permission_denied`, changes decision-11's exit codes for one code; C, `service.refused` with a reason, reads as "the service is down" (exit 6) |
 | 3 | Write tools in a read-only session | A: listed, refused by the service. B hid them, so a refusal by the service couldn't be shown through MCP; C rewrote 77 descriptions per mode |
 | 4 | What read-only allows beyond reads | A: reads, `issue next` without claim, and exports to a new file; dry runs and `verify` refused. B allowed dry runs; C refused exports too. Narrowed here: `backup create --output` only without the review key, and `checkImportBundle` refused (review r1) |
@@ -525,7 +525,7 @@ For the next tasks:
 
 - Each change to an input schema regenerates the reference and bumps the minor. The staleness test names the command.
 - Full output schemas, a published client package and the reference on shipfr.dev can follow without a format change.
-- Named, lasting and scoped tokens are M6's.
+- Named, lasting and scoped tokens are the shared server's.
 - On Windows the service has no owner check (ADR 0033): read-only limits ShipFR's own clients there as elsewhere, and another user's reach is unchanged. Slice 5 owns Windows.
 
 ## Sources

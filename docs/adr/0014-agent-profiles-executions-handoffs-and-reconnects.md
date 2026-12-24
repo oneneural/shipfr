@@ -66,7 +66,7 @@ Each profile:
 - **Written like the registry** ([data folder](../../packages/store/docs/data-folder.md)): its own lock (`agents.lock`), a temporary file, fsync and rename; keys this version doesn't know are kept; a missing file means no profiles; a file that isn't valid JSON, has a newer `schema_version` or a malformed entry is `store.agents_invalid` and is never overwritten. Reads never create it.
 - **A person manages profiles** with `shipfr agent add <name> [--client <c>] [--notes <text>]`, `agent list`, `agent show <name>` and `agent remove <name>`, and HTTP. There is no MCP tool: an agent doesn't name itself.
 - **Removing a profile** changes nothing else. Executions keep its name as text. An MCP session can no longer start with it, so it can't resume that profile's executions.
-- **A profile is a label, not proof** (6-A, brief section 12.3). Any process running as the user can start a session with any profile, as it can read the files. Scoped, authenticated agent identities are M6's (SHIP-216).
+- **A profile is a label, not proof** (6-A, brief section 12.3). Any process running as the user can start a session with any profile, as it can read the files. Scoped, authenticated agent identities are the shared server's (SHIP-216).
 
 ### Sessions and attribution
 
@@ -602,7 +602,7 @@ Left for later milestones:
 | States for agents ShipFR dispatches itself (requested, acknowledged, failed), with `requested_by` | M4 |
 | Branches and revisions as links to Git and pull requests | M4 |
 | General size limits (SHIP-107); executions across machines (add/add conflicts, `orphaned` files after a sync or restore) | M5 |
-| Authenticated, scoped agent identities in place of labels (SHIP-216) | M6 |
+| Authenticated, scoped agent identities in place of labels (SHIP-216) | The shared server |
 
 Limits accepted for M2: a profile is a label anyone on the machine can use; an execution whose issue is never touched again keeps a file without an end; two machines starting the same execution number conflict in Git; `Checks run` is self-reported.
 

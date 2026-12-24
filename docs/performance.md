@@ -27,7 +27,7 @@ Correctness and the user's bytes come first: no budget is met by skipping a chec
 - documents in folders under a `docs` mount, some naming an issue.
 
 Everything comes from a seed (148 by default; `--seed`), with fixed timestamps, so the same seed and sizes give the same bytes. The fixture prints a SHA-256 over every file to show it: seed 148 at full size is `23e2e1c0ab84bd52…`.
-`--projects`, `--issues` and `--docs` scale it down for a quick run. The words come from a vocabulary of about 400, so every word matches a fifth of the workspace: searches here match more than most real ones do.
+`--projects`, `--issues` and `--docs` scale it down for a quick run. The words come from a vocabulary of about 250, so a word is in about two fifths of the files: searches here match more than most real ones do.
 
 ## Running the benchmark
 
@@ -39,7 +39,7 @@ pnpm bench            # node apps/shipfr/scripts/bench.ts [--runs 50] [--cli-run
 
 It writes the fixture, then, with its own service on `--port` (or the next free port):
 
-1. **Cold start:** with no search index, starts the service, makes a sign-in link with `shipfr open`, and opens the board in the installed Google Chrome (playwright-core, a new profile each time) until the first issue rows show; then the first search in a project and across the workspace, which bring the index up to date.
+1. **Cold start:** with no search index, starts the service, gets the board's address from `shipfr open`, and opens it in the installed Google Chrome (playwright-core, a new profile each time) until the first issue rows show; then the first search in a project and across the workspace, which bring the index up to date.
 2. **At the service:** each search and operation `--runs` times over HTTP with the token, after a warm-up, in the first project: p50, p95 and max.
 3. **Through the CLI:** the same, `--cli-runs` times each, as `shipfr ... --json` processes reaching the running service; and `shipfr --version`, the cost of starting the process with no work.
 4. **Memory:** the service's resident memory idle (after the cold start and the board), at its peak during the operations at the service and through the CLI, and after them. On Linux the peak is exact, the kernel's high-water mark (`VmHWM`, reset through `/proc/<pid>/clear_refs` before the operations); elsewhere it is sampled every 200 ms and after each CLI command.
@@ -72,7 +72,7 @@ Measured 2026-12-06 on the maintainers' home server: Intel Core i7-12700H (20 th
 | --- | ---: | ---: | --- |
 | `shipfr service start` | 1,230 ms | 1,183 ms | |
 | `shipfr open --no-browser`, the first after the start | 118 ms | 123 ms | |
-| The page: sign-in link to issue rows | 695 ms | 684 ms | |
+| The page: the board's address to issue rows | 695 ms | 684 ms | |
 | A useful board from a stopped service | 2,136 ms | 2,058 ms | Met |
 | The board again, service running | 674 ms | 646 ms | |
 | The first search in a project, then across the workspace | 186 ms, 1,418 ms (builds the index) | 191 ms, 69 ms | |

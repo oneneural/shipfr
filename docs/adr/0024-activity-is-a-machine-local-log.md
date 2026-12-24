@@ -66,7 +66,7 @@ Each is tested in the store's tests.
 ## Consequences
 
 - `.shipfr/activity/` stays reserved ([ADR 0001](0001-file-format-v1.md)), and nothing writes there.
-- A shared activity history waits for teams and sync (M6), which would carry these entries rather than invent a file format.
+- A shared activity history waits for teams and sync (the shared server), which would carry these entries rather than invent a file format.
 - Entries name what changed, not the old and new values; the issue's file and Git have those.
 - Deleting `activity.sqlite` (with ShipFR stopped) clears the history and loses nothing else; the next change starts it again.
 - A newer ShipFR that changes the schema raises `user_version`; this one then leaves the file alone and says activity is unavailable.

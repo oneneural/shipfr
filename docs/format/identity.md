@@ -32,7 +32,7 @@ Other records have IDs of their own form. Their pages give the rules; the forms 
 | Comment, review, evidence, Git link, request, execution | The issue's ID, then `-c<n>`, `-r<n>`, `-ev<n>`, `-g<n>`, `-q<n>` or `-e<n>` (`ATL-42-c1`, `ATL-42.1-e2`) |
 | Control | The execution's ID, then `-c<n>` (`ATL-42-e1-c1`) |
 
-`<n>` is a positive integer without leading zeros.
+`<n>` is a positive integer without leading zeros. A milestone's may also be 0.
 
 ## Allocation
 
