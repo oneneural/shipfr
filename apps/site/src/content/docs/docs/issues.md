@@ -144,15 +144,15 @@ The web app lists views in the sidebar and the palette, and its Save view button
 ```sh
 shipfr view save --name "Todo work" --status todo --sort priority
 shipfr issue list --view view-1
-shipfr view edit view-1 --label web --drop sort
+shipfr view edit view-1 --label web --sort manual
 shipfr view remove view-1 --expected-revision sha256:…
 ```
 
-The first view is `view-1`. More filter flags on `issue list --view` narrow it further. `view edit` replaces each filter given and keeps the rest. `view remove` deletes only the view's file, at the revision `view show` gave.
+The first view is `view-1`. More filter flags on `issue list --view` narrow it further. `view edit` replaces each filter given and keeps the rest; `--drop status` takes one out. `view remove` deletes only the view's file, at the revision `view show` gave.
 
 ## Releases
 
-Releases record what shipped. Shipping one freezes its done issues, the time and the commit in one write, and writes notes from those issues when it has none.
+Releases record what shipped. Shipping one freezes its done issues, the time and, with a bound repository, the commit in one write, and writes notes from those issues when it has none.
 
 ```sh
 shipfr release create 0.12.0 --due 2026-12-20

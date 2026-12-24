@@ -35,8 +35,8 @@ shipfr execution show MYP-2
 shipfr execution resume MYP-2-e1
 ```
 
-- `execution show` shows the issue's execution: its state, the last handoff and every entry.
-- `execution resume` takes over a live execution and its claim. Over MCP, an agent finds its live executions with `execution_list` (`live: true`) and takes one over with `execution_resume`.
+- `execution show` shows the issue's execution: its state, the last handoff and its newest 10 entries (`--limit` up to 50, `--cursor` for older ones).
+- `execution resume` takes over a live execution and its claim, as the agent profile that started it (or the same actor, when it had no profile); anyone else is refused (`execution.wrong_agent`). Over MCP, an agent finds its live executions with `execution_list` (`live: true`) and takes one over with `execution_resume`.
 
 When a session ends, a claim with a live execution is kept until its lease ends, so the next session can resume it. One whose lease ended can't be resumed: claim the issue again.
 
