@@ -168,7 +168,17 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 		});
 		const outcome = await client.status();
 		if (outcome.ok) return { kind: "running", record, status: fromAnyVersion(outcome.value) };
-		if (neverSent(outcome)) return { kind: "stopped", state, unreachable: true };
+		if (neverSent(outcome)) {
+			if (state.answersHere) return { kind: "stopped", state, unreachable: true };
+			// Its address is on another computer, or in another network of this one: silence here proves nothing.
+			if (state.lockFrom !== "here") return writtenElsewhere(state, lock);
+			return {
+				kind: "busy",
+				state,
+				message: `Process ${lock.pid} wrote the service lock in another network of this computer, such as a sandbox's, so its service can't be reached from here. A process with that number is running.`,
+				elsewhere: true,
+			};
+		}
 		return {
 			kind: "busy",
 			state,

@@ -155,9 +155,10 @@ A host name changes, and macOS changes it by itself, so a lock also has `machine
 | `id`: the computer, as a SHA-256, never the system's id itself | The hardware UUID (`/usr/sbin/ioreg`) | `/etc/machine-id` | None |
 | `boot`: this start of it | `kern.bootsessionuuid` (`/usr/sbin/sysctl`) | `/proc/sys/kernel/random/boot_id`, unless another file is mounted over it | None |
 | `pids`: the process table its pid belongs to | None: there is one | `/proc/self/ns/pid` | None |
+| `net`: the network its 127.0.0.1 is in | None: there is one | `/proc/self/ns/net` | None |
 
 - **A part that can't be read is `null`,** and a lock that would have none has no `machine`, as an older ShipFR's has none. Each version reads the other's locks.
-- **What it costs.** Linux reads three small files once per process. macOS runs its two tools once per process, when a service starts or a lock is already held, never for an uncontended write: a one-shot command's lock there usually has no `machine`.
+- **What it costs.** Linux reads four small files once per process. macOS runs its two tools once per process, when a service starts or a lock is already held, never for an uncontended write: a one-shot command's lock there usually has no `machine`.
 - **It stays in the lock file:** no output, error, log line, export or diagnostics file holds it.
 
 A lock is broken only when its process is certainly gone (`judgeLock`). The first rule that fits decides:
@@ -574,6 +575,7 @@ The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.
 - **The live credentials** (`createLiveCredentials`): the token and the read token `service.json` holds while the service runs, read again only when the file's stats change. Core refuses a write that would put either in a project file, and the search index masks both ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#secrets-stay-out-ship-104-calls-4-5)).
 - **Reads never write:** every command reads `service.json` to find the service; neither it nor `service status` creates the folder or cleans anything.
 - **Stale files:** a lock whose process is [certainly gone](#whose-lock-it-is), one that can't be parsed and is over 5 s old, or a lock and record whose address nothing answers (the pid was reused) are left by a stopped service.
+  Nothing answering counts only for a lock written on this computer, in this process's network (`answersHere`): another computer's or container's 127.0.0.1 is not this one's, so its files stay.
   `service start` and `service stop` remove them, only after re-reading that they are still the same session's; a record without its session's lock goes too.
 - **One service per data folder:** a second start finds the lock held by a live service and reports that service.
 - **A lock that can't be judged from here** (another computer's, another container's, or an older one under another host name) is refused by `service start`, `status`, `stop` and `open` at once, with nothing removed, unless its service answers.

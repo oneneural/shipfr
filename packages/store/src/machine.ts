@@ -16,6 +16,8 @@ export interface LockMachine {
 	readonly boot: string | null;
 	/** Linux's process table, `pid:[<inode>]`: a pid means nothing in another one (a container, a sandbox). */
 	readonly pids: string | null;
+	/** Linux's network, `net:[<inode>]`: 127.0.0.1 is another place in another one. */
+	readonly net: string | null;
 }
 
 /** This computer, as locks name it and are judged against. */
@@ -104,6 +106,7 @@ export function createMachine(system: MachineSystem = nodeSystem): Machine {
 				system.device(BOOT_ID) === system.device("/proc") ? uuid(system.readText(BOOT_ID)) : null,
 			),
 			pids: orNull(() => system.readLink("/proc/self/ns/pid")),
+			net: orNull(() => system.readLink("/proc/self/ns/net")),
 		}) satisfies LockMachine;
 
 	const macos = async (): Promise<LockMachine> => {
@@ -111,7 +114,7 @@ export function createMachine(system: MachineSystem = nodeSystem): Machine {
 			system.run("/usr/sbin/ioreg", ["-rd1", "-c", "IOPlatformExpertDevice"]).catch(() => ""),
 			system.run("/usr/sbin/sysctl", ["-n", "kern.bootsessionuuid"]).catch(() => ""),
 		]);
-		return { id: hashed(platformUuid(registry)), boot: uuid(boot), pids: null };
+		return { id: hashed(platformUuid(registry)), boot: uuid(boot), pids: null, net: null };
 	};
 
 	const machine: Machine = {
@@ -149,11 +152,11 @@ export const thisMachine: Machine = createMachine();
 export function parseLockMachine(value: unknown): LockMachine | null {
 	if (typeof value !== "object" || value === null) return null;
 	const v = value as Record<string, unknown>;
-	const part = (key: "id" | "boot" | "pids"): string | null => {
+	const part = (key: keyof LockMachine): string | null => {
 		const text = v[key];
 		return typeof text === "string" && text !== "" ? text : null;
 	};
-	return orNothing({ id: part("id"), boot: part("boot"), pids: part("pids") });
+	return orNothing({ id: part("id"), boot: part("boot"), pids: part("pids"), net: part("net") });
 }
 
 /** The Mac's hardware UUID in `ioreg -rd1 -c IOPlatformExpertDevice`'s output. */

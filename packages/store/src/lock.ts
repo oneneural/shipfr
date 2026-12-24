@@ -116,7 +116,7 @@ function locked(path: string, holder: LockHolder | null, judged: JudgedLock | nu
 		const { written, unless } = elsewhere(holder, judged.from, "process");
 		return new PortFailure({
 			code: "store.locked",
-			message: `${path} was written ${written} (since ${holder.created_at}).`,
+			message: `${path} was written at ${holder.created_at} ${written}.`,
 			hint: `${unless}, delete the lock file, then try again.`,
 			details,
 		});
@@ -194,6 +194,11 @@ export interface JudgedLock {
 	/** Its process is certainly gone, so the lock may be broken. */
 	readonly dead: boolean;
 	readonly from: LockFrom;
+	/**
+	 * Its service would answer at 127.0.0.1 here if it ran: the lock was written here, in this process's network. Only
+	 * then does nothing answering there show that it is gone (its pid another process's now).
+	 */
+	readonly answersHere: boolean;
 }
 
 /**
@@ -219,17 +224,18 @@ export async function judgeLock(
 	const same = (part: keyof LockMachine): boolean =>
 		(its?.[part] ?? null) !== null && its?.[part] === me?.[part];
 
-	if (differs("id")) return { dead: false, from: "computer" };
+	if (differs("id")) return { dead: false, from: "computer", answersHere: false };
 	if (same("id") && differs("boot")) {
 		// macOS has one process table.
 		const first = os === "darwin" || (its?.pids === FIRST_PIDS && me?.pids === FIRST_PIDS);
-		if (first && (await ownDisk(folder))) return { dead: true, from: "here" };
+		if (first && (await ownDisk(folder))) return { dead: true, from: "here", answersHere: false };
 	}
-	if (differs("pids")) return { dead: false, from: "container" };
+	if (differs("pids")) return { dead: false, from: "container", answersHere: false };
 	const here =
 		host === hostname() ||
 		(same("id") && same("boot") && (os === "darwin" || same("pids")) && (await ownDisk(folder)));
-	return here ? { dead: !isProcessAlive(pid), from: "here" } : { dead: false, from: "name" };
+	if (!here) return { dead: false, from: "name", answersHere: false };
+	return { dead: !isProcessAlive(pid), from: "here", answersHere: !differs("net") };
 }
 
 /**
@@ -252,8 +258,8 @@ export function elsewhere(
 			};
 		case "container":
 			return {
-				written: `${by}, in another container or sandbox, ${told}`,
-				unless: "If that container or sandbox has stopped",
+				written: `${by}, in another container or sandbox or outside this one, ${told}`,
+				unless: `If no ShipFR ${what} runs there any more`,
 			};
 		case "name":
 			return {

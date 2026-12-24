@@ -233,7 +233,7 @@ describe("the service files", () => {
 				lockStarting: true,
 				lockBroken: false,
 			});
-			expect(staleFiles(await files.read(), { unreachable: true }).lock).toBe(false);
+			expect(staleFiles(await files.examine(), { unreachable: true }).lock).toBe(false);
 			expect((await files.claim(lockOf("s2"))).claimed).toBe(false);
 		}
 		const old = new Date(Date.now() - 60_000);
@@ -295,6 +295,7 @@ describe("stale service files", () => {
 		lockDead: false,
 		lockBroken: false,
 		lockStarting: false,
+		answersHere: true,
 		...over,
 	});
 	const live = lockOf("s1");
@@ -327,6 +328,14 @@ describe("stale service files", () => {
 			lock: true,
 			record: true,
 		});
+	});
+
+	it("are none when nothing answers here but the service wouldn't answer here", () => {
+		expect(
+			staleFiles(state({ lock: live, record: recordOf(live), answersHere: false }), {
+				unreachable: true,
+			}),
+		).toStrictEqual({ lock: false, record: false });
 	});
 
 	it("are a record with no lock, or another session's", () => {

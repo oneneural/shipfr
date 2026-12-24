@@ -70,6 +70,8 @@ export interface ServiceFilesState {
 export interface ExaminedServiceFiles extends ServiceFilesState {
 	/** Where the lock was written, as seen from here; null when no lock can be read. */
 	readonly lockFrom: LockFrom | null;
+	/** The lock's service would answer at its record's address here if it ran (`judgeLock`). */
+	readonly answersHere: boolean;
 	/** The paths of the lock and the record that exist, readable or not. */
 	readonly present: readonly string[];
 }
@@ -109,7 +111,8 @@ export interface ServiceFiles {
 	releaseLock(session: string): Promise<void>;
 	/**
 	 * Removes files left by a service that no longer runs. `unreachable` says a client found nothing answering at the
-	 * record's address, which proves a live-looking lock stale (its pid was reused). Returns whether anything went.
+	 * record's address, which proves a live-looking lock stale (its pid was reused) if it was written here, in this
+	 * process's network; another computer's service never answers at 127.0.0.1 here. Returns whether anything went.
 	 */
 	removeStale(options: { readonly unreachable: boolean }): Promise<boolean>;
 	/** Opens the log for a new service, replacing the last one's, mode 0600. */
@@ -167,6 +170,7 @@ export function createServiceFiles(
 			lockBroken,
 			lockStarting: unreadable && !lockBroken,
 			lockFrom: judged?.from ?? null,
+			answersHere: judged?.answersHere === true,
 			present: [
 				...(lockText === null ? [] : [lockPath]),
 				...(recordText === null ? [] : [recordPath]),
@@ -189,7 +193,12 @@ export function createServiceFiles(
 		lockPath,
 		logPath,
 		async read() {
-			const { lockFrom: _from, present: _present, ...state } = await look(machine.known());
+			const {
+				lockFrom: _from,
+				answersHere: _answers,
+				present: _present,
+				...state
+			} = await look(machine.known());
 			return state;
 		},
 		examine,
@@ -272,19 +281,20 @@ export function createServiceFiles(
 
 /**
  * Which files a service that no longer runs left behind. A lock is stale when its holder is gone, when it can't be
- * read (a crash while writing it), or when its record's address answers nothing (the pid was reused). A record is
+ * read (a crash while writing it), or when its record's address answers nothing though its service would answer here
+ * (the pid was reused); another computer's or container's address is not this one's. A record is
  * stale when no lock of its session remains: the service writes its lock before its record and removes its record
  * before its lock.
  */
 export function staleFiles(
-	state: ServiceFilesState,
+	state: ServiceFilesState & Pick<ExaminedServiceFiles, "answersHere">,
 	{ unreachable }: { readonly unreachable: boolean },
 ): StaleFiles {
 	const { lock, record } = state;
 	const lockStale =
 		(lock !== null && state.lockDead) ||
 		(lock === null && state.lockBroken) ||
-		(lock !== null && unreachable && record?.session === lock.session);
+		(lock !== null && unreachable && state.answersHere && record?.session === lock.session);
 	const lockRemains = lock !== null && !lockStale;
 	const recordStale = record !== null && !(lockRemains && lock?.session === record.session);
 	return { lock: lockStale, record: recordStale };

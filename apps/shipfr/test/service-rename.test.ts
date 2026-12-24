@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type { Envelope } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
+import { DEAD_PORT } from "../../../test/ports.ts";
 import { skipped } from "../../../test/skips.ts";
 import { machine } from "./harness.ts";
 import { alive, ranAs, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
@@ -183,6 +184,42 @@ describe("a lock left by a computer that has another name now", () => {
 	});
 });
 
+describe("a service on another computer that shares the data folder", () => {
+	it("keeps its files, though nothing answers at its address here", async () => {
+		const m = machine();
+		await killedWhileStopping(m);
+		const lock = { ...json(lockPath(m)), pid: deadPid(), host: OLD_NAME };
+		// One of this version, whose lock names its computer, and one from before.
+		const theirs = { ...lock, machine: { id: "f".repeat(32), boot: null, pids: null, net: null } };
+		for (const [its, says] of [
+			[theirs, /another computer by its machine id/],
+			[{ ...lock, machine: undefined }, /and this computer is /],
+		] as const) {
+			write(lockPath(m), its);
+			write(recordPath(m), {
+				...its,
+				machine: undefined,
+				schema_version: 1,
+				address: `http://127.0.0.1:${DEAD_PORT}`,
+				port: DEAD_PORT,
+				token: "theirs",
+				read_token: "theirs-too",
+				version: "0.13.0",
+			});
+			const before = [lockPath(m), recordPath(m)].map((path) => readFileSync(path, "utf8"));
+			for (const args of [["status"], ["start"], ["stop"]]) {
+				const run = shipfr(["service", ...args, "--json"], m.home, m);
+				expect(run.code, ranAs(run)).toBe(6);
+				const error = errorOf(run.stdout);
+				expect(error.message).toMatch(says);
+				expect(error.hint).toContain(`delete ${lockPath(m)} and ${recordPath(m)}, then`);
+				const after = [lockPath(m), recordPath(m)].map((path) => readFileSync(path, "utf8"));
+				expect(after).toStrictEqual(before);
+			}
+		}
+	});
+});
+
 describe("a project lock left under another name", () => {
 	const holder = (m: M, more: Json): { path: string; bytes: string; pid: number } => {
 		const path = join(m.data, "locks", `${ATLAS_UID}.lock`);
@@ -218,7 +255,7 @@ describe("a project lock left under another name", () => {
 		const error = errorOf(run.stdout);
 		expect(error).toMatchObject({ code: "store.locked", details: { path, pid, host: OLD_NAME } });
 		expect(error.message).toBe(
-			`${path} was written by process ${pid} on "${OLD_NAME}", and this computer is "${hostname()}", so ShipFR can't tell whether that process still runs (since 2026-12-20T10:00:00.000Z).`,
+			`${path} was written at 2026-12-20T10:00:00.000Z by process ${pid} on "${OLD_NAME}", and this computer is "${hostname()}", so ShipFR can't tell whether that process still runs.`,
 		);
 		expect(error.hint).toBe(
 			`If "${OLD_NAME}" is this computer's earlier name and no ShipFR process is running, or none runs on that computer, delete the lock file, then try again.`,

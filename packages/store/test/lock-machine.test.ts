@@ -27,7 +27,7 @@ import { tempFolder } from "./temp.ts";
 
 const UID = "019b3fa1-2ce8-7000-8000-000000000001";
 const OLD_NAME = `${hostname()}-before`;
-const MINE: LockMachine = { id: "computer-a", boot: "boot-2", pids: FIRST_PIDS };
+const MINE: LockMachine = { id: "computer-a", boot: "boot-2", pids: FIRST_PIDS, net: "net:[1]" };
 /** A container's process table, as the coordinator's `unshare` case showed one. */
 const CONTAINER = "pid:[4026533070]";
 
@@ -100,7 +100,7 @@ const CASES: readonly Case[] = [
 		lock: {
 			host: OLD_NAME,
 			pid: () => running,
-			machine: { id: "computer-a", boot: "boot-1", pids: null },
+			machine: { id: "computer-a", boot: "boot-1", pids: null, net: null },
 		},
 		me: { ...MINE, pids: null },
 		os: "darwin",
@@ -137,7 +137,7 @@ const CASES: readonly Case[] = [
 	},
 	{
 		name: "a container's without a machine id, under this name",
-		lock: { machine: { id: null, boot: MINE.boot, pids: CONTAINER } },
+		lock: { machine: { ...MINE, id: null, pids: CONTAINER } },
 		result: ELSEWHERE,
 	},
 	{
@@ -289,6 +289,54 @@ describe("a lock's owner, by the computer that wrote it (SHIP-399)", () => {
 	});
 });
 
+describe("a service whose record's address answers nothing here", () => {
+	const session = "theirs";
+	const started_at = "2026-12-20T10:00:00.000Z";
+	/** A live lock and its record, and whether `removeStale` takes silence at the address for proof. */
+	async function removed(
+		lock: { host?: string; machine?: LockMachine },
+		over: { me?: LockMachine | null; ownDisk?: boolean } = {},
+	): Promise<boolean> {
+		const { me = MINE, ownDisk = true } = over;
+		const files = createServiceFiles(join(tempFolder(), "data"), {
+			machine: fake(me, { ownDisk }),
+		});
+		mkdirSync(files.folder, { recursive: true });
+		const holder = { session, pid: running, host: lock.host ?? hostname(), started_at };
+		const { machine } = lock;
+		const bytes = JSON.stringify({ ...holder, ...(machine === undefined ? {} : { machine }) });
+		writeFileSync(files.lockPath, bytes);
+		const address = "http://127.0.0.1:4399";
+		const rest = { schema_version: 1, address, port: 4399, token: "t", version: "1" } as const;
+		await files.writeRecord({ ...holder, ...rest });
+		const record = readFileSync(files.recordPath, "utf8");
+		const gone = await files.removeStale({ unreachable: true });
+		if (!gone) {
+			expect(readFileSync(files.lockPath, "utf8")).toBe(bytes);
+			expect(readFileSync(files.recordPath, "utf8")).toBe(record);
+		} else expect(existsSync(files.lockPath) || existsSync(files.recordPath)).toBe(false);
+		return gone;
+	}
+
+	it("is gone when its lock was written here: its pid is another process's now", async () => {
+		expect(await removed({ machine: MINE })).toBe(true);
+		expect(await removed({ host: OLD_NAME, machine: MINE })).toBe(true);
+		expect(await removed({})).toBe(true);
+		expect(await removed({}, { me: null })).toBe(true);
+	});
+
+	it("keeps its files when it was written elsewhere, where 127.0.0.1 is another place", async () => {
+		// Another computer's, one older than SHIP-399, one of this name, and a clone on a shared disk.
+		expect(await removed({ host: OLD_NAME, machine: { ...MINE, id: "computer-b" } })).toBe(false);
+		expect(await removed({ host: OLD_NAME })).toBe(false);
+		expect(await removed({ machine: { ...MINE, id: "computer-b" } })).toBe(false);
+		expect(await removed({ host: OLD_NAME, machine: MINE }, { ownDisk: false })).toBe(false);
+		// A container's, and a sandbox's that has only a network of its own.
+		expect(await removed({ machine: { ...MINE, pids: CONTAINER } })).toBe(false);
+		expect(await removed({ machine: { ...MINE, net: "net:[2]" } })).toBe(false);
+	});
+});
+
 describe("the computer a lock names", () => {
 	it("is written in a project's lock and the service's, the keys an older ShipFR reads unchanged", async () => {
 		const data = join(tempFolder(), "data");
@@ -331,6 +379,7 @@ describe("the computer a lock names", () => {
 			id: "a",
 			boot: null,
 			pids: null,
+			net: null,
 		});
 	});
 });
@@ -371,6 +420,7 @@ describe("this computer", () => {
 		"/etc/machine-id": `${MACHINE_ID}\n`,
 		"/proc/sys/kernel/random/boot_id": `${UUID.toLowerCase()}\n`,
 		"/proc/self/ns/pid": FIRST_PIDS,
+		"/proc/self/ns/net": "net:[4026531840]",
 	};
 	const MAC = {
 		"/usr/sbin/ioreg": `+-o J314sAP  <class IOPlatformExpertDevice>\n    {\n      "IOPlatformUUID" = "${UUID}"\n      "IOPlatformSerialNumber" = "C02XXXXXXXXX"\n    }\n`,
@@ -386,6 +436,7 @@ describe("this computer", () => {
 			id: expect.stringMatching(/^[0-9a-f]{32}$/),
 			boot: UUID.toLowerCase(),
 			pids: FIRST_PIDS,
+			net: "net:[4026531840]",
 		});
 		expect(JSON.stringify(known)).not.toContain(MACHINE_ID);
 		expect(linux.ran).toStrictEqual([]);
@@ -413,6 +464,7 @@ describe("this computer", () => {
 			id: expect.stringMatching(/^[0-9a-f]{32}$/),
 			boot: "6f1c6d9e-4f0b-4b57-9c38-2d1b1f1d0a11",
 			pids: null,
+			net: null,
 		});
 		expect(second).toStrictEqual(first);
 		expect(machine.known()).toStrictEqual(first);
