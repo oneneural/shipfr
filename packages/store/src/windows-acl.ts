@@ -254,27 +254,25 @@ function failure(ran: AclRun): string {
 /** How long one `icacls` or `whoami` may take. */
 const TOOL_TIMEOUT_MS = 10_000;
 
-/**
- * Windows' own tools, by their full path in its system folder (`folder`), never by name from the PATH: a PATH may lack
- * that folder (a test's, or a person's), and then neither tool was found and the data folder couldn't be made private
- * (SHIP-364.18), or it may hold another program of the name first. They run in this user's own temporary folder, not
- * in a project's.
- */
-function systemTools(folder: string): AclTools {
+/** The two tools from the system folder `env` names. They run in this user's own temporary folder, not in a project's. */
+function systemTools(env: Environment): AclTools {
 	const options = () =>
 		({ cwd: tmpdir(), timeout: TOOL_TIMEOUT_MS, windowsHide: true, encoding: "utf8" }) as const;
-	const path = (tool: "icacls" | "whoami"): string => join(folder, `${tool}.exe`);
 	return {
 		run: (tool, args) =>
 			new Promise((resolve) => {
-				execFile(path(tool), args, options(), (error, stdout, stderr) => {
+				execFile(windowsTool(tool, env), args, options(), (error, stdout, stderr) => {
 					const code = error === null ? 0 : ((error as { code?: number | string }).code ?? "error");
 					resolve({ code, stdout, stderr });
 				});
 			}),
 		runSync(tool, args) {
 			try {
-				return { code: 0, stdout: execFileSync(path(tool), args, options()), stderr: "" };
+				return {
+					code: 0,
+					stdout: execFileSync(windowsTool(tool, env), args, options()),
+					stderr: "",
+				};
 			} catch (error) {
 				const { status, code, stdout, stderr } = error as {
 					status?: number | null;
@@ -288,29 +286,39 @@ function systemTools(folder: string): AclTools {
 	};
 }
 
+/** An environment: this process's, or one a caller was given. */
+type Environment = Readonly<Record<string, string | undefined>>;
+
+/** This process's environment, read in the store here only: SystemRoot, on Windows. */
+// biome-ignore lint/style/noProcessEnv: where Windows is, for this process's own guard and the tools it starts.
+const processEnv: Environment = process.env;
+
 /** Where Windows is (`%SystemRoot%`, else `%windir%`, else `C:\Windows`): its own tools are in `System32` there. */
-export function windowsSystemRoot(env: Readonly<Record<string, string | undefined>>): string {
+export function windowsSystemRoot(env: Environment): string {
 	return (
 		[env.SystemRoot, env.windir].find((root) => root !== undefined && root !== "") ?? "C:\\Windows"
 	);
 }
 
+/**
+ * The full path of Windows' own tool `name` (`netstat`), in the system folder `env` names. ShipFR starts every such tool
+ * by this path, never by name: a PATH may lack the system folder, and then the tool isn't found (SHIP-364.18), and a
+ * PATH, or the folder a process starts in, may hold another program of the name first (SHIP-364.28).
+ */
+export function windowsTool(name: string, env: Environment = processEnv): string {
+	return join(windowsSystemRoot(env), "System32", `${name}.exe`);
+}
+
 /** The guard for `os`: on Windows its own tools, from the system folder `env` names; elsewhere none. */
-export function folderGuardFor(
-	os: NodeJS.Platform,
-	env: Readonly<Record<string, string | undefined>> = {},
-): FolderGuard {
-	return os === "win32"
-		? windowsFolderGuard(systemTools(join(windowsSystemRoot(env), "System32")))
-		: noFolderGuard;
+export function folderGuardFor(os: NodeJS.Platform, env: Environment = {}): FolderGuard {
+	return os === "win32" ? windowsFolderGuard(systemTools(env)) : noFolderGuard;
 }
 
 /**
- * This process's guard: the system folder is the one this process's environment names. The store reads the environment
- * here only, so every store's data folder is made private alike without each caller passing it.
+ * This process's guard: the system folder is the one this process's environment names, so every store's data folder is
+ * made private alike without each caller passing it.
  */
-// biome-ignore lint/style/noProcessEnv: this process's own guard, made once; SystemRoot is read on Windows only.
-export const nodeFolderGuard: FolderGuard = folderGuardFor(platform(), process.env);
+export const nodeFolderGuard: FolderGuard = folderGuardFor(platform(), processEnv);
 
 /**
  * Makes the data folder (and its parents), 0700, and, when this call created the data folder itself, makes it private

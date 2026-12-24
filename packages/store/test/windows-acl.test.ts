@@ -27,6 +27,7 @@ import {
 	whoamiSid,
 	windowsFolderGuard,
 	windowsSystemRoot,
+	windowsTool,
 } from "../src/index.ts";
 
 // ADR 0036, call 9: on Windows the data folder is private by its access list, set with icacls when ShipFR creates the
@@ -284,6 +285,13 @@ describe("windowsFolderGuard", () => {
 		expect(windowsSystemRoot({ SystemRoot: "D:\\WinNT", windir: "E:\\Windows" })).toBe("D:\\WinNT");
 		expect(windowsSystemRoot({ windir: "E:\\Windows" })).toBe("E:\\Windows");
 		expect(windowsSystemRoot({ SystemRoot: "", PATH: "C:\\empty" })).toBe("C:\\Windows");
+	});
+
+	it("names a tool by its full path in the system folder", () => {
+		expect(windowsTool("netstat", { SystemRoot: "D:\\WinNT" })).toBe(
+			join("D:\\WinNT", "System32", "netstat.exe"),
+		);
+		expect(windowsTool("cmd", {})).toBe(join("C:\\Windows", "System32", "cmd.exe"));
 	});
 });
 

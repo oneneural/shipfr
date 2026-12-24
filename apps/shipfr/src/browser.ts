@@ -1,5 +1,6 @@
 import { spawn } from "node:child_process";
 import type { Browser } from "@shipfr/cli";
+import { windowsTool } from "@shipfr/store";
 
 /** The program that opens a link, its args (the link last, one word) and how it is started. */
 export interface BrowserCommand {
@@ -17,8 +18,9 @@ export const BROWSER_SPAWN = {
 
 /**
  * What opens `url` in the person's default browser: `$BROWSER` when set (one program, given the link as its only
- * argument), else `open` on macOS, `rundll32.exe url.dll,FileProtocolHandler` on Windows (ADR 0036) and `xdg-open`
- * elsewhere. No shell parses the link, so cmd's `&`, `%` and `^` mean nothing in it.
+ * argument), else `open` on macOS, `rundll32.exe url.dll,FileProtocolHandler` on Windows (ADR 0036), from its system
+ * folder and not the PATH, and `xdg-open` elsewhere. No shell parses the link, so cmd's `&`, `%` and `^` mean nothing
+ * in it.
  */
 export function browserCommand(
 	platform: NodeJS.Platform,
@@ -29,7 +31,7 @@ export function browserCommand(
 	if (named) return { program: named, args: [url] };
 	if (platform === "darwin") return { program: "open", args: [url] };
 	if (platform === "win32") {
-		return { program: "rundll32.exe", args: ["url.dll,FileProtocolHandler", url] };
+		return { program: windowsTool("rundll32", env), args: ["url.dll,FileProtocolHandler", url] };
 	}
 	return { program: "xdg-open", args: [url] };
 }
