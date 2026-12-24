@@ -10,7 +10,7 @@ import {
 } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import {
@@ -107,7 +107,8 @@ describe("thirdParty", () => {
 		const parser = realpathSync(join(mermaidModules, "@mermaid-js", "parser"));
 		// The packages the build bundles in their own right, whose names the parser's files also carry.
 		const chevrotain = fromMermaid.resolve("chevrotain");
-		const scoped = join(chevrotain.slice(0, chevrotain.indexOf("/chevrotain/lib/")), "@chevrotain");
+		const own = ["", "chevrotain", "lib", ""].join(sep);
+		const scoped = join(chevrotain.slice(0, chevrotain.indexOf(own)), "@chevrotain");
 		const bundled = [
 			chevrotain,
 			fromMermaid.resolve("lodash-es"),
@@ -159,8 +160,10 @@ describe("the web build", () => {
 
 	it.skipIf(!existsSync(bundled))("brings in mermaid without elkjs or katex", () => {
 		const files = JSON.parse(readFileSync(bundled, "utf8")) as string[];
-		expect(files.some((file) => file.includes("/node_modules/mermaid/"))).toBe(true);
-		expect(files.filter((file) => /\/node_modules\/(elkjs|katex)\//.test(file))).toEqual([]);
+		const from = (name: string): string[] =>
+			files.filter((file) => file.includes(["", "node_modules", name, ""].join(sep)));
+		expect(from("mermaid")).not.toEqual([]);
+		expect([...from("elkjs"), ...from("katex")]).toEqual([]);
 		expect(() => thirdParty(files, permissiveOrFonts)).not.toThrow();
 	});
 });

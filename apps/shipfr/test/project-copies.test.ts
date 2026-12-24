@@ -20,7 +20,7 @@ import { tilded } from "./tilde.ts";
 // into a new project, through the CLI with the real stores.
 
 const ATLAS_UID = "019b3fa1-2ce8-7000-8000-000000000001";
-const DESCRIPTOR = join(".shipfr", "project.md");
+const DESCRIPTOR = ".shipfr/project.md";
 
 type M = ReturnType<typeof machine>;
 
@@ -107,7 +107,7 @@ describe("attach (ADR 0034, call 6)", () => {
 
 	it("says what the copy's .shipfr/ holds differently, and relocating there needs a yes", async () => {
 		const { m, atlas, copy } = await copied();
-		const issue = join(".shipfr", "issues", "ATL-9-write-the-readme.md");
+		const issue = ".shipfr/issues/ATL-9-write-the-readme.md";
 		writeFileSync(join(copy, issue), `${readFileSync(join(copy, issue), "utf8")}Copy only.\n`);
 
 		const attached = await m.run(["project", "add", "--attach"], copy);

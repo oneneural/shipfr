@@ -1,4 +1,5 @@
 import { rmSync } from "node:fs";
+import { join } from "node:path";
 import type { Envelope, WebOpen } from "@shipfr/contracts";
 import type { Browser, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
@@ -219,7 +220,7 @@ describe.skipIf(browser === null)(
 			expect(await js(page, `document.querySelectorAll("[data-hit]").length`)).toBe(0);
 			expect(
 				await js(page, `document.querySelector("[data-search-unavailable]").textContent`),
-			).toContain("dev/gone");
+			).toContain(join("dev", "gone"));
 			await page.click("[data-search-archived]");
 			await shows(page, `document.querySelectorAll("[data-hit]").length > 0`);
 			expect(

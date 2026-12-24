@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { join, sep } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createBacklogReader } from "../src/index.ts";
 import { snapshot, tempFolder } from "./temp.ts";
@@ -111,7 +111,7 @@ describe("createBacklogReader with backlog.config.yml (Backlog.md 1.57)", () => 
 		const read = await createBacklogReader().readBacklogFolder(root, "backlog");
 		expect(snapshot(root)).toStrictEqual(before);
 		if (read.kind !== "read") throw new Error(read.kind);
-		expect(read.folder.endsWith("/project/backlog")).toBe(true);
+		expect(read.folder.endsWith(join(sep, "project", "backlog"))).toBe(true);
 		expect(read.config).toBe("../backlog.config.yml");
 		expect(read.files.map((f) => f.path)).toStrictEqual([
 			"../backlog.config.yml",
@@ -134,7 +134,7 @@ describe("createBacklogReader with backlog.config.yml (Backlog.md 1.57)", () => 
 		const root = project();
 		const read = await createBacklogReader().readBacklogFolder(root, ".");
 		if (read.kind !== "root") throw new Error(read.kind);
-		expect(read.folder.endsWith("/project")).toBe(true);
+		expect(read.folder.endsWith(join(sep, "project"))).toBe(true);
 		expect(read.config.path).toBe("backlog.config.yml");
 		expect(new TextDecoder().decode(read.config.bytes)).toContain("backlog_directory");
 	});

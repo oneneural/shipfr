@@ -1,6 +1,6 @@
 import { spawnSync } from "node:child_process";
 import { cpSync, existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join, relative } from "node:path";
+import { join, relative, sep } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import type { Envelope, IssueContext } from "@shipfr/contracts";
@@ -47,11 +47,11 @@ async function run(m: M, cwd: string, ...args: string[]): Promise<string> {
 	return result.stdout;
 }
 
-/** Every file named AGENTS.md (in any case) under `root`, relative to it. */
+/** Every file named AGENTS.md (in any case) under `root`, relative to it, with `/`. */
 function instructionsFiles(root: string): string[] {
 	return readdirSync(root, { recursive: true, encoding: "utf8" })
 		.filter((path) => path.split(/[\\/]/).at(-1)?.toLowerCase() === "agents.md")
-		.map((path) => relative(root, join(root, path)))
+		.map((path) => relative(root, join(root, path)).split(sep).join("/"))
 		.sort();
 }
 
