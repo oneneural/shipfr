@@ -235,7 +235,9 @@ describe.skipIf(browser === null)("filtering and sorting in the browser (SHIP-28
 			"Assignee",
 			"Milestone",
 		]);
-		// Each press waits for the one before it to land, so a lost one is named.
+		// The menu takes focus a frame after it shows, late enough on a Mac's runner for a press at once to miss it
+		// (SHIP-364.31). Then each press waits for the one before it to land, so a lost one is named.
+		await shows(page, `document.activeElement?.getAttribute("role") === "menu"`);
 		for (const field of ["state", "blocked", "claimed", "labels"]) {
 			await page.keyboard.press("ArrowDown");
 			await shows(page, `document.activeElement?.dataset.filterField === "${field}"`);
