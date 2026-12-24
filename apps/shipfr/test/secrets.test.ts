@@ -344,7 +344,8 @@ describe("the running service's tokens", () => {
 				m,
 			);
 			expect(allowed.code).toBe(0);
-			const found = shipfr(["search", token, "--json"], project, m);
+			// After `--`: a token is random base64url, and one that starts with `-` would be read as an option.
+			const found = shipfr(["search", "--json", "--", token], project, m);
 			expect(
 				(JSON.parse(found.stdout) as Envelope<SearchResult>).ok &&
 					JSON.parse(found.stdout).data.total,
