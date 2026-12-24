@@ -122,7 +122,12 @@ async function run(
 	{
 		outcome = { ok: true, value: BUNDLE, warnings: [] },
 		written = new Map<string, Uint8Array>(),
-	}: { outcome?: Outcome<DiagnosticsBundle>; written?: Map<string, Uint8Array> } = {},
+		platform = "linux",
+	}: {
+		outcome?: Outcome<DiagnosticsBundle>;
+		written?: Map<string, Uint8Array>;
+		platform?: string;
+	} = {},
 ) {
 	let stdout = "";
 	let stderr = "";
@@ -163,6 +168,7 @@ async function run(
 		browser: { open: async () => true },
 		holders: { tokenFor: unused, existingToken: unused },
 		version: "1.2.3",
+		host: { platform, node: "v26.13.1" },
 	});
 	return { code, stdout, stderr, calls, written };
 }
@@ -220,6 +226,55 @@ describe("shipfr diagnostics", () => {
 		expect(code).toBe(0);
 		expect(stdout).toContain("; browser.key is a link, not a file\n");
 		expect(stdout).not.toContain("not private");
+	});
+
+	it("on Windows, where a mode says nothing about who can read a file, claims nothing about privacy (SHIP-364.29)", async () => {
+		// Node reads every writable file back as 0666 there, and gives no owner.
+		const windows: DiagnosticsBundle = {
+			...BUNDLE,
+			shipfr: { ...BUNDLE.shipfr, platform: "win32" },
+			data_folder: {
+				...BUNDLE.data_folder,
+				files: BUNDLE.data_folder.files.map((file) =>
+					file.kind === null ? file : { ...file, mode: "0666", owned: null },
+				),
+			},
+		};
+		const outcome = { ok: true as const, value: windows, warnings: [] };
+		const { code, stdout, written } = await run(["diagnostics"], { outcome });
+		expect(code).toBe(0);
+		expect(stdout).not.toContain("not private");
+		expect(stdout).not.toContain("readable only by you");
+		expect(stdout.split("\n")[0]).toBe(`Wrote the diagnostics to ~/dev/atlas/${NAME}:`);
+		expect(stdout).toContain(
+			"activity none; file modes say nothing on Windows: `shipfr doctor` checks who can read it\n",
+		);
+		// The file keeps the modes as they were read: only the summary stops judging by them.
+		expect(new TextDecoder().decode(written.get(NAME))).toBe(
+			`${JSON.stringify(windows, null, 2)}\n`,
+		);
+
+		// A credential that is a link is still said to be one.
+		const linked: DiagnosticsBundle = {
+			...windows,
+			data_folder: {
+				...windows.data_folder,
+				files: windows.data_folder.files.map((file) =>
+					file.name === "browser.key" ? { ...file, kind: "link" as const, mode: null } : file,
+				),
+			},
+		};
+		const link = await run(["diagnostics"], {
+			outcome: { ok: true, value: linked, warnings: [] },
+		});
+		expect(link.stdout).toContain("checks who can read it; browser.key is a link, not a file\n");
+
+		const help = async (platform: string): Promise<string> =>
+			(await run(["diagnostics", "--help"], { platform })).stdout.replace(/\s+/g, " ");
+		expect(await help("win32")).toContain("never over a file; nothing is sent");
+		expect(await help("linux")).toContain(
+			"never over a file, readable only by you; nothing is sent",
+		);
 	});
 
 	it("--json gives the file's path, each section's summary and the redactions", async () => {

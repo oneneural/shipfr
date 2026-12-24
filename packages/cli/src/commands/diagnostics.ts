@@ -10,10 +10,12 @@ const encoder = new TextEncoder();
 // process, assembles it (`collectDiagnostics`); this process writes it, to a new file readable only by the user, never
 // over one, or to standard output. Nothing is sent anywhere.
 export function registerDiagnostics(cli: Runner, program: Command): void {
+	// On Windows the file's folder decides who can read it, so its help claims nothing (SHIP-364.29).
+	const readable = cli.io.host?.platform === "win32" ? "" : ", readable only by you";
 	program
 		.command("diagnostics")
 		.description(
-			"write one JSON file about this machine's ShipFR for you to read before you share it: versions, settings, the data folder's files and modes, the service, each project by key with counts and diagnostic codes, and the service log's last 200 lines; secrets masked, and no titles, bodies, names or absolute paths. Made only when you run this, never over a file, readable only by you; nothing is sent",
+			`write one JSON file about this machine's ShipFR for you to read before you share it: versions, settings, the data folder's files and modes, the service, each project by key with counts and diagnostic codes, and the service log's last 200 lines; secrets masked, and no titles, bodies, names or absolute paths. Made only when you run this, never over a file${readable}; nothing is sent`,
 		)
 		.option(
 			"--output <file>",
@@ -37,7 +39,11 @@ export function registerDiagnostics(cli: Runner, program: Command): void {
 			if (options.output === "-") {
 				cli.io.stdout.write(text);
 				cli.io.stderr.write(
-					human.diagnosticsWritten({ path: "-", sections, redactions: bundle.redactions }, cli.ctx),
+					human.diagnosticsWritten(
+						{ path: "-", sections, redactions: bundle.redactions },
+						bundle.shipfr.platform,
+						cli.ctx,
+					),
 				);
 				if (outcome.warnings.length > 0)
 					cli.io.stderr.write(human.warnings(outcome.warnings, cli.ctx));
@@ -65,7 +71,7 @@ export function registerDiagnostics(cli: Runner, program: Command): void {
 			}
 			const written: DiagnosticsWritten = { path, sections, redactions: bundle.redactions };
 			cli.report("diagnostics", { ...outcome, value: written }, (value, here) =>
-				human.diagnosticsWritten(value, here),
+				human.diagnosticsWritten(value, bundle.shipfr.platform, here),
 			);
 		});
 }

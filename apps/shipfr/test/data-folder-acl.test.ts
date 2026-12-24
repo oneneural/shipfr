@@ -1,11 +1,12 @@
 import { execFileSync } from "node:child_process";
-import { mkdirSync } from "node:fs";
+import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Envelope, HealthCheck, HealthReport } from "@shipfr/contracts";
+import type { DiagnosticsBundle, Envelope, HealthCheck, HealthReport } from "@shipfr/contracts";
 import { nodeFolderGuard, protectArguments } from "@shipfr/store";
 import { describe, expect, it } from "vitest";
 import { skipped } from "../../../test/skips.ts";
 import { machine } from "./harness.ts";
+import { ranAs, shipfr } from "./service-harness.ts";
 
 // ADR 0036, call 9: on Windows ShipFR makes a new data folder private with icacls (the user, SYSTEM and Administrators
 // only, nothing inherited), even inside a folder every user may read, and `doctor` reads the access list back: one
@@ -83,4 +84,33 @@ describe("the data folder's access list on Windows (ADR 0036)", () => {
 			expect(await folderCheck(m, data)).toMatchObject({ status: "ok" });
 		},
 	);
+});
+
+describe("shipfr diagnostics on a private data folder (SHIP-364.29)", () => {
+	it("never calls its credentials not private: on Windows it claims nothing and names doctor", async () => {
+		const m = machine();
+		const atlas = m.project("atlas");
+		const add = await m.run(["project", "add"], atlas);
+		expect(add.code, add.stderr).toBe(0);
+		// A claim keeps its holder's token in holders/, one of the credential store.
+		const claim = await m.run(["issue", "claim", "ATL-42", "--actor", "ada"], atlas);
+		expect(claim.code, claim.stderr).toBe(0);
+
+		const run = shipfr(["diagnostics", "--output", "d.json"], atlas, m);
+		expect(run.code, ranAs(run)).toBe(0);
+		const bundle = JSON.parse(readFileSync(join(atlas, "d.json"), "utf8")) as DiagnosticsBundle;
+		const credentials = bundle.data_folder.files.filter(
+			(file) => file.credential && file.kind !== null,
+		);
+		expect(credentials.map((file) => file.name)).toContain("holders/");
+		expect(run.stdout).not.toContain("not private");
+		if (process.platform === "win32") {
+			expect(await nodeFolderGuard.read(m.data)).toMatchObject({ kind: "private" });
+			expect(run.stdout).not.toContain("readable only by you");
+			expect(run.stdout).toContain("`shipfr doctor` checks who can read it");
+		} else {
+			expect(run.stdout).toContain("; credentials readable only by you\n");
+			expect(run.stdout.split("\n")[0]).toContain(" (readable only by you):");
+		}
+	});
 });

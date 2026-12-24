@@ -515,6 +515,15 @@ A lock now says which computer and boot wrote it ([ADR 0003](0003-one-local-serv
 - **Why:** Windows' `MachineGuid` is copied with a disk image, and nothing here can tell a Windows container from its host, so neither proves whose lock it is. A rename there is also something a person does.
 - **Under an unchanged name** nothing changes: a lock whose pid is gone is broken.
 
+## 2026-12-24: Diagnostics claims no privacy from a mode on Windows (SHIP-364.29)
+
+`shipfr diagnostics` called every credential "not private" on Windows, where Node reads each writable file back as 0666.
+
+- **No claim.** On Windows the `data_folder` line judges no mode: it says so and names `shipfr doctor`, which reads the data folder's access list ([call 9](#the-data-folders-acl-ship-197-call-9)). A credential that is a link is still named. The first line leaves out "(readable only by you)", since nobody read the new file's access list.
+- **The bundle is unchanged** (ADR 0033): `mode` stays what Node read, and `shipfr.platform` tells a reader what it is worth. Judging by the access list would need a new field in `data_folder`, such as doctor's `acl`; none was added.
+- **macOS and Linux** print what they did.
+- **Tested** with a Windows bundle on every system (`packages/cli/test/diagnostics.test.ts`) and by the built CLI on each system's own files (`apps/shipfr/test/data-folder-acl.test.ts`).
+
 ## Sources
 
 - SHIP-364's plan, the coordinator's go and the plan's calls answered in decision-77, 2026-12-09, in the tracker; decision-76 on Actions minutes.
