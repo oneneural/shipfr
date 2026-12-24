@@ -24,7 +24,7 @@ pnpm api:reference    # write the HTTP API's reference, packages/service/docs/op
 pnpm test:durations   # write test/durations.json, each test file's time in CI that CI's shards are split by, from downloaded reports (docs/releasing.md)
 ```
 
-`pnpm check` runs, in order: `tsc -b`, `pnpm build:web`, `pnpm build:site`, each package's `tsc --noEmit` over its source and tests, `biome ci`, `sherif`, `knip`, the private-reference and own-keys checks, then Vitest. Run one package's tests with `pnpm vitest run --project core`.
+`pnpm check` runs, in order: `tsc -b`, `pnpm build:web`, `pnpm build:site`, each package's `tsc --noEmit` over its source and tests, `biome ci` (which also keeps Node's modules out of `packages/core/src`), `sherif`, `knip`, the private-reference and own-keys checks, then Vitest. Run one package's tests with `pnpm vitest run --project core`.
 
 Run your build of `shipfr` from the checkout:
 

@@ -1,3 +1,4 @@
+import { posix, win32 } from "node:path";
 import { describe, expect, it } from "vitest";
 import { createMachinePaths } from "../src/index.ts";
 
@@ -83,6 +84,37 @@ describe("machine paths on macOS and Linux", () => {
 		expect(paths.inside("/home/dana", "/home/danaX")).toBe(false);
 		expect(paths.inside("/home/dana", "/home/dana\\x")).toBe(false);
 		expect(createMachinePaths("darwin").same("/Users/dana", "/Users/dana")).toBe(true);
+	});
+});
+
+describe("telling an absolute path", () => {
+	it.each([
+		// path, on Windows, on macOS and Linux
+		["C:\\dev\\atlas", true, false],
+		["c:/dev/atlas", true, false],
+		["C:\\", true, false],
+		["\\\\server\\share\\atlas", true, false],
+		["//server/share/atlas", true, true],
+		["\\dev\\atlas", true, false],
+		["/dev/atlas", true, true],
+		["/", true, true],
+		["C:", false, false],
+		["C:dev\\atlas", false, false],
+		["1:\\dev", false, false],
+		["dev\\atlas", false, false],
+		["dev/atlas", false, false],
+		["./atlas", false, false],
+		["..\\atlas", false, false],
+		["~/atlas", false, false],
+		[" /dev/atlas", false, false],
+		["", false, false],
+	])("%j: %s on Windows, %s on macOS and Linux, as node:path says", (path, windows, other) => {
+		expect(createMachinePaths("win32").absolute(path)).toBe(windows);
+		expect(win32.isAbsolute(path)).toBe(windows);
+		for (const platform of ["linux", "darwin"] as const) {
+			expect(createMachinePaths(platform).absolute(path)).toBe(other);
+		}
+		expect(posix.isAbsolute(path)).toBe(other);
 	});
 });
 

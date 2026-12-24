@@ -273,6 +273,7 @@ The ShipFR engine. Every rule lives here once, as pure commands and queries over
 
 - **Owns:** every rule and decision.
 - **Never:** imports `node:*`, touches the filesystem, the clock or the network, or formats output. Paths arrive as real paths from the content store and are compared as strings.
+- **Checked:** `pnpm lint` fails on an import from Node in `src/`, a type or a bare name (`path`) too (the `packages/core/src/**` override in `biome.json`). It can't see a type written inline, `import("node:path").ParsedPath`: leave those out by hand.
 
 ## Test
 
