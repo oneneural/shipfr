@@ -188,7 +188,7 @@ Wrote the diagnostics to ~/dev/atlas/shipfr-diagnostics-20261208T104500Z.json (r
 Nothing was sent. Read it before you share it: ~/dev/atlas/shipfr-diagnostics-20261208T104500Z.json
 ```
 
-- It writes one JSON file, readable only by you, and nothing else ever makes one. It never replaces a file (`diagnostics.exists`); `--output <file>` names another, and `--output -` prints it instead.
+- It writes one JSON file, readable only by you (on Windows, by whoever can read the folder you run it in), and nothing else ever makes one. It never replaces a file (`diagnostics.exists`); `--output <file>` names another, and `--output -` prints it instead.
 - It holds versions, your settings, the data folder's files and their modes (never a key's content), the service's state, each project by key with counts and diagnostic codes, and the service log's last 200 lines.
 - It leaves out titles, bodies, labels, comments, documents, names, tokens and keys. A path reads `<ATL>/…` in a project (a record's file by its ID, `ATL-42-….md`, and any folder or file name you chose as `<folder>` or `<file>.md`), `~/<path>` elsewhere in your home and `<path>` anywhere else.
 - Any secret still found is shown as `[redacted:github_token]` and counted under `redactions`, with those your project files hold.

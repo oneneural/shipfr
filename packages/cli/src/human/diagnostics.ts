@@ -28,15 +28,30 @@ export function diagnosticsSections(bundle: DiagnosticsBundle): DiagnosticsSecti
 	return DIAGNOSTICS_SECTIONS.map((name) => ({ name, summary: summary[name] }));
 }
 
-/** `shipfr diagnostics`: the file's sections, where it went, and that nothing was sent. */
-export function diagnosticsWritten(written: DiagnosticsWritten, ctx: HumanContext): string {
+/**
+ * Whether a file's mode says who can read it on `platform`. Windows keeps none (Node reads back 0666 for every writable
+ * file): an access list decides there, which the bundle doesn't hold and `doctor` reads (ADR 0036, SHIP-364.29).
+ */
+function modesTell(platform: string): boolean {
+	return platform !== "win32";
+}
+
+/**
+ * `shipfr diagnostics`: the file's sections, where it went, and that nothing was sent. The file is 0600, so it is said
+ * to be readable only by the user where `platform` has modes.
+ */
+export function diagnosticsWritten(
+	written: DiagnosticsWritten,
+	platform: string,
+	ctx: HumanContext,
+): string {
 	const { style } = ctx;
 	const where = written.path === "-" ? "standard output" : tilde(written.path, ctx.home);
 	return [
 		style.bold(
 			written.path === "-"
 				? "Wrote the diagnostics to standard output:"
-				: `Wrote the diagnostics to ${where} (readable only by you):`,
+				: `Wrote the diagnostics to ${where}${modesTell(platform) ? " (readable only by you)" : ""}:`,
 		),
 		"",
 		...labelled(
@@ -59,7 +74,7 @@ function settingsLine({ settings }: DiagnosticsBundle): string {
 		: `config.json can't be read, so these are the defaults: ${parts.join("; ")}`;
 }
 
-function dataFolderLine({ data_folder: folder }: DiagnosticsBundle): string {
+function dataFolderLine({ data_folder: folder, shipfr }: DiagnosticsBundle): string {
 	if (!folder.exists) return `${folder.path} doesn't exist yet`;
 	const present = folder.files.filter((file) => file.kind !== null);
 	const links = folder.files.filter((file) => file.credential && file.kind === "link");
@@ -71,22 +86,25 @@ function dataFolderLine({ data_folder: folder }: DiagnosticsBundle): string {
 			(file.owned === false ||
 				(file.mode !== null && (Number.parseInt(file.mode, 8) & 0o077) !== 0)),
 	);
+	const linked = links.map((file) => `${file.name} is a link, not a file`);
 	const { runtime, index, activity } = folder.schemas;
 	const schema = (name: string, version: number | null): string =>
 		`${name} ${version === null ? "none" : `schema ${version}`}`;
 	return [
 		`${folder.path}: ${present.length} of ${count(folder.files.length, "known file")}`,
 		`${schema("runtime", runtime)}, ${schema("index", index)}, ${schema("activity", activity)}`,
-		open.length === 0 && links.length === 0
-			? "credentials readable only by you"
-			: [
-					...(open.length === 0
-						? []
-						: [
-								`not private: ${open.map((file) => `${file.name} ${file.mode ?? ""}${file.owned === false ? " (another user's)" : ""}`).join(", ")}`,
-							]),
-					...links.map((file) => `${file.name} is a link, not a file`),
-				].join("; "),
+		...(modesTell(shipfr.platform)
+			? open.length === 0 && links.length === 0
+				? ["credentials readable only by you"]
+				: [
+						...(open.length === 0
+							? []
+							: [
+									`not private: ${open.map((file) => `${file.name} ${file.mode ?? ""}${file.owned === false ? " (another user's)" : ""}`).join(", ")}`,
+								]),
+						...linked,
+					]
+			: ["file modes say nothing on Windows: `shipfr doctor` checks who can read it", ...linked]),
 	].join("; ");
 }
 

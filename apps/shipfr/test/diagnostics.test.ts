@@ -108,7 +108,8 @@ describe("shipfr diagnostics", () => {
 		expect(bundle.projects.map((project) => project.key)).toEqual(["ATL"]);
 		const lines = run.stdout.split("\n");
 		expect(lines[0]).toBe(
-			`Wrote the diagnostics to ${tilded("dev", "atlas", NAME)} (readable only by you):`,
+			// On Windows its folder's access list decides who can read it, which nobody read (SHIP-364.29).
+			`Wrote the diagnostics to ${tilded("dev", "atlas", NAME)}${process.platform === "win32" ? "" : " (readable only by you)"}:`,
 		);
 		expect(
 			lines.slice(2, 2 + DIAGNOSTICS_SECTIONS.length).map((line) => line.trim().split(/\s+/)[0]),

@@ -1618,7 +1618,7 @@ MCP's `health_check` and `POST /v1/checkHealth` give the same report, `ok` whate
 `shipfr diagnostics` writes one JSON file about this machine's ShipFR for a person to read before sharing it, and is the only thing that makes one ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#diagnostics-on-request-ship-105-ship-201-call-7)). The command is `diagnostics`.
 
 - **Where:** `--output <file>` (relative to the current directory), else `shipfr-diagnostics-<UTC time>.json` here (`shipfr-diagnostics-20261208T104500Z.json`).
-  The CLI's own process writes it, whole and readable only by you (0600), through a temporary file linked to its name: a file there is `diagnostics.exists` (exit 4) and is left as it was. `--output -` writes the bundle alone to standard output and the summary to standard error (not with `--json`, exit 2).
+  The CLI's own process writes it, whole and readable only by you (0600; on Windows, by whoever its folder's access list lets in), through a temporary file linked to its name: a file there is `diagnostics.exists` (exit 4) and is left as it was. `--output -` writes the bundle alone to standard output and the summary to standard error (not with `--json`, exit 2).
 - **What:** the bundle comes from `collectDiagnostics` (through the service when it runs, else in-process; the same either way): `format`, `version`, `created_at`, `shipfr`, `settings`, `data_folder`, `service`, `projects`, `log` and `redactions` (`DiagnosticsBundle`).
   No title, body, label, comment, document text, actor, agent or person name, token or key is in it, and no absolute path: the home is `~`, a project's folder `<KEY>`, any other absolute path `<path>`. An issue file is named by its ID (`.shipfr/issues/ATL-42-….md`).
 - **Text output:** each section with a one-line summary, then `Nothing was sent. Read it before you share it: <path>`:
@@ -1637,6 +1637,7 @@ Wrote the diagnostics to ~/dev/atlas/shipfr-diagnostics-20261208T104500Z.json (r
 Nothing was sent. Read it before you share it: ~/dev/atlas/shipfr-diagnostics-20261208T104500Z.json
 ```
 
+- **On Windows** a mode says nothing about who can read a file, so the first line leaves out `(readable only by you)` and `data_folder` ends ``file modes say nothing on Windows: `shipfr doctor` checks who can read it`` in place of the credentials' modes. A credential that is a link is still named.
 - The data (`--json`) is `DiagnosticsWritten`: `path` (absolute), `sections` (`name` and `summary`, in the file's order) and `redactions` (by pattern name).
 
 ## Over MCP
