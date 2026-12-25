@@ -1,6 +1,6 @@
 # ADR 0002: Ship shipfr as one bundled file
 
-- **Status:** Accepted, 2026-11-30. Amended 2026-12-05 by SHIP-307 ([the package runs on Node 24.16.0 or later](#2026-12-05-the-package-runs-on-node-24160-or-later-ship-307)) and 2026-12-06 by SHIP-148.4 ([the bundle is an entry and the code it loads](#2026-12-06-the-bundle-is-an-entry-and-the-code-it-loads-ship-1484)). Amended 2026-12-09 by ADR 0036 ([npm, the beta's version and the Release](#2026-12-09-npm-the-betas-version-and-the-release-adr-0036)) and 2026-12-25 by SHIP-309 ([the entry refuses an older Node](#2026-12-25-the-entry-refuses-an-older-node-ship-309)).
+- **Status:** Accepted, 2026-11-30. Amended 2026-12-05 by SHIP-307 ([the package runs on Node 24.16.0 or later](#2026-12-05-the-package-runs-on-node-24160-or-later-ship-307)) and 2026-12-06 by SHIP-148.4 ([the bundle is an entry and the code it loads](#2026-12-06-the-bundle-is-an-entry-and-the-code-it-loads-ship-1484)). Amended 2026-12-09 by ADR 0036 ([npm, the beta's version and the Release](#2026-12-09-npm-the-betas-version-and-the-release-adr-0036)) and 2026-12-25 by SHIP-309 ([the entry refuses an older Node](#2026-12-25-the-entry-refuses-an-older-node-ship-309)) and SHIP-148.5 ([the bundle is ASCII](#2026-12-25-the-bundle-is-ascii-ship-1485)).
 - **Date:** 2026-11-30
 - **Task:** SHIP-9.5, the Read slice's pre-release (SHIP-9)
 - **Deciders:** the maintainers
@@ -103,3 +103,20 @@ Checked with official nodejs.org builds (linux-x64, each against its SHASUMS256)
 **In CI** the smoke test runs the installed command with its own Node reporting itself as 22.0.0, so both Nodes it runs on cover the check with no download. That can't show that the entry links on a real old Node, so it also runs every older Node the runner's tool cache already holds. The import rule in the pack holds where there is none.
 
 **Alternatives.** A separate launcher file that imports `bin.js` adds a third file and a module load to every start. `engine-strict` is the installing person's npm setting, not the package's. A `preinstall` script would run code at install, which the package never does, and npm can be told to skip it.
+
+## 2026-12-25: The bundle is ASCII (SHIP-148.5)
+
+`dist/bin.js` and `dist/compose.js` hold no character past U+007F, and no JSDoc.
+
+**Why.** V8 holds a source that is all ASCII in one byte a character, but one `…` anywhere in it makes that two for the whole file. The idle service held the bundle's source in 12.25 MB, and holds it in 5.14 MB now ([performance](../performance.md#the-bundles-source)).
+
+**What changes.**
+
+- `apps/shipfr/scripts/pack.ts` gives rolldown `charset: "ascii"`, which writes a non-ASCII character in a string, a template, a regular expression or a name as its escape. The program gets the same text, so nothing a person reads changes.
+- That option leaves comments as they are, so the pack drops JSDoc (`comments: { jsdoc: false }`), the only comments with such characters. Comments with `@license`, `@preserve` or `/*!` stay, and `THIRD-PARTY-NOTICES.md` is made from the packages' own license files, so no notice is lost. The comment that names each module stays too: a stack trace's line still leads to its source file.
+- The option also leaves a tagged template's text, since its tag can read it raw. `pnpm release:pack` fails on the first non-ASCII character left in either file and names it and its place.
+- The `source` of a regular expression written with such characters now reads as escapes. Nothing in the bundle reads the `source` of one of those; code that needs to should build the expression from a string.
+
+**What it costs.** A process starts about 1 ms later, of about 107 ms ([measured](../performance.md#the-bundles-source)). Dropping JSDoc without the escapes would start 1.2 ms sooner than before, but keep two bytes a character.
+
+**Alternatives.** Minifying drops the comments too, but costs readable stack traces ([consequences](#consequences)). A pass of our own over the output would repeat what the bundler does.

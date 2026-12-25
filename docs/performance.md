@@ -183,10 +183,29 @@ A heap snapshot of the idle service on the full fixture (2026-12-07, the release
 | After a full garbage collection | 186 MB | 73 / 63 MB |
 
 - About 115 MB of the idle figure is garbage from the start (the watcher's first looks and the first index build), and V8 frees it on its own within 30 seconds; a forced collection frees nothing more.
-- The live heap, about 64 MB: about 16 MB of parsed issues and their views (10,000 issues, kept so a read checks only what changed, [Issue reads](#issue-reads)); 11.5 MB of issue file texts, which those parses keep alive because each field is a slice of its file's text; 8.6 MB of the bundle's own source, which V8 holds in two bytes a character because the bundle has non-ASCII characters (on 2,610 lines, 485 of them comments); 10 MB of compiled code; the rest Node's own.
+- The live heap, about 64 MB: about 16 MB of parsed issues and their views (10,000 issues, kept so a read checks only what changed, [Issue reads](#issue-reads)); 11.5 MB of issue file texts, which those parses keep alive because each field is a slice of its file's text; 8.6 MB of the bundle's own source, which V8 held in two bytes a character because the bundle had non-ASCII characters (one byte [since](#the-bundles-source)); 10 MB of compiled code; the rest Node's own.
 - The other 110 MB of the settled RSS is outside the V8 heap: Node and V8 themselves, native memory such as SQLite's, and 60 MB of mapped files (the Node binary and its libraries).
 
-Nothing is over the budget. Two savings are possible and are tasks of their own: an ASCII-only bundle (about 4 MB) and issue parses that don't keep their file's text (up to 11 MB here, growing with the issues).
+Nothing is over the budget. One saving left is a task of its own: issue parses that don't keep their file's text (up to 11 MB here, growing with the issues).
+
+#### The bundle's source
+
+The bundle is all ASCII since 2026-12-25, so V8 holds its source in one byte a character ([ADR 0002](adr/0002-ship-shipfr-as-one-bundled-file.md#2026-12-25-the-bundle-is-ascii-ship-1485)).
+Heap snapshots of the idle service on the full fixture, taken as above from the release bundle of 0.13.0-beta.2 before and after, one after the other on the same machine (2026-12-25, load 0.5 to 1.0):
+
+| Measure | Before | After |
+| --- | ---: | ---: |
+| `dist/compose.js` on disk | 6.13 MB | 5.14 MB |
+| Its source in the heap | 12.25 MB, 2 bytes a character | 5.14 MB, 1 byte a character |
+| The live heap, after a full garbage collection | 99.3 MB | 93.0 MB |
+| RSS, 30 s after the idle point | 237 MB | 233 MB |
+
+About 5 MB of the 7 MB saved is the byte a character; the other 2 MB is the JSDoc the bundle no longer carries.
+RSS where `pnpm bench` measures idle doesn't show it: 348 MB before and 370 MB after, one run each, with garbage from the start that V8 hadn't freed yet in both.
+
+Every process start pays about 1 ms for it.
+In paired runs of `shipfr --version` (2026-12-25, load 1.2 to 1.5) the ASCII bundle took 0.9 to 1.4 ms longer with the compile cache, about 107 ms in all, and 1.6 ms longer without it, about 159 ms.
+Dropping JSDoc alone saves 1.2 ms, and the escapes alone, the source still in two bytes, change nothing measurable: the one-byte source is what costs, more than the smaller file gives back.
 
 ### Doctor
 
