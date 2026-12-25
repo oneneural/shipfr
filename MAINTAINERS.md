@@ -9,7 +9,8 @@ How to make one is in [CONTRIBUTING.md](CONTRIBUTING.md).
 | --- | --- | --- |
 | Subodh Jena | [@subodhjena](https://github.com/subodhjena) | Owner and lead maintainer |
 
-The owner and lead maintainer sets the direction, accepts the architecture decisions in [docs/adr/](docs/adr/README.md), reviews and merges pull requests, and tags the releases ([releasing](docs/releasing.md)).
+The owner and lead maintainer sets the direction, accepts the architecture decisions in [docs/adr/](docs/adr/README.md), reviews and merges pull requests, and tags the releases.
+A release tag publishes to npm with no approval after it, so only the repository's admins may create one ([who can release](docs/releasing.md#who-can-release)).
 [.github/CODEOWNERS](.github/CODEOWNERS) makes them the owner of every path, so GitHub asks for their review on every pull request.
 
 ## How a pull request is reviewed
