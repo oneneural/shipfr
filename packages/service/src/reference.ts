@@ -102,6 +102,7 @@ const OUTPUT_TYPES: Readonly<Record<Method, string>> = {
 	nextIssue: "NextIssue",
 	postHandoff: "ExecutionPost",
 	postProgress: "ExecutionPost",
+	projectHome: "ProjectHome",
 	pruneProject: "ProjectPrune",
 	rankIssue: "IssueRank",
 	rankMilestone: "MilestoneRank",

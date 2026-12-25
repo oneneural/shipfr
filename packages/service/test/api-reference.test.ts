@@ -120,9 +120,13 @@ describe("the API reference (ADR 0035)", () => {
 	it("fails on a released fixture missing, emptied, or changed anywhere, its components included", () => {
 		const versions = read(join(fixtures, "versions.json")) as unknown as RecordedVersion[];
 		const bytes = readFileSync(join(fixtures, "v1.0.json"));
-		// Once API 1.1 is current, 1.0's fixture must be there.
-		expect(fixtureProblems(versions, new Map(), "1.1")).toStrictEqual(["v1.0.json: missing"]);
-		expect(fixtureProblems(versions, new Map([["1.0", Buffer.from("{}\n")]]))).toStrictEqual([
+		// Once API 1.2 is current, 1.0's and 1.1's fixtures must be there.
+		expect(fixtureProblems(versions, new Map(), "1.2")).toStrictEqual([
+			"v1.0.json: missing",
+			"v1.1.json: missing",
+		]);
+		const first = versions.filter((entry) => entry.version === "1.0");
+		expect(fixtureProblems(first, new Map([["1.0", Buffer.from("{}\n")]]))).toStrictEqual([
 			"v1.0.json: not the routes 1.0 recorded",
 			"v1.0.json: not the file 1.0 pinned",
 		]);
@@ -133,10 +137,10 @@ describe("the API reference (ADR 0035)", () => {
 		delete edited.components["x-shipfr-errors"]?.["workflow.unmapped_status"];
 		(edited.components.schemas as Record<string, unknown>).Outcome = {};
 		const text = Buffer.from(referenceText(edited as unknown as JsonObject));
-		expect(fixtureProblems(versions, new Map([["1.0", text]]))).toStrictEqual([
+		expect(fixtureProblems(first, new Map([["1.0", text]]))).toStrictEqual([
 			"v1.0.json: not the file 1.0 pinned",
 		]);
-		const unpinned = versions.map(({ fixture: _, ...entry }) => entry);
+		const unpinned = first.map(({ fixture: _, ...entry }) => entry);
 		expect(fixtureProblems(unpinned, new Map([["1.0", bytes]]))).toStrictEqual([
 			"v1.0.json: not the file 1.0 pinned",
 		]);

@@ -7,12 +7,13 @@ An execution is the record of one claim's work on an issue: a file in `.shipfr/e
 
 - `executions.ts`: the rules.
   `viewExecution` checks a file's frontmatter against `EXECUTION_RULES` (`validateFrontmatter`, as for issues) and its body through `@shipfr/markdown`'s `readExecutionBody`, and gives an `ExecutionFile`.
+  It keeps that view beside the parse the store keeps, so a file whose bytes are the same is checked once ([ADR 0006](../../../docs/adr/0006-watching-project-files.md#2026-12-26-an-execution-files-parse-and-view-are-kept-too-ship-4102)).
   `stateOf` and `summarize` combine it with the runtime store's row and claim into an `ExecutionSummary`; `livenessOf` also takes the executions pending requests name ([requests](requests.md#what-agents-read)), which are `waiting`, the request's title their `blocker` unless the last entry has one.
   `parseExecutionRef` reads `ATL-44-e1` in any case, a UID, or neither (then an issue reference).
 - `execution-writes.ts`: `startExecution`, `claimAndRecord` (a claim call that may open or end executions), `appendEntry`, and `recordSubmit` (a submit's execution steps).
 - `execution-posts.ts`: `postProgress` and `postHandoff`: the text an agent sends, checked, then `appendEntry`; `checkSubmitText`, a submit's summary and facts.
 - `submit.ts`: `submitIssue`, the submit for review; `requireLiveClaim` and `endSubmitted`, its claim rules, are in `claims.ts`.
-- `execution-reads.ts`: `listExecutions`, `showExecution`, and `liveExecutionOf` for `issue show`.
+- `execution-reads.ts`: `listExecutions`, `showExecution`, `endedExecutions` for [Home](ready.md#what-home-shows-of-a-project), and `liveExecutionOf` for `issue show`.
 - `execution-resume.ts`: `resumeExecution`, with the rule itself, `decideResume`, in `claims.ts` beside the other claim decisions.
 
 ## Opening one

@@ -146,6 +146,78 @@ describe.skipIf(browser === null)("Home and My work (SHIP-299.4)", () => {
 		await shows(page, `${count("attention")} === "3"`);
 	});
 
+	it("follows a claim, an execution and an issue's file from the CLI", async () => {
+		const w = await workspace();
+		const page = await w.openAt("/");
+		await shows(page, `${count("ready")} === "2"`);
+		// Claimed, it is no longer ready; let go, it is again.
+		w.run(w.atlas, ["issue", "claim", "ATL-43", "--start"], { SHIPFR_ACTOR: "dana" });
+		await shows(page, `${count("ready")} === "1"`);
+		w.run(w.atlas, ["issue", "release", "ATL-43"], { SHIPFR_ACTOR: "dana" });
+		await shows(page, `${count("ready")} === "2"`);
+		// A new title shows, first among the last changes.
+		w.run(w.studio, ["issue", "edit", "STU-2", "--title", "Draw the mark"]);
+		await shows(
+			page,
+			`document.querySelector('[data-section="recent"] [data-row]')?.textContent.includes("Draw the mark") === true`,
+		);
+	});
+
+	it("reads each project once, and its list only once a link to it is hovered or focused (SHIP-410.2)", async () => {
+		const w = await workspace();
+		const page = await w.openAt("/projects");
+		const calls: string[] = [];
+		page.on("request", (request) => {
+			const { pathname } = new URL(request.url());
+			const project = (request.postDataJSON() as { scope?: { project?: string } } | null)?.scope
+				?.project;
+			if (/\/v1\/(listIssues|projectHome|readyIssues|listExecutions)$/.test(pathname)) {
+				calls.push(`${pathname.slice(4)} ${project?.slice(-4)}`);
+			}
+		});
+		await page.goto(new URL("/", page.url()).href);
+		await shows(page, `${count("attention")} === "3"`);
+		expect(calls.map((call) => call.split(" ")[0])).toStrictEqual(["projectHome", "projectHome"]);
+		calls.length = 0;
+		const row = page.locator('[data-section="attention"] [data-row="ATL-9"]');
+		await row.hover();
+		await expect.poll(() => calls).toHaveLength(1);
+		expect(calls[0]).toMatch(/^listIssues /);
+		// Another row of the project, by the keyboard: read already.
+		await page.locator('[data-section="ready"] [data-row="ATL-43"]').focus();
+		await row.click();
+		await page.waitForURL(/\/projects\/ATL\/issues\/ATL-9$/);
+		await shows(page, `document.querySelectorAll("[data-issue]").length > 1`);
+		expect(calls).toHaveLength(1);
+	});
+
+	it("lists a project whose read fails as unavailable, never as empty", async () => {
+		const w = await workspace();
+		const page = await w.openAt("/projects");
+		await page.route("**/v1/projectHome", async (route) => {
+			const answer = await route.fetch();
+			const body = (await answer.json()) as { value?: { project: { key: string } } };
+			if (body.value?.project.key !== "STU") return route.fulfill({ response: answer });
+			await route.fulfill({
+				status: 500,
+				contentType: "application/json",
+				body: JSON.stringify({ ok: false, error: { code: "io.failure", message: "No access." } }),
+			});
+		});
+		await page.goto(new URL("/", page.url()).href);
+		await shows(page, `${count("attention")} === "3"`);
+		expect(
+			await js(
+				page,
+				`[...document.querySelectorAll('[data-section="attention"] [data-attention]')].map((row) => [row.dataset.attention, row.dataset.row, row.querySelector("[data-row-detail]").textContent])`,
+			),
+		).toStrictEqual([
+			["unavailable", "Broken", expect.stringMatching(/^Unavailable: /)],
+			["unavailable", "Studio", "Unavailable: Its issues can't be read: No access."],
+			["review", "ATL-9", "In review"],
+		]);
+	});
+
 	it("works from the keyboard: G chords, the palette, J and K, Enter, and B back to the same row", async () => {
 		const w = await workspace();
 		const page = await w.openAt("/projects/ATL");

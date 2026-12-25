@@ -4,6 +4,7 @@ import type {
 	ExecutionView,
 	IssueDetail,
 	IssueList,
+	IssueListItem,
 	IssueListView,
 	IssueQuery,
 	IssueShow,
@@ -248,14 +249,9 @@ export function checkIssueQuery(query: IssueQuery): Outcome<null> {
 }
 
 /** What a query is resolved against: the project's issues and the records they point to. */
-interface QueryRecords {
+interface QueryRecords extends LinkedFiles {
 	readonly project: ProjectDetail;
-	readonly files: readonly IssueFile[];
 	readonly workflow: ProjectWorkflow;
-	readonly milestones: Awaited<ReturnType<typeof loadMilestones>> & { ok: true };
-	readonly epics: Awaited<ReturnType<typeof readEpicsForLinks>>;
-	readonly cycles: Awaited<ReturnType<typeof readCyclesForLinks>>;
-	readonly releases: Awaited<ReturnType<typeof readReleasesForLinks>>;
 	readonly today: string;
 }
 
@@ -491,8 +487,9 @@ export async function listIssues(
 	}
 	const read = await loadProjectIssues(content, project);
 	if (!read.ok) return read;
-	const milestones = await loadMilestones(content, project);
-	if (!milestones.ok) return milestones;
+	const linked = await linkedFiles(content, project, read.value.files);
+	if (!linked.ok) return linked;
+	const { files, milestones, epics, cycles, releases } = linked.value;
 	const run = ask.view === undefined ? null : await viewToRun(content, project, ask.view);
 	if (run !== null && !run.ok) return run;
 	const view = run?.value ?? null;
@@ -505,17 +502,7 @@ export async function listIssues(
 					ask.direction ?? view.detail.direction ?? undefined,
 				);
 	if (!order.ok) return order;
-	const epics = await readEpicsForLinks(content, project);
-	const cycles = await readCyclesForLinks(content, project);
-	const releases = await readReleasesForLinks(content, project);
 	const { workflow } = read.value;
-	const files = withReleaseLinks(
-		withCycleLinks(
-			withEpicLinks(withMilestoneLinks(read.value.files, milestones.value), epics.files),
-			cycles.files,
-		),
-		releases.files,
-	);
 	const records: QueryRecords = {
 		project,
 		files,
@@ -602,17 +589,7 @@ export async function listIssues(
 			...(priorities === null ? {} : { priority_filter: priorities }),
 			...(claimed === undefined ? {} : { claimed_filter: claimed }),
 			...(sortKey === "manual" ? {} : { sort: { key: sortKey, direction } }),
-			issues: rows.map(({ detail }) => ({
-				...summarizeIssue(detail),
-				type: detail.type ?? null,
-				milestone_uid: detail.milestone_uid ?? null,
-				...(detail.epic_uid == null ? {} : { epic_uid: detail.epic_uid }),
-				...(detail.cycle_uid == null ? {} : { cycle_uid: detail.cycle_uid }),
-				...(detail.release_uid == null ? {} : { release_uid: detail.release_uid }),
-				...(detail.parent_uid == null ? {} : { parent_uid: detail.parent_uid }),
-				created_at: detail.created_at,
-				claim: (detail.uid === null ? undefined : live?.claims.get(detail.uid)) ?? null,
-			})),
+			issues: rows.map(({ detail }) => listRowOf(detail, live)),
 			total: files.length,
 			next_cursor: page.value.next_cursor,
 			states,
@@ -629,6 +606,54 @@ export async function listIssues(
 			...live.warnings,
 		],
 	);
+}
+
+/**
+ * A project's issue files with what its milestones, epics, cycles and releases say of their links, as `listIssues`
+ * shows them, and the records they were checked against.
+ */
+export interface LinkedFiles {
+	readonly files: readonly IssueFile[];
+	readonly milestones: Awaited<ReturnType<typeof loadMilestones>> & { ok: true };
+	readonly epics: Awaited<ReturnType<typeof readEpicsForLinks>>;
+	readonly cycles: Awaited<ReturnType<typeof readCyclesForLinks>>;
+	readonly releases: Awaited<ReturnType<typeof readReleasesForLinks>>;
+}
+
+/** Reads the project's milestones, epics, cycles and releases, and checks the issues' links against them. */
+export async function linkedFiles(
+	content: ContentReader,
+	project: ProjectDetail,
+	issues: readonly IssueFile[],
+): Promise<Outcome<LinkedFiles>> {
+	const milestones = await loadMilestones(content, project);
+	if (!milestones.ok) return milestones;
+	const epics = await readEpicsForLinks(content, project);
+	const cycles = await readCyclesForLinks(content, project);
+	const releases = await readReleasesForLinks(content, project);
+	const files = withReleaseLinks(
+		withCycleLinks(
+			withEpicLinks(withMilestoneLinks(issues, milestones.value), epics.files),
+			cycles.files,
+		),
+		releases.files,
+	);
+	return success({ files, milestones, epics, cycles, releases });
+}
+
+/** An issue's row as `listIssues` gives it, with its live claim. */
+export function listRowOf(detail: IssueDetail, live: LiveClaims | null): IssueListItem {
+	return {
+		...summarizeIssue(detail),
+		type: detail.type ?? null,
+		milestone_uid: detail.milestone_uid ?? null,
+		...(detail.epic_uid == null ? {} : { epic_uid: detail.epic_uid }),
+		...(detail.cycle_uid == null ? {} : { cycle_uid: detail.cycle_uid }),
+		...(detail.release_uid == null ? {} : { release_uid: detail.release_uid }),
+		...(detail.parent_uid == null ? {} : { parent_uid: detail.parent_uid }),
+		created_at: detail.created_at,
+		claim: (detail.uid === null ? undefined : live?.claims.get(detail.uid)) ?? null,
+	};
 }
 
 /** `{ [key]: value }`, or nothing when the value is undefined or null. */
@@ -1213,7 +1238,7 @@ export function numberPlaceOf(file: IssueFile): string | null {
 }
 
 /** The project's manual order (ADR 0018): by place (none last), then as `byNumber`. */
-function byPlace(a: IssueFile, b: IssueFile): number {
+export function byPlace(a: IssueFile, b: IssueFile): number {
 	return nullLast(placeOf(a), placeOf(b)) || byNumber(a, b);
 }
 

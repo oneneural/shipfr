@@ -93,6 +93,7 @@ function fakeApi(
 		workspace: answer("workspace"),
 		listIssues: answer("listIssues"),
 		readyIssues: answer("readyIssues"),
+		projectHome: answer("projectHome"),
 		nextIssue: answer("nextIssue"),
 		showIssue: answer("showIssue"),
 		issueContext: answer("issueContext"),

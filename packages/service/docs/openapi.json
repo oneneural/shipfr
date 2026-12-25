@@ -5,7 +5,7 @@
         "description": "The API version that made the answer, on every answer under /v1/.",
         "schema": {
           "examples": [
-            "1.1"
+            "1.2"
           ],
           "type": "string"
         }
@@ -19,7 +19,7 @@
         "required": false,
         "schema": {
           "examples": [
-            "1.1"
+            "1.2"
           ],
           "type": "string"
         }
@@ -555,7 +555,7 @@
       "name": "AGPL-3.0-or-later"
     },
     "title": "ShipFR local HTTP API",
-    "version": "1.1"
+    "version": "1.2"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -10530,6 +10530,120 @@
           "fields": []
         },
         "x-shipfr-type": "ExecutionPost"
+      }
+    },
+    "/v1/projectHome": {
+      "post": {
+        "operationId": "projectHome",
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/ApiVersion"
+          }
+        ],
+        "requestBody": {
+          "content": {
+            "application/json": {
+              "schema": {
+                "additionalProperties": false,
+                "properties": {
+                  "scope": {
+                    "additionalProperties": false,
+                    "properties": {
+                      "cwd": {
+                        "type": "string"
+                      },
+                      "project": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "cwd"
+                    ],
+                    "type": "object"
+                  }
+                },
+                "required": [
+                  "scope"
+                ],
+                "type": "object"
+              }
+            }
+          },
+          "required": true
+        },
+        "responses": {
+          "200": {
+            "content": {
+              "application/json": {
+                "schema": {
+                  "allOf": [
+                    {
+                      "$ref": "#/components/schemas/Success"
+                    }
+                  ],
+                  "properties": {
+                    "value": {
+                      "type": "object",
+                      "x-shipfr-type": "ProjectHome"
+                    }
+                  }
+                }
+              }
+            },
+            "description": "Success: `ok` is true and `value` is a `ProjectHome`.",
+            "headers": {
+              "ShipFR-API-Version": {
+                "$ref": "#/components/headers/ApiVersion"
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/Failure400"
+          },
+          "401": {
+            "$ref": "#/components/responses/Failure401"
+          },
+          "403": {
+            "$ref": "#/components/responses/Failure403"
+          },
+          "404": {
+            "$ref": "#/components/responses/Failure404"
+          },
+          "409": {
+            "$ref": "#/components/responses/Failure409"
+          },
+          "413": {
+            "$ref": "#/components/responses/Failure413"
+          },
+          "422": {
+            "$ref": "#/components/responses/Failure422"
+          },
+          "500": {
+            "$ref": "#/components/responses/Failure500"
+          },
+          "503": {
+            "$ref": "#/components/responses/Failure503"
+          }
+        },
+        "security": [
+          {
+            "token": []
+          },
+          {
+            "read_token": []
+          },
+          {
+            "browser": []
+          }
+        ],
+        "x-shipfr-access": {
+          "class": "read"
+        },
+        "x-shipfr-browser": {
+          "local_only": false,
+          "page": true
+        },
+        "x-shipfr-type": "ProjectHome"
       }
     },
     "/v1/pruneProject": {

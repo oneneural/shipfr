@@ -65,6 +65,7 @@ export function routedApi(
 		workspace: through("workspace"),
 		listIssues: through("listIssues"),
 		readyIssues: through("readyIssues"),
+		projectHome: through("projectHome"),
 		nextIssue: through("nextIssue"),
 		showIssue: through("showIssue"),
 		issueContext: through("issueContext"),

@@ -1,0 +1,3870 @@
+{
+	"now": "2026-12-20T10:06:00.000Z",
+	"projects": [
+		{
+			"uid": "019b3fa1-2ce8-7000-8000-000000000001",
+			"key": "ATL",
+			"name": "Atlas",
+			"path": "/dev/atlas",
+			"added_at": "2026-11-01T09:00:00Z",
+			"git": null,
+			"archived_at": null,
+			"state": "ok",
+			"diagnostics": [],
+			"issue_count": 39,
+			"location": "folder"
+		},
+		{
+			"uid": "019b3fa1-2ce8-7000-8000-000000000004",
+			"key": "b!",
+			"name": "Broken",
+			"path": "/dev/broken",
+			"added_at": "2026-11-01T09:00:00Z",
+			"git": null,
+			"archived_at": null,
+			"state": "invalid",
+			"diagnostics": [
+				{
+					"code": "validation.bad_value",
+					"severity": "error",
+					"message": "`key` must be 2 to 10 characters: an uppercase letter, then uppercase letters or digits (ATL); found \"b!\".",
+					"key": "key",
+					"line": 4
+				}
+			],
+			"issue_count": 0,
+			"location": "folder"
+		},
+		{
+			"uid": "019b3fa1-2ce8-7000-8000-000000000002",
+			"key": "RES",
+			"name": "Research",
+			"path": "/dev/research",
+			"added_at": "2026-11-01T09:00:00Z",
+			"git": null,
+			"archived_at": "2026-12-01T10:00:00Z",
+			"state": "ok",
+			"diagnostics": [],
+			"issue_count": 1,
+			"location": "folder"
+		},
+		{
+			"uid": "019b3fa1-2ce8-7000-8000-000000000003",
+			"key": "STU",
+			"name": "Studio",
+			"path": "/dev/studio",
+			"added_at": "2026-11-01T09:00:00Z",
+			"git": null,
+			"archived_at": null,
+			"state": "ok",
+			"diagnostics": [],
+			"issue_count": 3,
+			"location": "folder"
+		},
+		{
+			"uid": "019b3fa1-2ce8-7000-8000-000000000005",
+			"key": null,
+			"name": null,
+			"path": "/dev/gone",
+			"added_at": "2026-11-01T09:00:00Z",
+			"git": null,
+			"archived_at": null,
+			"state": "missing",
+			"diagnostics": [
+				{
+					"code": "registry.project_missing",
+					"severity": "error",
+					"message": "There is no .shipfr/project.md at /dev/gone. The folder was moved, deleted or is not mounted. If it moved, run `shipfr project relocate` in its new folder."
+				}
+			],
+			"issue_count": null,
+			"location": "folder"
+		}
+	],
+	"reads": {
+		"019b3fa1-2ce8-7000-8000-000000000001": {
+			"before": {
+				"issues": [
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000001",
+						"id": "ATL-1",
+						"title": "Issue 1",
+						"status": "building",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-1-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:32f91c555236e71e36111be6f81799f23122d65008ec518debc31943840b8c73",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": {
+							"actor": "dana",
+							"via": "cli",
+							"agent": null,
+							"session": null,
+							"generation": 1,
+							"epoch": 1,
+							"claimed_at": "2026-12-20T10:06:00.000Z",
+							"renewed_at": "2026-12-20T10:06:00.000Z",
+							"expires_at": "2026-12-20T10:36:00.000Z"
+						}
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000002",
+						"id": "ATL-2",
+						"title": "Issue 2",
+						"status": "building",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-2-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:89a62a4a17c041b6222bd0d8370e6f38ea5a71c385e6c984c587ba5977d168ef",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000003",
+						"id": "ATL-3",
+						"title": "Issue 3",
+						"status": "ready",
+						"priority": null,
+						"blocked": true,
+						"blocked_type": "decision",
+						"blocked_reason": "Two ways",
+						"blocked_owner": "Kim",
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-3-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:dc600fda53fd9262b41c6759243fd8eeb4e560a9237da81354918e420a6f85bc",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000004",
+						"id": "ATL-4",
+						"title": "Issue 4",
+						"status": "checking",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-4-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:c774f39b48591857a38014b6e322d85c2211b059dc75d70779fe8863388687bc",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000005",
+						"id": "ATL-5",
+						"title": "Issue 5",
+						"status": "shipped",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-5-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:2d5925569b93bd93e34e7d926d65a8a46cdb10cdbbdd2c159e16b161d4d142ff",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": {
+							"actor": "dana",
+							"via": "cli",
+							"agent": null,
+							"session": null,
+							"generation": 1,
+							"epoch": 1,
+							"claimed_at": "2026-12-20T10:06:00.000Z",
+							"renewed_at": "2026-12-20T10:06:00.000Z",
+							"expires_at": "2026-12-20T11:36:00.000Z"
+						}
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000006",
+						"id": "ATL-6",
+						"title": "Issue 6",
+						"status": "shipped",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-6-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:5f4f619cc9c902425bbcf4b3234b6d9d7056d232832a9ebe6b621bab88bcefc0",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000207",
+						"id": "ATL-7",
+						"title": "Took the ID",
+						"status": "shipped",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-7-taken.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:534839fb8fafa5c10842d90a9348d58f99072d4ba56b185392ecfd66f1151ba7",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000009",
+						"id": "ATL-9",
+						"title": "Issue 9",
+						"status": "shipped",
+						"priority": null,
+						"blocked": true,
+						"blocked_type": "decision",
+						"blocked_reason": "Two ways",
+						"blocked_owner": "Kim",
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-9-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:a3c79a47a354f6bd14b793fbc79ca3f82b04dc419b25ae15fb1d63754047ab60",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000010",
+						"id": "ATL-10",
+						"title": "Issue 10",
+						"status": "dropped",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-10-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:70a4986701e1a98e2e3a4bf52c01c807af16c742c2b7484d3f42366866c28762",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000011",
+						"id": "ATL-11",
+						"title": "Issue 11",
+						"status": null,
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-11-i.md",
+						"state": "invalid",
+						"valid": false,
+						"diagnostics": [
+							{
+								"code": "validation.bad_value",
+								"severity": "error",
+								"message": "`status` must be one of ideas, ready, building, checking, shipped, dropped; found \"nowhere\".",
+								"key": "status",
+								"line": 7
+							}
+						],
+						"revision": "sha256:4bde39cdbb851d557366e89d19ee061ce91ecd6380958a4473fe6b8ec9937c84",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000012",
+						"id": "ATL-12",
+						"title": null,
+						"status": "ideas",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-12-i.md",
+						"state": "invalid",
+						"valid": false,
+						"diagnostics": [
+							{
+								"code": "validation.missing_key",
+								"severity": "error",
+								"message": "`title` is required.",
+								"key": "title"
+							}
+						],
+						"revision": "sha256:1c1e9aa42d17c003152897ee795ce13afefd93e0033f6da964a156ded2d14d16",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000014",
+						"id": "ATL-14",
+						"title": "Issue 14",
+						"status": "ready",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-14-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:88180ea8f9d1853ab06c8e5278fee3e1b2be42909b3410eb3bee5a6a02ca57be",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": {
+							"actor": "kim",
+							"via": "cli",
+							"agent": null,
+							"session": null,
+							"generation": 2,
+							"epoch": 1,
+							"claimed_at": "2026-12-20T10:05:00.000Z",
+							"renewed_at": "2026-12-20T10:05:00.000Z",
+							"expires_at": "2026-12-20T11:05:00.000Z"
+						}
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000015",
+						"id": "ATL-15",
+						"title": "Issue 15",
+						"status": "ready",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-15-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:b2612f9c75c17a7cef0129cfcfc3d9d22b6a5a5b5cbc2a32a0fe987d5c2bc5ca",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000020",
+						"id": "ATL-20",
+						"title": "Issue 20",
+						"status": "ready",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-20-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:597dc204758e8cc83a2ef34808e7311dfcf5b68ec91d8fb023c597b5dfa8ecf6",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000021",
+						"id": "ATL-21",
+						"title": "Issue 21",
+						"status": "ready",
+						"priority": "high",
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-21-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:6aa4a0c4ef7b303b8d69601baf4ac8b36b895203505d3628dcbe99305adfe649",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000022",
+						"id": "ATL-22",
+						"title": "Issue 22",
+						"status": "ready",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-22-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:6bda56e9b568c720beec8feb3716c41f0cf5e6abaa2064886880ccb703958778",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000023",
+						"id": "ATL-23",
+						"title": "Issue 23",
+						"status": "ready",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-23-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:e2c190c4ade06c88a2ca83c39d906eab0198a62e13a187340f89d70cf5bd1cb3",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000024",
+						"id": "ATL-24",
+						"title": "Issue 24",
+						"status": "ready",
+						"priority": "high",
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-24-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:c6d2f0d006ab1a63536ce16c576a3dbd537fe9237e0b89c61e7e3c543d99a9a3",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000025",
+						"id": "ATL-25",
+						"title": "Issue 25",
+						"status": "ready",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-25-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:548000c60cfd3dcdb9b0301770cfdf6cb37c70f2eb09caaa5992ffaf1a6b54a1",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000026",
+						"id": "ATL-26",
+						"title": "Issue 26",
+						"status": "ready",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-26-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:28ae7f60d1728462957abd7d50ef7849ab10c82ad2888cbbeb936bcab32caf6b",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000027",
+						"id": "ATL-27",
+						"title": "Issue 27",
+						"status": "ready",
+						"priority": "high",
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-27-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:a73719e025c2110fe3ae91629efb57ad5d9a3847d51ac6cab6797a03af019013",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000028",
+						"id": "ATL-28",
+						"title": "Issue 28",
+						"status": "ready",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-28-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:f6fbbf3deb344fcbd3fd8b86fc7d88840f802fcb056a0825675cc55d51c97cce",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000029",
+						"id": "ATL-29",
+						"title": "Issue 29",
+						"status": "ready",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-29-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:8f70a6c55ab3f9fc13e3791c0f287a23cd02410c3c0f80c492b804525cb2fe44",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000030",
+						"id": "ATL-30",
+						"title": "Issue 30",
+						"status": "ready",
+						"priority": "high",
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-30-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:25797f6cb508ab0ed95f0a94e31192a4ae763586029ffd1ad91fd80564eabd4f",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000040",
+						"id": "ATL-40",
+						"title": "Issue 40",
+						"status": "shipped",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-40-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:8696550665f13c9a3a0bf501c0b7ef95a50a8bedaeb8a2d4375aad20bd7b0110",
+						"updated_at": "2026-12-10T10:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000041",
+						"id": "ATL-41",
+						"title": "Issue 41",
+						"status": "shipped",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-41-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:103fc576f4f15849596e0764ff41dcf151f10e06040975a1db429da35f14d2a1",
+						"updated_at": "2026-12-11T10:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000042",
+						"id": "ATL-42",
+						"title": "Issue 42",
+						"status": "shipped",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-42-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:4fd7f680feaacb57768532836596516ebb5bb3936be6edd0a66daa8cb75afdcf",
+						"updated_at": "2026-12-12T10:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000043",
+						"id": "ATL-43",
+						"title": "Issue 43",
+						"status": "shipped",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-43-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:f19288ac4ae1c19fb3a155bd85c384dee93015bdfaa31c68d2e4d6a29268ea47",
+						"updated_at": "2026-12-13T10:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000044",
+						"id": "ATL-44",
+						"title": "Issue 44",
+						"status": "shipped",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-44-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:2760a9d231746266e1c15c495a67059af355b0c478db540ce1539008550f9ab8",
+						"updated_at": "2026-12-14T10:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000045",
+						"id": "ATL-45",
+						"title": "Issue 45",
+						"status": "shipped",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-45-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:7a2d15ff6e03d79d0a842880d9974e54971fa11c9494cac1531e08eadaf8c26a",
+						"updated_at": "2026-12-15T10:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000046",
+						"id": "ATL-46",
+						"title": "Issue 46",
+						"status": "shipped",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-46-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:a67a2519170a1865094a57a7a7de7156717ce0e56bd5ed088bc9fbdc7ab8e3d6",
+						"updated_at": "2026-12-16T10:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000047",
+						"id": "ATL-47",
+						"title": "Issue 47",
+						"status": "shipped",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-47-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:db7521e3cecbfaa2bcb02c216873d7970fc6f79fc57d49fe146819b3e59c8e38",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000048",
+						"id": "ATL-48",
+						"title": "Issue 48",
+						"status": "shipped",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-48-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:728d64d1442d633ca96b579f393cf2f04d3340cb8dddbccace7a866d0b5c4ebd",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000049",
+						"id": "ATL-49",
+						"title": "Issue 49",
+						"status": "shipped",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-49-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:8c8670ca1f8bed7e8a2e490e6d6814db8c175a7bde7d1095eee403016c94cda0",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000050",
+						"id": "ATL-50",
+						"title": "Issue 50",
+						"status": "shipped",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-50-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:df316b2751401ee7910b9c9b4213a759d55eaabc3177d1068cdb7cd03ce536b1",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000051",
+						"id": "ATL-51",
+						"title": "Issue 51",
+						"status": "shipped",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-51-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:dfb72274c0af84c21b7ea09675b5c4fd4b48e188254bd46bdd8077b88064e5ca",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000052",
+						"id": "ATL-52",
+						"title": "Issue 52",
+						"status": "shipped",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-52-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:0114896fe819bb924861df94600c9a1fe050b52a64b0e56d6d017d8d81dc6ff1",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000007",
+						"id": "ATL-107",
+						"title": "Issue 7",
+						"status": "building",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-107-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:17c8e24d581d02661577e5fd05a732a5b1a650533d19c76fdbb6b54984dfd7c5",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000008",
+						"id": "ATL-108",
+						"title": "Issue 8",
+						"status": "building",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-108-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:58ac97c15d833f382490c014406c489d3be8e4d8e95e7e0f560b7ec31981a9a4",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					}
+				],
+				"ready": [
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000021",
+						"id": "ATL-21",
+						"title": "Issue 21",
+						"status": "ready",
+						"status_label": "Ready",
+						"priority": "high",
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"revision": "sha256:6aa4a0c4ef7b303b8d69601baf4ac8b36b895203505d3628dcbe99305adfe649",
+						"prerequisites": 0,
+						"rank": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000024",
+						"id": "ATL-24",
+						"title": "Issue 24",
+						"status": "ready",
+						"status_label": "Ready",
+						"priority": "high",
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"revision": "sha256:c6d2f0d006ab1a63536ce16c576a3dbd537fe9237e0b89c61e7e3c543d99a9a3",
+						"prerequisites": 0,
+						"rank": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000027",
+						"id": "ATL-27",
+						"title": "Issue 27",
+						"status": "ready",
+						"status_label": "Ready",
+						"priority": "high",
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"revision": "sha256:a73719e025c2110fe3ae91629efb57ad5d9a3847d51ac6cab6797a03af019013",
+						"prerequisites": 0,
+						"rank": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000030",
+						"id": "ATL-30",
+						"title": "Issue 30",
+						"status": "ready",
+						"status_label": "Ready",
+						"priority": "high",
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"revision": "sha256:25797f6cb508ab0ed95f0a94e31192a4ae763586029ffd1ad91fd80564eabd4f",
+						"prerequisites": 0,
+						"rank": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000015",
+						"id": "ATL-15",
+						"title": "Issue 15",
+						"status": "ready",
+						"status_label": "Ready",
+						"priority": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"revision": "sha256:b2612f9c75c17a7cef0129cfcfc3d9d22b6a5a5b5cbc2a32a0fe987d5c2bc5ca",
+						"prerequisites": 0,
+						"rank": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000020",
+						"id": "ATL-20",
+						"title": "Issue 20",
+						"status": "ready",
+						"status_label": "Ready",
+						"priority": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"revision": "sha256:597dc204758e8cc83a2ef34808e7311dfcf5b68ec91d8fb023c597b5dfa8ecf6",
+						"prerequisites": 0,
+						"rank": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000022",
+						"id": "ATL-22",
+						"title": "Issue 22",
+						"status": "ready",
+						"status_label": "Ready",
+						"priority": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"revision": "sha256:6bda56e9b568c720beec8feb3716c41f0cf5e6abaa2064886880ccb703958778",
+						"prerequisites": 0,
+						"rank": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000023",
+						"id": "ATL-23",
+						"title": "Issue 23",
+						"status": "ready",
+						"status_label": "Ready",
+						"priority": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"revision": "sha256:e2c190c4ade06c88a2ca83c39d906eab0198a62e13a187340f89d70cf5bd1cb3",
+						"prerequisites": 0,
+						"rank": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000025",
+						"id": "ATL-25",
+						"title": "Issue 25",
+						"status": "ready",
+						"status_label": "Ready",
+						"priority": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"revision": "sha256:548000c60cfd3dcdb9b0301770cfdf6cb37c70f2eb09caaa5992ffaf1a6b54a1",
+						"prerequisites": 0,
+						"rank": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000026",
+						"id": "ATL-26",
+						"title": "Issue 26",
+						"status": "ready",
+						"status_label": "Ready",
+						"priority": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"revision": "sha256:28ae7f60d1728462957abd7d50ef7849ab10c82ad2888cbbeb936bcab32caf6b",
+						"prerequisites": 0,
+						"rank": null
+					}
+				],
+				"ready_total": 12,
+				"ended": [
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000020487",
+						"id": "ATL-15-e2",
+						"file": ".shipfr/executions/ATL-15-e2.md",
+						"issue": {
+							"uid": "019b3fa1-2ce8-7000-8000-000000000015",
+							"id": "ATL-15"
+						},
+						"agent": null,
+						"actor": "kim",
+						"via": "cli",
+						"session": null,
+						"generation": 2,
+						"started_at": "2026-12-20T10:05:00Z",
+						"ended_at": "2026-12-20T10:06:00Z",
+						"state": "released",
+						"last_update": "2026-12-20T10:06:00Z",
+						"entries": 1,
+						"phase": null,
+						"latest": null,
+						"blocker": null,
+						"runner": null,
+						"workspace": null,
+						"dispatch_key": null,
+						"retry_of": null,
+						"worktree_path": null,
+						"overlaps": [],
+						"revision": "sha256:29ba672f6e5ff137b6d625bac0fc6179f73f20f3454d003d5d6cab9050c3013b",
+						"diagnostics": []
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000020481",
+						"id": "ATL-8-e1",
+						"file": ".shipfr/executions/ATL-8-e1.md",
+						"issue": {
+							"uid": "019b3fa1-2ce8-7000-8000-000000000008",
+							"id": "ATL-8"
+						},
+						"agent": null,
+						"actor": "dana",
+						"via": "cli",
+						"session": null,
+						"generation": 1,
+						"started_at": "2026-12-20T10:00:00Z",
+						"ended_at": "2026-12-20T10:01:00.000Z",
+						"state": "expired",
+						"last_update": "2026-12-20T10:00:00.000Z",
+						"entries": 0,
+						"phase": null,
+						"latest": null,
+						"blocker": null,
+						"runner": null,
+						"workspace": null,
+						"dispatch_key": null,
+						"retry_of": null,
+						"worktree_path": null,
+						"overlaps": [],
+						"revision": "sha256:1a0f72ecf07f0cc9e1e5fca8f2dd8ebeffaa527f789ef29be7970c086f0a2fcd",
+						"diagnostics": []
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000020480",
+						"id": "ATL-7-e1",
+						"file": ".shipfr/executions/ATL-7-e1.md",
+						"issue": {
+							"uid": "019b3fa1-2ce8-7000-8000-000000000007",
+							"id": "ATL-7"
+						},
+						"agent": null,
+						"actor": "dana",
+						"via": "cli",
+						"session": null,
+						"generation": 1,
+						"started_at": "2026-12-20T10:00:00Z",
+						"ended_at": "2026-12-20T10:01:00.000Z",
+						"state": "expired",
+						"last_update": "2026-12-20T10:00:00.000Z",
+						"entries": 0,
+						"phase": null,
+						"latest": null,
+						"blocker": null,
+						"runner": null,
+						"workspace": null,
+						"dispatch_key": null,
+						"retry_of": null,
+						"worktree_path": null,
+						"overlaps": [],
+						"revision": "sha256:d420768b2768396dfadac1e5d28c6f0219ec73042be42d05742e767d0140cdbf",
+						"diagnostics": []
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000020483",
+						"id": "ATL-6-e1",
+						"file": ".shipfr/executions/ATL-6-e1.md",
+						"issue": {
+							"uid": "019b3fa1-2ce8-7000-8000-000000000006",
+							"id": "ATL-6"
+						},
+						"agent": null,
+						"actor": "dana",
+						"via": "cli",
+						"session": null,
+						"generation": 1,
+						"started_at": "2026-12-20T10:00:00Z",
+						"ended_at": "2026-12-20T10:01:00.000Z",
+						"state": "expired",
+						"last_update": "2026-12-20T10:00:00.000Z",
+						"entries": 0,
+						"phase": null,
+						"latest": null,
+						"blocker": null,
+						"runner": null,
+						"workspace": null,
+						"dispatch_key": null,
+						"retry_of": null,
+						"worktree_path": null,
+						"overlaps": [],
+						"revision": "sha256:f266d247d6d677d3fedb553ab11c4caf4b2bf4cb472bfed7e597ebd02baed9f6",
+						"diagnostics": []
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000020482",
+						"id": "ATL-2-e1",
+						"file": ".shipfr/executions/ATL-2-e1.md",
+						"issue": {
+							"uid": "019b3fa1-2ce8-7000-8000-000000000002",
+							"id": "ATL-2"
+						},
+						"agent": null,
+						"actor": "dana",
+						"via": "cli",
+						"session": null,
+						"generation": 1,
+						"started_at": "2026-12-20T10:00:00Z",
+						"ended_at": "2026-12-20T10:01:00.000Z",
+						"state": "expired",
+						"last_update": "2026-12-20T10:00:00.000Z",
+						"entries": 0,
+						"phase": null,
+						"latest": null,
+						"blocker": null,
+						"runner": null,
+						"workspace": null,
+						"dispatch_key": null,
+						"retry_of": null,
+						"worktree_path": null,
+						"overlaps": [],
+						"revision": "sha256:57b96fa88aea3ce94e6a283c4f5f46bc80cdb7857924aa6fcff5d4fe22189dca",
+						"diagnostics": []
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000020485",
+						"id": "ATL-15-e1",
+						"file": ".shipfr/executions/ATL-15-e1.md",
+						"issue": {
+							"uid": "019b3fa1-2ce8-7000-8000-000000000015",
+							"id": "ATL-15"
+						},
+						"agent": null,
+						"actor": "dana",
+						"via": "cli",
+						"session": null,
+						"generation": 1,
+						"started_at": "2026-12-20T10:00:00Z",
+						"ended_at": "2026-12-20T10:01:00Z",
+						"state": "expired",
+						"last_update": "2026-12-20T10:01:00Z",
+						"entries": 1,
+						"phase": null,
+						"latest": null,
+						"blocker": null,
+						"runner": null,
+						"workspace": null,
+						"dispatch_key": null,
+						"retry_of": null,
+						"worktree_path": null,
+						"overlaps": [],
+						"revision": "sha256:b35e95f3037d1a4925b790ec08ae6a796ddcfd7ea13dae3cd306af7aa2b48661",
+						"diagnostics": []
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000020484",
+						"id": "ATL-14-e1",
+						"file": ".shipfr/executions/ATL-14-e1.md",
+						"issue": {
+							"uid": "019b3fa1-2ce8-7000-8000-000000000014",
+							"id": "ATL-14"
+						},
+						"agent": null,
+						"actor": "dana",
+						"via": "cli",
+						"session": null,
+						"generation": 1,
+						"started_at": "2026-12-20T10:00:00Z",
+						"ended_at": "2026-12-20T10:01:00Z",
+						"state": "expired",
+						"last_update": "2026-12-20T10:01:00Z",
+						"entries": 1,
+						"phase": null,
+						"latest": null,
+						"blocker": null,
+						"runner": null,
+						"workspace": null,
+						"dispatch_key": null,
+						"retry_of": null,
+						"worktree_path": null,
+						"overlaps": [],
+						"revision": "sha256:292967d3d22869e0c15923a75dd259fc697caa549d70b1bf1ff610cdb444d5e3",
+						"diagnostics": []
+					}
+				]
+			},
+			"home": {
+				"project": {
+					"uid": "019b3fa1-2ce8-7000-8000-000000000001",
+					"key": "ATL",
+					"name": "Atlas",
+					"path": "/dev/atlas",
+					"state": "ok"
+				},
+				"states": [
+					{
+						"slug": "ideas",
+						"label": "Ideas",
+						"category": "backlog",
+						"order": 1,
+						"next": [
+							"ready",
+							"dropped"
+						],
+						"requires": []
+					},
+					{
+						"slug": "ready",
+						"label": "Ready",
+						"category": "unstarted",
+						"order": 2,
+						"next": [
+							"building",
+							"dropped"
+						],
+						"requires": []
+					},
+					{
+						"slug": "building",
+						"label": "Building",
+						"category": "started",
+						"order": 3,
+						"next": [
+							"checking",
+							"dropped"
+						],
+						"requires": []
+					},
+					{
+						"slug": "checking",
+						"label": "Checking",
+						"category": "review",
+						"order": 4,
+						"next": [
+							"shipped",
+							"building"
+						],
+						"requires": []
+					},
+					{
+						"slug": "shipped",
+						"label": "Shipped",
+						"category": "done",
+						"order": 5,
+						"next": [
+							"ready"
+						],
+						"requires": []
+					},
+					{
+						"slug": "dropped",
+						"label": "Dropped",
+						"category": "canceled",
+						"order": 6,
+						"next": [
+							"ideas"
+						],
+						"requires": []
+					}
+				],
+				"issues": [
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000001",
+						"id": "ATL-1",
+						"title": "Issue 1",
+						"status": "building",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-1-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:32f91c555236e71e36111be6f81799f23122d65008ec518debc31943840b8c73",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": {
+							"actor": "dana",
+							"via": "cli",
+							"agent": null,
+							"session": null,
+							"generation": 1,
+							"epoch": 1,
+							"claimed_at": "2026-12-20T10:06:00.000Z",
+							"renewed_at": "2026-12-20T10:06:00.000Z",
+							"expires_at": "2026-12-20T10:36:00.000Z"
+						}
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000002",
+						"id": "ATL-2",
+						"title": "Issue 2",
+						"status": "building",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-2-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:89a62a4a17c041b6222bd0d8370e6f38ea5a71c385e6c984c587ba5977d168ef",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000003",
+						"id": "ATL-3",
+						"title": "Issue 3",
+						"status": "ready",
+						"priority": null,
+						"blocked": true,
+						"blocked_type": "decision",
+						"blocked_reason": "Two ways",
+						"blocked_owner": "Kim",
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-3-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:dc600fda53fd9262b41c6759243fd8eeb4e560a9237da81354918e420a6f85bc",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000004",
+						"id": "ATL-4",
+						"title": "Issue 4",
+						"status": "checking",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-4-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:c774f39b48591857a38014b6e322d85c2211b059dc75d70779fe8863388687bc",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000009",
+						"id": "ATL-9",
+						"title": "Issue 9",
+						"status": "shipped",
+						"priority": null,
+						"blocked": true,
+						"blocked_type": "decision",
+						"blocked_reason": "Two ways",
+						"blocked_owner": "Kim",
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-9-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:a3c79a47a354f6bd14b793fbc79ca3f82b04dc419b25ae15fb1d63754047ab60",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000011",
+						"id": "ATL-11",
+						"title": "Issue 11",
+						"status": null,
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-11-i.md",
+						"state": "invalid",
+						"valid": false,
+						"diagnostics": [
+							{
+								"code": "validation.bad_value",
+								"severity": "error",
+								"message": "`status` must be one of ideas, ready, building, checking, shipped, dropped; found \"nowhere\".",
+								"key": "status",
+								"line": 7
+							}
+						],
+						"revision": "sha256:4bde39cdbb851d557366e89d19ee061ce91ecd6380958a4473fe6b8ec9937c84",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000012",
+						"id": "ATL-12",
+						"title": null,
+						"status": "ideas",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-12-i.md",
+						"state": "invalid",
+						"valid": false,
+						"diagnostics": [
+							{
+								"code": "validation.missing_key",
+								"severity": "error",
+								"message": "`title` is required.",
+								"key": "title"
+							}
+						],
+						"revision": "sha256:1c1e9aa42d17c003152897ee795ce13afefd93e0033f6da964a156ded2d14d16",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000014",
+						"id": "ATL-14",
+						"title": "Issue 14",
+						"status": "ready",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-14-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:88180ea8f9d1853ab06c8e5278fee3e1b2be42909b3410eb3bee5a6a02ca57be",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": {
+							"actor": "kim",
+							"via": "cli",
+							"agent": null,
+							"session": null,
+							"generation": 2,
+							"epoch": 1,
+							"claimed_at": "2026-12-20T10:05:00.000Z",
+							"renewed_at": "2026-12-20T10:05:00.000Z",
+							"expires_at": "2026-12-20T11:05:00.000Z"
+						}
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000015",
+						"id": "ATL-15",
+						"title": "Issue 15",
+						"status": "ready",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-15-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:b2612f9c75c17a7cef0129cfcfc3d9d22b6a5a5b5cbc2a32a0fe987d5c2bc5ca",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000020",
+						"id": "ATL-20",
+						"title": "Issue 20",
+						"status": "ready",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-20-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:597dc204758e8cc83a2ef34808e7311dfcf5b68ec91d8fb023c597b5dfa8ecf6",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000021",
+						"id": "ATL-21",
+						"title": "Issue 21",
+						"status": "ready",
+						"priority": "high",
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-21-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:6aa4a0c4ef7b303b8d69601baf4ac8b36b895203505d3628dcbe99305adfe649",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000022",
+						"id": "ATL-22",
+						"title": "Issue 22",
+						"status": "ready",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-22-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:6bda56e9b568c720beec8feb3716c41f0cf5e6abaa2064886880ccb703958778",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000023",
+						"id": "ATL-23",
+						"title": "Issue 23",
+						"status": "ready",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-23-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:e2c190c4ade06c88a2ca83c39d906eab0198a62e13a187340f89d70cf5bd1cb3",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000024",
+						"id": "ATL-24",
+						"title": "Issue 24",
+						"status": "ready",
+						"priority": "high",
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-24-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:c6d2f0d006ab1a63536ce16c576a3dbd537fe9237e0b89c61e7e3c543d99a9a3",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000025",
+						"id": "ATL-25",
+						"title": "Issue 25",
+						"status": "ready",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-25-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:548000c60cfd3dcdb9b0301770cfdf6cb37c70f2eb09caaa5992ffaf1a6b54a1",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000026",
+						"id": "ATL-26",
+						"title": "Issue 26",
+						"status": "ready",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-26-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:28ae7f60d1728462957abd7d50ef7849ab10c82ad2888cbbeb936bcab32caf6b",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000027",
+						"id": "ATL-27",
+						"title": "Issue 27",
+						"status": "ready",
+						"priority": "high",
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-27-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:a73719e025c2110fe3ae91629efb57ad5d9a3847d51ac6cab6797a03af019013",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000028",
+						"id": "ATL-28",
+						"title": "Issue 28",
+						"status": "ready",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-28-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:f6fbbf3deb344fcbd3fd8b86fc7d88840f802fcb056a0825675cc55d51c97cce",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000029",
+						"id": "ATL-29",
+						"title": "Issue 29",
+						"status": "ready",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-29-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:8f70a6c55ab3f9fc13e3791c0f287a23cd02410c3c0f80c492b804525cb2fe44",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000030",
+						"id": "ATL-30",
+						"title": "Issue 30",
+						"status": "ready",
+						"priority": "high",
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-30-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:25797f6cb508ab0ed95f0a94e31192a4ae763586029ffd1ad91fd80564eabd4f",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000040",
+						"id": "ATL-40",
+						"title": "Issue 40",
+						"status": "shipped",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-40-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:8696550665f13c9a3a0bf501c0b7ef95a50a8bedaeb8a2d4375aad20bd7b0110",
+						"updated_at": "2026-12-10T10:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000041",
+						"id": "ATL-41",
+						"title": "Issue 41",
+						"status": "shipped",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-41-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:103fc576f4f15849596e0764ff41dcf151f10e06040975a1db429da35f14d2a1",
+						"updated_at": "2026-12-11T10:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000042",
+						"id": "ATL-42",
+						"title": "Issue 42",
+						"status": "shipped",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-42-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:4fd7f680feaacb57768532836596516ebb5bb3936be6edd0a66daa8cb75afdcf",
+						"updated_at": "2026-12-12T10:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000043",
+						"id": "ATL-43",
+						"title": "Issue 43",
+						"status": "shipped",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-43-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:f19288ac4ae1c19fb3a155bd85c384dee93015bdfaa31c68d2e4d6a29268ea47",
+						"updated_at": "2026-12-13T10:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000044",
+						"id": "ATL-44",
+						"title": "Issue 44",
+						"status": "shipped",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-44-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:2760a9d231746266e1c15c495a67059af355b0c478db540ce1539008550f9ab8",
+						"updated_at": "2026-12-14T10:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000045",
+						"id": "ATL-45",
+						"title": "Issue 45",
+						"status": "shipped",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-45-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:7a2d15ff6e03d79d0a842880d9974e54971fa11c9494cac1531e08eadaf8c26a",
+						"updated_at": "2026-12-15T10:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000046",
+						"id": "ATL-46",
+						"title": "Issue 46",
+						"status": "shipped",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-46-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:a67a2519170a1865094a57a7a7de7156717ce0e56bd5ed088bc9fbdc7ab8e3d6",
+						"updated_at": "2026-12-16T10:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000007",
+						"id": "ATL-107",
+						"title": "Issue 7",
+						"status": "building",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-107-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:17c8e24d581d02661577e5fd05a732a5b1a650533d19c76fdbb6b54984dfd7c5",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000008",
+						"id": "ATL-108",
+						"title": "Issue 8",
+						"status": "building",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/ATL-108-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:58ac97c15d833f382490c014406c489d3be8e4d8e95e7e0f560b7ec31981a9a4",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					}
+				],
+				"changed_total": 39,
+				"ready": [
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000021",
+						"id": "ATL-21",
+						"title": "Issue 21",
+						"status": "ready",
+						"status_label": "Ready",
+						"priority": "high",
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"revision": "sha256:6aa4a0c4ef7b303b8d69601baf4ac8b36b895203505d3628dcbe99305adfe649",
+						"prerequisites": 0,
+						"rank": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000024",
+						"id": "ATL-24",
+						"title": "Issue 24",
+						"status": "ready",
+						"status_label": "Ready",
+						"priority": "high",
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"revision": "sha256:c6d2f0d006ab1a63536ce16c576a3dbd537fe9237e0b89c61e7e3c543d99a9a3",
+						"prerequisites": 0,
+						"rank": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000027",
+						"id": "ATL-27",
+						"title": "Issue 27",
+						"status": "ready",
+						"status_label": "Ready",
+						"priority": "high",
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"revision": "sha256:a73719e025c2110fe3ae91629efb57ad5d9a3847d51ac6cab6797a03af019013",
+						"prerequisites": 0,
+						"rank": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000030",
+						"id": "ATL-30",
+						"title": "Issue 30",
+						"status": "ready",
+						"status_label": "Ready",
+						"priority": "high",
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"revision": "sha256:25797f6cb508ab0ed95f0a94e31192a4ae763586029ffd1ad91fd80564eabd4f",
+						"prerequisites": 0,
+						"rank": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000015",
+						"id": "ATL-15",
+						"title": "Issue 15",
+						"status": "ready",
+						"status_label": "Ready",
+						"priority": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"revision": "sha256:b2612f9c75c17a7cef0129cfcfc3d9d22b6a5a5b5cbc2a32a0fe987d5c2bc5ca",
+						"prerequisites": 0,
+						"rank": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000020",
+						"id": "ATL-20",
+						"title": "Issue 20",
+						"status": "ready",
+						"status_label": "Ready",
+						"priority": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"revision": "sha256:597dc204758e8cc83a2ef34808e7311dfcf5b68ec91d8fb023c597b5dfa8ecf6",
+						"prerequisites": 0,
+						"rank": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000022",
+						"id": "ATL-22",
+						"title": "Issue 22",
+						"status": "ready",
+						"status_label": "Ready",
+						"priority": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"revision": "sha256:6bda56e9b568c720beec8feb3716c41f0cf5e6abaa2064886880ccb703958778",
+						"prerequisites": 0,
+						"rank": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000023",
+						"id": "ATL-23",
+						"title": "Issue 23",
+						"status": "ready",
+						"status_label": "Ready",
+						"priority": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"revision": "sha256:e2c190c4ade06c88a2ca83c39d906eab0198a62e13a187340f89d70cf5bd1cb3",
+						"prerequisites": 0,
+						"rank": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000025",
+						"id": "ATL-25",
+						"title": "Issue 25",
+						"status": "ready",
+						"status_label": "Ready",
+						"priority": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"revision": "sha256:548000c60cfd3dcdb9b0301770cfdf6cb37c70f2eb09caaa5992ffaf1a6b54a1",
+						"prerequisites": 0,
+						"rank": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000026",
+						"id": "ATL-26",
+						"title": "Issue 26",
+						"status": "ready",
+						"status_label": "Ready",
+						"priority": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"revision": "sha256:28ae7f60d1728462957abd7d50ef7849ab10c82ad2888cbbeb936bcab32caf6b",
+						"prerequisites": 0,
+						"rank": null
+					}
+				],
+				"ready_total": 12,
+				"ready_error": null,
+				"ended": [
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000020487",
+						"id": "ATL-15-e2",
+						"file": ".shipfr/executions/ATL-15-e2.md",
+						"issue": {
+							"uid": "019b3fa1-2ce8-7000-8000-000000000015",
+							"id": "ATL-15"
+						},
+						"agent": null,
+						"actor": "kim",
+						"via": "cli",
+						"session": null,
+						"generation": 2,
+						"started_at": "2026-12-20T10:05:00Z",
+						"ended_at": "2026-12-20T10:06:00Z",
+						"state": "released",
+						"last_update": "2026-12-20T10:06:00Z",
+						"entries": 1,
+						"phase": null,
+						"latest": null,
+						"blocker": null,
+						"runner": null,
+						"workspace": null,
+						"dispatch_key": null,
+						"retry_of": null,
+						"worktree_path": null,
+						"overlaps": [],
+						"revision": "sha256:29ba672f6e5ff137b6d625bac0fc6179f73f20f3454d003d5d6cab9050c3013b",
+						"diagnostics": []
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000020481",
+						"id": "ATL-8-e1",
+						"file": ".shipfr/executions/ATL-8-e1.md",
+						"issue": {
+							"uid": "019b3fa1-2ce8-7000-8000-000000000008",
+							"id": "ATL-8"
+						},
+						"agent": null,
+						"actor": "dana",
+						"via": "cli",
+						"session": null,
+						"generation": 1,
+						"started_at": "2026-12-20T10:00:00Z",
+						"ended_at": "2026-12-20T10:01:00.000Z",
+						"state": "expired",
+						"last_update": "2026-12-20T10:00:00.000Z",
+						"entries": 0,
+						"phase": null,
+						"latest": null,
+						"blocker": null,
+						"runner": null,
+						"workspace": null,
+						"dispatch_key": null,
+						"retry_of": null,
+						"worktree_path": null,
+						"overlaps": [],
+						"revision": "sha256:1a0f72ecf07f0cc9e1e5fca8f2dd8ebeffaa527f789ef29be7970c086f0a2fcd",
+						"diagnostics": []
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000020480",
+						"id": "ATL-7-e1",
+						"file": ".shipfr/executions/ATL-7-e1.md",
+						"issue": {
+							"uid": "019b3fa1-2ce8-7000-8000-000000000007",
+							"id": "ATL-7"
+						},
+						"agent": null,
+						"actor": "dana",
+						"via": "cli",
+						"session": null,
+						"generation": 1,
+						"started_at": "2026-12-20T10:00:00Z",
+						"ended_at": "2026-12-20T10:01:00.000Z",
+						"state": "expired",
+						"last_update": "2026-12-20T10:00:00.000Z",
+						"entries": 0,
+						"phase": null,
+						"latest": null,
+						"blocker": null,
+						"runner": null,
+						"workspace": null,
+						"dispatch_key": null,
+						"retry_of": null,
+						"worktree_path": null,
+						"overlaps": [],
+						"revision": "sha256:d420768b2768396dfadac1e5d28c6f0219ec73042be42d05742e767d0140cdbf",
+						"diagnostics": []
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000020482",
+						"id": "ATL-2-e1",
+						"file": ".shipfr/executions/ATL-2-e1.md",
+						"issue": {
+							"uid": "019b3fa1-2ce8-7000-8000-000000000002",
+							"id": "ATL-2"
+						},
+						"agent": null,
+						"actor": "dana",
+						"via": "cli",
+						"session": null,
+						"generation": 1,
+						"started_at": "2026-12-20T10:00:00Z",
+						"ended_at": "2026-12-20T10:01:00.000Z",
+						"state": "expired",
+						"last_update": "2026-12-20T10:00:00.000Z",
+						"entries": 0,
+						"phase": null,
+						"latest": null,
+						"blocker": null,
+						"runner": null,
+						"workspace": null,
+						"dispatch_key": null,
+						"retry_of": null,
+						"worktree_path": null,
+						"overlaps": [],
+						"revision": "sha256:57b96fa88aea3ce94e6a283c4f5f46bc80cdb7857924aa6fcff5d4fe22189dca",
+						"diagnostics": []
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000020485",
+						"id": "ATL-15-e1",
+						"file": ".shipfr/executions/ATL-15-e1.md",
+						"issue": {
+							"uid": "019b3fa1-2ce8-7000-8000-000000000015",
+							"id": "ATL-15"
+						},
+						"agent": null,
+						"actor": "dana",
+						"via": "cli",
+						"session": null,
+						"generation": 1,
+						"started_at": "2026-12-20T10:00:00Z",
+						"ended_at": "2026-12-20T10:01:00Z",
+						"state": "expired",
+						"last_update": "2026-12-20T10:01:00Z",
+						"entries": 1,
+						"phase": null,
+						"latest": null,
+						"blocker": null,
+						"runner": null,
+						"workspace": null,
+						"dispatch_key": null,
+						"retry_of": null,
+						"worktree_path": null,
+						"overlaps": [],
+						"revision": "sha256:b35e95f3037d1a4925b790ec08ae6a796ddcfd7ea13dae3cd306af7aa2b48661",
+						"diagnostics": []
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000020484",
+						"id": "ATL-14-e1",
+						"file": ".shipfr/executions/ATL-14-e1.md",
+						"issue": {
+							"uid": "019b3fa1-2ce8-7000-8000-000000000014",
+							"id": "ATL-14"
+						},
+						"agent": null,
+						"actor": "dana",
+						"via": "cli",
+						"session": null,
+						"generation": 1,
+						"started_at": "2026-12-20T10:00:00Z",
+						"ended_at": "2026-12-20T10:01:00Z",
+						"state": "expired",
+						"last_update": "2026-12-20T10:01:00Z",
+						"entries": 1,
+						"phase": null,
+						"latest": null,
+						"blocker": null,
+						"runner": null,
+						"workspace": null,
+						"dispatch_key": null,
+						"retry_of": null,
+						"worktree_path": null,
+						"overlaps": [],
+						"revision": "sha256:292967d3d22869e0c15923a75dd259fc697caa549d70b1bf1ff610cdb444d5e3",
+						"diagnostics": []
+					}
+				],
+				"ended_error": null
+			}
+		},
+		"019b3fa1-2ce8-7000-8000-000000000003": {
+			"before": {
+				"issues": [
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000701",
+						"id": "STU-1",
+						"title": "Issue 1",
+						"status": "todo",
+						"priority": "urgent",
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/STU-1-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:114e10b4c2cd09bcf0e856ff1aa83ba420fcb01d6441ba4a9292c9fb9ab9c2c6",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000702",
+						"id": "STU-2",
+						"title": "Issue 2",
+						"status": "done",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/STU-2-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:839192578bd28a2da6171345e6f32a15e23e2ae508bc255464db07bc8520cc06",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000703",
+						"id": "STU-3",
+						"title": "Issue 3",
+						"status": "review",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/STU-3-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:474ced221aae92514d7f822ed0584a86463880578ebbe6c6c4a10988b296419e",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					}
+				],
+				"ready": [
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000701",
+						"id": "STU-1",
+						"title": "Issue 1",
+						"status": "todo",
+						"status_label": "To Do",
+						"priority": "urgent",
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"revision": "sha256:114e10b4c2cd09bcf0e856ff1aa83ba420fcb01d6441ba4a9292c9fb9ab9c2c6",
+						"prerequisites": 0,
+						"rank": null
+					}
+				],
+				"ready_total": 1,
+				"ended": []
+			},
+			"home": {
+				"project": {
+					"uid": "019b3fa1-2ce8-7000-8000-000000000003",
+					"key": "STU",
+					"name": "Studio",
+					"path": "/dev/studio",
+					"state": "ok"
+				},
+				"states": [
+					{
+						"slug": "todo",
+						"label": "To Do",
+						"category": "unstarted",
+						"order": 1,
+						"next": "any",
+						"requires": []
+					},
+					{
+						"slug": "in_progress",
+						"label": "In Progress",
+						"category": "started",
+						"order": 2,
+						"next": "any",
+						"requires": []
+					},
+					{
+						"slug": "review",
+						"label": "Review",
+						"category": "review",
+						"order": 3,
+						"next": "any",
+						"requires": []
+					},
+					{
+						"slug": "done",
+						"label": "Done",
+						"category": "done",
+						"order": 4,
+						"next": "any",
+						"requires": []
+					},
+					{
+						"slug": "canceled",
+						"label": "Canceled",
+						"category": "canceled",
+						"order": 5,
+						"next": "any",
+						"requires": []
+					}
+				],
+				"issues": [
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000701",
+						"id": "STU-1",
+						"title": "Issue 1",
+						"status": "todo",
+						"priority": "urgent",
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/STU-1-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:114e10b4c2cd09bcf0e856ff1aa83ba420fcb01d6441ba4a9292c9fb9ab9c2c6",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000702",
+						"id": "STU-2",
+						"title": "Issue 2",
+						"status": "done",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/STU-2-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:839192578bd28a2da6171345e6f32a15e23e2ae508bc255464db07bc8520cc06",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					},
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000703",
+						"id": "STU-3",
+						"title": "Issue 3",
+						"status": "review",
+						"priority": null,
+						"blocked": false,
+						"blocked_type": null,
+						"blocked_reason": null,
+						"blocked_owner": null,
+						"blocked_next_action": null,
+						"assignee": null,
+						"delegate": null,
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"file": ".shipfr/issues/STU-3-i.md",
+						"state": "ok",
+						"valid": true,
+						"diagnostics": [],
+						"revision": "sha256:474ced221aae92514d7f822ed0584a86463880578ebbe6c6c4a10988b296419e",
+						"updated_at": "2026-11-29T12:00:00.000Z",
+						"rank": null,
+						"type": null,
+						"milestone_uid": null,
+						"created_at": "2026-11-29T10:00:00Z",
+						"claim": null
+					}
+				],
+				"changed_total": 3,
+				"ready": [
+					{
+						"uid": "019b3fa1-2ce8-7000-8000-000000000701",
+						"id": "STU-1",
+						"title": "Issue 1",
+						"status": "todo",
+						"status_label": "To Do",
+						"priority": "urgent",
+						"labels": [],
+						"criteria_progress": {
+							"acceptance_criteria": {
+								"checked": 0,
+								"total": 0
+							},
+							"definition_of_done": {
+								"checked": 0,
+								"total": 0
+							}
+						},
+						"revision": "sha256:114e10b4c2cd09bcf0e856ff1aa83ba420fcb01d6441ba4a9292c9fb9ab9c2c6",
+						"prerequisites": 0,
+						"rank": null
+					}
+				],
+				"ready_total": 1,
+				"ready_error": null,
+				"ended": [],
+				"ended_error": null
+			}
+		}
+	}
+}

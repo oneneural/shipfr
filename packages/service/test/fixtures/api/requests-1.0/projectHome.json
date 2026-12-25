@@ -1,0 +1,15 @@
+{
+  "method": "projectHome",
+  "requests": [
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        }
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

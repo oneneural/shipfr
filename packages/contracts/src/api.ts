@@ -142,6 +142,7 @@ import type {
 	MilestoneShow,
 	ShowMilestoneInput,
 } from "./milestone.ts";
+import type { ProjectHome, ProjectHomeInput } from "./project-home.ts";
 import type { ProjectPrune, PruneProjectInput } from "./prune.ts";
 import type { IssueRank, MilestoneRank, RankIssueInput, RankMilestoneInput } from "./rank.ts";
 import type { NextIssue, NextIssueInput, ReadyIssuesInput, ReadyList } from "./ready.ts";
@@ -744,6 +745,11 @@ export interface ShipfrApi {
 	 * and why. Reads only: never a project file, never the runtime store's creation or migration.
 	 */
 	readyIssues(input: ReadyIssuesInput): Promise<Outcome<ReadyList>>;
+	/**
+	 * What the web app's Home shows of one project (SHIP-410.2): its open and blocked issues, its last changes, its next
+	 * ready work and how its open issues' executions ended, in one read of the issue files. Reads only.
+	 */
+	projectHome(input: ProjectHomeInput): Promise<Outcome<ProjectHome>>;
 	/**
 	 * The next ready issue (ADR 0013): the first row of `readyIssues`, or `ready.none`. With `claim`, it is picked and
 	 * claimed for the holder in one step under the project lock; the status never changes.

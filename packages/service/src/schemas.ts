@@ -71,6 +71,7 @@ import {
 	type NextIssueInput,
 	type PostHandoffInput,
 	type PostProgressInput,
+	type ProjectHomeInput,
 	type PruneProjectInput,
 	type RankIssueInput,
 	type RankMilestoneInput,
@@ -327,6 +328,8 @@ const readyIssues = exact<ReadyIssuesInput>()(
 		cursor: text.exactOptional(),
 	}),
 );
+
+const projectHome = exact<ProjectHomeInput>()(z.strictObject({ scope: scope.readonly() }));
 
 const showIssue = exact<ShowIssueInput>()(z.strictObject({ scope: scope.readonly(), ref: text }));
 
@@ -1426,6 +1429,7 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	workspace: none,
 	listIssues,
 	readyIssues,
+	projectHome,
 	nextIssue,
 	showIssue,
 	issueContext,

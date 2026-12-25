@@ -240,7 +240,8 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			});
 		expect((await read(API_ROUTES.readyIssues)).status).toBe(200);
 		expect((await read(API_ROUTES.listExecutions)).status).toBe(200);
-		expect(calls).toEqual(["readyIssues", "listExecutions"]);
+		expect((await read(API_ROUTES.projectHome)).status).toBe(200);
+		expect(calls).toEqual(["readyIssues", "listExecutions", "projectHome"]);
 		const writes = [
 			"createIssue",
 			"editIssue",
@@ -279,7 +280,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		];
 		const refused = (Object.keys(API_ROUTES) as (keyof typeof API_ROUTES)[]).filter(
 			(method) =>
-				!/^(list|show|search|index|ready|home|workspace|issueContext|releaseNotes|releaseChangelog|checkHealth)/.test(
+				!/^(list|show|search|index|ready|home|workspace|issueContext|releaseNotes|releaseChangelog|checkHealth|projectHome)/.test(
 					method,
 				) && !writes.includes(method),
 		);
@@ -297,7 +298,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		for (const method of refused) {
 			expect((await fromPage(API_ROUTES[method])).status, method).toBe(401);
 		}
-		expect(calls).toEqual(["readyIssues", "listExecutions"]);
+		expect(calls).toEqual(["readyIssues", "listExecutions", "projectHome"]);
 	});
 
 	it("creates and edits a cycle, and moves its unfinished issues, as the local user, whatever actor the page sent (ADR 0031)", async () => {
@@ -431,7 +432,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		expect(unnamed.inputs).toStrictEqual([withoutActor]);
 	});
 
-	it("calls only ADR 0020's list: the app's reads, listComments, listReviews, listEvidence, listDocLinks, readyIssues, listExecutions, showExecution and listActivity among them, createIssue, editIssue, rankIssue, rankMilestone, resetClaims, createProject, updateDoc, appendDoc, renameDoc, archiveProject, unarchiveProject, reviewPlan, addEvidence, listGitLinks, addGitLink, showRequest, listRequests, answerRequest, withdrawRequest, the epics' four, the cycles' five, the releases' four, the release notes and changelog and a person's cancel, retry and withdrawal of a control (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1, SHIP-301, SHIP-314.3, ADR 0026, SHIP-330.7, ADR 0028, SHIP-330.3, SHIP-330.6, SHIP-333.3, ADR 0031, ADR 0030, SHIP-347.1)", async () => {
+	it("calls only ADR 0020's list: the app's reads, listComments, listReviews, listEvidence, listDocLinks, readyIssues, projectHome, listExecutions, showExecution and listActivity among them, createIssue, editIssue, rankIssue, rankMilestone, resetClaims, createProject, updateDoc, appendDoc, renameDoc, archiveProject, unarchiveProject, reviewPlan, addEvidence, listGitLinks, addGitLink, showRequest, listRequests, answerRequest, withdrawRequest, the epics' four, the cycles' five, the releases' four, the release notes and changelog and a person's cancel, retry and withdrawal of a control (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1, SHIP-301, SHIP-314.3, ADR 0026, SHIP-330.7, ADR 0028, SHIP-330.3, SHIP-330.6, SHIP-333.3, ADR 0031, ADR 0030, SHIP-347.1)", async () => {
 		const { fromPage, calls } = setup("dana");
 		const allowed = [
 			"listProjects",
@@ -473,6 +474,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"editView",
 			"removeView",
 			"readyIssues",
+			"projectHome",
 			"listExecutions",
 			"showExecution",
 			"listActivity",

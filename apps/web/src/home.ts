@@ -1,25 +1,26 @@
-import type {
-	ExecutionSummary,
-	IssueList,
-	IssueListItem,
-	Priority,
-	ProjectListItem,
-	ReadyIssue,
-	ReadyList,
-	WorkflowCategory,
-	WorkflowState,
+import {
+	type ExecutionSummary,
+	type IssueList,
+	type IssueListItem,
+	PROJECT_HOME_ROWS,
+	type Priority,
+	type ProjectListItem,
+	type ReadyIssue,
+	type ReadyList,
+	type WorkflowCategory,
+	type WorkflowState,
 } from "@shipfr/contracts";
 import { liveClaim } from "./issues.ts";
 import { statusCategory, viewStates } from "./statuses.ts";
 
 /**
  * Home and My work (SHIP-299.4): what needs attention, what is ready next and what changed lately across every project,
- * and the issues assigned to or claimed by the person. Built only from reads the web already makes: each project's
- * issue list, ready work and ended executions. Plain data, so the rules are tested without a page.
+ * and the issues assigned to or claimed by the person. Home's come from one read of
+ * each project (`projectHome`), My work's from each project's issue list. Plain data, so the rules are tested without a page.
  */
 
-/** How many rows a Home section shows; the rest are counted. */
-export const SECTION_ROWS = 10;
+/** How many rows a Home section shows; the rest are counted. As many as `projectHome` gives of each project. */
+export const SECTION_ROWS = PROJECT_HOME_ROWS;
 
 /** One project's issues, as its list reads them. */
 export interface ProjectIssues {
@@ -363,4 +364,20 @@ export function soonestExpiry(lists: readonly ProjectIssues[], now: number): num
 		}
 	}
 	return soonest;
+}
+
+/** How often a page's clock moves on, for relative times and leases. */
+const TICK_MS = 60_000;
+
+/** How long the clock waits at `now` before it moves: to just after the soonest lease's end, and a minute at most. */
+export function untilTick(soonest: number | null, now: number): number {
+	return soonest === null ? TICK_MS : Math.min(TICK_MS, Math.max(0, soonest - now) + 50);
+}
+
+/**
+ * Whether that lease has ended when the clock moves at `now`. The minute's own tick can be the one that passes the end,
+ * and from then on `soonestExpiry` no longer gives it, so every tick asks.
+ */
+export function leaseEnded(soonest: number | null, now: number): boolean {
+	return soonest !== null && soonest <= now;
 }

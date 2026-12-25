@@ -85,8 +85,8 @@ function setup(more: Partial<ServiceAppOptions> = {}) {
 const scope = { cwd: "/home/dana/dev/atlas" };
 
 describe("the API version's constants", () => {
-	it("are 1.1, a major and a minor, the major the path's, told in ShipFR-API-Version", () => {
-		expect(API_VERSION).toBe("1.1");
+	it("are 1.2, a major and a minor, the major the path's, told in ShipFR-API-Version", () => {
+		expect(API_VERSION).toBe("1.2");
 		expect(API_VERSION).toMatch(/^\d+\.\d+$/);
 		expect(API_VERSION_HEADER).toBe("ShipFR-API-Version");
 		const major = API_VERSION.split(".")[0];
@@ -104,7 +104,7 @@ describe("every answer under /v1/ says the API version (AC-1)", () => {
 			await failing.send(API_ROUTES.showIssue, { body: { scope, ref: "ATL-1", nope: 1 } }),
 		];
 		expect(answers.map((a) => a.status)).toStrictEqual([200, 200, 400, 400]);
-		for (const a of answers) expect(a.headers.get(API_VERSION_HEADER)).toBe("1.1");
+		for (const a of answers) expect(a.headers.get(API_VERSION_HEADER)).toBe("1.2");
 	});
 
 	it("on every refusal before the route: token, host, origin, a credential in the URL, the read token, the body's size", async () => {
@@ -134,7 +134,7 @@ describe("every answer under /v1/ says the API version (AC-1)", () => {
 			}),
 		];
 		expect(answers.map((a) => a.status)).toStrictEqual([401, 403, 403, 401, 403, 403, 413, 401]);
-		for (const a of answers) expect(a.headers.get(API_VERSION_HEADER)).toBe("1.1");
+		for (const a of answers) expect(a.headers.get(API_VERSION_HEADER)).toBe("1.2");
 	});
 
 	it("on a route not found, a thrown error, the status, the stop, the images, the web key and the event stream", async () => {
@@ -148,7 +148,7 @@ describe("every answer under /v1/ says the API version (AC-1)", () => {
 		});
 		const stream = await send(EVENTS_ROUTE, { method: "GET" });
 		expect(stream.headers.get("content-type")).toMatch(/^text\/event-stream/);
-		expect(stream.headers.get(API_VERSION_HEADER)).toBe("1.1");
+		expect(stream.headers.get(API_VERSION_HEADER)).toBe("1.2");
 		await stream.body?.cancel();
 		const answers = [
 			await send("/v1/deleteEverything", { body: {} }),
@@ -160,7 +160,7 @@ describe("every answer under /v1/ says the API version (AC-1)", () => {
 			await send(SERVICE_STOP_ROUTE, { body: {} }),
 		];
 		expect(answers.map((a) => a.status)).toStrictEqual([404, 404, 500, 200, 404, 404, 200]);
-		for (const a of answers) expect(a.headers.get(API_VERSION_HEADER)).toBe("1.1");
+		for (const a of answers) expect(a.headers.get(API_VERSION_HEADER)).toBe("1.2");
 	});
 
 	it("but not on the web app's pages and files", async () => {
@@ -176,14 +176,14 @@ describe("every answer under /v1/ says the API version (AC-1)", () => {
 		const { send } = setup();
 		const response = await send(SERVICE_STATUS_ROUTE, { method: "GET" });
 		expect(await response.json()).toStrictEqual(
-			ok({ ...status(0), api_version: "1.1", local: false }),
+			ok({ ...status(0), api_version: "1.2", local: false }),
 		);
 	});
 });
 
 describe("a version asked for (AC-2)", () => {
 	it.each([
-		["the same version", "1.1"],
+		["the same version", "1.2"],
 		["an older minor", "1.0"],
 		["it with spaces round it", " 1.0 "],
 		["a leading zero", "01.00"],
@@ -199,7 +199,7 @@ describe("a version asked for (AC-2)", () => {
 	});
 
 	it.each([
-		["a newer minor", "1.2"],
+		["a newer minor", "1.3"],
 		["a much newer minor", "1.99999999999999999999"],
 		["a newer major", "2.0"],
 		["an older major", "0.9"],
@@ -212,14 +212,14 @@ describe("a version asked for (AC-2)", () => {
 				headers: { [API_VERSION_HEADER]: asked },
 			});
 			expect(response.status).toBe(422);
-			expect(response.headers.get(API_VERSION_HEADER)).toBe("1.1");
+			expect(response.headers.get(API_VERSION_HEADER)).toBe("1.2");
 			expect(await response.json()).toStrictEqual({
 				ok: false,
 				error: {
 					code: "api.version_unsupported",
-					message: `This program was written for ShipFR's API ${asked}, and this ShipFR serves API 1.1, so the service didn't run the request. Nothing was written.`,
-					hint: "This program needs a newer ShipFR: upgrade it, or use the program's version for API 1.1.",
-					details: { requested: asked, supported: "1.1" },
+					message: `This program was written for ShipFR's API ${asked}, and this ShipFR serves API 1.2, so the service didn't run the request. Nothing was written.`,
+					hint: "This program needs a newer ShipFR: upgrade it, or use the program's version for API 1.2.",
+					details: { requested: asked, supported: "1.2" },
 				},
 			});
 			expect(calls).toStrictEqual([]);
@@ -243,12 +243,12 @@ describe("a version asked for (AC-2)", () => {
 			headers: { [API_VERSION_HEADER]: asked },
 		});
 		expect(response.status).toBe(400);
-		expect(response.headers.get(API_VERSION_HEADER)).toBe("1.1");
+		expect(response.headers.get(API_VERSION_HEADER)).toBe("1.2");
 		expect(await response.json()).toMatchObject({
 			ok: false,
 			error: {
 				code: "invalid_input",
-				hint: "Send ShipFR-API-Version: 1.1, or leave the header out.",
+				hint: "Send ShipFR-API-Version: 1.2, or leave the header out.",
 				details: { field: "ShipFR-API-Version" },
 			},
 		});
@@ -267,7 +267,7 @@ describe("a version asked for (AC-2)", () => {
 
 	it("is checked on the service's own routes and the event stream too", async () => {
 		const { send } = setup();
-		const asked = { [API_VERSION_HEADER]: "1.2" };
+		const asked = { [API_VERSION_HEADER]: "1.3" };
 		const answers = [
 			await send(SERVICE_STATUS_ROUTE, { method: "GET", headers: asked }),
 			await send(EVENTS_ROUTE, { method: "GET", headers: asked }),
@@ -310,7 +310,7 @@ describe("a version asked for (AC-2)", () => {
 
 	it("comes before the read-only check, the body and its size", async () => {
 		const { send, calls } = setup({ requestBytes: 64 });
-		const asked = { [API_VERSION_HEADER]: "1.2" };
+		const asked = { [API_VERSION_HEADER]: "1.3" };
 		const answers = [
 			await send(API_ROUTES.createIssue, {
 				body: { scope, title: "T" },
@@ -346,8 +346,8 @@ describe("a version asked for (AC-2)", () => {
 				},
 				body: "{}",
 			});
-		expect((await page("1.1")).status).toBe(200);
-		expect((await page("1.2")).status).toBe(422);
+		expect((await page("1.2")).status).toBe(200);
+		expect((await page("1.3")).status).toBe(422);
 		expect(calls).toStrictEqual(["listProjects"]);
 	});
 });

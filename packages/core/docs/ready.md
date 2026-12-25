@@ -45,6 +45,18 @@ The move gate, `issue next`, `issue show` and the context pack use the same rule
 The claims come from `liveClaims` (`claims.ts`): one `ClaimReader.readClaims` call, which never creates or migrates `runtime.sqlite` (no file: nothing is claimed), then the lease rule of `issue show`.
 When the store can't be read the warning `claims.unavailable` says that a claimed issue may be listed as ready, and every issue counts as unclaimed.
 
+## What Home shows of a project
+
+`projectHome` (`src/project-home.ts`, behind `ShipfrApi.projectHome`) answers the web app's Home for one project from one read of its issue files, where `listIssues`, `readyIssues` and `listExecutions` read them once each.
+
+- **Issues:** `listIssues`' own rows and order (`listRowOf`, `byPlace`), for the issues in no done or canceled state, the blocked ones, and the 10 whose files changed last. An issue whose status names no state is open.
+- **Ready work:** `judgeReady`, the judgement `readyIssues` pages. An archived project offers none, with the warning `project.archived`.
+- **Executions:** `endedExecutions` gives the ended ones of the open issues, however old. It reads every execution file but those whose name holds a closed issue's ID and no open one's.
+  A renumbered issue's executions keep their old file names; the runtime store's rows tie them to it by UID.
+  One case is missed: an issue renumbered by hand, whose old ID a closed issue now has, and whose executions this machine's runtime store doesn't know.
+
+A part that can't be read is null beside its error, and never fails the others; issues that can't be read fail the whole answer.
+
 ## Next, and claiming it in one step
 
 `nextIssue` takes the first entry of `readyWork`, the order above.

@@ -166,6 +166,7 @@ export const API_ROUTES: Readonly<Record<keyof ShipfrApi, string>> = {
 	showIssue: "/v1/showIssue",
 	issueContext: "/v1/issueContext",
 	readyIssues: "/v1/readyIssues",
+	projectHome: "/v1/projectHome",
 	nextIssue: "/v1/nextIssue",
 	editIssue: "/v1/editIssue",
 	bulkEditIssues: "/v1/bulkEditIssues",
@@ -293,6 +294,7 @@ const ACCESS = {
 	showIssue: "read",
 	issueContext: "read",
 	readyIssues: "read",
+	projectHome: "read",
 	nextIssue: "read",
 	editIssue: "write",
 	bulkEditIssues: "write",
@@ -614,7 +616,7 @@ export function isWriteCall(method: keyof ShipfrApi, input: unknown): boolean {
  * goes up by one in a change that adds to the API. Within a major only additions are made, so a program written for
  * `1.0` keeps working on every `1.N`.
  */
-export const API_VERSION = "1.1";
+export const API_VERSION = "1.2";
 
 /**
  * The header that says the API version (ADR 0035): on every answer under `/v1/`, `API_VERSION`; on a request,

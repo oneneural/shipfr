@@ -289,3 +289,12 @@ No method joins the browser's list. Undoing or redoing a move of an issue is a n
 - **It never writes over a change:** it goes only while the issue's status and rank are both what the move left, under the revision read.
 - **What a move did besides stays:** an undone reopen keeps its review, and evidence from before it stays stale ([ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md)).
 
+
+## 2026-12-26: the browser reads Home in one call a project (SHIP-410.2)
+
+`projectHome` joins the browser's list as a read, in API 1.2. It gives what Home shows of one project: the open and blocked issues, the last changes, the first ready issues and how the open issues' executions ended.
+
+- **Why:** Home read each project's whole issue list, its ready work and its executions, three reads of the same files, and got every Done issue to show none of most of them. With five projects of up to 800 issues that was 1.5 MB, and Home slowed with each issue finished.
+- **Nothing new is told.** Every field is one `listIssues`, `readyIssues` or `listExecutions` already gives the browser, with the same checks and, off loopback, the same paths left out. Those three stay on the list: other pages use the first and the last, and an open tab of an older version may use all three.
+- **An older claim that ran out shows.** Home read only each project's 100 newest ended executions, so an open issue whose claim ran out before those was missed. `projectHome` gives every open issue's.
+- **The rules stay where they were:** what is ready is core's to say, and what needs attention is the page's (`apps/web/src/home.ts`).

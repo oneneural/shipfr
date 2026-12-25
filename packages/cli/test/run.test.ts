@@ -108,6 +108,7 @@ function fakeApi(outcome: Outcome<unknown>): ShipfrApi {
 		workspace: answer,
 		listIssues: answer,
 		readyIssues: answer,
+		projectHome: answer,
 		nextIssue: answer,
 		showIssue: answer,
 		issueContext: answer,

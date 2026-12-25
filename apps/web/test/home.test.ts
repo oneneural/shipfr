@@ -11,11 +11,13 @@ import { describe, expect, it } from "vitest";
 import {
 	blockedOnPerson,
 	expiredClaims,
+	leaseEnded,
 	myWork,
 	needsAttention,
 	nextReady,
 	recentChanges,
 	soonestExpiry,
+	untilTick,
 } from "../src/home.ts";
 
 const NOW = Date.parse("2026-12-05T12:00:00.000Z");
@@ -418,5 +420,28 @@ describe("soonestExpiry", () => {
 			Date.parse("2026-12-05T13:00:00.000Z"),
 		);
 		expect(soonestExpiry([], NOW)).toBeNull();
+	});
+});
+
+// The page's clock: a lease's end makes no event, so the tick that passes it says so, once.
+describe("untilTick and leaseEnded", () => {
+	it.each([1, 30_000, 59_949, 59_951, 60_000, 60_001, 60_051, 119_990, 150_000])(
+		"notice the end of a lease with %d ms left, once and within 50 ms",
+		(left) => {
+			const end = NOW + left;
+			const noticed: number[] = [];
+			for (let now = NOW, tick = 0; tick < 6; tick++) {
+				const soonest = end > now ? end : null; // what `soonestExpiry` gives at `now`
+				now += untilTick(soonest, now);
+				if (leaseEnded(soonest, now)) noticed.push(now - end);
+			}
+			expect(noticed).toHaveLength(1);
+			expect(noticed[0]).toBeLessThanOrEqual(50);
+		},
+	);
+
+	it("move on each minute with no lease to end", () => {
+		expect(untilTick(null, NOW)).toBe(60_000);
+		expect(leaseEnded(null, NOW)).toBe(false);
 	});
 });
