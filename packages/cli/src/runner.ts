@@ -2,8 +2,8 @@ import {
 	CLAIM_PROTECTED_FIELDS,
 	type ClaimHolder,
 	type CommandName,
+	categoryOf,
 	ENVELOPE_VERSION,
-	ERROR_CATEGORY,
 	type FailureEnvelope,
 	isRetryable,
 	type Outcome,
@@ -128,7 +128,7 @@ export function createRunner(io: CliIo, json: boolean): Runner {
 		fail(command, failed) {
 			// Every error names its next step: core's hint, or the code's own, as MCP and the HTTP API give it (ADR 0034).
 			const error = withNextStep(failed);
-			const category = ERROR_CATEGORY[error.code];
+			const category = categoryOf(error);
 			if (json) {
 				const envelope: FailureEnvelope = {
 					schema_version: ENVELOPE_VERSION,

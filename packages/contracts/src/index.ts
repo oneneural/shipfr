@@ -330,9 +330,11 @@ export {
 	type ShowEpicInput,
 } from "./epic.ts";
 export {
+	categoryOf,
 	ERROR_CATEGORY,
 	type ErrorCategory,
 	type ErrorCode,
+	isCategory,
 	isRetryable,
 	type ShipfrError,
 } from "./errors.ts";

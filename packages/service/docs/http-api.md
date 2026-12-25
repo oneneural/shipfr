@@ -163,7 +163,7 @@ The API's version is `1.3`: `API_VERSION` in `@shipfr/contracts`, a major and a 
 | A new error code, in an existing category | Changing a code's category, a status, or what a key means |
 | A wider input: a new enum value, a looser bound | Changing the envelope (`Outcome`) |
 
-A client branches on the error's category, and treats an unknown code as its category, an unknown output key as absent and an unknown event kind as "something changed" ([events](#events)).
+A client branches on the error's category, which every failure carries as `error.category` (from the first release after 0.13.0-beta.4), and treats an unknown code as its category, an unknown output key as absent and an unknown event kind as "something changed" ([events](#events)).
 A breaking change is a new major at `/v2/`, served beside `/v1/` for at least one shipfr minor release; the CHANGELOG names the date `/v1/` ends.
 
 **How the promise is tested.** `test/fixtures/api/requests-1.0/` holds a file of fixed requests for each method, with what the API version that added it answered each (1.0 for all but `rankMilestone` and `projectHome`), and `seed.json`, the requests that set up the project they act on.

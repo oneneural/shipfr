@@ -2,6 +2,9 @@ import {
 	API_ROUTES,
 	API_VERSION,
 	API_VERSION_HEADER,
+	ERROR_CATEGORY,
+	type ErrorCategory,
+	isCategory,
 	type Outcome,
 	SERVICE_STATUS_ROUTE,
 	SERVICE_STOP_ROUTE,
@@ -133,7 +136,7 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 				true,
 			);
 		}
-		return parsed as Outcome<T>;
+		return withCategory(parsed as Outcome<T>, response.status);
 	};
 
 	const call =
@@ -273,6 +276,31 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 			),
 	};
 }
+
+/**
+ * A failure whose code this client doesn't know, from a newer service, keeps the category the service sent with it, or
+ * gets one from the HTTP status (ADR 0035), so every caller can tell what kind of failure it is.
+ */
+function withCategory<T>(outcome: Outcome<T>, status: number): Outcome<T> {
+	if (outcome.ok || Object.hasOwn(ERROR_CATEGORY, outcome.error.code)) return outcome;
+	if (isCategory(outcome.error.category)) return outcome;
+	return {
+		ok: false,
+		error: { ...outcome.error, category: STATUS_CATEGORY.get(status) ?? "internal" },
+	};
+}
+
+/** What a failure at each status is, when its code and category say nothing: the service's own refusals included. */
+const STATUS_CATEGORY: ReadonlyMap<number, ErrorCategory> = new Map([
+	[400, "invalid_argument"],
+	[401, "store_unavailable"],
+	[403, "validation_failed"],
+	[404, "not_found"],
+	[409, "conflict"],
+	[413, "invalid_argument"],
+	[422, "validation_failed"],
+	[503, "store_unavailable"],
+]);
 
 function transportFailure(address: string, error: unknown, timeoutMs: number): Outcome<never> {
 	if (isTimeout(error)) {

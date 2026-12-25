@@ -5,6 +5,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 ## Unreleased
 
 - The HTTP API is 1.3: a page of the web app may read an issue's context pack, with the secrets ShipFR recognizes masked, no path of your machine added to its text, and `AGENTS.md` only on the machine ShipFR runs on. The answer still names the project's folder to a page on that machine, as `showProject` does. Nothing of 1.2 changed for a program ([versions](packages/service/docs/http-api.md#versions)).
+- Fixed: `shipfr` exits with an error when the service answers one it doesn't know. With a newer service running, a failure whose code came after your `shipfr` printed its message and exited 0, so a script took it for a success; over MCP it had no `category`. The service now sends each error's category, and an unknown code exits by it ([exit codes](packages/cli/docs/output.md#error-codes-and-exit-codes)).
 
 ## 0.13.0-beta.4 (2026-12-26)
 

@@ -2,6 +2,8 @@ import {
 	API_ACCESS,
 	API_ACCESS_WRITE_WHEN,
 	API_ROUTES,
+	ERROR_CATEGORY,
+	type ErrorCode,
 	MAX_REQUEST_BYTES,
 	NEXT_STEPS,
 	type Outcome,
@@ -540,7 +542,7 @@ describe("the service's API routes", () => {
 		const message = code === "internal" ? "m. This is a bug in ShipFR." : "m";
 		expect(await response.json()).toStrictEqual({
 			...failure,
-			error: { ...failure.error, message },
+			error: { ...failure.error, message, category: ERROR_CATEGORY[code as ErrorCode] },
 		});
 	});
 
@@ -689,7 +691,11 @@ describe("the service's API routes", () => {
 		// Without core's hint, the code's next step (ADR 0034).
 		expect(await response.json()).toStrictEqual({
 			...failure,
-			error: { ...failure.error, hint: NEXT_STEPS[code as keyof typeof NEXT_STEPS] },
+			error: {
+				...failure.error,
+				hint: NEXT_STEPS[code as keyof typeof NEXT_STEPS],
+				category: ERROR_CATEGORY[code as ErrorCode],
+			},
 		});
 	});
 
@@ -824,6 +830,7 @@ describe("the service's API routes", () => {
 				code: "scope.no_project",
 				message: "No project here.",
 				hint: NEXT_STEPS["scope.no_project"],
+				category: "not_found",
 			},
 		});
 	});
@@ -1072,6 +1079,7 @@ describe("the read token (ADR 0035)", () => {
 						message: `This connection is read-only, and ${method} isn't open to it, so the service refused it. Nothing was written.`,
 						hint: "Ask the person you work with to make this change.",
 						details: { method, access: "read" },
+						category: "validation_failed",
 					},
 				});
 			}
@@ -1156,6 +1164,7 @@ describe("the read token (ADR 0035)", () => {
 				message: `This connection is read-only, and POST ${SERVICE_STOP_ROUTE} isn't open to it, so the service refused it. Nothing was written.`,
 				hint: "Ask the person you work with to make this change.",
 				details: { route: `POST ${SERVICE_STOP_ROUTE}`, access: "read" },
+				category: "validation_failed",
 			},
 		});
 		expect(onStop).not.toHaveBeenCalled();

@@ -220,6 +220,7 @@ describe("a version asked for (AC-2)", () => {
 					message: `This program was written for ShipFR's API ${asked}, and this ShipFR serves API 1.3, so the service didn't run the request. Nothing was written.`,
 					hint: "This program needs a newer ShipFR: upgrade it, or use the program's version for API 1.3.",
 					details: { requested: asked, supported: "1.3" },
+					category: "schema_unsupported",
 				},
 			});
 			expect(calls).toStrictEqual([]);
