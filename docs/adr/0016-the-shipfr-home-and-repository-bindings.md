@@ -1,6 +1,6 @@
 # ADR 0016: The ShipFR home and repository bindings
 
-- **Status:** Proposed, 2026-12-03. It follows decisions 42 and 43. Amended 2026-12-09 by ADR 0034 ([A copy has a command](#2026-12-09-a-copy-has-a-command-adr-0034)). Amended 2026-12-09 by ADR 0036 ([machine paths on Windows](#2026-12-09-machine-paths-on-windows-adr-0036)).
+- **Status:** Accepted, 2026-12-25. Proposed 2026-12-03. It follows decisions 42 and 43. Amended 2026-12-09 by ADR 0034 ([A copy has a command](#2026-12-09-a-copy-has-a-command-adr-0034)). Amended 2026-12-09 by ADR 0036 ([machine paths on Windows](#2026-12-09-machine-paths-on-windows-adr-0036)).
 - **Date:** 2026-12-03
 - **Task:** SHIP-282.1, in M2.1's slice A (SHIP-282); the rules for SHIP-282.3 (the home) and SHIP-282.4 (bindings)
 - **Deciders:** the maintainers

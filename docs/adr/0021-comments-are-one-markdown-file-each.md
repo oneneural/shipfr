@@ -1,6 +1,6 @@
 # ADR 0021: Comments are one Markdown file each
 
-- **Status:** Proposed, 2026-12-05 (answers 1-A, 2-a, 3-b), within the direction that comments are Markdown files (decision-48, item 5)
+- **Status:** Accepted, 2026-12-25. Proposed 2026-12-05 (answers 1-A, 2-a, 3-b), within the direction that comments are Markdown files (decision-48, item 5)
 - **Date:** 2026-12-05
 - **Task:** SHIP-300.4, in M3 (SHIP-300); the comment part of SHIP-75
 - **Deciders:** the maintainers

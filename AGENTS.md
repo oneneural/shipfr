@@ -48,17 +48,17 @@ The committed `.mcp.json` gives coding agents ShipFR's MCP server (`shipfr mcp s
 
 | Package | Owns | Never |
 | --- | --- | --- |
-| `packages/contracts` | Types and constants every package shares: records, diagnostic and error codes, the API, the `--json` envelope | Has runtime dependencies or logic beyond constant tables |
-| `packages/markdown` | Parsing frontmatter and bodies, and splicing a change into the original bytes ([editing profile](packages/markdown/docs/editing-profile.md)) | Reads or writes files; re-serialises YAML or Markdown |
-| `packages/core` | Every rule: validation, commands and queries over ports ([README](packages/core/README.md), [docs](packages/core/docs/)) | Imports `node:*`, the filesystem, the clock or an adapter; formats output |
-| `packages/store` | The filesystem and SQLite adapters: project files, locks, the runtime store, the search index, atomic writes, watching ([data folder](packages/store/docs/data-folder.md)) | Decides a rule; writes during a read |
-| `packages/service` | The local service: the HTTP API, its token and checks, what a browser may call, the event stream, serving the web app ([HTTP API](packages/service/docs/http-api.md)) | Decides a rule; listens beyond 127.0.0.1 unless the person turns on the network setting; logs a body or the token |
-| `packages/client` | `ShipfrApi` over `fetch` to the service, and the event subscription | Imports `node:*`; retries a request |
-| `packages/mcp` | The MCP server's tools over one `ShipfrApi` ([tools](packages/mcp/docs/tools.md)) | Finds or starts the service; reads `process` or files; decides a rule |
-| `packages/cli` | Commands, human output, `--json` envelopes and exit codes ([output](packages/cli/docs/output.md)) | Reads `process`; calls core or the store directly |
-| `apps/web` | The web app: screens, routes, the query cache, live updates ([README](apps/web/README.md)) | Imports core, the store, the service, `node:*` or any of `markdown` but `@shipfr/markdown/wiki-links`; sees the token |
-| `apps/site` | `shipfr.dev`, the website and docs: static pages, the theme, the Cloudflare build settings ([README](apps/site/README.md)) | Makes a request to another origin; ships in the `shipfr` package |
-| `apps/shipfr` | The `shipfr` binary: wires everything, picks the service or in-process per command ([README](apps/shipfr/README.md)) | Holds logic; reads `process` outside `src/bin.ts` |
+| [`packages/contracts`](packages/contracts/README.md) | Types and constants every package shares: records, diagnostic and error codes, the API, the `--json` envelope | Has runtime dependencies or logic beyond constant tables |
+| [`packages/markdown`](packages/markdown/README.md) | Parsing frontmatter and bodies, and splicing a change into the original bytes ([editing profile](packages/markdown/docs/editing-profile.md)) | Reads or writes files; re-serialises YAML or Markdown |
+| [`packages/core`](packages/core/README.md) | Every rule: validation, commands and queries over ports ([docs](packages/core/docs/)) | Imports `node:*`, the filesystem, the clock or an adapter; formats output |
+| [`packages/store`](packages/store/README.md) | The filesystem and SQLite adapters: project files, locks, the runtime store, the search index, atomic writes, watching ([data folder](packages/store/docs/data-folder.md)) | Decides a rule; writes during a read |
+| [`packages/service`](packages/service/README.md) | The local service: the HTTP API, its token and checks, what a browser may call, the event stream, serving the web app ([HTTP API](packages/service/docs/http-api.md)) | Decides a rule; listens beyond 127.0.0.1 unless the person turns on the network setting; logs a body or the token |
+| [`packages/client`](packages/client/README.md) | `ShipfrApi` over `fetch` to the service, and the event subscription | Imports `node:*`; retries a request |
+| [`packages/mcp`](packages/mcp/README.md) | The MCP server's tools over one `ShipfrApi` ([tools](packages/mcp/docs/tools.md)) | Finds or starts the service; reads `process` or files; decides a rule |
+| [`packages/cli`](packages/cli/README.md) | Commands, human output, `--json` envelopes and exit codes ([output](packages/cli/docs/output.md)) | Reads `process`; calls core or the store directly |
+| [`apps/web`](apps/web/README.md) | The web app: screens, routes, the query cache, live updates | Imports core, the store, the service, `node:*` or any of `markdown` but `@shipfr/markdown/wiki-links`; sees the token |
+| [`apps/site`](apps/site/README.md) | `shipfr.dev`, the website and docs: static pages, the theme, the Cloudflare build settings | Makes a request to another origin; ships in the `shipfr` package |
+| [`apps/shipfr`](apps/shipfr/README.md) | The `shipfr` binary: wires everything, picks the service or in-process per command | Holds logic; reads `process` outside `src/bin.ts` |
 
 Dependencies point one way:
 

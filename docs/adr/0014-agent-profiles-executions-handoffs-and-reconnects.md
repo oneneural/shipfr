@@ -1,6 +1,6 @@
 # ADR 0014: Agent profiles, executions, handoffs and reconnects
 
-- **Status:** Proposed, 2026-12-03 (it follows answers 6-A and 7-A, decision-35). Amended 2026-12-07 by [ADR 0029](0029-requests-to-people-and-the-agent-delegate.md) ([a pending request makes an execution `waiting`](#2026-12-07-a-pending-request-makes-an-execution-waiting-adr-0029)) and by [ADR 0030](0030-runs-runners-workspaces-dispatch-and-controls.md) ([runner, dispatch key, retry and Workspace entries](#2026-12-07-runner-dispatch-key-retry-and-workspace-entries-adr-0030))
+- **Status:** Accepted, 2026-12-25. Proposed 2026-12-03 (it follows answers 6-A and 7-A, decision-35). Amended 2026-12-07 by [ADR 0029](0029-requests-to-people-and-the-agent-delegate.md) ([a pending request makes an execution `waiting`](#2026-12-07-a-pending-request-makes-an-execution-waiting-adr-0029)) and by [ADR 0030](0030-runs-runners-workspaces-dispatch-and-controls.md) ([runner, dispatch key, retry and Workspace entries](#2026-12-07-runner-dispatch-key-retry-and-workspace-entries-adr-0030))
 - **Date:** 2026-12-03
 - **Task:** SHIP-277.1, in the Record the work slice (SHIP-277); the format and rules for SHIP-89 to SHIP-93, SHIP-101, SHIP-113 and the CLI and MCP part of SHIP-110
 - **Deciders:** the maintainers
@@ -20,7 +20,7 @@ An agent works under a named **profile**. Each attempt at an issue is an **execu
 
 ### Calls made in this draft
 
-These are proposed with the record, and each is open to review.
+These were proposed with the record, and accepted with it.
 
 1. **Profiles live in their own file,** `agents.json` in the data folder, not in the registry and not in the project (6-A).
 2. **A session ID is a UUIDv7 per MCP process and is not a secret.** The holder token stays the only proof of a claim, and stays inside the process.
