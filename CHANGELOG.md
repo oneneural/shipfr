@@ -4,12 +4,14 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## Unreleased
 
+## 0.13.0-beta.4 (2026-12-26)
+
 - A long project's issues open fast in the web app, however many are Done. On a project of 800 issues, 720 of them Done, the list shows in about 0.25 s (it took 0.6 s), an issue opens beside it in about 0.05 s (0.3 s), and a milestone filter applies in about 0.06 s (0.13 s) and clears in about 0.04 s (0.3 s); the board gains about as much. Nothing is hidden: the issues in view show first and the rest follow within about 0.3 s, for your browser's find in page and screen readers too. The checkbox of a row scrolled under the list's heading no longer shows through it ([performance](docs/performance.md#long-lists)).
 - Home shows in about half the time when your projects keep many Done issues. Over five projects, two of 800 issues, it shows in about 0.23 s (it took 0.41 s), and in 0.28 s as the first page after ShipFR starts (0.48 s). Every other page gains too, since the inbox count in the sidebar no longer reads every issue of every project first ([performance](docs/performance.md#home-and-the-first-page)).
 - The web app opens faster from another machine on your network: with the network setting on, pages and answers are compressed on the way. Over a 50 Mbit/s network, with the change above, Home shows in about 0.28 s (it took 0.67 s) and a small project in 0.25 s (0.39 s) ([performance](docs/performance.md#over-the-network)). Nothing changes on the machine ShipFR runs on.
-- The HTTP API is 1.2, with `projectHome`: what Home shows of one project, in one read. Nothing of 1.1 changed ([versions](packages/service/docs/http-api.md#versions)).
 - Fixed: Home shows an open issue whose claim ran out with the work unfinished however long ago that was. It looked only at a project's 100 newest ended executions.
 - Fixed: an open page of the web app shows a claim that runs out at its time in every case. When it had almost exactly a minute left, Home showed it only after the next change or a reload.
+- The HTTP API is 1.2, with `projectHome`: what Home shows of one project, in one read. Nothing of 1.1 changed ([versions](packages/service/docs/http-api.md#versions)).
 
 ## 0.13.0-beta.3 (2026-12-25)
 

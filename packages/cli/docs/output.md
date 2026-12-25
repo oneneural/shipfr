@@ -2036,7 +2036,7 @@ Not an error: `issue ask --wait` or `request show --wait` ran out of time with t
 
 ## Changes by version
 
-**New after v0.13.0-beta.3, Home in one read** ([ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-26-the-browser-reads-home-in-one-call-a-project-ship-4102)): `projectHome` on `ShipfrApi` (`POST /v1/projectHome`; no command or MCP tool), `ProjectHomeInput`, `ProjectHome` and `PROJECT_HOME_ROWS`, and `API_VERSION` `1.2`.
+**New in v0.13.0-beta.4, Home in one read** ([ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-26-the-browser-reads-home-in-one-call-a-project-ship-4102)): `projectHome` on `ShipfrApi` (`POST /v1/projectHome`; no command or MCP tool), `ProjectHomeInput`, `ProjectHome` and `PROJECT_HOME_ROWS`, and `API_VERSION` `1.2`.
 
 **New in v0.13.0-beta.3, the order of milestones** ([ADR 0018](../../../docs/adr/0018-manual-order.md#2026-12-25-milestones-keep-a-manual-order-ship-3471), [above](#milestones)): `milestone rank` (`milestone.rank`; `rankMilestone` on `ShipfrApi`, `POST /v1/rankMilestone`; MCP's `milestone_rank`), `RankMilestoneInput`, `MilestoneRank` and `RankedMilestone`,
 `rank` on `MilestoneSummary`, the optional milestone key `rank` with the warning `rank.invalid`, and `API_VERSION` `1.1`. `milestone list` and `milestone_list` follow the order.
