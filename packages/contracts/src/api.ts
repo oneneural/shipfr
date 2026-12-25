@@ -143,7 +143,7 @@ import type {
 	ShowMilestoneInput,
 } from "./milestone.ts";
 import type { ProjectPrune, PruneProjectInput } from "./prune.ts";
-import type { IssueRank, RankIssueInput } from "./rank.ts";
+import type { IssueRank, MilestoneRank, RankIssueInput, RankMilestoneInput } from "./rank.ts";
 import type { NextIssue, NextIssueInput, ReadyIssuesInput, ReadyList } from "./ready.ts";
 import type {
 	AddProjectResult,
@@ -835,6 +835,8 @@ export interface ShipfrApi {
 	createMilestone(input: CreateMilestoneInput): Promise<Outcome<MilestoneCreate>>;
 	/** Changes a milestone's title, status, due date or body, checked against the revision read. */
 	editMilestone(input: EditMilestoneInput): Promise<Outcome<MilestoneEdit>>;
+	/** Moves a milestone in the project's order of milestones (ADR 0018); the list then gives them in that order. */
+	rankMilestone(input: RankMilestoneInput): Promise<Outcome<MilestoneRank>>;
 	/** The project's epics (ADR 0031), each with its progress derived from its issues; reads only. */
 	listEpics(input: ListEpicsInput): Promise<Outcome<EpicList>>;
 	/** One epic by ID or UID, with its issues by state; reads only. */

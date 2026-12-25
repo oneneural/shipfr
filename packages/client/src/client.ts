@@ -185,6 +185,7 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 		showMilestone: call("showMilestone"),
 		createMilestone: call("createMilestone"),
 		editMilestone: call("editMilestone"),
+		rankMilestone: call("rankMilestone"),
 		listEpics: call("listEpics"),
 		showEpic: call("showEpic"),
 		createEpic: call("createEpic"),

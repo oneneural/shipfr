@@ -4,6 +4,7 @@ import type {
 	MilestoneDetail,
 	MilestoneList,
 	MilestoneShow,
+	MilestoneSummary,
 	Outcome,
 	ProjectDetail,
 } from "@shipfr/contracts";
@@ -14,6 +15,7 @@ import {
 	compareStatus,
 	detailOf,
 	findMilestone,
+	inOrder,
 	loadMilestones,
 	type MilestoneFile,
 	parseMilestoneRef,
@@ -25,7 +27,7 @@ import { statesOf } from "./workflow.ts";
 
 // The milestone reads (ADR 0017): the milestone files with the project's issues, whose progress they derive.
 
-/** The project's milestones, each with its progress over the project's issues (ADR 0017). */
+/** The project's milestones in its order (ADR 0018), each with its progress over the project's issues (ADR 0017). */
 export async function listMilestones(
 	content: ContentReader,
 	project: ProjectDetail,
@@ -35,21 +37,21 @@ export async function listMilestones(
 	const milestones = await loadMilestones(content, project);
 	if (!milestones.ok) return milestones;
 	const states = statesOf(issues.value.workflow);
-	const shown = milestones.value.map((file) => {
-		const {
-			body: _body,
-			project_uid: _p,
-			created_at: _c,
-			...summary
-		} = detailOf(file, issues.value.files, states);
-		return summary;
-	});
+	const shown = inOrder(milestones.value).map((file) =>
+		summarizeMilestone(detailOf(file, issues.value.files, states)),
+	);
 	return success({
 		project: refOf(project),
 		milestones: shown,
 		total: shown.length,
 		states,
 	});
+}
+
+/** The summary fields of a milestone, for lists. */
+export function summarizeMilestone(detail: MilestoneDetail): MilestoneSummary {
+	const { body: _body, project_uid: _project, created_at: _created, ...summary } = detail;
+	return summary;
 }
 
 /** One milestone by ID or UID, with its issues by state in workflow order, then readable ID (ADR 0017). */

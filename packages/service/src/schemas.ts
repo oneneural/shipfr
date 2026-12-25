@@ -73,6 +73,7 @@ import {
 	type PostProgressInput,
 	type PruneProjectInput,
 	type RankIssueInput,
+	type RankMilestoneInput,
 	type ReadyIssuesInput,
 	type RebuildIndexInput,
 	type ReleaseChangelogInput,
@@ -781,6 +782,18 @@ const editMilestone = exact<EditMilestoneInput>()(
 	}),
 );
 
+const rankMilestone = exact<RankMilestoneInput>()(
+	z.strictObject({
+		scope: scope.readonly(),
+		ref: text,
+		to: z.enum(["top", "bottom", "before", "after", "none"]),
+		anchor: text.exactOptional(),
+		expected_revision: text.exactOptional(),
+		idempotency_key: text.exactOptional(),
+		actor: text.exactOptional(),
+	}),
+);
+
 const listEpics = exact<ListEpicsInput>()(z.strictObject({ scope: scope.readonly() }));
 
 const showEpic = exact<ShowEpicInput>()(z.strictObject({ scope: scope.readonly(), ref: text }));
@@ -1441,6 +1454,7 @@ export const INPUT_SCHEMAS: Readonly<Record<keyof ShipfrApi, z.ZodType>> = {
 	showMilestone,
 	createMilestone,
 	editMilestone,
+	rankMilestone,
 	listEpics,
 	showEpic,
 	createEpic,

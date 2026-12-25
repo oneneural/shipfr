@@ -87,6 +87,7 @@ function staleCases(project: string): Readonly<Partial<Record<WriteMethod, [unkn
 		editIssue: [{ ...s, ref: "ATL-42", title: "Stale", ...stale }, "conflict.stale_revision"],
 		rankIssue: [{ ...s, ref: "ATL-42", to: "top", ...stale }, "conflict.stale_revision"],
 		editMilestone: [{ ...s, ref: "m-1", title: "Stale", ...stale }, "conflict.stale_revision"],
+		rankMilestone: [{ ...s, ref: "m-1", to: "top", ...stale }, "conflict.stale_revision"],
 		editEpic: [{ ...s, ref: "epic-1", title: "Stale", ...stale }, "conflict.stale_revision"],
 		editCycle: [{ ...s, ref: "cycle-1", title: "Stale", ...stale }, "conflict.stale_revision"],
 		editRelease: [{ ...s, ref: "0.12.0", title: "Stale", ...stale }, "conflict.stale_revision"],

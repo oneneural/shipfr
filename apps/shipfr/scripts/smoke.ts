@@ -2537,6 +2537,7 @@ try {
 				"milestone_create",
 				"milestone_edit",
 				"milestone_list",
+				"milestone_rank",
 				"milestone_show",
 				"project_list",
 				"project_show",
@@ -2555,7 +2556,7 @@ try {
 				"view_list",
 				"workflow_show",
 			]),
-		`tools/list gives the seventy tools (${toolNames.join(", ")})`,
+		`tools/list gives every tool (${toolNames.join(", ")})`,
 	);
 	const mcpHealth = await tool("health_check", {});
 	check(
@@ -2988,6 +2989,18 @@ try {
 		milestones.code === 0 && /m-1\s+open\s+1\/2 done\s+.*First release/.test(milestones.stdout),
 		"milestone list shows m-1 with 1/2 done",
 		milestones,
+	);
+	// SHIP-347.1: milestones keep a manual order.
+	json(["milestone", "create", "--title", "Second release"], homeProject, "milestone.create", true);
+	json(["milestone", "rank", "m-2", "--before", "m-1"], homeProject, "milestone.rank", true);
+	const orderedMilestones = json(["milestone", "list"], homeProject, "milestone.list", true);
+	check(
+		JSON.stringify(
+			(orderedMilestones.data?.milestones as readonly { id: string }[] | undefined)?.map(
+				(milestone) => milestone.id,
+			),
+		) === '["m-2","m-1"]',
+		"milestone rank m-2 --before m-1 puts m-2 first in milestone list",
 	);
 	const noted = shipfr(
 		["issue", "note", "HOM-1", "--body-file", "-", "--actor", "smoke"],

@@ -124,7 +124,7 @@ Every code a file can get, by the page that gives it. The Key column is the `key
 | `link.duplicate_cycle` | warning | `duplicate_of` | `duplicate_of` entries lead back to the issue | [Links](links.md#related-and-duplicate_of) |
 | `link.document_unresolved` | warning | `documents` or `superseded_by`; none for a body link | A `documents` entry or a body link names no document | [Links](links.md#documents-and-body-links) |
 | `link.document_ambiguous` | warning | none | A wiki link names more than one document | [Links](links.md#wiki-links) |
-| `rank.invalid` | warning | `rank` | An issue's `rank` breaks its rule | [Issues](issues.md#keys) |
+| `rank.invalid` | warning | `rank` | An issue's or a milestone's `rank` breaks its rule | [Issues](issues.md#keys), [milestones](planning.md#milestones) |
 | `criteria.missing_id` | note | none | An acceptance criterion or Definition of Done item has no ID | [Files](files.md#acceptance-criteria-and-definition-of-done) |
 | `criteria.duplicate_id` | warning | none | Two items of one section have the same ID | [Files](files.md#acceptance-criteria-and-definition-of-done) |
 | `workflow.invalid` | error | `workflow` | The project's workflow can't be used; the descriptor stays valid | [Workflows](workflows.md#the-projects-workflow) |

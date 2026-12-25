@@ -96,7 +96,7 @@ import type {
 	ReviewSeals,
 	SourceRead,
 } from "./ports.ts";
-import { numberKey } from "./rank.ts";
+import { nullLast, numberKey } from "./rank.ts";
 import {
 	crossEntriesOf,
 	duplicateLoop,
@@ -1202,19 +1202,23 @@ export async function loadProjectIssues(
  * Where an issue sorts in its project's manual order (ADR 0018): its rank, else the number key of its readable ID (from
  * `id`, else from the file name); null when it has neither, so it sorts last.
  */
-export function placeOf(file: IssueFile): string | null {
-	if (file.detail.rank != null) return file.detail.rank;
+function placeOf(file: IssueFile): string | null {
+	return file.detail.rank ?? numberPlaceOf(file);
+}
+
+/** Where an issue sorts with no rank (ADR 0018): its number key; null without a readable number. */
+export function numberPlaceOf(file: IssueFile): string | null {
 	const id = numberOf(file);
 	return id === null ? null : numberKey(id);
 }
 
 /** The project's manual order (ADR 0018): by place (none last), then as `byNumber`. */
-export function byPlace(a: IssueFile, b: IssueFile): number {
-	return compare(placeOf(a), placeOf(b)) || byNumber(a, b);
+function byPlace(a: IssueFile, b: IssueFile): number {
+	return nullLast(placeOf(a), placeOf(b)) || byNumber(a, b);
 }
 
 /** By readable number (from `id`, else from the file name; neither last), then ID, UID and file. */
-function byNumber(a: IssueFile, b: IssueFile): number {
+export function byNumber(a: IssueFile, b: IssueFile): number {
 	const na = numberOf(a);
 	const nb = numberOf(b);
 	if (na !== nb) {
@@ -1225,9 +1229,9 @@ function byNumber(a: IssueFile, b: IssueFile): number {
 		if (order !== 0) return order;
 	}
 	return (
-		compare(a.detail.id, b.detail.id) ||
-		compare(a.detail.uid, b.detail.uid) ||
-		compare(a.detail.file, b.detail.file)
+		nullLast(a.detail.id, b.detail.id) ||
+		nullLast(a.detail.uid, b.detail.uid) ||
+		nullLast(a.detail.file, b.detail.file)
 	);
 }
 
@@ -1248,9 +1252,9 @@ export function sortByNumber(files: readonly IssueFile[]): IssueFile[] {
 			if (order !== 0) return order;
 		}
 		return (
-			compare(a.file.detail.id, b.file.detail.id) ||
-			compare(a.file.detail.uid, b.file.detail.uid) ||
-			compare(a.file.detail.file, b.file.detail.file)
+			nullLast(a.file.detail.id, b.file.detail.id) ||
+			nullLast(a.file.detail.uid, b.file.detail.uid) ||
+			nullLast(a.file.detail.file, b.file.detail.file)
 		);
 	});
 	return keyed.map(({ file }) => file);
@@ -1259,13 +1263,6 @@ export function sortByNumber(files: readonly IssueFile[]): IssueFile[] {
 /** The ID the file sorts by: its `id`, else its name's ID prefix. */
 function numberOf({ name, detail }: IssueFile): string | null {
 	return detail.id ?? fileNameId(name);
-}
-
-function compare(a: string | null, b: string | null): number {
-	if (a === b) return 0;
-	if (a === null) return 1;
-	if (b === null) return -1;
-	return a < b ? -1 : 1;
 }
 
 const UID_ANY_CASE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;

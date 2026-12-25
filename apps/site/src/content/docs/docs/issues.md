@@ -91,6 +91,14 @@ shipfr milestone edit m-1 --status done
 
 The first milestone is `m-1`. `--no-milestone` takes an issue out, and `issue list --milestone m-1` filters. `milestone list` shows each milestone's status and done out of total; `milestone show` shows one with its issues by state. Done is your call, even with open issues.
 
+Put milestones in the order you'll work them, whatever their numbers:
+
+```sh
+shipfr milestone rank m-2 --before m-1
+```
+
+It takes `--top`, `--bottom`, `--before <ref>`, `--after <ref>` and `--clear`, like `issue rank`, and writes only that milestone's rank. `milestone list` and your agents follow the order. A milestone you never ranked sorts at its number, and a done one keeps its place.
+
 ## Epics
 
 Epics group the issues of one larger piece of work, with the same progress. A new sub-issue is in its parent's epic.

@@ -1,10 +1,12 @@
 import type { Scope } from "./api.ts";
 import type { ClaimHolder } from "./claim.ts";
 import type { IssueSummary, ProjectRef } from "./issue.ts";
+import type { MilestoneSummary } from "./milestone.ts";
 
 /**
- * Where `issue rank` puts an issue in its project's order (ADR 0018): first, last, just before or after another issue,
- * or out of the manual order (`none`: its rank is cleared, so it sorts at its readable number again).
+ * Where `issue rank` puts an issue in its project's order (ADR 0018), and `milestone rank` a milestone in theirs: first,
+ * last, just before or after another one, or out of the manual order (`none`: its rank is cleared, so it sorts at its
+ * readable number again).
  */
 export type RankPlace = "top" | "bottom" | "before" | "after" | "none";
 
@@ -65,5 +67,60 @@ export interface IssueRank {
 	readonly rebalanced: readonly RankedIssue[];
 	readonly previous_revision: string;
 	/** The revision of the moved issue's file now (the same as `previous_revision` when unchanged). */
+	readonly revision: string;
+}
+
+/**
+ * Moves a milestone in its project's order of milestones (ADR 0018), which holds done ones too. The move writes only the
+ * milestone's `rank`, unless a rebalance makes room, as for `RankIssueInput`. It changes no issue's order.
+ */
+export interface RankMilestoneInput {
+	readonly scope: Scope;
+	/** The milestone to move: its ID (`m-1`, any case) or UID. */
+	readonly ref: string;
+	readonly to: RankPlace;
+	/**
+	 * The milestone to go just before or after, for `before` and `after` only (and needed there): another milestone of
+	 * the project, by ID or UID, found where it is now, as for `RankIssueInput.anchor`.
+	 */
+	readonly anchor?: string;
+	/** The moved milestone's revision the caller read: a move of a file changed since is refused. */
+	readonly expected_revision?: string;
+	/** As for `CreateIssueInput.idempotency_key`. */
+	readonly idempotency_key?: string;
+	/** Who moves it, for the change event and the activity log; not part of the idempotency comparison. */
+	readonly actor?: string;
+}
+
+/** A milestone beside the moved one in the order now, or a re-ranked one. */
+export interface RankedMilestone {
+	readonly uid: string | null;
+	readonly id: string | null;
+	readonly title: string | null;
+	/** Its stored rank, or null when it sorts at the number in its ID. */
+	readonly rank: string | null;
+}
+
+/** What `milestone rank` did: as `IssueRank`, for a milestone. */
+export interface MilestoneRank {
+	readonly project: ProjectRef;
+	/** The milestone as it is now. */
+	readonly milestone: MilestoneSummary;
+	/** `unchanged` when it was already in the asked place (or had no rank, for `none`): nothing was written. */
+	readonly change: "replaced" | "unchanged";
+	readonly to: RankPlace;
+	readonly previous_rank: string | null;
+	/** Its rank now; null for `none`, or an unchanged milestone with no rank. */
+	readonly rank: string | null;
+	/** Its 1-based place in the project's order of milestones now, done ones counted. */
+	readonly position: number;
+	/** The milestone just before it in the order now; null at the top. */
+	readonly previous: RankedMilestone | null;
+	/** The milestone just after it in the order now; null at the bottom. */
+	readonly next: RankedMilestone | null;
+	/** The other milestones a rebalance re-ranked (ADR 0018), in the order they were written; empty without one. */
+	readonly rebalanced: readonly RankedMilestone[];
+	readonly previous_revision: string;
+	/** The revision of the moved milestone's file now (the same as `previous_revision` when unchanged). */
 	readonly revision: string;
 }

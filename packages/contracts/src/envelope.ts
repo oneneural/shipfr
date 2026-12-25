@@ -85,6 +85,7 @@ export const COMMAND_NAMES = [
 	"milestone.list",
 	"milestone.show",
 	"milestone.edit",
+	"milestone.rank",
 	"epic.create",
 	"epic.list",
 	"epic.show",

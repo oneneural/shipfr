@@ -37,6 +37,38 @@ export function releaseKind(version: string): ReleaseKind {
 	return pre === undefined || /^beta\.(0|[1-9]\d*)$/.test(pre) ? "latest" : "prerelease";
 }
 
+/**
+ * Negative when the version `a` comes before `b`, positive when after, 0 when neither does, by Semantic Versioning's
+ * precedence: `0.13.0-beta.2`, `0.13.0-beta.10`, `0.13.0`. Throws on a version that isn't semver.
+ */
+export function compareVersions(a: string, b: string): number {
+	const [x, y] = [parts(a), parts(b)];
+	for (const [i, part] of x.core.entries()) {
+		const by = part - (y.core[i] ?? 0);
+		if (by !== 0) return by;
+	}
+	// A version without a pre-release part comes after its pre-releases.
+	if (x.pre.length === 0 || y.pre.length === 0) return y.pre.length - x.pre.length;
+	for (const [i, part] of x.pre.entries()) {
+		const other = y.pre[i];
+		if (other === undefined) return 1;
+		if (part === other) continue;
+		const [n, m] = [/^\d+$/.test(part), /^\d+$/.test(other)];
+		if (n && m) return Number(part) - Number(other);
+		// A number comes before a word.
+		if (n !== m) return n ? -1 : 1;
+		return part < other ? -1 : 1;
+	}
+	return x.pre.length - y.pre.length;
+}
+
+/** A version's three numbers and its pre-release identifiers. */
+function parts(version: string): { readonly core: number[]; readonly pre: string[] } {
+	const match = SEMVER.exec(version);
+	if (match === null) throw new Error(`${JSON.stringify(version)} is not semver`);
+	return { core: match.slice(1, 4).map(Number), pre: match[4]?.split(".") ?? [] };
+}
+
 if (import.meta.main) {
 	const tag = process.argv[2] ?? "";
 	const manifest = new URL("../package.json", import.meta.url);

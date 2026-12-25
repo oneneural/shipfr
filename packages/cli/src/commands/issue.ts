@@ -28,22 +28,11 @@ import {
 	readEditJson,
 } from "./issue-json.ts";
 import { orderOf, type QueryOptions, queryOf, queryOptions } from "./issue-query.ts";
+import { type PlaceOptions, placeOf, placeOptions, placeUsage } from "./rank.ts";
 
 /** Standard input is read once: one of `--input -` and `--body-file -`. */
 const STDIN_TWICE =
 	'Standard input can be read only once: give the body in the input\'s "body" key, or --input a file.';
-
-interface RankOptions {
-	readonly project?: string;
-	readonly top?: boolean;
-	readonly bottom?: boolean;
-	readonly before?: string;
-	readonly after?: string;
-	readonly clear?: boolean;
-	readonly expectedRevision?: string;
-	readonly idempotencyKey?: string;
-	readonly actor?: string;
-}
 
 // `issue`: the group, and list, ready, show, create, edit, move and rank.
 export function registerIssue(cli: Runner, program: Command): Command {
@@ -531,59 +520,34 @@ export function registerIssue(cli: Runner, program: Command): Command {
 		});
 
 	// The manual order (ADR 0018): one rank per issue, written only by this command.
-	issue
-		.command("rank <ref>")
-		.description(
-			"put an issue in the project's order: at the top or bottom, or before or after another issue; writes only its rank",
-		)
-		.option("--top", "first in the order")
-		.option("--bottom", "last in the order (new issues still arrive after it)")
-		.option("--before <ref>", "just before this issue")
-		.option("--after <ref>", "just after this issue")
-		.option("--clear", "out of the manual order: the issue sorts at its readable number again")
-		.option(
-			"--expected-revision <revision>",
-			"rank only if the file still has this revision (as issue show prints it)",
-		)
-		.option(
-			"--idempotency-key <key>",
-			"apply this write at most once: running it again with the same key returns the first result",
-		)
-		.option(
-			"--actor <name>",
-			"who moves it, named in the change event (default: SHIPFR_ACTOR, else your user name)",
-		)
-		.action(async (ref: string, _options: unknown, command: Command) => {
-			cli.ran = "issue.rank";
-			const options = command.optsWithGlobals<RankOptions>();
-			const places = [
-				options.top === true ? { to: "top" as const } : null,
-				options.bottom === true ? { to: "bottom" as const } : null,
-				options.before === undefined ? null : { to: "before" as const, anchor: options.before },
-				options.after === undefined ? null : { to: "after" as const, anchor: options.after },
-				options.clear === true ? { to: "none" as const } : null,
-			].filter((place) => place !== null);
-			const place = places[0];
-			if (place === undefined || places.length > 1) {
-				return cli.usage(
-					"issue rank needs one of --top, --bottom, --before <ref>, --after <ref> or --clear, such as issue rank ATL-42 --top.",
-				);
-			}
-			const actor = cli.actorOf(options);
-			const outcome = await cli.io.api.rankIssue({
-				scope: scopeOf(cli.io.cwd, options.project),
-				ref,
-				...place,
-				...(actor === null ? {} : { actor }),
-				...(options.expectedRevision === undefined
-					? {}
-					: { expected_revision: options.expectedRevision }),
-				...keyOf(options),
-			});
-			cli.report("issue.rank", keyedHint(outcome, options), (value, here) =>
-				human.issueRank(value, here),
-			);
+	placeOptions(
+		issue
+			.command("rank <ref>")
+			.description(
+				"put an issue in the project's order: at the top or bottom, or before or after another issue; writes only its rank",
+			),
+		"issue",
+		"its readable number",
+	).action(async (ref: string, _options: unknown, command: Command) => {
+		cli.ran = "issue.rank";
+		const options = command.optsWithGlobals<PlaceOptions & { readonly project?: string }>();
+		const place = placeOf(options);
+		if (place === null) return cli.usage(placeUsage("issue rank", "ATL-42"));
+		const actor = cli.actorOf(options);
+		const outcome = await cli.io.api.rankIssue({
+			scope: scopeOf(cli.io.cwd, options.project),
+			ref,
+			...place,
+			...(actor === null ? {} : { actor }),
+			...(options.expectedRevision === undefined
+				? {}
+				: { expected_revision: options.expectedRevision }),
+			...keyOf(options),
 		});
+		cli.report("issue.rank", keyedHint(outcome, options), (value, here) =>
+			human.issueRank(value, here),
+		);
+	});
 	return issue;
 }
 

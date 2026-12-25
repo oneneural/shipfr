@@ -42,6 +42,8 @@ export interface MilestoneSummary {
 	readonly status: MilestoneStatus | null;
 	/** A `YYYY-MM-DD` date. */
 	readonly due: string | null;
+	/** Its place in the project's order of milestones (ADR 0018); null when it sorts at the number in its ID. */
+	readonly rank: string | null;
 	/** Relative to the project root, with `/` separators. */
 	readonly file: string;
 	/** As for issues: `ok`, `read_only` (a newer schema) or `invalid`. */
@@ -74,7 +76,10 @@ export interface MilestoneLink {
 
 export interface MilestoneList {
 	readonly project: ProjectRef;
-	/** Every milestone file, by the number in its ID (files without one last, by name). */
+	/**
+	 * Every milestone file, in the project's order (ADR 0018, `milestone rank`): one never ranked at the number in its
+	 * ID, files without one last, by name.
+	 */
 	readonly milestones: readonly MilestoneSummary[];
 	readonly total: number;
 	/** The project's workflow states, in workflow order, to show each status by its label; empty while invalid. */
