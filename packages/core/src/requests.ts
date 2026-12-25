@@ -34,6 +34,7 @@ import { ISSUE_ID_SOURCE, normalizeIssueId } from "./issue-ids.ts";
 import { unreadableDiagnostic } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
 import type { ContentReader, ReviewSeals, SourceRead } from "./ports.ts";
+import { recordNameCheck } from "./record-names.ts";
 import { suspectedInSource } from "./secret-writes.ts";
 import {
 	extensions,
@@ -49,6 +50,7 @@ import {
 
 /** A request's ID as ShipFR writes it: the issue's readable ID, `-q` and a number: `ATL-44-q1`. */
 const REQUEST_ID = new RegExp(`^(${ISSUE_ID_SOURCE})-q([1-9][0-9]*)$`);
+const requestNameProblems = recordNameCheck(REQUEST_ID);
 
 /** The suffix of a resolution's ID, after its request's. */
 const RESOLUTION_SUFFIX = "-resolution";
@@ -390,15 +392,7 @@ export function viewRequestFile(
 		validation.brokenKeys.has(key) ? null : ((source.data[key] as T | undefined) ?? null);
 	checkProject(value<string>("project_uid"), owner, diagnostics, at);
 	const id = value<string>("id");
-	const named = requestNameId(name);
-	if (id !== null && named !== null && named !== id) {
-		diagnostics.push({
-			code: "identity.file_name_mismatch",
-			severity: "warning",
-			message: `The file is named ${name}, but its \`id\` is ${id}.`,
-			...at("id"),
-		});
-	}
+	diagnostics.push(...requestNameProblems(name, id, at));
 	const kind = value<RequestKind>("kind");
 	const given = source.data.options;
 	const empty = Array.isArray(given) && given.length === 0;

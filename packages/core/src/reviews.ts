@@ -26,11 +26,13 @@ import { unreadableDiagnostic } from "./limits.ts";
 import { diffLines } from "./line-diff.ts";
 import { failure, success } from "./outcome.ts";
 import type { ContentReader, ReviewSeals, SourceRead } from "./ports.ts";
+import { recordNameCheck } from "./record-names.ts";
 import { suspectedInSource } from "./secret-writes.ts";
 import { extensions, oneOf, singleLine, timestamp, uid, type ValueCheck } from "./values.ts";
 
 /** A review's ID as ShipFR writes it (ADR 0026): the issue's readable ID, `-r` and a number: `ATL-44-r2`. */
 const REVIEW_ID = new RegExp(`^(${ISSUE_ID_SOURCE})-r([1-9][0-9]*)$`);
+const reviewNameProblems = recordNameCheck(REVIEW_ID);
 
 /** A plan's revision as a review names it. */
 const PLAN_REVISION = /^sha256:[0-9a-f]{64}$/;
@@ -274,15 +276,7 @@ export function reviewFileOf(
 		});
 	}
 	const id = value<string>("id");
-	const named = reviewNameId(name);
-	if (id !== null && named !== null && named !== id) {
-		diagnostics.push({
-			code: "identity.file_name_mismatch",
-			severity: "warning",
-			message: `The file is named ${name}, but its \`id\` is ${id}.`,
-			...at("id"),
-		});
-	}
+	diagnostics.push(...reviewNameProblems(name, id, at));
 	const decision = value<ReviewDecision>("decision");
 	// A required key is missing when it is absent, null or an empty list, which ADR 0001 reads as none (so an
 	// override's `refused: []` names nothing it refused).
