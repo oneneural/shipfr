@@ -20,6 +20,8 @@ describe("findPrivateRefs", () => {
 		["agent-name", "Claimed by acme-cl7.", "acme-cl7"],
 		["agent-name", "2026-12-03 acme-cord-2: started.", "acme-cord-2"],
 		["agent-name", 'assignee: "acme-cl"', "acme-cl"],
+		["agent-name", "Reviewed by acme-rv5.", "acme-rv5"],
+		["agent-name", "`acme-cx`", "acme-cx"],
 		["home-path", "Run it from /Users/sam/code.", "/Users/sam"],
 		["home-path", "`/home/sam/.config`", "/home/sam"],
 		["home-path", "C:\\Users\\sam\\code", "C:\\Users\\sam"],
@@ -82,7 +84,7 @@ describe("findPrivateRefs", () => {
 
 	it("allows only the agent names the ADRs' pinned examples keep, and only in the ADRs", () => {
 		// The examples are compared byte for byte with the markdown package's fixtures, which still use these names.
-		const pinned = 'assignee: "ship-cl", ship-cl5 and ship-cord-4';
+		const pinned = 'assignee: "ship-cl", ship-cl5, ship-cx and ship-cord-4';
 		expect(rules("docs/adr/0017-x.md", pinned)).toEqual([]);
 		expect(rules("docs/adr/0017-x.md", "ship-cl6 and acme-cl")).toEqual([
 			"agent-name ship-cl6",
@@ -91,8 +93,16 @@ describe("findPrivateRefs", () => {
 		expect(rules("docs/guide.md", pinned)).toEqual([
 			"agent-name ship-cl",
 			"agent-name ship-cl5",
+			"agent-name ship-cx",
 			"agent-name ship-cord-4",
 		]);
+	});
+
+	it("flags only agent names in source files, whose comments cite the tracker", () => {
+		const text = "// SHIP-12, decision-49: the founder's sam@acme.io, such as acme-cl or agent-1";
+		expect(rules("packages/core/src/agents.ts", text)).toEqual(["agent-name acme-cl"]);
+		expect(rules("apps/site/src/pages/index.astro", text)).toEqual(["agent-name acme-cl"]);
+		expect(rules("apps/site/src/content/docs/a.mdx", "SHIP-12")).toEqual(["tracker-id SHIP-12"]);
 	});
 
 	it("names the line and column of each finding", () => {
@@ -140,22 +150,25 @@ describe("the private-refs script", () => {
 		"node_modules/pkg/README.md": "sam@acme.io\n",
 		".gitignore": "node_modules\n",
 		"notes.txt": "acme-cl7\n",
+		"packages/core/src/agents.ts": "// SHIP-12: such as agent-1\n",
+		"packages/core/test/agents.test.ts": 'const name = "acme-cl";\n',
 	};
 
-	it("passes a repository with no private reference, skipping fixtures, ignored files and other files", () => {
+	it("passes a repository with no private reference, skipping tests, ignored files and other files", () => {
 		const result = run(gitRepo(clean, ["README.md"]));
 		expect(result.stderr).toBe("");
 		expect(result.status).toBe(0);
-		expect(result.stdout).toBe("private-refs: 2 Markdown files, no private references\n");
+		expect(result.stdout).toBe("private-refs: 3 files, no private references\n");
 	});
 
-	it("fails on a reference added to a tracked or a new file, MDX too, naming the file, line and rule", () => {
+	it("fails on a reference added to a tracked or a new file, MDX and source too, naming the file, line and rule", () => {
 		const root = gitRepo(
 			{
 				...clean,
 				"README.md": `${clean["README.md"]}\nAsk acme-cl7.\n`,
 				"docs/new/guide.markdown": "# Guide\n\nCloned in /Users/sam/code\n",
 				"site/docs/page.mdx": "# Page\n\nSee SHIP-12.\n",
+				"packages/core/src/agents.ts": 'const hint = "such as acme-cl";\n',
 			},
 			["README.md"],
 		);
@@ -165,7 +178,8 @@ describe("the private-refs script", () => {
 		expect(result.stderr).toContain("README.md:5:5  agent-name  acme-cl7");
 		expect(result.stderr).toContain("docs/new/guide.markdown:3:11  home-path  /Users/sam");
 		expect(result.stderr).toContain("site/docs/page.mdx:3:5  tracker-id  SHIP-12");
-		expect(result.stderr).toContain("private-refs: 3 private references in 3 Markdown files");
+		expect(result.stderr).toContain("packages/core/src/agents.ts:1:23  agent-name  acme-cl");
+		expect(result.stderr).toContain("private-refs: 4 private references in 4 files");
 	});
 
 	it("finds no private reference in this repository", () => {

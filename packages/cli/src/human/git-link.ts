@@ -190,7 +190,7 @@ function repositoryText(link: Pick<GitLinkView, "repository" | "remote">): strin
 	return link.repository ?? link.remote;
 }
 
-/** `ship-cl (dana, mcp claude-code)`, or `dana (cli)` without a profile. */
+/** `agent-1 (dana, mcp claude-code)`, or `dana (cli)` without a profile. */
 function authorText(link: Pick<GitLinkView, "actor" | "agent" | "via">): string {
 	const actor = link.actor ?? "unknown";
 	const via = link.via ?? "";

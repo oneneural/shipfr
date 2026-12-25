@@ -816,7 +816,7 @@ function parseDelegate(given: unknown): Outcome<string> {
 	if (typeof given !== "string" || !AGENT_NAME.test(given)) {
 		return failure(
 			"invalid_input",
-			`${JSON.stringify(given)} is not an agent profile name: a lowercase letter, then up to 31 lowercase letters, digits and hyphens, such as ship-cl.`,
+			`${JSON.stringify(given)} is not an agent profile name: a lowercase letter, then up to 31 lowercase letters, digits and hyphens, such as agent-1.`,
 			{
 				hint: "Name the agent profile the work is delegated to (`shipfr agent list`), or clear it with --no-delegate.",
 				details: { field: "delegate" },

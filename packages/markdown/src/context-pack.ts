@@ -776,7 +776,7 @@ function stateText(
 	return `${status} (${label}, ${category})`;
 }
 
-/** `ship-cl (dana, mcp claude-code)`, or `dana (cli)` without a profile. */
+/** `agent-1 (dana, mcp claude-code)`, or `dana (cli)` without a profile. */
 function who(agent: string | null, actor: string | null, via: string | null): string {
 	const how = via === null ? "" : `, ${via}`;
 	if (agent !== null) return `${agent} (${actor ?? "unknown"}${how})`;
