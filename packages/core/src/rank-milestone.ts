@@ -25,7 +25,7 @@ import { success } from "./outcome.ts";
 import { entryOf, viewProject } from "./project-view.ts";
 import { numberKey } from "./rank.ts";
 import { moveInOrder, type OrderedFile, parsePlace } from "./rank-move.ts";
-import { decorate, gateWrite } from "./worktree.ts";
+import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 
 /**
@@ -57,10 +57,7 @@ export async function rankMilestone(
 					input: { ...input, idempotency_key: key.value },
 				};
 
-	return ports.locks.withProjectLock(project.uid, async () => {
-		// A paused project writes nothing and settles no journal entry (ADR 0008).
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		const written = await journaledWrite<MilestoneRank>(
 			ports,
 			project,

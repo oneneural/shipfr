@@ -29,7 +29,7 @@ import {
 	type RepositoryItem,
 	repositoryKeyFor,
 } from "./repositories.ts";
-import { gateWrite } from "./worktree.ts";
+import { withGate } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 
 // `project bind` and `project unbind` (ADR 0016): the descriptor's `repositories` item (the shared half), under the
@@ -103,7 +103,7 @@ export async function bindRepository(
 		}
 	}
 
-	return ports.locks.withProjectLock(project.uid, async () => {
+	return withGate(ports, project, async (check) => {
 		const current = await viewProject(ports.content, entryOf(project));
 		const readable = checkProjectWritable(current);
 		if (!readable.ok) return readable;
@@ -123,7 +123,7 @@ export async function bindRepository(
 		let revision = previous;
 		const shared = listed === undefined;
 		if (shared) {
-			const gate = await gateWrite(ports, current);
+			const gate = await check(current);
 			if (!gate.ok) return gate;
 			const written = await writeDescriptor(ports, current, "project.bind", {
 				key: "repositories",
@@ -166,7 +166,7 @@ export async function unbindRepository(
 		});
 	}
 	const local = input.local === true;
-	return ports.locks.withProjectLock(project.uid, async () => {
+	return withGate(ports, project, async (check) => {
 		const entry = (await ports.registry.read()).entries.find((e) => e.uid === project.uid);
 		const binding = entry?.bindings?.find((b) => b.key === key);
 		const current = await viewProject(ports.content, entry ?? entryOf(project));
@@ -200,7 +200,7 @@ export async function unbindRepository(
 		if (!local && listed !== undefined) {
 			const writable = checkProjectWritable(current);
 			if (!writable.ok) return writable;
-			const gate = await gateWrite(ports, current);
+			const gate = await check(current);
 			if (!gate.ok) return gate;
 			const read = await ports.content.readDescriptor(current.path);
 			const list =

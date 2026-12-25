@@ -56,7 +56,7 @@ import {
 	type ViewFile,
 	viewDetailOf,
 } from "./views.ts";
-import { decorate, gateWrite } from "./worktree.ts";
+import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 
 interface ViewPorts {
@@ -243,10 +243,7 @@ export async function saveView(
 		key.value === null
 			? null
 			: { key: key.value, operation: "view.save" as const, projectUid: project.uid, input };
-	return ports.locks.withProjectLock(project.uid, async () => {
-		// A paused project writes nothing and settles no journal entry (ADR 0008).
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		return decorate(
 			await journaledWrite(ports, project, "view.save", keyed, async (session) => {
 				// Read again under the lock: another writer may have changed the project since it was resolved.
@@ -423,9 +420,7 @@ export async function editView(
 					projectUid: project.uid,
 					input: { ...submitted, idempotency_key: key.value },
 				};
-	return ports.locks.withProjectLock(project.uid, async () => {
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		return decorate(
 			await journaledWrite<ViewEdit>(ports, project, "view.edit", keyed, (session) =>
 				edit(ports, project, ref.value, asked.value, expected.value, session),
@@ -728,9 +723,7 @@ export async function removeView(
 					projectUid: project.uid,
 					input: { ...submitted, idempotency_key: key.value },
 				};
-	return ports.locks.withProjectLock(project.uid, async () => {
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		return decorate(
 			await journaledWrite<ViewRemove>(ports, project, "view.remove", keyed, async (session) => {
 				const found = await writableView(

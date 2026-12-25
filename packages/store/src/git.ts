@@ -1,7 +1,16 @@
 import { execFile } from "node:child_process";
-import { realpath } from "node:fs/promises";
-import { parse } from "node:path";
-import type { CheckoutRead, CommitRead, GitRead, GitReader, Place, PlacesRead } from "@shipfr/core";
+import { lstat, readFile, readlink, realpath, stat } from "node:fs/promises";
+import { dirname, join, parse, resolve } from "node:path";
+import type {
+	CheckoutRead,
+	CommitRead,
+	GitRead,
+	GitReader,
+	HeadMark,
+	Place,
+	PlacesRead,
+} from "@shipfr/core";
+import { errorCode } from "./io-failure.ts";
 
 export interface GitReaderOptions {
 	/** The environment Git runs with (for PATH and HOME); every `GIT_*` variable is removed from it. */
@@ -130,6 +139,7 @@ export function createGitReader({
 
 	return {
 		inspect,
+		headMark,
 		origin,
 		/**
 		 * A checkout capture (ADR 0028): where the folder is and its branch (`inspect`), its own Git directory (ADR 0030),
@@ -351,6 +361,57 @@ async function worktree(
 		branch,
 		head,
 	};
+}
+
+/**
+ * A folder's HEAD as its files show it (SHIP-401), found as Git finds it: the nearest `.git` at or above the folder, a
+ * folder or a file naming one. The state is that `.git`'s identity, the HEAD file and, for reftable, whose HEAD file is a
+ * stub, the work tree's own list of tables, which every change of its refs rewrites.
+ */
+async function headMark(folder: string): Promise<HeadMark | null> {
+	try {
+		let root = await realpath(folder);
+		for (;;) {
+			const dot = join(root, ".git");
+			const found = await stat(dot, { bigint: true }).catch(absent);
+			if (found !== null) {
+				let dir = dot;
+				if (!found.isDirectory()) {
+					const named = /^gitdir: ([^\r\n]+)/.exec(await readFile(dot, "utf8"))?.[1];
+					if (named === undefined) return null;
+					dir = resolve(root, named);
+				}
+				const head = await fileState(join(dir, "HEAD"));
+				if (head === null) return null;
+				const tables = await fileState(join(dir, "reftable", "tables.list"));
+				if (tables === null && head.text.trim() === REFTABLE_HEAD) return null;
+				return { root, state: JSON.stringify([dir, String(found.ino), head, tables]) };
+			}
+			const parent = dirname(root);
+			if (parent === root) return { root: null, state: "" };
+			root = parent;
+		}
+	} catch {
+		return null;
+	}
+}
+
+/** What the HEAD file holds in a repository whose refs are in reftable. */
+const REFTABLE_HEAD = "ref: refs/heads/.invalid";
+
+/** A small file's identity, times and text (a link's target, for a HEAD that is one); null when it isn't there. */
+async function fileState(path: string): Promise<{ id: string; text: string } | null> {
+	const file = await lstat(path, { bigint: true }).catch(absent);
+	if (file === null) return null;
+	const text = file.isSymbolicLink() ? await readlink(path) : await readFile(path, "utf8");
+	return { id: [file.dev, file.ino, file.size, file.mtimeNs, file.ctimeNs].join(" "), text };
+}
+
+/** Null for a file that isn't there; any other failure is thrown. */
+function absent(error: unknown): null {
+	const code = errorCode(error);
+	if (code === "ENOENT" || code === "ENOTDIR") return null;
+	throw error;
 }
 
 /** The real path, as the registry compares paths; the path as given when it can't be resolved. */

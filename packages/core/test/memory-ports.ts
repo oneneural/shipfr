@@ -70,6 +70,7 @@ import type {
 	FieldsEdit,
 	GitRead,
 	GitReader,
+	HeadMark,
 	HomeFolders,
 	HomeListing,
 	HomeTarget,
@@ -2510,12 +2511,27 @@ export class MemoryGit implements GitReader {
 		tree.head = branch === null ? "1a2b3c4d5e6f7a8b9c0d1e2f3a4b5c6d7e8f9a0b" : null;
 	}
 
+	private treeOf(folder: string): MemoryWorktree | undefined {
+		return this.worktrees
+			.filter((t) => folder === t.root || folder.startsWith(`${t.root}/`))
+			.sort((a, b) => b.root.length - a.root.length)[0];
+	}
+
+	/** Set by a test: HEAD's files can't be read, so there is no mark. */
+	unmarked = false;
+
+	async headMark(folder: string): Promise<HeadMark | null> {
+		if (this.unmarked) return null;
+		const tree = this.treeOf(folder);
+		return tree === undefined
+			? { root: null, state: "" }
+			: { root: tree.root, state: JSON.stringify([tree.commonDir, tree.branch, tree.head]) };
+	}
+
 	async inspect(folder: string): Promise<GitRead> {
 		this.calls += 1;
 		if (this.unavailable !== undefined) return { kind: "unavailable", message: this.unavailable };
-		const tree = this.worktrees
-			.filter((t) => folder === t.root || folder.startsWith(`${t.root}/`))
-			.sort((a, b) => b.root.length - a.root.length)[0];
+		const tree = this.treeOf(folder);
 		if (tree === undefined) return { kind: "none" };
 		return { kind: "worktree", ...tree };
 	}

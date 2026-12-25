@@ -68,7 +68,7 @@ import {
 import { revisionRequired, WHOLE_BODY } from "./revision-required.ts";
 import { wholeSeconds } from "./time.ts";
 import { statesOf } from "./workflow.ts";
-import { decorate, gateWrite } from "./worktree.ts";
+import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 
 // The release writes (ADR 0031, calls 5 and 6): create, edit, ship and roll back, each one write of the release file.
@@ -135,10 +135,7 @@ export async function createRelease(
 		key.value === null
 			? null
 			: { key: key.value, operation: "release.create" as const, projectUid: project.uid, input };
-	return ports.locks.withProjectLock(project.uid, async () => {
-		// A paused project writes nothing and settles no journal entry (ADR 0008).
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		return decorate(
 			await journaledWrite(ports, project, "release.create", keyed, async (session) => {
 				// Read again under the lock: another writer may have changed the project since it was resolved.
@@ -295,9 +292,7 @@ export async function editRelease(
 		}
 	}
 
-	const shipped = await ports.locks.withProjectLock(project.uid, async () => {
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	const shipped = await withWriteLock(ports, project, async (gate) => {
 		return decorate(
 			await journaledWrite<ReleaseEdit>(ports, project, "release.edit", keyed, (session) =>
 				edit(ports, project, ref.value, asked.value, expected.value, open, session),
@@ -343,9 +338,7 @@ async function preflight(
 	expected: string | null,
 	key: string | null,
 ): Promise<Outcome<OpenPlan | null>> {
-	return ports.locks.withProjectLock(project.uid, async () => {
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async () => {
 		const releases = await loadReleases(ports.content, project);
 		if (!releases.ok) return releases;
 		const found = findRelease(releases.value, ref, project);

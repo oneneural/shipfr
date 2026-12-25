@@ -27,7 +27,7 @@ import type {
 	RuntimeStore,
 } from "./ports.ts";
 import { DESCRIPTOR_FILE, entryOf, viewProject } from "./project-view.ts";
-import { decorate, gateWrite } from "./worktree.ts";
+import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 
 interface MountPorts {
@@ -289,9 +289,7 @@ function descriptorWrite(
 	expected: string | null,
 	decide: (current: ProjectDetail) => Promise<Decided | Outcome<never>>,
 ): Promise<Outcome<DocMountResult>> {
-	return ports.locks.withProjectLock(project.uid, async () => {
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		const written = await journaledWrite<DocMountResult>(
 			ports,
 			project,

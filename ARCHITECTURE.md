@@ -102,7 +102,7 @@ The ShipFR home (`~/ShipFR` by default) is a separate folder of project folders 
 
 Every change, from any client, goes through one core command:
 
-1. Resolve the project and the actor, and take the project lock.
+1. Resolve the project and the actor, ask Git which branch the project's checkout is on, and take the project lock. A branch switch since Git answered lets go of the lock and asks again ([ADR 0008](docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md)).
 2. Settle any write a killed process left behind, then take the idempotency key, if the call has one.
 3. Read the current bytes and their revision (a content hash). Check the expected revision, the claim and the workflow; a mismatch returns a typed conflict with the current revision.
 4. Compute the new bytes as a splice of the original source, and record the planned write, with its key, in the journal.

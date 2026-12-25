@@ -52,7 +52,7 @@ import { refuseTranscripts } from "./retention.ts";
 import { loadIssueReviews } from "./reviews.ts";
 import { wholeSeconds } from "./time.ts";
 import { isSingleLine } from "./values.ts";
-import { decorate, gateWrite } from "./worktree.ts";
+import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 
 interface EvidencePorts {
@@ -148,10 +148,7 @@ export async function addEvidence(
 						idempotency_key: key.value,
 					},
 				};
-	return ports.locks.withProjectLock(project.uid, async () => {
-		// A paused project writes nothing and settles no journal entry (ADR 0008).
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		return decorate(
 			await journaledWrite<EvidenceAdd>(ports, project, "evidence.add", keyed, async (session) => {
 				const current = await viewProject(ports.content, entryOf(project));

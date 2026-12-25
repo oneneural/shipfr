@@ -23,7 +23,7 @@ import { caught, failure, success } from "./outcome.ts";
 import type { Ports, RecordRemove } from "./ports.ts";
 import { retentionOf } from "./retention.ts";
 import { statesOf } from "./workflow.ts";
-import { decorate, gateWrite } from "./worktree.ts";
+import { decorate, withWriteLock } from "./worktree.ts";
 
 // `shipfr prune` (ADR 0033, SHIP-201, call 9-A): evidence and finished executions are project files, so only a person
 // removes them, each one only if its bytes are still the ones that person was shown. Reviews, comments, requests, Git
@@ -96,9 +96,7 @@ export async function pruneProject(
 			listed.value.warnings,
 		);
 	}
-	return ports.locks.withProjectLock(project.uid, async () => {
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		const listed = await candidatesOf(ports, project, ages);
 		if (!listed.ok) return listed;
 		const byPath = new Map(listed.value.candidates.map((one) => [one.file.path, one]));

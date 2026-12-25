@@ -143,6 +143,18 @@ The user's agent profiles ([ADR 0014](../../../docs/adr/0014-agent-profiles-exec
 - **`locks/<project-uid>.lock`** in the data folder, one per project, so nothing appears in the project or in `git status` (ADR 0001). `locks/` is created, mode 0700, by the first write; reads never create it.
 - Each write to a project's files holds its lock while core reads the files, decides and the store writes.
   The lock file works like `config.lock`: O_EXCL, the owner's pid, host, token and [computer](#whose-lock-it-is), a holder certainly gone broken, any other waited for about 2 seconds (again for each new holder, about 20 seconds in all), then `store.locked` (retryable, exit 6).
+- **No process runs under it.** A write asks Git for the checkout's branch before it takes the lock, since Git may take seconds to answer and another writer gives a holder 2 ([ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md#2026-12-25-git-is-asked-before-the-project-lock-ship-401), [asking Git](#asking-git)). What an edit does while it holds the lock, in order, and why it must be there:
+
+  | Under the lock | Why there |
+  | --- | --- |
+  | Reads the registry's entry | An archive or a relocation takes this lock, so what it did before is seen |
+  | Reads the mark of the checkout's HEAD, from files | A branch switch since Git was asked: the write lets go of the lock and asks again |
+  | Settles [interrupted writes](#the-write-journal) and takes the idempotency key | An open entry belongs to a dead writer only while no live one can hold the lock |
+  | Reads the descriptor, the workflow, the issues and what the edit names again, and checks the claim and the revision | Another writer may have changed them while this one waited, and a new owner can't be granted until it ends |
+  | Records the entry, writes and flushes the temporary file, checks the revision again, renames, flushes the folder and ends the entry | No other ShipFR writer comes between the check and the rename |
+  | Reads the file back, records the activity and tells the watchers | Changes are told in the order they were written |
+
+  Git is still asked under the lock by `project relocate`, which records where the queue lives now, and by a write whose HEAD has no mark or changed three times while it waited.
 - The lock keeps ShipFR processes that share a data folder from interleaving. It can't stop an editor or another program; the revision checks below cover them.
 - While the service runs, its reconcile of outside changes (ADR 0006) takes the same lock, only when it found a file that differs, while it reads those files again; a write waits for it.
   Watching itself (`watchProjectFolders`) writes nothing, in the project or the data folder, and its `check()` only lists `issues/`, `workflows/`, `milestones/`, `epics/`, `cycles/`, `releases/`, `views/`, `comments/`, `reviews/`, `evidence/` and `git-links/` and takes each file's `lstat`, opening none,
@@ -642,6 +654,8 @@ A detached HEAD asks once more for its commit, an unborn branch for its ref (`gi
 Paths come back as real paths.
 A folder outside a work tree (or a bare repository, or a folder that doesn't exist) is `none`; no `git` binary, a timeout or any other failure is `unavailable`.
 It only reads: no lock, no index refresh, no hook.
+`headMark(folder)` ([ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md#2026-12-25-git-is-asked-before-the-project-lock-ship-401)) runs no process: it finds the nearest `.git` as Git does and gives the work tree's root and a state made of its HEAD file and, for reftable, its list of tables (their text, inode, size and times). Two equal marks mean HEAD didn't move between them, a switch away and back included.
+It never says which branch HEAD is on, which only Git knows (ADR 0008), and is null when the files aren't laid out as expected.
 `origin(folder)` (ADR 0016) runs `git config --get remote.origin.url` the same way, for `project bind` and the bind hint of `scope.no_project`; it never contacts the remote, and gives null without one or when Git can't be asked.
 
 `checkout(folder, base)` reads a checkout for `issue link --checkout` ([ADR 0028](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md#2026-12-06-the-checkout-capture-ship-3312)), the same way, with these commands in this order:

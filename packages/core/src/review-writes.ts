@@ -31,7 +31,7 @@ import type {
 import { entryOf, viewProject } from "./project-view.ts";
 import { wholeSeconds } from "./time.ts";
 import { isSingleLine } from "./values.ts";
-import { decorate, gateWrite } from "./worktree.ts";
+import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 
 interface ReviewPorts {
@@ -103,10 +103,7 @@ export async function reviewPlan(
 						idempotency_key: key.value,
 					},
 				};
-	return ports.locks.withProjectLock(project.uid, async () => {
-		// A paused project writes nothing and settles no journal entry (ADR 0008).
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		return decorate(
 			await journaledWrite<ReviewAdd>(ports, project, "review.add", keyed, async (session) => {
 				// Read again under the lock: the plan may have changed since the person was shown it.

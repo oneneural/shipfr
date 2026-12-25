@@ -1471,8 +1471,24 @@ export type PlacesRead =
 	/** One place per asked commit, in the order asked. */
 	| { readonly kind: "places"; readonly places: readonly Place[] };
 
+/**
+ * What a folder's HEAD looked like at one moment (SHIP-401): two equal marks mean no branch switch, rename or detach came
+ * between them, so what Git said between them still holds. It never says which branch that is: only Git does (ADR 0008).
+ */
+export interface HeadMark {
+	/** The real path of the work tree the folder is in, as its files show it; null outside Git. */
+	readonly root: string | null;
+	/** Compared only with another mark's. */
+	readonly state: string;
+}
+
 export interface GitReader {
 	inspect(folder: string): Promise<GitRead>;
+	/**
+	 * The mark of `folder`'s HEAD, from files alone: no process runs, so it is quick enough to read under a lock. Null
+	 * when the files can't be read or aren't laid out as expected.
+	 */
+	headMark(folder: string): Promise<HeadMark | null>;
 	/**
 	 * The URL of the `origin` remote of the repository holding `folder`, as Git's configuration says it; null when
 	 * there is none, the folder is in no repository, or Git can't be asked (ADR 0016).

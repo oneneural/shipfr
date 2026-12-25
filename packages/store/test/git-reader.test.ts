@@ -117,6 +117,78 @@ describe("asking Git where a folder is", spawns, () => {
 		expect(await s.reader.inspect(bare)).toStrictEqual({ kind: "none" });
 	});
 
+	it("marks HEAD: the same until a switch, a detach or a rename, in each kind of repository (SHIP-401)", async () => {
+		const s = scratch();
+		for (const [name, init] of [
+			["files", []],
+			["tables", ["--ref-format=reftable"]],
+		] as const) {
+			const repo = s.repo(name, ...init);
+			mkdirSync(join(repo, "src"));
+			const mark = async (folder: string) => {
+				const read = await s.reader.headMark(folder);
+				if (read === null) throw new Error(`no mark for ${folder}`);
+				return read;
+			};
+			const unborn = await mark(repo);
+			expect(unborn.root).toBe(repo);
+			expect(await mark(repo)).toStrictEqual(unborn);
+			s.git(repo, "symbolic-ref", "HEAD", "refs/heads/other");
+			expect(await mark(repo)).not.toStrictEqual(unborn);
+			s.git(repo, "symbolic-ref", "HEAD", "refs/heads/main");
+			s.commit(repo);
+			const wt = join(s.root, `${name}-wt`);
+			s.git(repo, "worktree", "add", "-q", wt, "-b", "feat");
+
+			for (const [folder, root] of [
+				[repo, repo],
+				[join(repo, "src"), repo],
+				[wt, wt],
+			] as const) {
+				const seen = [await mark(folder)];
+				expect(seen[0]?.root).toBe(root);
+				expect(await mark(folder)).toStrictEqual(seen[0]);
+				for (const change of [
+					["switch", "-q", "-c", `new-${seen.length}-${root === wt}-${folder === repo}`],
+					["switch", "-q", "--detach"],
+					["switch", "-q", root === wt ? "feat" : "main"],
+					["branch", "-m", root === wt ? "feat" : "main", "renamed"],
+					["branch", "-m", "renamed", root === wt ? "feat" : "main"],
+				]) {
+					s.git(folder, ...change);
+					seen.push(await mark(folder));
+				}
+				// Each one differs from every other: a switch away and back is seen too.
+				expect(new Set(seen.map((read) => read.state)).size).toBe(seen.length);
+			}
+		}
+	});
+
+	it("keeps a mark through a commit and a switch in another worktree", async () => {
+		const s = scratch();
+		const repo = s.repo("repo");
+		s.commit(repo);
+		s.git(repo, "worktree", "add", "-q", "../wt", "-b", "feat");
+		const mark = await s.reader.headMark(repo);
+		s.commit(repo);
+		s.git(join(s.root, "wt"), "switch", "-q", "-c", "feat-2");
+		expect(await s.reader.headMark(repo)).toStrictEqual(mark);
+	});
+
+	it("gives a mark without a work tree outside Git, and none where the files can't say", async () => {
+		const s = scratch();
+		const plain = join(s.root, "plain");
+		mkdirSync(plain);
+		expect(await s.reader.headMark(plain)).toStrictEqual({ root: null, state: "" });
+		expect(await s.reader.headMark(join(s.root, "gone"))).toBeNull();
+		mkdirSync(join(plain, ".git"));
+		expect(await s.reader.headMark(plain)).toBeNull();
+		const odd = join(s.root, "odd");
+		mkdirSync(odd);
+		writeFileSync(join(odd, ".git"), "not a pointer\n");
+		expect(await s.reader.headMark(odd)).toBeNull();
+	});
+
 	it("says none outside a repository and for a folder that doesn't exist", async () => {
 		const s = scratch();
 		const plain = join(s.root, "plain");

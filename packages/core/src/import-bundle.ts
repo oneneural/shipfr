@@ -91,7 +91,7 @@ import type { BundleReader, Clock, ContentReader, MarkdownFile, Ports } from "./
 import { entryOf, viewProject } from "./project-view.ts";
 import { wholeSeconds } from "./time.ts";
 import { isIssueType } from "./values.ts";
-import { decorate, gateWrite } from "./worktree.ts";
+import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectReadable, checkProjectWritable } from "./writable.ts";
 
 /**
@@ -1062,9 +1062,7 @@ export async function initBundleImport(
 	// A file's namespace follows the config's name (the reader's by default), so a second sheet imported with --name
 	// gets UIDs of its own rather than the first one's.
 	const namespace = namespaceOf(reader === "bundle" ? summary.name : name.value.slice(0, -3));
-	return ports.locks.withProjectLock(project.uid, async () => {
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		// One journaled write: a write that stopped mid-way (an earlier --init) is settled before the file is read.
 		const made = await journaledWrite<BundleImportInit>(
 			ports,
@@ -1524,9 +1522,7 @@ export async function applyBundleImport(
 	}
 	const givenSource = input.source_revision as string;
 	const givenConfig = input.config_revision as string;
-	return ports.locks.withProjectLock(project.uid, async () => {
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		return decorate(
 			await journaledWrite(ports, project, "import.bundle", null, async (session) => {
 				const current = await viewProject(ports.content, entryOf(project));
