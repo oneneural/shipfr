@@ -14,9 +14,9 @@ import { canSeal, importSealKey, openValue, sealValue } from "./lib/sealed.ts";
  * formats). A change shows at once from memory, then is sealed and written in turn; a cookie another tab changed
  * meanwhile is opened first and the change applied to it, so two tabs don't undo each other's.
  */
-export type PrivateCookie = "shipfr_me" | "shipfr_recent_views";
+export type PrivateCookie = "shipfr_me" | "shipfr_recent_views" | "shipfr_open_in";
 
-const NAMES: readonly PrivateCookie[] = ["shipfr_me", "shipfr_recent_views"];
+const NAMES: readonly PrivateCookie[] = ["shipfr_me", "shipfr_recent_views", "shipfr_open_in"];
 
 /** The cookie that holds a private preference sealed. */
 function sealedName(name: PrivateCookie): `${PrivateCookie}_sealed` {

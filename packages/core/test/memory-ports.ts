@@ -68,6 +68,7 @@ import type {
 	ExecutionWrite,
 	FieldEdit,
 	FieldsEdit,
+	FolderNow,
 	GitRead,
 	GitReader,
 	HeadMark,
@@ -507,6 +508,19 @@ export class MemoryContent implements ContentStore {
 	async resolveDirectory(base: string, path: string): Promise<string | null> {
 		const resolved = this.real(posix.resolve(base, path));
 		return this.folders.has(resolved) ? resolved : null;
+	}
+
+	/** The folders whose disk doesn't answer. */
+	readonly silent = new Set<string>();
+	/** Every folder asked about with `folderNow`. */
+	readonly foldersAsked: string[] = [];
+
+	async folderNow(base: string, path: string): Promise<FolderNow> {
+		const asked = posix.resolve(base, path);
+		this.foldersAsked.push(asked);
+		if (this.silent.has(asked)) return { state: "unknown" };
+		const real = await this.resolveDirectory(base, path);
+		return real === null ? { state: "gone" } : { state: "there", path: real };
 	}
 
 	async folderExists(root: string, path: string): Promise<boolean> {

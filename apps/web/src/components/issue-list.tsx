@@ -25,6 +25,7 @@ import { type IssueScope, issueTarget, listKey } from "../view.ts";
 import { AssigneeDelegate } from "./assignee-delegate.tsx";
 import { BlockedBadge } from "./blocked-badge.tsx";
 import { ClaimBadge } from "./claim-badge.tsx";
+import { RowOpenIn } from "./open-in-button.tsx";
 import { PickBox } from "./pick-box.tsx";
 import { PriorityIcon } from "./priority-icon.tsx";
 import { Progress } from "./progress.tsx";
@@ -279,6 +280,15 @@ const IssueItem = memo(function IssueItem(props: IssueItemProps): ReactElement {
 			)}
 			<DropLine at={line} />
 			<IssueRow {...props} />
+			{issue.id === null ? null : (
+				<RowOpenIn
+					project={props.project}
+					issue={ref}
+					name={issue.id}
+					tabbable={props.tabbable}
+					className="top-1 right-2.5"
+				/>
+			)}
 		</li>
 	);
 });

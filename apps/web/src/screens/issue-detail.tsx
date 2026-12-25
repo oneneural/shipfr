@@ -63,6 +63,7 @@ import {
 import { IssuePlanReview, PLAN_STATE_LABEL } from "../components/issue-plan.tsx";
 import { IssueRequests } from "../components/issue-requests.tsx";
 import { Markdown } from "../components/markdown.tsx";
+import { OpenInButton } from "../components/open-in-button.tsx";
 import { PriorityIcon, priorityText } from "../components/priority-icon.tsx";
 import { Problems } from "../components/problems.tsx";
 import { Progress } from "../components/progress.tsx";
@@ -388,15 +389,20 @@ export function IssueDetailPanel({
 			<div data-open-issue="" className="flex h-full min-h-0 flex-col">
 				<div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b px-5">
 					<span className="truncate font-mono text-[13px]">{heading}</span>
-					<Button
-						variant="outline"
-						size="sm"
-						onClick={onClose}
-						aria-label="Close the issue (Escape)"
-					>
-						Close
-						<Kbd>Esc</Kbd>
-					</Button>
+					<div className="flex shrink-0 items-center gap-2">
+						{shown?.issue.id == null || gone ? null : (
+							<OpenInButton project={project} issue={issueRef} name={heading} />
+						)}
+						<Button
+							variant="outline"
+							size="sm"
+							onClick={onClose}
+							aria-label="Close the issue (Escape)"
+						>
+							Close
+							<Kbd>Esc</Kbd>
+						</Button>
+					</div>
 				</div>
 				<div className="@container min-h-0 flex-1 overflow-y-auto">
 					{gone ? (

@@ -176,6 +176,7 @@ const actions = () => ({
 	createRelease: vi.fn<CommandActions["createRelease"]>(),
 	toggleSidebar: vi.fn<CommandActions["toggleSidebar"]>(),
 	control: vi.fn<CommandActions["control"]>(),
+	openIn: vi.fn<CommandActions["openIn"]>(),
 	bulkEdit: vi.fn<NonNullable<CommandActions["bulkEdit"]>>(),
 	undoMove: vi.fn<NonNullable<CommandActions["undoMove"]>>(),
 });
@@ -189,6 +190,20 @@ describe("the command registry (SHIP-299.1)", () => {
 		const act = actions();
 		COMMANDS.find((c) => c.id === "move.redo")?.run?.(context(), act);
 		expect(act.undoMove).toHaveBeenCalledWith("redo");
+	});
+
+	it("opens the issue in focus in a tool, even one ShipFR can't write (SHIP-418)", () => {
+		expect(ids(context())).not.toContain("issue.open-in");
+		const issue = focus({ editable: false });
+		expect(ids(context({ issue }))).toContain("issue.open-in");
+		expect(ids(context({ issue: focus({ id: null }) }))).not.toContain("issue.open-in");
+		const act = actions();
+		COMMANDS.find((c) => c.id === "issue.open-in")?.run?.(context({ issue }), act);
+		expect(act.openIn).toHaveBeenCalledWith(issue);
+		for (const typed of ["codex", "vs code", "claude desktop", "copy prompt"]) {
+			const found = paletteSections(context({ issue }), typed, { issues: [], hits: undefined });
+			expect(keys(found)).toContain("command:issue.open-in");
+		}
 	});
 
 	it("names each command once, each shortcut read from the map (SHIP-299.2)", () => {

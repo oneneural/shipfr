@@ -18,7 +18,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - `data`: `projects` (this page, each with its `location`: `home` or `folder`, and `archived_at`: archived projects are listed too), `home`, `total`, `next_cursor`
 - `project_show`, as `shipfr project show`
   - Arguments: none
-  - `data`: `ProjectDetail`, with the descriptor's `revision` and its `repositories`, each with where it is bound on this machine (`local`, or null)
+  - `data`: `ProjectDetail`, with the descriptor's `revision` and its `repositories`, each with where it is bound on this machine (`local`, or null), whose `folder` is null when the bound folder isn't on the disk now
 - `workflow_show`, as `shipfr workflow show`
   - Arguments: none
   - `data`: `WorkflowView`: where the workflow comes from (`source`, `file` and its `revision`), its `states` in workflow order (`slug`, `label`, `category`, `order`, `next`, `requires`), `definition_of_done`, `valid` and `diagnostics`
@@ -157,7 +157,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - `data`: `IssueClaim` with `change: "released"`, or `none` when this session held no claim on it; `execution` (`change: "ended"`) when it ended the live execution
 - `execution_list`, as `shipfr execution list`
   - Arguments: `issue?`, `agent?` (a profile name), `live?` (true: running or waiting; false: the others), `limit?` (1 to 100, default 20), `cursor?`
-  - `data`: `ExecutionList`: this page's `executions`, newest first (bounded rows: each with its `phase`, its `latest` progress report, handoff or submit as short plain text, while waiting its `blocker`, its `runner`, its latest `workspace`, its `worktree_path` on this machine and its `overlaps` with other live attempts; never the whole text), `total`, `next_cursor`
+  - `data`: `ExecutionList`: this page's `executions`, newest first (bounded rows: each with its `phase`, its `latest` progress report, handoff or submit as short plain text, while waiting its `blocker`, its `runner`, its latest `workspace`, its `worktree_path` on this machine and its `overlaps` with other live attempts; with `issue`, a live row's `work_folder`, the folder of that work tree to start in, or null when it isn't on the disk now; never the whole text), `total`, `next_cursor`
 - `activity_list`, as `shipfr activity`
   - Arguments: `all?` (true: every project), `actor?` (an actor or agent profile, any case), `kind?` (a list of activity kinds, such as `issue.moved` and `comment.added`), `limit?` (1 to 200, default 50), `cursor?`
   - `data`: `ActivityList`: this page's `entries`, newest first (each with `cursor`, `at`, `kind`, `origin`, `project`, `actor`, `agent`, `issue` with its current `title`, `document`, `comment`, `execution`, `fields` and `move`), `workflow_states` (each named project's workflow states by UID, to show a move's statuses by label), `next_cursor`, and `retention` (90 days, 100,000 entries); the same entries as `shipfr activity --json` ([activity](../../cli/docs/output.md#activity), [ADR 0024](../../../docs/adr/0024-activity-is-a-machine-local-log.md))

@@ -21,6 +21,11 @@ export interface RepositoryLocal {
 	readonly common_dir: string;
 	/** The real absolute path of the work tree root `project bind` ran in: the bound checkout. */
 	readonly path: string;
+	/**
+	 * The folder of that checkout the binding covers (`path_base`, else its root), when it is on the disk now; null when
+	 * it isn't, or the disk doesn't say in time (SHIP-418). Only `showProject` looks, so only its answer has it.
+	 */
+	readonly folder?: string | null;
 }
 
 /**

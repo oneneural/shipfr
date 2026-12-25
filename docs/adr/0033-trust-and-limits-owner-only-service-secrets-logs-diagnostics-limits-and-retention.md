@@ -306,7 +306,7 @@ A **transcript reference** is a link in an execution entry (`links`) or an evide
 | `shipfr-diagnostics-<time>.json` | where the person runs it | 0600 | SHIP-346.6 |
 | `index.sqlite` schema 12 | the data folder | as today | SHIP-346.4 |
 | `activity.sqlite` schema 6 | the data folder | as today | SHIP-346.4 (`allow_secret`); its prune kinds SHIP-346.8 |
-| `shipfr_me_sealed`, `shipfr_recent_views_sealed` | the browser's cookies | | SHIP-346.3 |
+| `shipfr_me_sealed`, `shipfr_recent_views_sealed`, `shipfr_open_in_sealed` | the browser's cookies | | SHIP-346.3, SHIP-418 |
 
 | Route, command or tool | Reach |
 | --- | --- |
@@ -536,3 +536,7 @@ Built as [decided](#retention-ship-201-call-9), through SHIP-346.7's settings: `
 ## 2026-12-09: The owner check and the data folder on Windows (ADR 0036)
 
 Call 2-A's "Windows serves as today until slice 5" ends. Windows gets the owner check: the peer's PID from `netstat -ano`, then `tasklist` filtered by that PID and the owner, failing closed within 2 s, if a spike on the Windows runner shows it refuses a second user. If it can't, Windows keeps `owner_check: unavailable` and is claimed for single-user machines only. The data folder's ACL is set with `icacls` to the user, SYSTEM and Administrators at creation, and `doctor` checks it. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#the-owner-check-on-windows-ship-61-call-4) records both.
+
+## 2026-12-26: A third sealed preference (SHIP-418)
+
+`shipfr_open_in_sealed` keeps, for each project, which of its folders a coding tool opens in, by the project's UID and the repository's key ([ADR 0020](0020-browser-writes.md#2026-12-26-the-folder-an-issue-opens-in-ship-418)). A key can be a client's or an unannounced product's name, so it is sealed as the other two are, at most 2,800 bytes before sealing. It holds no path. It is new, so there is no plain cookie to move.

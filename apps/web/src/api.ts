@@ -17,6 +17,7 @@ import {
 	EXECUTION_LIST_MAX,
 	type ExecutionList,
 	type ExecutionShow,
+	type ExecutionSummary,
 	type GitLinkList,
 	type HealthReport,
 	type HomeInfo,
@@ -45,6 +46,7 @@ import {
 } from "@shipfr/contracts";
 import { infiniteQueryOptions, keepPreviousData, queryOptions } from "@tanstack/react-query";
 import type { ImageSource } from "./images.ts";
+import { type IssuePrompt, issuePrompt, PROMPT_TARGETS, type PromptPlace } from "./issue-prompt.ts";
 import { PAUSE_POLL_MS, type Pause, pauseOf } from "./paused.ts";
 import { confirmingSecrets } from "./secret-confirm.ts";
 import { ApiError, unwrap } from "./state.ts";
@@ -242,6 +244,52 @@ export const issueExecutionQuery = (projectUid: string, issueRef: string) =>
 			if (newest === undefined) return null;
 			return unwrap(service.showExecution({ scope, ref: newest.uid ?? newest.id, limit: 1 }));
 		},
+	});
+
+/**
+ * What the Open in menu needs of an issue (SHIP-418): its project's repositories and its live attempt, for the folder a
+ * tool opens in. Read each time the menu opens, never from before: a checkout may have gone since.
+ */
+export const openInQuery = (projectUid: string, issueRef: string) =>
+	queryOptions({
+		queryKey: ["project", projectUid, "open-in", issueRef],
+		queryFn: async (): Promise<{
+			readonly project: ProjectDetail;
+			readonly attempt: ExecutionSummary | null;
+		}> => {
+			const scope = { cwd: NO_FOLDER, project: projectUid };
+			const [project, live] = await Promise.all([
+				unwrap(service.showProject(scope)),
+				unwrap(service.listExecutions({ scope, issue: issueRef, live: true, limit: 1 })),
+			]);
+			return { project, attempt: live.executions[0] ?? null };
+		},
+		staleTime: 0,
+		gcTime: 0,
+	});
+
+/** The prompt an issue opens `target` with (SHIP-419), from its context pack as it is now. */
+export const promptQuery = (
+	projectUid: string,
+	issueRef: string,
+	target: keyof typeof PROMPT_TARGETS,
+	place: PromptPlace,
+) =>
+	queryOptions({
+		queryKey: ["project", projectUid, "open-in-prompt", issueRef, target],
+		queryFn: (): Promise<IssuePrompt> =>
+			unwrap(
+				issuePrompt(PROMPT_TARGETS[target], place, (budget_bytes) =>
+					service.issueContext({
+						scope: { cwd: NO_FOLDER, project: projectUid },
+						ref: issueRef,
+						budget_bytes,
+					}),
+				),
+			),
+		staleTime: 0,
+		gcTime: 0,
+		retry: false,
 	});
 
 /** One execution and its entries, newest first, a page at a time (the execution page, SHIP-314.1). */

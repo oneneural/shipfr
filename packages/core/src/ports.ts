@@ -190,6 +190,12 @@ export interface MachinePaths {
 	join(folder: string, ...parts: readonly string[]): string;
 }
 
+/** Whether a folder is on the disk now: its real path, not there, or not told in time (or not allowed to look). */
+export type FolderNow =
+	| { readonly state: "there"; readonly path: string }
+	| { readonly state: "gone" }
+	| { readonly state: "unknown" };
+
 /** Reading project files. Read operations get only this, so they can't write (SHIP-45). */
 export interface ContentReader {
 	/**
@@ -204,6 +210,11 @@ export interface ContentReader {
 	readonly paths?: MachinePaths;
 	/** The real path of the folder at `path` resolved against `base`, or null when there is no such folder. */
 	resolveDirectory(base: string, path: string): Promise<string | null>;
+	/**
+	 * Whether a folder is at `path` against `base` now, for a read that only says so: it never fails, and answers
+	 * `unknown` within a fixed time when the disk doesn't, as a network mount that went away (SHIP-418).
+	 */
+	folderNow(base: string, path: string): Promise<FolderNow>;
 	/**
 	 * True when a folder is at `path`, relative to the project root and `/`-separated, a link to one included: a write
 	 * refuses only the folders it would make that Windows can't hold (ADR 0036).

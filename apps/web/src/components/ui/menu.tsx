@@ -39,8 +39,11 @@ export function MenuContent({
 	side = "bottom",
 	align = "start",
 	sideOffset = 4,
+	anchor,
 	...props
 }: ComponentProps<typeof BaseMenu.Popup> & {
+	/** For a menu with no trigger of its own: the element it opens beside. */
+	anchor?: Element | null;
 	/** `inline-end` for a submenu, beside its item. */
 	side?: "top" | "bottom" | "inline-end";
 	align?: "start" | "center" | "end";
@@ -53,6 +56,7 @@ export function MenuContent({
 				side={side}
 				align={align}
 				sideOffset={sideOffset}
+				{...(anchor === undefined ? {} : { anchor })}
 			>
 				<BaseMenu.Popup
 					data-slot="menu-content"

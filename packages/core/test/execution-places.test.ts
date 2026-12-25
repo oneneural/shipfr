@@ -639,3 +639,119 @@ describe("the workspace (ADR 0030)", () => {
 		expect(shown.execution.workspace).toMatchObject({ n: 1, isolation: "shared" });
 	});
 });
+
+describe("the folders an issue's work is in (SHIP-418)", () => {
+	const TREE = "/code/wt-42";
+	const started = async (changes: Parameters<typeof checkout>[0] = {}) => {
+		const t = atlas();
+		t.content.folder(CODE).folder(CODE_GIT).folder(TREE);
+		t.ports.git.checkoutReads.set(TREE, checkout({ root: TREE, ...changes }));
+		value(
+			await t.api.startExecution({
+				scope: { cwd: ROOT },
+				ref: "ATL-42",
+				holder: A,
+				folder: TREE,
+			}),
+		);
+		t.content.foldersAsked.length = 0;
+		return t;
+	};
+	const live = async (t: ReturnType<typeof atlas>) =>
+		value(await t.api.listExecutions({ scope: { cwd: ROOT }, issue: "ATL-42", live: true }))
+			.executions[0];
+
+	it("gives a live attempt's work tree for one issue, and null once it is gone or doesn't answer", async () => {
+		const t = await started();
+		expect(await live(t)).toMatchObject({ worktree_path: TREE, work_folder: TREE });
+		t.content.silent.add(TREE);
+		expect(await live(t)).toMatchObject({ worktree_path: TREE, work_folder: null });
+		t.content.silent.clear();
+		t.content.folders.delete(TREE);
+		expect(await live(t)).toMatchObject({ worktree_path: TREE, work_folder: null });
+	});
+
+	it("looks at no folder for a longer list, and gives it no such key", async () => {
+		const t = await started();
+		const listed = value(await t.api.listExecutions({ scope: { cwd: ROOT }, live: true }));
+		expect(listed.executions).toHaveLength(1);
+		expect(listed.executions[0]).not.toHaveProperty("work_folder");
+		expect(t.content.foldersAsked).toStrictEqual([]);
+	});
+
+	it("starts at the binding's path_base in the work tree", async () => {
+		const t = await started();
+		t.content.descriptor(
+			ROOT,
+			descriptorText(ATLAS_UID, "ATL", "Atlas", [
+				"repositories:",
+				"  - key: atlas",
+				"    path_base: apps/web",
+			]),
+		);
+		expect(await live(t)).toMatchObject({ work_folder: null });
+		t.content.folder(`${TREE}/apps/web`);
+		expect(await live(t)).toMatchObject({ work_folder: `${TREE}/apps/web` });
+	});
+
+	it("is null for a work tree of a repository the project doesn't have", async () => {
+		const t = await started({
+			commonDir: "/code/other/.git",
+			gitDir: "/code/other/.git",
+			origin: null,
+		});
+		expect(await live(t)).toMatchObject({ worktree_path: TREE, work_folder: null });
+	});
+
+	it("starts at the project's own folder when its records are in a folder of its repository", async () => {
+		const mono = "/code/mono";
+		const root = `${mono}/apps/atlas`;
+		const content = new MemoryContent()
+			.descriptor(root, descriptorText(ATLAS_UID, "ATL", "Atlas"))
+			.issue(root, "ATL-42-login.md", issueText(42))
+			.folder(`${TREE}/apps/atlas`);
+		const ports = memoryPorts(
+			content,
+			new MemoryRegistry().with({
+				uid: ATLAS_UID,
+				path: root,
+				added_at: "2026-11-01T09:00:00Z",
+				git: { common_dir: `${mono}/.git`, branch: "refs/heads/main" },
+			}),
+		);
+		ports.git.add(mono, `${mono}/.git`, "main");
+		ports.git.checkoutReads.set(
+			TREE,
+			checkout({ root: TREE, commonDir: `${mono}/.git`, gitDir: `${mono}/.git/worktrees/wt-42` }),
+		);
+		let next = 0x601;
+		const api = createShipfr({ ...ports, ids: { uuid: () => uid(next++) } });
+		const scope = { cwd: root };
+		value(await api.startExecution({ scope, ref: "ATL-42", holder: A, folder: TREE }));
+		const [row] = value(
+			await api.listExecutions({ scope, issue: "ATL-42", live: true }),
+		).executions;
+		expect(row).toMatchObject({ worktree_path: TREE, work_folder: `${TREE}/apps/atlas` });
+	});
+
+	it("gives a bound checkout's folder on showProject, null once gone, and no stale warning for a silent disk", async () => {
+		const t = atlas();
+		t.content.folder(CODE).folder(CODE_GIT);
+		const shown = async () => {
+			const answer = await t.api.showProject({ cwd: ROOT });
+			return [
+				value(answer).repositories?.[0]?.local?.folder,
+				(answer.ok ? answer.warnings : []).filter(({ code }) => code === "project.binding_stale")
+					.length,
+			];
+		};
+		expect(await shown()).toStrictEqual([CODE, 0]);
+		t.content.silent.add(CODE).add(CODE_GIT);
+		expect(await shown()).toStrictEqual([null, 0]);
+		t.content.silent.clear();
+		t.content.folders.delete(CODE);
+		expect(await shown()).toStrictEqual([null, 0]);
+		t.content.folders.delete(CODE_GIT);
+		expect(await shown()).toStrictEqual([null, 1]);
+	});
+});

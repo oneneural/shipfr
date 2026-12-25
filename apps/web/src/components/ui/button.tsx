@@ -2,7 +2,8 @@ import { cva, type VariantProps } from "class-variance-authority";
 import type { ComponentProps, ReactElement } from "react";
 import { cn } from "../../lib/cn.ts";
 
-const buttonVariants = cva(
+/** A button's classes, for a link that looks like one. */
+export const buttonVariants = cva(
 	"inline-flex shrink-0 select-none items-center justify-center gap-1.5 whitespace-nowrap rounded-sm font-medium text-sm transition-colors duration-100 ease-out disabled:pointer-events-none disabled:opacity-50 [&_svg]:pointer-events-none [&_svg]:size-4 [&_svg]:shrink-0",
 	{
 		variants: {

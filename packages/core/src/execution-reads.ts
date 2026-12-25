@@ -136,7 +136,10 @@ export async function listExecutions(
 	return success(
 		{
 			project: refOf(project),
-			executions: page.value.rows,
+			executions:
+				issue === null
+					? page.value.rows
+					: await withWorkFolders(content, project, liveness, page.value.rows),
 			total: rows.length,
 			next_cursor: page.value.next_cursor,
 		},
@@ -446,6 +449,44 @@ export async function liveExecutionOf(
 		asking,
 	};
 	return viewOfLive(summarize(file, liveness, issueId));
+}
+
+/** One issue's rows, each live one with the folder of its work tree to start in, when it is on the disk now (SHIP-418). */
+function withWorkFolders(
+	content: ContentReader,
+	project: ProjectDetail,
+	liveness: Liveness,
+	rows: readonly ExecutionSummary[],
+): Promise<ExecutionSummary[]> {
+	return Promise.all(
+		rows.map(async (row) => {
+			if (!isLive(row)) return row;
+			const base = row.worktree_path === null ? null : baseIn(project, row, liveness);
+			if (row.worktree_path === null || base === null) return { ...row, work_folder: null };
+			const now = await content.folderNow(row.worktree_path, base);
+			return { ...row, work_folder: now.state === "there" ? now.path : null };
+		}),
+	);
+}
+
+/**
+ * Where the project's work is inside an execution's work tree, relative to its root: a bound repository's `path_base`,
+ * or the project's own folder in its repository. Null for a work tree of a repository the project doesn't have.
+ */
+function baseIn(project: ProjectDetail, row: ExecutionSummary, liveness: Liveness): string | null {
+	const commonDir = commonDirOf(liveness, row.uid);
+	const repositories = project.repositories ?? [];
+	const bound =
+		repositories.find(({ local }) => commonDir !== null && local?.common_dir === commonDir) ??
+		// A clone known by its remote, which isn't the bound one.
+		repositories.find(({ key }) => key === row.workspace?.repository);
+	if (bound !== undefined) return bound.path_base ?? ".";
+	if (commonDir === null || project.git?.common_dir !== commonDir) return null;
+	// The main checkout's root holds `.git`; a project below it is as far below a work tree's root.
+	const root = /^(.+)[\\/]\.git$/.exec(commonDir)?.[1];
+	const below =
+		root !== undefined && project.path.startsWith(root) ? project.path.slice(root.length) : "";
+	return /^[\\/]./.test(below) ? below.slice(1) : ".";
 }
 
 /** The common Git directory this machine recorded for an execution (ADR 0030); null when none. */
