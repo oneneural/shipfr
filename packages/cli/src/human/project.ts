@@ -26,6 +26,7 @@ import {
 	tilde,
 	title,
 } from "./format.ts";
+import { printable } from "./plain.ts";
 
 // Human output of the project commands and `workspace`.
 
@@ -240,7 +241,8 @@ export function addResult(result: AddProjectResult, ctx: HumanContext): string {
  * The question `project add` asks at a terminal in a copy (ADR 0034), from `project.copy_found`'s details, with how
  * many files of the copy's `.shipfr/` would be ignored if it is attached.
  */
-export function copyQuestion(error: ShipfrError, ctx: HumanContext): string {
+export function copyQuestion(asked: ShipfrError, ctx: HumanContext): string {
+	const error = printable(asked);
 	const details = (error.details ?? {}) as {
 		key?: string | null;
 		uid?: string;
@@ -266,7 +268,8 @@ export function copyQuestion(error: ShipfrError, ctx: HumanContext): string {
 }
 
 /** The question `project relocate` asks at a terminal before an attached checkout's files become the queue. */
-export function differencesQuestion(error: ShipfrError, ctx: HumanContext): string {
+export function differencesQuestion(asked: ShipfrError, ctx: HumanContext): string {
+	const error = printable(asked);
 	const differs = (error.details?.differs ?? { paths: [], more: 0 }) as CheckoutDifferences;
 	const shown = differs.paths.map((path) => `  ${path}`);
 	const more = differs.more === 0 ? [] : [ctx.style.dim(`  and ${differs.more} more`)];

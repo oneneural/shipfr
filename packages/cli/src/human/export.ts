@@ -16,6 +16,7 @@ import {
 	shortRevision,
 	tilde,
 } from "./format.ts";
+import { plain } from "./plain.ts";
 
 // Human output of `export bundle` (SHIP-315.1) and `export archive` (SHIP-315.2): what each holds and where it went.
 
@@ -68,7 +69,7 @@ export function bundleExport(
 			]),
 		);
 		result.not_held.forEach((n, i) => {
-			lines.push(rows[i] ?? "", `    ${style.dim(n.message)}`);
+			lines.push(rows[i] ?? "", `    ${style.dim(plain(n.message))}`);
 		});
 	}
 	lines.push("");

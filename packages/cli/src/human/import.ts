@@ -26,6 +26,7 @@ import {
 	shWord,
 	tilde,
 } from "./format.ts";
+import { printable } from "./plain.ts";
 
 /** The readers of a file through `columns` or `paths` (SHIP-293.4), or of Markdown through `keys` (ADR 0034). */
 type ImportFileReader = "csv" | "json" | "markdown";
@@ -42,7 +43,7 @@ function columnsKey(reader: ImportFileReader): "columns" | "paths" | "keys" {
 
 // Human output of `import backlog-md` (ADR 0017) and `import bundle` (ADR 0019): the dry run's whole plan, in the order
 // a person checks it; what the import wrote; and every difference the check found. `import bundle --init` says what it
-// wrote and what is left to decide.
+// wrote and what is left to decide. A report printed before its error names the path given, so each is `printable`.
 
 const KIND_LABEL: Readonly<Record<ImportCountKind | ImportCheckKind | "workflow", string>> = {
 	issue: "issue",
@@ -165,7 +166,8 @@ function bundleView(
 }
 
 /** `import backlog-md`, whichever mode ran. */
-export function importResult(result: BacklogImportResult, ctx: HumanContext): string {
+export function importResult(given: BacklogImportResult, ctx: HumanContext): string {
+	const result = printable(given);
 	switch (result.mode) {
 		case "dry_run":
 			return importReport(result, ctx, backlogView(result, ctx, true));
@@ -178,10 +180,11 @@ export function importResult(result: BacklogImportResult, ctx: HumanContext): st
 
 /** `import bundle`, or `import csv|json` (SHIP-293.4), whichever mode ran. */
 export function bundleImportResult(
-	result: BundleImportResult,
+	given: BundleImportResult,
 	ctx: HumanContext,
 	reader: ImportFileReader | "bundle" = "bundle",
 ): string {
+	const result = printable(given);
 	switch (result.mode) {
 		case "init":
 			return bundleInit(result, ctx, reader);
@@ -623,7 +626,8 @@ const RECORD_NOUN: Readonly<Record<BundleRecordKind, string>> = {
 };
 
 /** `import check`: what the bundle is, its records, and each problem by line (ADR 0019). */
-export function bundleCheck(check: BundleCheck, ctx: HumanContext): string {
+export function bundleCheck(given: BundleCheck, ctx: HumanContext): string {
+	const check = printable(given);
 	const { style } = ctx;
 	const { bundle, source } = check;
 	const held = check.counts.filter((c) => c.records > 0);

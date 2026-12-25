@@ -16,6 +16,7 @@ import {
 	shortRevision,
 	statusLabel,
 } from "./format.ts";
+import { plain } from "./plain.ts";
 
 // Human output of plan reviews (ADR 0026).
 
@@ -152,7 +153,7 @@ function overrideLines(review: ReviewView): string[] {
 	return [
 		...(review.reason === null ? [] : [indent(`Reason   ${review.reason}`)]),
 		...(review.refused ?? []).map((reason, i) =>
-			indent(`${i === 0 ? "Skipped" : "       "}  ${reason.message}`),
+			indent(`${i === 0 ? "Skipped" : "       "}  ${plain(reason.message)}`),
 		),
 	];
 }
@@ -176,7 +177,7 @@ function reviewLines(review: ReviewView, ctx: HumanContext): string[] {
 	if (review.move !== null) lines.push(indent(`Move    ${moveText(review.move)}`));
 	if (review.reason !== null) lines.push(indent(`Reason  ${review.reason}`));
 	for (const [i, reason] of (review.refused ?? []).entries()) {
-		lines.push(indent(`${i === 0 ? "Skipped" : "       "} ${reason.message}`));
+		lines.push(indent(`${i === 0 ? "Skipped" : "       "} ${plain(reason.message)}`));
 	}
 	if (review.diagnostics.length > 0) lines.push(diagnosticLines(review.diagnostics, ctx));
 	if (review.body !== null && review.body !== "") lines.push(style.dim(indent(review.body)));

@@ -1,5 +1,6 @@
 import type { BulkChange, BulkItem, IssueBulkEdit } from "@shipfr/contracts";
 import { fileName, type HumanContext, projectLine, shown } from "./format.ts";
+import { plain } from "./plain.ts";
 
 // Human output of `issue bulk` (ADR 0031): the change, each issue's result under its project, and the counts.
 
@@ -64,13 +65,15 @@ export function issueBulk(result: IssueBulkEdit, ctx: HumanContext): string {
 			const outcome =
 				item.error === null
 					? verb[item.result]
-					: `${verb.failed}: ${item.error.code}: ${item.error.message}`;
+					: `${verb.failed}: ${item.error.code}: ${plain(item.error.message)}`;
 			lines.push(
-				`  ${what}  ${item.result === "failed" ? style.bold(outcome) : style.dim(outcome)}`,
+				item.result === "failed"
+					? `  ${plain(what)}  ${style.bold(outcome)}`
+					: `  ${what}  ${style.dim(outcome)}`,
 			);
 			// The item's own warnings, under its line, so a replayed or settled write is never mistaken for a fresh one.
 			for (const warning of item.warnings) {
-				lines.push(style.dim(`    warning: ${warning.code}: ${warning.message}`));
+				lines.push(style.dim(`    warning: ${warning.code}: ${plain(warning.message)}`));
 			}
 		}
 		const key =

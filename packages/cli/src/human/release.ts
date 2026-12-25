@@ -28,6 +28,7 @@ import {
 	shown,
 	statusLabel,
 } from "./format.ts";
+import { plain } from "./plain.ts";
 
 // Human output of releases (ADR 0031): create, list, show, edit, ship and roll back, notes and the changelog, and an
 // issue's release.
@@ -229,13 +230,14 @@ export function releaseEdit(result: ReleaseEdit, ctx: HumanContext): string {
 			for (const issue of ship.open) {
 				const what =
 					issue.result === "failed"
-						? `failed: ${issue.error?.message ?? ""}`
+						? `failed: ${plain(issue.error?.message ?? "")}`
 						: issue.moved_to === null
 							? issue.result === "changed"
 								? "left out of the release"
 								: "already in no release"
 							: `moved to ${issue.moved_to}`;
-				parts.push(`${issueLine(issue)}  ${style.dim(`(${what})`)}`);
+				const line = issue.result === "failed" ? plain(issueLine(issue)) : issueLine(issue);
+				parts.push(`${line}  ${style.dim(`(${what})`)}`);
 			}
 		}
 		parts.push("", style.bold(`Shipped (${ship.shipped.length})`), ...ship.shipped.map(issueLine));

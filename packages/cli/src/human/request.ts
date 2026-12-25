@@ -19,6 +19,7 @@ import {
 	projectLine,
 	shortRevision,
 } from "./format.ts";
+import { plain } from "./plain.ts";
 
 // Human output of requests to people and their answers (ADR 0029).
 
@@ -220,7 +221,7 @@ export function inbox(
 	const { style } = ctx;
 	const lines: string[] = [];
 	for (const { project, message } of unavailable) {
-		lines.push(style.warning(`${projectKey(project)} isn't listed: ${message}`));
+		lines.push(style.warning(`${plain(projectKey(project))} isn't listed: ${plain(message)}`));
 	}
 	if (unavailable.length > 0) lines.push("");
 	const forText = name === null ? "" : ` for ${name}`;

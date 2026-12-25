@@ -20,6 +20,7 @@ import {
 	type WorkflowState,
 } from "@shipfr/contracts";
 import type { Style } from "../style.ts";
+import { plain, printable } from "./plain.ts";
 
 // What every command's human output shares: the context, columns, labels, diagnostics, failures and values.
 
@@ -47,7 +48,13 @@ export const STATE_LABEL: Readonly<Record<ProjectState, string>> = {
 	missing: "unavailable",
 };
 
-export function failure(error: ShipfrError, ctx: HumanContext): string {
+/**
+ * An error on stderr, the one place a command's failure is rendered. Its message, hint and details repeat text ShipFR
+ * didn't write (a path given, a file's title), so all of it is made safe to print first (SHIP-380). ShipFR writes no
+ * line break in a message, so one there came with that text and is escaped too: more lines come from `details`.
+ */
+export function failure(failed: ShipfrError, ctx: HumanContext): string {
+	const error = printable(failed);
 	const { style } = ctx;
 	const lines = [`${style.error("error:")} ${error.message} ${style.dim(`(${error.code})`)}`];
 	const reasons = error.details?.reasons;
@@ -126,7 +133,10 @@ export function failure(error: ShipfrError, ctx: HumanContext): string {
 
 export function warnings(list: readonly Diagnostic[], ctx: HumanContext): string {
 	return list
-		.map((d) => `${ctx.style.warning("warning:")} ${d.message} ${ctx.style.dim(`(${d.code})`)}\n`)
+		.map(
+			(d) =>
+				`${ctx.style.warning("warning:")} ${plain(d.message)} ${ctx.style.dim(`(${d.code})`)}\n`,
+		)
 		.join("");
 }
 
@@ -184,7 +194,7 @@ export function lineCount(text: string): string {
 	return lines === 1 ? "1 line" : `${lines} lines`;
 }
 
-/** One line per diagnostic: severity, line, message and code, indented under its file or project. */
+/** One line per diagnostic: severity, line, message (safe to print) and code, indented under its file or project. */
 export function diagnosticLines(diagnostics: readonly Diagnostic[], ctx: HumanContext): string {
 	const { style } = ctx;
 	return diagnostics
@@ -197,7 +207,7 @@ export function diagnosticLines(diagnostics: readonly Diagnostic[], ctx: HumanCo
 						? style.warning(severity)
 						: style.dim(severity);
 			const where = (d.line === undefined ? "" : `line ${d.line}`).padEnd(8);
-			return `  ${painted} ${where} ${d.message} ${style.dim(`(${d.code})`)}`;
+			return `  ${painted} ${where} ${plain(d.message)} ${style.dim(`(${d.code})`)}`;
 		})
 		.join("\n");
 }

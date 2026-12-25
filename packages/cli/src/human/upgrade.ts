@@ -1,6 +1,6 @@
 import type { ProjectUpgrade, UpgradeLeftReason } from "@shipfr/contracts";
 import { columns, count, type HumanContext, labelled, shortRevision, tilde } from "./format.ts";
-import { plain } from "./restore.ts";
+import { plain } from "./plain.ts";
 
 // Human output of `project upgrade` (ADR 0032): the versions found, each file a step changes with its diff (dry run) or
 // its new revision (apply), the files left and why, the snapshot, and the plan revision to apply.

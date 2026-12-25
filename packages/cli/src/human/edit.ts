@@ -19,6 +19,7 @@ import {
 	statusLabel,
 } from "./format.ts";
 import { blockerName, blockerText, criteriaLines } from "./issue.ts";
+import { plain } from "./plain.ts";
 
 // Human output of changing an issue: edit, move, block, dependencies, acceptance criteria and Definition of Done.
 
@@ -337,7 +338,7 @@ ${reopenText(result.reopen, "Would record", ctx)}`;
 					// What it skipped, and the review that records it with the move (ADR 0026).
 					...move.override.refused.map((reason, i): [string, string] => [
 						i === 0 ? "Skipped" : "",
-						reason.message,
+						plain(reason.message),
 					]),
 					...(move.override.review === null
 						? []

@@ -25,6 +25,7 @@ import {
 	shown,
 	statusLabel,
 } from "./format.ts";
+import { plain } from "./plain.ts";
 
 // Human output of cycles (ADR 0031): create, list, show, edit and move unfinished, and an issue's cycle.
 
@@ -227,9 +228,11 @@ export function cycleMoveUnfinished(result: CycleMoveUnfinished, ctx: HumanConte
 		const outcome =
 			moved.error === null
 				? verb[moved.result]
-				: `${verb.failed}: ${moved.error.code}: ${moved.error.message}`;
+				: `${verb.failed}: ${moved.error.code}: ${plain(moved.error.message)}`;
 		lines.push(
-			`  ${what}  ${moved.result === "failed" ? style.bold(outcome) : style.dim(outcome)}`,
+			moved.result === "failed"
+				? `  ${plain(what)}  ${style.bold(outcome)}`
+				: `  ${what}  ${style.dim(outcome)}`,
 		);
 	}
 	const { changed, unchanged, failed } = result.counts;
