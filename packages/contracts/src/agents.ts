@@ -4,7 +4,7 @@
  * the user can start a session with any profile (founder answer 6-A).
  */
 export interface AgentProfile {
-	/** 1 to 32 characters: a lowercase letter, then lowercase letters, digits and `-` (`ship-cl`). Unique. */
+	/** 1 to 32 characters: a lowercase letter, then lowercase letters, digits and `-` (`agent-1`). Unique. */
 	readonly name: string;
 	/** What the agent runs in (`claude-code`, `codex`): shown, never checked. Null when none was given. */
 	readonly client: string | null;

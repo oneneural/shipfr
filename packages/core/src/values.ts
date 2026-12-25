@@ -102,7 +102,7 @@ export const RUNNER_NAME = EXECUTION_RUNNER_NAME;
 /** An issue's `delegate` (ADR 0029): an ADR 0014 agent profile name, a lowercase letter, then up to 31 lowercase letters, digits and hyphens. */
 export const agentProfile: ValueCheck = (value) => {
 	const expected =
-		"an agent profile name: a lowercase letter, then up to 31 lowercase letters, digits and hyphens (ship-cl)";
+		"an agent profile name: a lowercase letter, then up to 31 lowercase letters, digits and hyphens (agent-1)";
 	if (typeof value !== "string") return wrongType(expected);
 	return AGENT_NAME.test(value) ? null : badValue(expected);
 };
