@@ -89,7 +89,7 @@ const problem = (ref: string): string =>
 	`document.querySelector('[data-project="${ref}"] [data-project-problem]')?.textContent ?? null`;
 const path = (page: Page): string => new URL(page.url()).pathname;
 const fieldProblem = (field: string): string =>
-	`document.querySelector('[data-new-project-dialog] [data-field="${field}"] [data-field-problem]')?.textContent ?? null`;
+	`(document.querySelector('[data-new-project-dialog] [data-field="${field}"] [data-field-problem]')?.textContent ?? null)`;
 
 /** What a refused create must leave alone: the registry's bytes and the home's folders. */
 function snapshot(w: Workspace): { readonly registry: string; readonly home: readonly string[] } {

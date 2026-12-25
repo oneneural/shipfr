@@ -1,8 +1,9 @@
 import { join } from "node:path";
+import type { IssueList, SuccessEnvelope } from "@shipfr/contracts";
 import type { Browser, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { ARRIVAL_MS } from "../../../test/file-events.ts";
-import { DEFAULT_SEED, LONG, writeLongProjects } from "../scripts/bench-fixture.ts";
+import { DEFAULT_SEED, LONG, LONG_MILESTONE, writeLongProjects } from "../scripts/bench-fixture.ts";
 import { machine } from "./harness.ts";
 import { type Machine, serviceFiles, shipfr, startService } from "./service-harness.ts";
 import { browser, js, screenReaderBrowser, shows } from "./web-harness.ts";
@@ -38,12 +39,10 @@ async function openLong(
 	return { m, page, errors };
 }
 
-const everyRow = (page: Page): Promise<void> =>
-	shows(
-		page,
-		`document.querySelectorAll("[data-issue-list] [data-issue]").length === ${LONG.issues}`,
-	);
-const focused = `document.activeElement?.dataset.issue ?? null`;
+/** Waits until all of the list's rows are in, `count` of them: the first ones show a moment before the rest. */
+const everyRow = (page: Page, count: number = LONG.issues): Promise<void> =>
+	shows(page, `document.querySelectorAll("[data-issue-list] [data-issue]").length === ${count}`);
+const focused = `(document.activeElement?.dataset.issue ?? null)`;
 /** The refs of a group's rows or a column's cards, in order. */
 const refsIn = (page: Page, within: string): Promise<string[]> =>
 	js(
@@ -179,10 +178,19 @@ describe.skipIf(browser === null)("a list of 800 issues", () => {
 	});
 
 	it("fills again when a filter is cleared, and keeps the selected row", async () => {
-		const { page, errors } = await openLong({ path: "?milestone=m-1" });
+		const { m, page, errors } = await openLong({ path: `?milestone=${LONG_MILESTONE.id}` });
 		await page.waitForSelector("[data-filter-clear]");
+		const listed = shipfr(
+			["issue", "list", "--project", "LNG", "--milestone", LONG_MILESTONE.id, "--json"],
+			m.home,
+			m,
+		);
+		expect(listed.code, listed.stderr).toBe(0);
+		const kept = (JSON.parse(listed.stdout) as SuccessEnvelope<IssueList>).data.issues.length;
+		expect(kept).toBeLessThan(LONG.issues / 2);
+		// Every row, so the last one read is the one End goes to.
+		await everyRow(page, kept);
 		const shown = await refsIn(page, "[data-issue-list]");
-		expect(shown.length).toBeLessThan(LONG.issues / 2);
 		await page.keyboard.press("End");
 		const last = shown.at(-1) as string;
 		await shows(page, `${focused} === "${last}"`);

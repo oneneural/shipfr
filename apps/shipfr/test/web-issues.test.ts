@@ -58,7 +58,7 @@ const groupOf = (key: string): string =>
 	`document.querySelector('[data-issue="${key}"]')?.closest("section")?.querySelector("h2")?.textContent`;
 
 const rowText = (key: string): string =>
-	`document.querySelector('[data-issue="${key}"]')?.textContent ?? ""`;
+	`(document.querySelector('[data-issue="${key}"]')?.textContent ?? "")`;
 
 /** A machine with Atlas (plus an invalid file and an unsafe body) and Studio, its service, and a signed-in page. */
 async function openBoard(): Promise<{
