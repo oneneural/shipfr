@@ -16,7 +16,7 @@ Wording, examples and new corpus cases that pin what the spec already says get n
 
 ### 2026-12-25: a milestone keeps its place in a manual order
 
-- **First read by:** the first ShipFR release after 0.13.0-beta.2.
+- **First read by:** ShipFR 0.13.0-beta.3.
 - **What:** `rank` is a new optional key of a [milestone](planning.md#milestones), by the rule of an issue's `rank`, and milestones sort by it. A bad value is `rank.invalid`, a warning.
 - **An older reader** gives the note `metadata.unknown_key`, keeps the key when it edits the file, and lists milestones by number.
 
