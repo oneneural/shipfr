@@ -18,6 +18,7 @@ import type {
 	ShipfrApi,
 	ShipfrError,
 } from "@shipfr/contracts";
+import { AGENT_NAME } from "@shipfr/core";
 import { describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { shipfrShim } from "../../../test/shipfr-shim.ts";
@@ -57,16 +58,18 @@ function api(shown: Outcome<ProjectDetail> = ok(project)): ShipfrApi {
 		showProject: async () => shown,
 		showWorkflow: async () => ok({ workflow: "software" }),
 		showAgent: async ({ name }: { name: string }) =>
-			["ship-cl", "ship-cx"].includes(name)
-				? ok({ name })
-				: {
-						ok: false,
-						error: {
-							code: "not_found.agent",
-							message: `No agent profile is named ${name}.`,
-							details: { agents: ["ship-cl", "ship-cx"] },
+			!AGENT_NAME.test(name)
+				? { ok: false, error: { code: "invalid_input", message: `${name} is no profile name.` } }
+				: ["ship-cl", "ship-cx"].includes(name)
+					? ok({ name })
+					: {
+							ok: false,
+							error: {
+								code: "not_found.agent",
+								message: `No agent profile is named ${name}.`,
+								details: { agents: ["ship-cl", "ship-cx"] },
+							},
 						},
-					},
 	} as unknown as ShipfrApi;
 }
 
@@ -583,6 +586,144 @@ describe("mcp doctor --client", () => {
 		});
 		// Read only: nothing in HOME changed.
 		expect(snapshot(m.home)).toStrictEqual(before);
+	});
+
+	// SHIP-402: `mcp start` refuses an agent profile that doesn't exist, so the entry's own is looked up.
+	describe("the agent profile the entry names", () => {
+		/** Atlas with these entries: `.mcp.json`'s or Codex's, and `~/.claude.json`'s local and user scopes. */
+		function entries(client: "claude-code" | "codex") {
+			const { m, args, deps } = withShim("ok");
+			const root = m.folder("dev/atlas");
+			const codexHome = m.folder("codex");
+			const file = client === "codex" ? join(codexHome, "config.toml") : join(root, ".mcp.json");
+			const claude = join(m.home, ".claude.json");
+			const write = (flags: string[], env: Record<string, string> = {}) => {
+				const entry = starts("shipfr", ...flags);
+				if (client === "claude-code") {
+					writeFileSync(file, JSON.stringify({ mcpServers: { shipfr: { ...entry, env } } }));
+					return;
+				}
+				const table = Object.entries(env).map(([k, v]) => `${k} = ${JSON.stringify(v)}\n`);
+				writeFileSync(
+					file,
+					`${codexToml("shipfr", entry)}\n[mcp_servers.shipfr.env]\n${table.join("")}`,
+				);
+			};
+			const run = (
+				input: { agent?: string; read_only?: boolean } = {},
+				env: Record<string, string> = {},
+			) => {
+				const base = deps({ cwd: root, api: api(ok({ ...project, path: root })) });
+				return mcpDoctor(
+					{ ...base, env: { ...base.env, CODEX_HOME: codexHome, ...env } },
+					{ client, ...input },
+				);
+			};
+			return { root, file, claude, args, write, run };
+		}
+
+		describe.each(["claude-code", "codex"] as const)("%s", (client) => {
+			it("fails when no such profile exists, naming it, the file and the fix", async () => {
+				const { file, write, run } = entries(client);
+				write(["--agent", "claude-1"]);
+				const error = failed(await run());
+				expect(error).toMatchObject({
+					code: "invalid_input",
+					message: `${client}'s entry shipfr in ${file} starts the server with --agent claude-1, which names no agent profile, so mcp start would refuse it.`,
+					hint: `Run \`shipfr agent add claude-1\`, or change it in ${file} to one from \`shipfr agent list\`.`,
+					details: {
+						field: "agent",
+						value: "claude-1",
+						agents: ["ship-cl", "ship-cx"],
+						path: file,
+						name: "shipfr",
+					},
+				});
+				expect(error.details.checks.map((c) => [c.name, c.status])).toStrictEqual([
+					["shipfr", "ok"],
+					["project", "ok"],
+					["service", "ok"],
+					["mcp", "ok"],
+					["client", "fail"],
+				]);
+				// A good --agent on the doctor doesn't make the entry start.
+				expect(failed(await run({ agent: "ship-cl" })).details).toMatchObject({
+					value: "claude-1",
+				});
+				expect(failed(await run({ read_only: true })).details).toMatchObject({ value: "claude-1" });
+			});
+
+			it("fails on SHIPFR_AGENT in the entry's env, keeping the env's other values to itself", async () => {
+				const { file, write, run } = entries(client);
+				write([], { SHIPFR_AGENT: "claude-1", OTHER: "kept-private" });
+				const error = failed(await run());
+				expect(error.message).toBe(
+					`${client}'s entry shipfr in ${file} starts the server with SHIPFR_AGENT=claude-1 in its env, which names no agent profile, so mcp start would refuse it.`,
+				);
+				expect(JSON.stringify(error)).not.toContain("kept-private");
+			});
+
+			it("passes on a profile that exists, and warns when --agent checked another", async () => {
+				const { file, write, run } = entries(client);
+				write(["--agent", "ship-cl"]);
+				expect(await run()).toMatchObject({ ok: true, warnings: [] });
+				expect(await run({ agent: "ship-cl" })).toMatchObject({ ok: true, warnings: [] });
+				const other = await run({ agent: "ship-cx" });
+				expect(other).toMatchObject({
+					ok: true,
+					warnings: [{ code: "mcp.client_entry_differs" }],
+				});
+				expect(other.ok && other.value.checks.at(-1)).toMatchObject({
+					name: "client",
+					status: "warn",
+					message: `${client}'s entry shipfr in ${file} starts the server with --agent ship-cl, not the ship-cx this doctor checked.`,
+					hint: `Run the doctor without --agent, or change it in ${file}.`,
+				});
+			});
+
+			it("passes an entry that names none, whatever --agent checked", async () => {
+				const { write, run } = entries(client);
+				write([]);
+				expect(await run()).toMatchObject({ ok: true, warnings: [] });
+				expect(await run({ agent: "ship-cx" })).toMatchObject({ ok: true, warnings: [] });
+			});
+		});
+
+		it("fails on the SHIPFR_AGENT a Claude Code entry inherits, even when --agent named a good one", async () => {
+			const { file, write, run } = entries("claude-code");
+			write([]);
+			const error = failed(await run({ agent: "ship-cl" }, { SHIPFR_AGENT: "claude-1" }));
+			expect(error).toMatchObject({
+				message: `claude-code's entry shipfr in ${file} starts the server with SHIPFR_AGENT=claude-1 from this shell, which names no agent profile, so mcp start would refuse it.`,
+				hint: "Run `shipfr agent add claude-1`, or set SHIPFR_AGENT to one from `shipfr agent list`.",
+			});
+		});
+
+		it("offers no `agent add` for a name no profile can have", async () => {
+			const { file, write, run } = entries("claude-code");
+			const unset = `\${NOT_SET}`;
+			write(["--agent", unset]);
+			const base = failed(await run());
+			expect(base.message).toContain(`--agent ${unset}, which names no agent profile`);
+			expect(base.hint).toBe(`Change it in ${file} to one from \`shipfr agent list\`.`);
+		});
+
+		it("checks the entry Claude Code uses when two scopes have the name: local, then project, then user", async () => {
+			const { root, file, claude, write, run } = entries("claude-code");
+			const entry = (agent: string) => ({
+				mcpServers: { shipfr: starts("shipfr", "--agent", agent) },
+			});
+			// The person's own local entry stands in for the shared one, whose profile they don't have.
+			write(["--agent", "claude-1"]);
+			writeFileSync(claude, JSON.stringify({ projects: { [root]: entry("ship-cl") } }));
+			expect(await run()).toMatchObject({ ok: true, warnings: [] });
+			write(["--agent", "ship-cl"]);
+			writeFileSync(claude, JSON.stringify({ projects: { [root]: entry("claude-1") } }));
+			expect(failed(await run()).details).toMatchObject({ path: claude, value: "claude-1" });
+			writeFileSync(claude, JSON.stringify(entry("claude-1")));
+			const shared = await run();
+			expect(shared.ok && shared.value.checks.at(-1)?.details).toMatchObject({ path: file });
+		});
 	});
 
 	it("skips the client check for Claude Code without a project", async () => {

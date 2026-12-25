@@ -11,6 +11,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - On a Node older than 24.16.0, `shipfr` says so in one line, with the version you need and the one you have, and exits 1. It used to fail with a `SyntaxError` about `randomUUIDv7`. Nothing goes to standard output, `--json` and `mcp start` included.
 - A release reaches npm as soon as its checks pass, where each version waited for a maintainer's approval there. It is still the GitHub Release's own tarball, with npm's signed provenance and no npm token stored anywhere ([ADR 0036](docs/adr/0036-windows-support-release-channels-and-publishing.md#2026-12-25-a-release-publishes-to-npm-directly-ship-409)).
 - A bulk edit no longer waits for each issue of a project another process has locked. `shipfr issue bulk`, the web app's selection and `issue_bulk_edit` waited about 2 s an issue before failing it with `store.locked`, so 10 issues took 21 s. Now the first waits and the project's other issues fail with it at once; other projects' issues still change, and sending the same edit again changes the ones that failed.
+- `shipfr mcp doctor --client` fails when the client's own entry names an agent profile that doesn't exist, in its `--agent` or as `SHIPFR_AGENT` in its `env`, and says how to fix it. It passed, and `mcp start` then refused the entry. When Claude Code has an entry of one name in more than one scope, the doctor now checks the one Claude Code uses, and with `--agent` it warns when the entry names another agent.
 
 ## 0.13.0-beta.2 (2026-12-25)
 
