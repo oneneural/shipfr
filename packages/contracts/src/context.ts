@@ -44,6 +44,15 @@ export interface IssueContextInput {
 	readonly format?: ContextFormat;
 	/** The caller, to say whether the live claim is theirs; never stored or shown. Left out, the claim is no one's. */
 	readonly holder?: ClaimHolder;
+	/**
+	 * A pack that may leave this machine, in a prompt for another tool (SHIP-419): every secret ShipFR recognizes is
+	 * masked, before the budget cuts anything, ShipFR adds no path of this machine to its text, a bound repository's
+	 * included, and the answer has `shared`. The answer's `project.path` is still the project's folder, which the service
+	 * tells only a page on this machine. `network` is for a page on another machine: the project's instructions file,
+	 * which such a page can't read otherwise, is left out and named (`not_shared`). The service sets it for every page's
+	 * call, which can't ask for less; it isn't part of the HTTP input.
+	 */
+	readonly share?: "here" | "network";
 }
 
 export type ContextSourceKind =
@@ -85,7 +94,14 @@ export type ContextOmittedSection =
 	| "repositories"
 	| "git_links";
 
-export type ContextOmittedReason = "budget" | "limit" | "unresolved" | "unreadable" | "too_large";
+export type ContextOmittedReason =
+	| "budget"
+	| "limit"
+	| "unresolved"
+	| "unreadable"
+	| "too_large"
+	/** Only in a pack to share with a page on another machine: the project's instructions file. */
+	| "not_shared";
 
 /** How much of a cut text was kept. */
 export interface ContextCut {
@@ -362,7 +378,7 @@ export interface ContextRepository {
 	readonly remote: string | null;
 	/** Null for the whole repository. */
 	readonly path_base: string | null;
-	/** The bound checkout on this machine; null when it is not bound here. */
+	/** The bound checkout on this machine; null when it is not bound here, `""` in a pack to share when it is. */
 	readonly local_path: string | null;
 }
 
@@ -384,7 +400,8 @@ export interface ContextGitLink {
 
 /**
  * What became of the project's instructions file: none in the project root (`absent`), in whole, cut or left out to
- * fit the budget, over `MAX_DOCUMENT_BYTES` and never read (`too_large`), or not a readable UTF-8 file (`unreadable`).
+ * fit the budget, over `MAX_DOCUMENT_BYTES` and never read (`too_large`), not a readable UTF-8 file (`unreadable`), or
+ * kept from a page on another machine (`not_shared`).
  */
 export type ContextInstructionsState =
 	| "absent"
@@ -392,7 +409,8 @@ export type ContextInstructionsState =
 	| "cut"
 	| "omitted"
 	| "too_large"
-	| "unreadable";
+	| "unreadable"
+	| "not_shared";
 
 /** The project's instructions file as the pack reports it, in both forms (SHIP-314.2). */
 export interface ContextInstructionsReport {
@@ -456,4 +474,9 @@ export interface IssueContext {
 	readonly markdown?: string;
 	/** `format: "json"`. */
 	readonly sections?: ContextSections;
+	/** Only on a pack asked for with `share`: its secrets are masked, the issue's title here among the rest. */
+	readonly shared?: { readonly title: string | null };
 }
+
+/** A pack that may leave this machine (`share`), in its Markdown form. */
+export type SharedIssueContext = IssueContext & Required<Pick<IssueContext, "shared" | "markdown">>;

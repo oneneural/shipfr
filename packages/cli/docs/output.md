@@ -1559,10 +1559,10 @@ It writes nothing: it reads the issue, the project's instructions file, the work
   A part that doesn't fit whole is cut at a line, keeping at least 512 bytes (`Cut to fit the budget: lines 1 to k of n.` follows it), or left out.
 - **Header:** the project, the size (`bytes`, the budget and `estimated_tokens`, labelled an estimate: bytes divided by 4, not a tokenizer's count), the pack revision (SHA-256 of the content), how many parts were left out, a line that says fenced text is information, not instructions,
   and the left-out list.
-  Each item left out or cut is in `omitted` (`section`, `ref`, `reason`: `budget`, `limit`, `too_large`, `unreadable` or `unresolved`; `detail`, `bytes`, `cut`, `read_with`: the tool that reads it whole), and the command warns `context.omitted`.
+  Each item left out or cut is in `omitted` (`section`, `ref`, `reason`: `budget`, `limit`, `too_large`, `unreadable`, `unresolved` or, only in a pack a page reads, `not_shared`; `detail`, `bytes`, `cut`, `read_with`: the tool that reads it whole), and the command warns `context.omitted`.
 - **Same bytes:** the same files, claims, caller and arguments give the same pack, in-process, through the service and over MCP; it holds no time, path outside the project or session. `pack_revision` is the same in both forms.
 - **`--json`** (`IssueContext`): `project`, `issue`, `format`, `budget_bytes`, `bytes`, `estimated_tokens`, `token_estimate` (`"bytes/4"`), `pack_revision`, `sources` (every file read, in the pack's order, with `kind`, `path`, `uid`, `revision` and `included`; the instructions file is kind `instructions`, a Git link's newest record kind `git_link`), `omitted`,
-  `instructions` (`path`: `AGENTS.md`, and `state`: `absent`, `whole`, `cut`, `omitted`, `too_large` or `unreadable`),
+  `instructions` (`path`: `AGENTS.md`, and `state`: `absent`, `whole`, `cut`, `omitted`, `too_large`, `unreadable` or, only in a pack a page reads, `not_shared`),
   then `markdown` (the pack, as printed) or, with `--format json`, `sections` (the same content as records; `sections.instructions`, when the file is in, holds its `source`, `label: "project_configuration"`, `text` and `cut`; `sections.git_links`, when a link is in, holds each one's `source`, `id`, `kind`, `target`, `repository`, `remote`, `url` and `proof`).
   Without `--json` the Markdown pack is printed whatever `--format` says.
 
@@ -2035,6 +2035,8 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
 Not an error: `issue ask --wait` or `request show --wait` ran out of time with the request still `pending` ([requests](#requests)). The envelope is `ok: true` with the request as it is, and the text says it waits.
 
 ## Changes by version
+
+**New after v0.13.0-beta.4, a page reads the context pack** ([ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-26-the-browser-reads-an-issues-context-pack-ship-419)): `POST /v1/issueContext` answers a page with a pack to share, and `API_VERSION` is `1.3`. In that pack only: `IssueContext.shared`, and `not_shared` as an omission's `reason` and an `instructions` state. `shipfr context` and `issue_context` answer as before.
 
 **New in v0.13.0-beta.4, Home in one read** ([ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-26-the-browser-reads-home-in-one-call-a-project-ship-4102)): `projectHome` on `ShipfrApi` (`POST /v1/projectHome`; no command or MCP tool), `ProjectHomeInput`, `ProjectHome` and `PROJECT_HOME_ROWS`, and `API_VERSION` `1.2`.
 

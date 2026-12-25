@@ -414,7 +414,7 @@ describe.skipIf(browser === null)("filtering and sorting in the browser (SHIP-28
 		const { open, errors } = await openAtlas();
 		const page = await open("?label=ui&type=bug&milestone=m-2");
 		await showsRows(page, ["ATL-43"]);
-		const focused = `document.activeElement?.closest("[data-filter-chip]")?.dataset.filterChip ?? (document.activeElement?.hasAttribute("data-issue-filter") ? "filter" : document.activeElement?.tagName)`;
+		const focused = `(document.activeElement?.closest("[data-filter-chip]")?.dataset.filterChip ?? (document.activeElement?.hasAttribute("data-issue-filter") ? "filter" : document.activeElement?.tagName))`;
 		// The middle chip's ×: focus goes to the next chip's ×.
 		await page.focus('[data-filter-chip="types"] button');
 		await page.keyboard.press("Enter");

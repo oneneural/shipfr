@@ -69,7 +69,7 @@ function show(m: Machine, atlas: string, ref: string): IssueDetail {
 
 const ROWS = `[...document.querySelectorAll("[data-issue-list] [data-issue]")].map((row) => row.dataset.issue)`;
 const PICKED = `[...document.querySelectorAll("[data-issue-list] [data-issue][data-picked]")].map((row) => row.dataset.issue)`;
-const COUNT = `document.querySelector("[data-selection-count]")?.textContent ?? null`;
+const COUNT = `(document.querySelector("[data-selection-count]")?.textContent ?? null)`;
 
 async function picks(page: Page, refs: readonly string[]): Promise<void> {
 	await shows(page, `${PICKED}.join() === ${JSON.stringify(refs.join())}`);

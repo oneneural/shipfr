@@ -190,6 +190,37 @@ export function maskSecrets(text: string, credentials: readonly string[] = []): 
 }
 
 /**
+ * `text` with every secret replaced by `[redacted:<pattern>]` (ADR 0033): for what leaves ShipFR, a log line, a
+ * diagnostics bundle or a pack to share. A private key block with no END line is masked to the end: what follows its
+ * header is the key.
+ */
+export function redactSecrets(text: string, credentials: readonly string[] = []): string {
+	const matches = findSecrets(text, credentials);
+	if (matches.length === 0) return text;
+	let out = "";
+	let at = 0;
+	for (const { pattern, start, end } of matches) {
+		out += `${text.slice(at, start)}[redacted:${pattern}]`;
+		at = end;
+		if (pattern === "private_key" && !text.slice(start, end).includes("-----END ")) return out;
+	}
+	return out + text.slice(at);
+}
+
+/** Every string of a JSON value, not its keys, through `redactSecrets`. */
+export function redactValue<T>(value: T, credentials: readonly string[] = []): T {
+	const clean = (item: unknown): unknown => {
+		if (typeof item === "string") return redactSecrets(item, credentials);
+		if (Array.isArray(item)) return item.map(clean);
+		if (typeof item === "object" && item !== null) {
+			return Object.fromEntries(Object.entries(item).map(([key, inner]) => [key, clean(inner)]));
+		}
+		return item;
+	};
+	return clean(value) as T;
+}
+
+/**
  * The secrets of `after` that `before` didn't hold (ADR 0033: only a new secret refuses a write): a match whose value
  * appears nowhere in `before` among its own matches. A secret the file already held (added outside ShipFR) doesn't
  * count, wherever it moved.

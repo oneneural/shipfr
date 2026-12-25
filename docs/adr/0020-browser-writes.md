@@ -298,3 +298,23 @@ No method joins the browser's list. Undoing or redoing a move of an issue is a n
 - **Nothing new is told.** Every field is one `listIssues`, `readyIssues` or `listExecutions` already gives the browser, with the same checks and, off loopback, the same paths left out. Those three stay on the list: other pages use the first and the last, and an open tab of an older version may use all three.
 - **An older claim that ran out shows.** Home read only each project's 100 newest ended executions, so an open issue whose claim ran out before those was missed. `projectHome` gives every open issue's.
 - **The rules stay where they were:** what is ready is core's to say, and what needs attention is the page's (`apps/web/src/home.ts`).
+
+## 2026-12-26: the browser reads an issue's context pack (SHIP-419)
+
+`issueContext` joins the browser's list as a read, in API 1.3, so the web app can put an issue's context into the prompt it opens a chat or cloud tool with ([prompts](../../apps/web/docs/prompts.md)). It is the pack of [ADR 0015](0015-the-context-pack-and-mcp-setup-and-preflight.md), built by the same rules, and it writes nothing.
+
+**What a page can newly read** is one text: `AGENTS.md` in the project's root, when no mount holds it. The pack's other texts are ones a page already reads:
+
+| In the pack | Already read with |
+| --- | --- |
+| The issue, its criteria, evidence and prerequisites | `showIssue`, `listEvidence` |
+| The last handoff, requests, comments and Git links | `showExecution`, `listRequests`, `listComments`, `listGitLinks` |
+| Linked documents, which resolve only inside a mount, as `doc show` does | `showDoc` |
+| The workflow and the repositories | `showWorkflow`, `showProject` |
+
+- **On this machine** a page gets `AGENTS.md` in the pack.
+- **From another machine,** with the network setting on, a page gets the same pack without it. The pack names it as left out (`not_shared`), in its header and in `omitted`. Every other text above reaches that page, as it already did.
+- **Always a pack to share.** The service asks core for one whatever the page sends: every secret ShipFR recognizes is masked before the budget cuts anything, and ShipFR adds no path of this machine to the pack's text: a bound repository is said to be bound, without its path. A page can't ask for the plain pack, and the input that says so isn't in the HTTP API.
+- **The project's folder** is in the answer beside the pack, `project.path`, for a page on this machine only, which can already read it with `showProject`. From another machine it is `""`.
+- **Never as a claim's holder.** A `holder` the page sends is dropped, as in every browser call.
+- **A token call is unchanged:** the CLI and MCP get the pack they always got, unmasked, `AGENTS.md` included.

@@ -54,7 +54,7 @@ What `@shipfr/contracts` exports, by subject. `src/index.ts` lists every name.
   the page bounds (`EXECUTION_LIST_DEFAULT` and `_MAX`, `EXECUTION_ENTRIES_DEFAULT` and `_MAX`) and the bounds of an entry an agent posts (`EXECUTION_FACT_MAX`, `EXECUTION_ITEM_MAX`, `EXECUTION_ITEMS_MAX`, `EXECUTION_ENTRY_MAX_BYTES`).
 - **Activity** (`activity.ts`, [ADR 0024](../../../docs/adr/0024-activity-is-a-machine-local-log.md)): `ActivityKind`, `ACTIVITY_KINDS`, `ActivityEntry`, `ListActivityInput`, `ActivityList`, `ACTIVITY_RETENTION_DAYS` (90), `ACTIVITY_MAX_ENTRIES` (100,000), `ACTIVITY_LIST_DEFAULT` (50) and `ACTIVITY_LIST_MAX` (200); the warning `activity.unavailable`;
   `move` on an `issue.edited` change that moved the issue, and `actor` on a `document.changed`.
-- **The context pack** (`context.ts`, ADR 0015): `IssueContextInput`, `IssueContext` (the head fields, `sources`, `omitted`, `instructions`, then `markdown` or `sections`),
+- **The context pack** (`context.ts`, ADR 0015): `IssueContextInput`, `SharedIssueContext` (the pack a page gets), `IssueContext` (the head fields, `sources`, `omitted`, `instructions`, then `markdown` or `sections`),
   its section records (`ContextIssueSection`, `ContextCriteriaSection`, `ContextCompletionSection`, `ContextHandoffSection`, `ContextPrerequisite`, `ContextDocument`, `ContextInstructions`), `ContextInstructionsReport`, `ContextSource`, `ContextOmission`, `CONTEXT_FORMATS` and the bounds `CONTEXT_BUDGET_DEFAULT` (49,152), `CONTEXT_BUDGET_MIN`,
   `CONTEXT_BUDGET_MAX`, `CONTEXT_ROW_LIMIT`, `CONTEXT_PREREQUISITE_HANDOFF_BYTES` and `CONTEXT_CUT_MIN_BYTES`, and `CONTEXT_INSTRUCTIONS_FILE` (`AGENTS.md`).
 - **The Backlog.md import** (`import.ts`, ADR 0017): `ImportBacklogInput` (`mode: "dry_run"`),

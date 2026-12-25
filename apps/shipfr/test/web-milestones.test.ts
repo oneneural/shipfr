@@ -86,7 +86,7 @@ const showsOpen = (page: Page, order: string): Promise<void> =>
 	shows(page, `${rowsOf("open")} === ${JSON.stringify(order)}`);
 const focused = `document.activeElement?.dataset.milestoneRow`;
 const announced = `document.querySelector("[data-order-announce]").textContent`;
-const notice = `document.querySelector("[data-order-notice]")?.textContent ?? ""`;
+const notice = `(document.querySelector("[data-order-notice]")?.textContent ?? "")`;
 const current = `[...document.querySelectorAll("[data-milestone-current]")].map((mark) => mark.closest("[data-milestone-row]").dataset.milestoneRow).join()`;
 const places = `[...document.querySelectorAll("[data-milestone-open] [data-milestone-place]")].map((place) => place.textContent).join()`;
 

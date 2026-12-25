@@ -92,6 +92,7 @@ import type {
 import { issuesByUid, resolvePrerequisite } from "./prerequisites.ts";
 import { DESCRIPTOR_FILE } from "./project-view.ts";
 import { askingOf, currentRequests, issueRequestsOf, requestsSince } from "./requests.ts";
+import { redactValue } from "./secrets.ts";
 import { submitTarget } from "./submit.ts";
 import { type ProjectWorkflow, readWorkflow, statesOf } from "./workflow.ts";
 
@@ -105,6 +106,8 @@ interface ContextPorts {
 	readonly check: Pick<GitLinkCheck, "git">;
 	/** Where other projects are, for cross-project prerequisites (ADR 0013); read only when an entry names one. */
 	readonly registry?: RegistryReader;
+	/** ShipFR's live credentials (ADR 0033): masked in a pack to share, with the secret patterns. */
+	readonly credentials?: readonly string[];
 }
 
 /**
@@ -129,7 +132,7 @@ export async function issueContext(
 }
 
 async function packIssue(
-	{ content, index, claims, seals, check, registry }: ContextPorts,
+	{ content, index, claims, seals, check, registry, credentials }: ContextPorts,
 	project: ProjectDetail,
 	input: Omit<IssueContextInput, "scope">,
 	held: { lookup: IssueLookup | null },
@@ -137,6 +140,10 @@ async function packIssue(
 	const asked = checkInput(input);
 	if (!asked.ok) return asked;
 	const { budget, format } = asked.value;
+	const share = input.share !== undefined;
+	// A pack to share (SHIP-419) is masked before it is rendered, so the budget never cuts through a secret and shows a
+	// part of it, and again as answered, for the values the pack was rendered from.
+	const shareable = <T>(value: T): T => (share ? redactValue(value, credentials) : value);
 	const wanted = parseIssueRef(input.ref);
 	if (!wanted.ok) return wanted;
 	if (project.state === "missing") {
@@ -641,7 +648,7 @@ async function packIssue(
 						key: repository.key,
 						remote: repository.remote,
 						path_base: repository.path_base,
-						local_path: repository.local?.path ?? null,
+						local_path: repository.local === null ? null : share ? "" : repository.local.path,
 					})),
 					more: Math.max(0, bound.length - CONTEXT_ROW_LIMIT),
 				};
@@ -661,9 +668,14 @@ async function packIssue(
 				};
 
 	// The project's instructions file (SHIP-314.2): `AGENTS.md` in the project root, read as a document is.
-	const instructions = await readInstructions(content, project);
+	// A page on another machine can't read it any other way, so its pack only says it is there (ADR 0020, SHIP-419).
+	const root = await readInstructions(content, project);
+	const instructions: ContextInstructionsPart =
+		input.share === "network" && root.kind !== "absent"
+			? { kind: "refused", path: CONTEXT_INSTRUCTIONS_FILE, reason: "not_shared", detail: null }
+			: root;
 
-	const parts: ContextPackParts = {
+	const parts: ContextPackParts = shareable({
 		ref,
 		title: detail.title,
 		project: { key: project.key, uid: project.uid },
@@ -680,7 +692,7 @@ async function packIssue(
 		documents,
 		repositories,
 		gitLinks: gitLinkPart,
-	};
+	});
 	const pack = renderContextPack(parts);
 	if (!pack.ok) {
 		return failure(
@@ -754,8 +766,11 @@ async function packIssue(
 			path: CONTEXT_INSTRUCTIONS_FILE,
 			state: pack.instructionsState ?? "absent",
 		},
+		...(share ? { shared: { title: detail.title } } : {}),
 	};
-	if (format === "markdown") return success({ ...head, markdown: pack.markdown }, warnings);
+	if (format === "markdown") {
+		return success(shareable({ ...head, markdown: pack.markdown }), shareable(warnings));
+	}
 
 	const sections: ContextSections = {
 		issue: {
@@ -823,7 +838,7 @@ async function packIssue(
 				}
 			: {}),
 	};
-	return success({ ...head, sections }, warnings);
+	return success(shareable({ ...head, sections }), shareable(warnings));
 }
 
 /**

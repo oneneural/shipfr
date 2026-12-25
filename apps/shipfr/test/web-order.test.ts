@@ -109,7 +109,7 @@ async function changes(m: Machine) {
 		events.filter((e): e is Extract<ServiceEvent, { type: "change" }> => e.type === "change");
 }
 
-const notice = `document.querySelector("[data-order-notice]")?.textContent ?? ""`;
+const notice = `(document.querySelector("[data-order-notice]")?.textContent ?? "")`;
 const announced = `document.querySelector("[data-order-announce]").textContent`;
 
 describe.skipIf(browser === null)("putting issues in order in the browser (SHIP-289.3)", () => {

@@ -13,5 +13,9 @@
     "version": "1.2",
     "sha256": "19c665e18cb3783c5b8b1f1b2e2b20f306cc1631fc213075f5821a4cfd905338",
     "fixture": "da7b8004650a39ad3abafc5536fb7ed1140d1f52c9393973c6cc292c390d071d"
+  },
+  {
+    "version": "1.3",
+    "sha256": "6c27e8c562c472d5c80706a0ba776ae301395873df5c22a95a27384c9adef06c"
   }
 ]

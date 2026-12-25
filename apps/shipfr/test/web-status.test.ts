@@ -32,7 +32,7 @@ const BODY = [
 const bar = (selector: string): string => `document.querySelector('footer ${selector}')`;
 const saveState = `${bar("[data-save-state]")}?.dataset.saveState`;
 const saveText = `${bar("[data-save-state]")}?.textContent ?? ""`;
-const agents = `${bar("[data-agents]")}?.textContent ?? ""`;
+const agents = `(${bar("[data-agents]")}?.textContent ?? "")`;
 const conflicts = bar("[data-conflicts]");
 const inPage = (selector: string): string =>
 	`document.querySelector('[data-issue-page] ${selector}')`;

@@ -101,7 +101,7 @@ async function drag(page: Page, ref: string, status: string): Promise<void> {
 
 const NOTICE = `document.querySelector("[data-undo-notice]")`;
 const announced = `document.querySelector("[data-order-announce]").textContent`;
-const focused = `document.activeElement?.dataset.issue ?? null`;
+const focused = `(document.activeElement?.dataset.issue ?? null)`;
 const button = (direction: string): string =>
 	`document.querySelector('[data-undo="${direction}"]')`;
 const named = (direction: string): string => `${button(direction)}?.getAttribute("aria-label")`;

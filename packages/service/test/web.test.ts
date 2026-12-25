@@ -301,6 +301,29 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		expect(calls).toEqual(["readyIssues", "listExecutions", "projectHome"]);
 	});
 
+	it("reads an issue's context pack: always one to share, and never as a claim's holder (SHIP-419)", async () => {
+		const { fromPage, request, inputs } = setup("dana");
+		const ask = { scope: { cwd: "/", project: "ATL" }, ref: "ATL-42", budget_bytes: 4096 };
+		const post = (body: unknown, headers: Record<string, string>) =>
+			request(API_ROUTES.issueContext, {
+				method: "POST",
+				headers: { "content-type": "application/json", ...headers },
+				body: JSON.stringify(body),
+			});
+		const page = { origin: BASE, "sec-fetch-site": "same-origin" };
+		const holder = { token: "a".repeat(43), actor: "mallory", via: "web" };
+		expect((await fromPage(API_ROUTES.issueContext)).status).not.toBe(401);
+		expect((await post({ ...ask, holder }, page)).status).toBe(200);
+		expect(inputs.at(-1)).toStrictEqual({ ...ask, share: "here" });
+		// Whether it is one to share isn't the page's to say, nor a token call's, which gets the pack it always got.
+		const token = { authorization: `Bearer ${TOKEN}` };
+		for (const headers of [page, token]) {
+			expect((await post({ ...ask, share: "here" }, headers)).status).toBe(400);
+		}
+		expect((await post({ ...ask, holder }, token)).status).toBe(200);
+		expect(inputs.at(-1)).toStrictEqual({ ...ask, holder });
+	});
+
 	it("creates and edits a cycle, and moves its unfinished issues, as the local user, whatever actor the page sent (ADR 0031)", async () => {
 		const page = { origin: BASE, "sec-fetch-site": "same-origin" };
 		const named = setup("dana");
@@ -432,13 +455,15 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		expect(unnamed.inputs).toStrictEqual([withoutActor]);
 	});
 
-	it("calls only ADR 0020's list: the app's reads, listComments, listReviews, listEvidence, listDocLinks, readyIssues, projectHome, listExecutions, showExecution and listActivity among them, createIssue, editIssue, rankIssue, rankMilestone, resetClaims, createProject, updateDoc, appendDoc, renameDoc, archiveProject, unarchiveProject, reviewPlan, addEvidence, listGitLinks, addGitLink, showRequest, listRequests, answerRequest, withdrawRequest, the epics' four, the cycles' five, the releases' four, the release notes and changelog and a person's cancel, retry and withdrawal of a control (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1, SHIP-301, SHIP-314.3, ADR 0026, SHIP-330.7, ADR 0028, SHIP-330.3, SHIP-330.6, SHIP-333.3, ADR 0031, ADR 0030, SHIP-347.1)", async () => {
+	it("calls only ADR 0020's list: the app's reads, issueContext, listComments, listReviews, listEvidence, listDocLinks, readyIssues, projectHome, listExecutions, showExecution and listActivity among them, createIssue, editIssue, rankIssue, rankMilestone, resetClaims, createProject, updateDoc, appendDoc, renameDoc, archiveProject, unarchiveProject, reviewPlan, addEvidence, listGitLinks, addGitLink, showRequest, listRequests, answerRequest, withdrawRequest, the epics' four, the cycles' five, the releases' four, the release notes and changelog and a person's cancel, retry and withdrawal of a control (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1, SHIP-301, SHIP-314.3, ADR 0026, SHIP-330.7, ADR 0028, SHIP-330.3, SHIP-330.6, SHIP-333.3, ADR 0031, ADR 0030, SHIP-347.1, SHIP-419)", async () => {
 		const { fromPage, calls } = setup("dana");
 		const allowed = [
 			"listProjects",
 			"showProject",
 			"listIssues",
 			"showIssue",
+			// One to share, whatever the page asks (SHIP-419).
+			"issueContext",
 			"listComments",
 			"listReviews",
 			"listEvidence",

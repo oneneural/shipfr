@@ -616,7 +616,7 @@ export function isWriteCall(method: keyof ShipfrApi, input: unknown): boolean {
  * goes up by one in a change that adds to the API. Within a major only additions are made, so a program written for
  * `1.0` keeps working on every `1.N`.
  */
-export const API_VERSION = "1.2";
+export const API_VERSION = "1.3";
 
 /**
  * The header that says the API version (ADR 0035): on every answer under `/v1/`, `API_VERSION`; on a request,
