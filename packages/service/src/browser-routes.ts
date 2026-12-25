@@ -80,6 +80,8 @@ const BROWSER_METHODS: readonly Method[] = [
 	"editView",
 	"removeView",
 	"readyIssues",
+	// ADR 0020: Home reads each project in one call (SHIP-410.2).
+	"projectHome",
 	"listExecutions",
 	"showExecution",
 	"listActivity",

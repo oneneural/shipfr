@@ -4,7 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { findSecrets } from "@shipfr/core";
 import { describe, expect, it } from "vitest";
-import { DEFAULT_SEED, FULL, writeFixture } from "../scripts/bench-fixture.ts";
+import { DEFAULT_SEED, FULL, writeFixture, writeHomeProjects } from "../scripts/bench-fixture.ts";
 import { markdownFiles } from "../scripts/private-refs.ts";
 
 // SHIP-346.4, ADR 0033: the secret detector must not cry wolf on ordinary text. The repo's own docs, every test
@@ -53,6 +53,9 @@ describe("the secret detector on text that holds no secret", () => {
 			if (findSecrets(text).length > 0) found.push(...matches(path, text));
 		});
 		expect(files).toBeGreaterThan(11_000);
+		writeHomeProjects("/bench", DEFAULT_SEED, false, (path, text) => {
+			if (findSecrets(text).length > 0) found.push(...matches(path, text));
+		});
 		expect(found).toStrictEqual([]);
 	});
 });

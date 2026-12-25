@@ -785,6 +785,7 @@ export {
 	type ProjectChecker,
 	type ProjectFileKind,
 } from "./project-check.ts";
+export { PROJECT_HOME_ROWS, type ProjectHome, type ProjectHomeInput } from "./project-home.ts";
 export type {
 	ProjectPrune,
 	PruneExpected,

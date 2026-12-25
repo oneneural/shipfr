@@ -113,6 +113,7 @@ import {
 	type Ports,
 	type RegistryReader,
 } from "./ports.ts";
+import { projectHome } from "./project-home.ts";
 import { markDuplicateKeys, summarize, viewProject } from "./project-view.ts";
 import { pruneProject } from "./prune.ts";
 import { rankIssue } from "./rank-issue.ts";
@@ -649,6 +650,13 @@ function buildShipfr(ports: Ports): Shipfr {
 			guard(() =>
 				inProject(scope, "read", (project) =>
 					readyIssues(reader.content, claims, project, ask, ports.registry),
+				),
+			),
+		// One read of the issue files for all Home shows of a project (SHIP-410.2), and only its open issues' executions.
+		projectHome: ({ scope }) =>
+			guard(() =>
+				inProject(scope, "read", (project) =>
+					projectHome({ content: reader.content, claims, registry: ports.registry }, project),
 				),
 			),
 		// Without claim, reads as readyIssues does. With it, the pick and the claim happen under the project lock, like

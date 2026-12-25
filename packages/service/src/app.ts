@@ -29,6 +29,7 @@ import { type Context, Hono } from "hono";
 import { bodyLimit } from "hono/body-limit";
 import type { ContentfulStatusCode } from "hono/utils/http-status";
 import { BROWSER_ROUTES, LOCAL_ONLY } from "./browser-routes.ts";
+import { compressAnswer } from "./compress.ts";
 import { createEventLog, type EventLog } from "./event-log.ts";
 import { DEFAULT_HEARTBEAT_MS, eventStream } from "./event-stream.ts";
 import { isLocalPeer, isLoopbackPeer } from "./network.ts";
@@ -304,6 +305,13 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		if (c.req.path === "/v1" || c.req.path.startsWith("/v1/")) {
 			c.res.headers.set(API_VERSION_HEADER, API_VERSION);
 		}
+	});
+
+	// Compressed for another machine only (SHIP-410.2): on this one it saves nothing. Never the page's key.
+	app.use(async (c, next) => {
+		await next();
+		if (options.network === undefined || isLoopbackPeer(peerOf(c))) return;
+		if (c.req.path !== WEB_KEY_ROUTE) await compressAnswer(c);
 	});
 
 	// The key the page seals its private cookies with is never cached: not its answer, nor any refusal of it.

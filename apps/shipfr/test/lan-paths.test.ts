@@ -217,6 +217,7 @@ const INPUTS: Partial<Record<keyof ShipfrApi, unknown>> = {
 	listIssues: { scope },
 	showIssue: { scope, ref: "ATL-42" },
 	readyIssues: { scope },
+	projectHome: { scope },
 	listComments: { scope, ref: "ATL-42" },
 	listGitLinks: { scope, ref: "ATL-42" },
 	listReviews: { scope, ref: "ATL-42" },

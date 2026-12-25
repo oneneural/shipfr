@@ -695,6 +695,7 @@ None of these ever runs `log` or `fetch`, or reaches a remote.
   Every read reads the file's bytes again. The content store keeps the parse of each issue file it read and gives it again only when the bytes just read have the same revision, so an edit outside ShipFR is always parsed, whatever its size, times or inode.
   Kept parses are frozen, and bounded by the bytes of their files (16 MiB, `parse-cache.ts`), least recently used going first: the 19.7 fixture's 10,000 issues are about 11.6 MB.
   Each is a copy with its own strings, so it doesn't keep its file's whole text in memory.
+  An execution file's parse is kept by the same rule, in a cache of its own, so neither pushes the other out. An execution is many small entries, which take 3 to 5 times their file in memory with core's view of them, so this cache counts about that (`executionMemory`) up to 32 MiB: some 1,800 executions of 5 kB.
 - **Documents**: a mount's path is resolved to its real path and must stay inside the project root's.
   A walk lists folders in name order (names in NFC), enters each real folder once (so a link cycle ends), and follows a symbolic link only while its target stays inside the mount; a link to a file outside is reported, never read.
   Only regular files count; a pipe is never opened.

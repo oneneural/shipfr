@@ -15,6 +15,7 @@ import type {
 } from "@shipfr/contracts";
 import { readPlan } from "@shipfr/markdown";
 import { criteriaDiagnostics, criteriaOf, readCriteria } from "./criteria.ts";
+import { deepFreeze } from "./freeze.ts";
 import { hasError, locate, rankDiagnostics, sortDiagnostics } from "./frontmatter-rules.ts";
 import { unreadableDiagnostic } from "./limits.ts";
 import type { SourceRead } from "./ports.ts";
@@ -150,13 +151,6 @@ function sameStates(a: readonly string[] | null, b: readonly string[] | null): b
 function freezeView(view: IssueFile): IssueFile {
 	deepFreeze(view.detail);
 	return Object.freeze(view);
-}
-
-function deepFreeze(value: unknown): void {
-	if (typeof value !== "object" || value === null || Object.isFrozen(value)) return;
-	if (value instanceof Map) return;
-	Object.freeze(value);
-	for (const item of Object.values(value)) deepFreeze(item);
 }
 
 function checkIssue(

@@ -1,32 +1,40 @@
-import type { ExecutionSummary, ProjectListItem } from "@shipfr/contracts";
-import { useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
+import type {
+	ExecutionSummary,
+	IssueList,
+	ProjectHome,
+	ProjectListItem,
+	ReadyList,
+} from "@shipfr/contracts";
+import { type UseQueryResult, useQueries, useQuery, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useState } from "react";
 import {
-	endedExecutionsQuery,
 	issuesQuery,
 	liveExecutionsQuery,
+	projectHomeQuery,
 	projectsQuery,
-	readyQuery,
 	requestsQuery,
 } from "./api.ts";
 import {
+	leaseEnded,
 	type ProjectIssues,
 	type ProjectReady,
 	soonestExpiry,
 	type UnavailableProject,
+	untilTick,
 } from "./home.ts";
 import { liveStates, type ProjectRequests } from "./inbox.ts";
 import { projectProblem } from "./projects.ts";
 import { isArchived } from "./state.ts";
 
 /**
- * The reads Home and My work make across every project (SHIP-299.4): each readable project's issue list (the same
- * query its own list uses, so the change events that keep that list live keep these too), and for Home its ready work
- * and ended executions. All in parallel; a project whose read fails is unavailable, never empty.
+ * The reads the workspace's pages make across every project (SHIP-299.4), in parallel: for My work, the inbox, the
+ * agents and activity each readable project's issue list (the same query its own list uses, so the change events that
+ * keep that list live keep these too); for Home, one read of each project (`projectHome`, SHIP-410.2), whose size follows the
+ * open work. A project whose read fails is unavailable, never empty.
  */
 
 /** Whether a project's issues are read: one whose descriptor ShipFR reads (a newer one's as far as it can). */
-function readable(project: ProjectListItem): boolean {
+export function readable(project: ProjectListItem): boolean {
 	return project.state === "ok" || project.state === "read_only";
 }
 
@@ -45,21 +53,29 @@ export interface AcrossProjects {
 	readonly leasesEnded: number;
 }
 
-/** How often the clock moves on, for relative times and leases. */
-const TICK_MS = 60_000;
-
-export function useAcrossProjects(): AcrossProjects {
+/** The registered projects but the archived ones, and those of them whose issues are read. */
+function useOffered(): {
+	readonly projects: readonly ProjectListItem[] | undefined;
+	readonly readableProjects: readonly ProjectListItem[];
+} {
 	const { data } = useQuery(projectsQuery);
 	// Archived projects are left out, as the sidebar leaves them out (ADR 0013); the projects page lists them.
 	const projects = useMemo(() => data?.projects.filter((project) => !isArchived(project)), [data]);
 	const readableProjects = useMemo(() => (projects ?? []).filter(readable), [projects]);
-	const issues = useQueries({
-		queries: readableProjects.map((project) => issuesQuery(project.uid)),
-	});
-	const [now, setNow] = useState(() => Date.now());
-	const [leasesEnded, setLeasesEnded] = useState(0);
+	return { projects, readableProjects };
+}
 
-	const lists: ProjectIssues[] = [];
+/** What has arrived of one read per readable project, and what hasn't: the unreadable projects first, then the failed. */
+function arrived<T>(
+	projects: readonly ProjectListItem[] | undefined,
+	readableProjects: readonly ProjectListItem[],
+	results: readonly UseQueryResult<T>[],
+): {
+	readonly read: readonly { readonly project: ProjectListItem; readonly data: T }[];
+	readonly unavailable: readonly UnavailableProject[];
+	readonly pending: number;
+} {
+	const read: { project: ProjectListItem; data: T }[] = [];
 	const unavailable: UnavailableProject[] = [];
 	let pending = 0;
 	for (const project of projects ?? []) {
@@ -70,78 +86,116 @@ export function useAcrossProjects(): AcrossProjects {
 		});
 	}
 	readableProjects.forEach((project, index) => {
-		const read = issues[index];
-		if (read === undefined) return;
-		if (read.data !== undefined) lists.push({ project, list: read.data });
-		else if (read.isError) {
-			unavailable.push({ project, message: `Its issues can't be read: ${read.error.message}` });
+		const result = results[index];
+		if (result === undefined) return;
+		if (result.data !== undefined) read.push({ project, data: result.data });
+		else if (result.isError) {
+			unavailable.push({ project, message: `Its issues can't be read: ${result.error.message}` });
 		} else pending += 1;
 	});
+	return { read, unavailable, pending };
+}
 
-	// The clock moves on each minute, and at the end of the soonest live claim, so a lease that ends shows at once.
-	const soonest = soonestExpiry(lists, now);
+/** The clock moves on each minute, and at the end of the soonest live claim, so a lease that ends shows at once. */
+function useLeaseClock(
+	soonestEnd: (now: number) => number | null,
+): Pick<AcrossProjects, "now" | "leasesEnded"> {
+	const [now, setNow] = useState(() => Date.now());
+	const [leasesEnded, setLeasesEnded] = useState(0);
+	const soonest = soonestEnd(now);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: each tick (`now`) arms the next one.
 	useEffect(() => {
-		const untilLease = soonest === null ? null : Math.max(0, soonest - Date.now()) + 50;
-		const ends = untilLease !== null && untilLease <= TICK_MS;
 		const timer = setTimeout(
 			() => {
-				setNow(Date.now());
-				if (ends) setLeasesEnded((n) => n + 1);
+				const at = Date.now();
+				setNow(at);
+				if (leaseEnded(soonest, at)) setLeasesEnded((n) => n + 1);
 			},
-			ends ? untilLease : TICK_MS,
+			untilTick(soonest, Date.now()),
 		);
 		return () => clearTimeout(timer);
 	}, [soonest, now]);
-
-	return { projects, lists, unavailable, pending, now, leasesEnded };
+	return { now, leasesEnded };
 }
 
-/** Home's ready work and ended executions, for the readable projects. */
-export function useHomeReads(
-	projects: readonly ProjectListItem[] | undefined,
-	leasesEnded: number,
-): {
+export function useAcrossProjects(): AcrossProjects {
+	const { projects, readableProjects } = useOffered();
+	const results: UseQueryResult<IssueList>[] = useQueries({
+		queries: readableProjects.map((project) => issuesQuery(project.uid)),
+	});
+	const { read, unavailable, pending } = arrived(projects, readableProjects, results);
+	const lists: ProjectIssues[] = read.map(({ project, data }) => ({ project, list: data }));
+	const clock = useLeaseClock((now) => soonestExpiry(lists, now));
+	return { projects, lists, unavailable, pending, ...clock };
+}
+
+export interface HomeReads extends Omit<AcrossProjects, "leasesEnded"> {
+	/** How many issues of the projects read have a last change, those Home doesn't carry included. */
+	readonly changedTotal: number;
 	readonly ready: readonly ProjectReady[];
+	/** Each project's open issues' ended executions, by project UID. */
 	readonly executions: ReadonlyMap<string, readonly ExecutionSummary[]>;
-	/** Projects whose ready work couldn't be read, with why. */
+	/** Projects whose ready work couldn't be judged, with why. */
 	readonly readyFailed: readonly UnavailableProject[];
 	/** Projects whose ended executions couldn't be read, with why: their claims that ran out are unknown. */
 	readonly executionsFailed: readonly UnavailableProject[];
-	/** How many projects' ready work or executions are still on their way. */
-	readonly pending: number;
-} {
-	const queryClient = useQueryClient();
-	const readableProjects = useMemo(() => (projects ?? []).filter(readable), [projects]);
-	const ready = useQueries({ queries: readableProjects.map((p) => readyQuery(p.uid)) });
-	const ended = useQueries({ queries: readableProjects.map((p) => endedExecutionsQuery(p.uid)) });
+}
 
-	// A lease that ended makes no event: its execution's end is derived, so read the ended executions and ready work
-	// (the issue is free again) once one has.
+/** Everything Home shows of the readable projects, one read each. */
+export function useHomeReads(): HomeReads {
+	const queryClient = useQueryClient();
+	const { projects, readableProjects } = useOffered();
+	const results: UseQueryResult<ProjectHome>[] = useQueries({
+		queries: readableProjects.map((project) => projectHomeQuery(project.uid)),
+	});
+	const { read, unavailable, pending } = arrived(projects, readableProjects, results);
+	const lists: ProjectIssues[] = read.map(({ project, data }) => ({ project, list: data }));
+	const { now, leasesEnded } = useLeaseClock((at) => soonestExpiry(lists, at));
+
+	// A lease that ended makes no event: its execution's end is derived and its issue is free again, so read them once
+	// one has.
 	useEffect(() => {
 		if (leasesEnded === 0) return;
 		void queryClient.invalidateQueries({
-			predicate: ({ queryKey }) =>
-				queryKey[0] === "project" && (queryKey[2] === "executions" || queryKey[2] === "ready"),
+			predicate: ({ queryKey }) => queryKey[0] === "project" && queryKey[2] === "home",
 		});
 	}, [leasesEnded, queryClient]);
 
-	const rows: ProjectReady[] = [];
+	const ready: ProjectReady[] = [];
 	const readyFailed: UnavailableProject[] = [];
 	const executionsFailed: UnavailableProject[] = [];
 	const executions = new Map<string, readonly ExecutionSummary[]>();
-	let pending = 0;
-	readableProjects.forEach((project, index) => {
-		const list = ready[index];
-		if (list?.data !== undefined) rows.push({ project, list: list.data });
-		else if (list?.isError === true) readyFailed.push({ project, message: list.error.message });
-		else pending += 1;
-		const run = ended[index];
-		if (run?.data !== undefined) executions.set(project.uid, run.data.executions);
-		else if (run?.isError === true) executionsFailed.push({ project, message: run.error.message });
-		else pending += 1;
-	});
-	return { ready: rows, executions, readyFailed, executionsFailed, pending };
+	let changedTotal = 0;
+	for (const { project, data } of read) {
+		changedTotal += data.changed_total;
+		if (data.ready_error !== null) {
+			readyFailed.push({ project, message: data.ready_error.message });
+		}
+		if (data.ready !== null) ready.push({ project, list: readyOf(data, data.ready) });
+		if (data.ended_error !== null) {
+			executionsFailed.push({ project, message: data.ended_error.message });
+		}
+		if (data.ended !== null) executions.set(project.uid, data.ended);
+	}
+	return {
+		projects,
+		lists,
+		unavailable,
+		pending,
+		now,
+		changedTotal,
+		ready,
+		executions,
+		readyFailed,
+		executionsFailed,
+	};
+}
+
+function readyOf(
+	{ states, ready_total }: ProjectHome,
+	issues: ReadyList["issues"],
+): ProjectReady["list"] {
+	return { issues, ready: ready_total ?? issues.length, states };
 }
 
 /**

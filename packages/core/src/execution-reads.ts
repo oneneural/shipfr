@@ -145,6 +145,43 @@ export async function listExecutions(
 }
 
 /**
+ * The ended executions of these issues, newest first, as `listExecutions` gives them (SHIP-410.2). `skip` says a file
+ * is named for an issue that isn't one of them, so it isn't read; one the runtime store ties to an asked issue by UID
+ * is read whatever its name, so an issue that has a new ID keeps the executions named for its old one.
+ */
+export async function endedExecutions(
+	{ content, claims }: Pick<ReadPorts, "content" | "claims">,
+	project: ProjectDetail,
+	issues: ReadonlySet<string>,
+	skip: (name: string) => boolean,
+): Promise<Outcome<readonly ExecutionSummary[]>> {
+	const files = await loadExecutions(content, project.path, project, (name) => !skip(name));
+	if (!files.ok) return files;
+	// After the files, as `listExecutions` reads them: a row is there for every execution file read.
+	const read = await claims.reader.readExecutions(project.uid);
+	const have = new Set(files.value.map((file) => file.file));
+	const others = new Set(
+		(read.kind === "read" ? read.executions : [])
+			.filter((row) => issues.has(row.issueUid) && !have.has(row.file))
+			.map((row) => row.file.slice(row.file.lastIndexOf("/") + 1)),
+	);
+	const renamed =
+		others.size === 0
+			? null
+			: await loadExecutions(content, project.path, project, (name) => others.has(name));
+	if (renamed !== null && !renamed.ok) return renamed;
+	const liveness = livenessOf(read, claims.clock.now());
+	return success(
+		[...files.value, ...(renamed?.value ?? [])]
+			.filter((file) => file.issueUid !== null && issues.has(file.issueUid))
+			.map((file) => summarize(file, liveness, issueIdOf(file)))
+			.filter((row) => !isLive(row))
+			.sort(newestFirst),
+		unavailableWarning(read.kind === "unavailable" ? read.message : null),
+	);
+}
+
+/**
  * One execution (ADR 0014): by its ID or UID, or by an issue, then its live execution, else its latest one. With its
  * state, the last handoff in full, and its entries newest first, a page at a time. Reads only.
  */

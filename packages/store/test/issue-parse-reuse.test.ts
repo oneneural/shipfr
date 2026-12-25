@@ -15,7 +15,7 @@ import type { SourceRead } from "@shipfr/core";
 import { parseSource } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
 import { createFileContentStore } from "../src/index.ts";
-import { createParseCache } from "../src/parse-cache.ts";
+import { createParseCache, EXECUTION_CACHE_BYTES, executionMemory } from "../src/parse-cache.ts";
 import { tempFolder } from "./temp.ts";
 
 // SHIP-148.1: an issue file's parse is reused only while its bytes are unchanged. Every read still reads the file, and a
@@ -24,6 +24,14 @@ import { tempFolder } from "./temp.ts";
 
 const UID = "019b3fa1-2ce8-7000-8000-000000000001";
 const NAME = "ATL-1-one.md";
+
+const heapUsed = (): number => {
+	setFlagsFromString("--expose-gc");
+	const gc = runInNewContext("gc") as () => void;
+	gc();
+	gc();
+	return process.memoryUsage().heapUsed;
+};
 
 function issue(title: string, status = "todo"): string {
 	return `---\nschema_version: 1\nuid: "${UID}"\nid: "ATL-1"\ntitle: "${title}"\nstatus: ${status}\n---\n\nBody.\n`;
@@ -200,6 +208,62 @@ describe("reusing an issue file's parse", () => {
 	});
 });
 
+// SHIP-410.2: an execution file's parse is reused by the same rule, in a cache of its own.
+describe("reusing an execution file's parse", () => {
+	const EXECUTION = "ATL-1-e1.md";
+	const text = (phase: string): string =>
+		`---\nschema_version: 1\nid: "ATL-1-e1"\n---\n\n## Progress 1\n\n- Phase: ${phase}\n`;
+
+	function executions(): { root: string; path: string } {
+		const root = tempFolder();
+		mkdirSync(join(root, ".shipfr", "executions"), { recursive: true });
+		return { root, path: join(root, ".shipfr", "executions", EXECUTION) };
+	}
+
+	it("reuses it while the bytes are the same, and parses an edit of the same size and times again", async () => {
+		const store = createFileContentStore();
+		const { root, path } = executions();
+		writeFileSync(path, text("one"));
+		const { atime, mtime } = statSync(path);
+		const first = readOf(await store.readExecutionFile(root, EXECUTION)).source;
+		expect(readOf(await store.readExecutionFile(root, EXECUTION)).source).toBe(first);
+		writeFileSync(path, text("two"));
+		utimesSync(path, atime, mtime);
+		const { source } = readOf(await store.readExecutionFile(root, EXECUTION));
+		expect(source.ok && source.body).toContain("- Phase: two");
+	});
+
+	it("weighs a kept one by the memory it takes, not its file's size, so the limit is a real one", () => {
+		const entry = (n: number): string =>
+			`## Progress ${n}\n\n- At: 2026-12-26T10:0${n}:00Z\n- Phase: building\n\nUnder way, step ${n}.\n`;
+		const file = (n: number): Uint8Array =>
+			Buffer.from(
+				`---\nid: "ATL-${n}-e1"\nactor: "dana"\n---\n\n${[1, 2, 3, 4].map(entry).join("\n")}`,
+			);
+		const cache = createParseCache(EXECUTION_CACHE_BYTES, executionMemory);
+		cache.parse("/p/warm-up.md", file(0));
+		const before = heapUsed();
+		for (let n = 1; n <= 500; n++) cache.parse(`/p/${n}.md`, file(n));
+		const held = heapUsed() - before;
+		expect(cache.size().entries).toBe(501);
+		expect(held).toBeLessThan(cache.size().bytes);
+		const small = createParseCache(10 * executionMemory(file(1).length), executionMemory);
+		for (let n = 1; n < 100; n++) small.parse(`/p/${n}.md`, file(1));
+		expect(small.size().entries).toBe(10);
+	});
+
+	it("never pushes an issue's parse out", async () => {
+		const { root, path } = project();
+		mkdirSync(join(root, ".shipfr", "executions"));
+		writeFileSync(path(), issue("One"));
+		const store = createFileContentStore({ parseCacheBytes: 10_000 });
+		const kept = readOf(await store.readIssueFile(root, NAME)).source;
+		writeFileSync(join(root, ".shipfr", "executions", EXECUTION), text("one"));
+		await store.readExecutionFile(root, EXECUTION);
+		expect(readOf(await store.readIssueFile(root, NAME)).source).toBe(kept);
+	});
+});
+
 const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
 
 describe("the parse cache's bound", () => {
@@ -228,14 +292,6 @@ describe("the memory a kept parse holds", () => {
 	const FILES = 40;
 	const COMMENT = 256 * 1024;
 	const long = "a value long enough that V8 slices it rather than copying it";
-
-	const heapUsed = (): number => {
-		setFlagsFromString("--expose-gc");
-		const gc = runInNewContext("gc") as () => void;
-		gc();
-		gc();
-		return process.memoryUsage().heapUsed;
-	};
 
 	const file = (n: number, front: string, body: string): Uint8Array =>
 		new TextEncoder().encode(`---\n# ${String(n).padEnd(COMMENT, "x")}\n${front}\n---\n${body}`);

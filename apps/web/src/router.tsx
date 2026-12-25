@@ -14,7 +14,7 @@ import {
 } from "@tanstack/react-router";
 import { type ReactElement, Suspense, useEffect } from "react";
 import { activityParams } from "./activity.ts";
-import { projectsQuery } from "./api.ts";
+import { issuesQuery, projectsQuery } from "./api.ts";
 import { AddFolderDialog } from "./components/add-folder.tsx";
 import { CommandPalette } from "./components/command-palette.tsx";
 import { MountDocsDialog } from "./components/mount-docs.tsx";
@@ -42,6 +42,7 @@ import { Unavailable } from "./screens/unavailable.tsx";
 import { plainSearch, searchParams } from "./search.ts";
 import { accessOf, findProject, isArchived, offeredProjects } from "./state.ts";
 import { type IssueScope, viewParams } from "./view.ts";
+import { readable } from "./workspace-reads.ts";
 
 // Each screen is a chunk of its own (SHIP-148): the first load carries the frame and the view it opens, not every
 // screen. Each route's loader fetches its view's chunk, so the router shows the frame and the view together.
@@ -82,9 +83,23 @@ const Projects = lazyScreen(() => import("./screens/projects.tsx").then((m) => m
 const SearchView = lazyScreen(() => import("./screens/search.tsx").then((m) => m.SearchView));
 const SettingsView = lazyScreen(() => import("./screens/settings.tsx").then((m) => m.SettingsView));
 
-/** A project's issues with one open: the list's chunk and the open issue's. */
-function issueOpen(): Promise<void> | undefined {
-	return preloadAll(ProjectIssues.preload(), preloadOpenIssue());
+/**
+ * A project's issues: the list's chunk. And while a link to them is only hovered or focused, the list too, so a click
+ * finds it read (SHIP-410.2): Home reads only what it shows of a project. A list read already isn't read again.
+ */
+function issuesLoad(
+	preload: boolean,
+	ref: string,
+	{ queryClient }: { readonly queryClient: QueryClient },
+): Promise<void> | undefined {
+	if (preload) {
+		const known = queryClient.getQueryData(projectsQuery.queryKey)?.projects ?? [];
+		const project = findProject(known, ref);
+		if (project !== undefined && readable(project)) {
+			void queryClient.prefetchQuery(issuesQuery(project.uid));
+		}
+	}
+	return ProjectIssues.preload();
 }
 
 /** The frame of wireframe 01: sidebar, main view and status bar; or, when the service can't be used, why. */
@@ -425,7 +440,7 @@ const projectIndexRoute = createRoute({
 	getParentRoute: () => projectRoute,
 	path: "/",
 	component: () => null,
-	loader: ProjectIssues.preload,
+	loader: ({ preload, params, context }) => issuesLoad(preload, params.ref, context),
 });
 
 const searchRoute = createRoute({
@@ -440,7 +455,9 @@ const issueRoute = createRoute({
 	getParentRoute: () => projectRoute,
 	path: "issues/$issue",
 	component: () => null,
-	loader: issueOpen,
+	// The list's chunk and the open issue's.
+	loader: ({ preload, params, context }) =>
+		preloadAll(issuesLoad(preload, params.ref, context), preloadOpenIssue()),
 });
 
 const docsRoute = createRoute({
@@ -534,28 +551,32 @@ const backlogRoute = createRoute({
 	getParentRoute: () => projectRoute,
 	path: "backlog",
 	component: () => null,
-	loader: ProjectIssues.preload,
+	loader: ({ preload, params, context }) => issuesLoad(preload, params.ref, context),
 });
 
 const backlogIssueRoute = createRoute({
 	getParentRoute: () => projectRoute,
 	path: "backlog/issues/$issue",
 	component: () => null,
-	loader: issueOpen,
+	// The list's chunk and the open issue's.
+	loader: ({ preload, params, context }) =>
+		preloadAll(issuesLoad(preload, params.ref, context), preloadOpenIssue()),
 });
 
 const blockedRoute = createRoute({
 	getParentRoute: () => projectRoute,
 	path: "blocked",
 	component: () => null,
-	loader: ProjectIssues.preload,
+	loader: ({ preload, params, context }) => issuesLoad(preload, params.ref, context),
 });
 
 const blockedIssueRoute = createRoute({
 	getParentRoute: () => projectRoute,
 	path: "blocked/issues/$issue",
 	component: () => null,
-	loader: issueOpen,
+	// The list's chunk and the open issue's.
+	loader: ({ preload, params, context }) =>
+		preloadAll(issuesLoad(preload, params.ref, context), preloadOpenIssue()),
 });
 
 // A saved view (ADR 0031), with the issues opened over it.
@@ -563,14 +584,16 @@ const savedViewRoute = createRoute({
 	getParentRoute: () => projectRoute,
 	path: "views/$view",
 	component: () => null,
-	loader: ProjectIssues.preload,
+	loader: ({ preload, params, context }) => issuesLoad(preload, params.ref, context),
 });
 
 const savedViewIssueRoute = createRoute({
 	getParentRoute: () => projectRoute,
 	path: "views/$view/issues/$issue",
 	component: () => null,
-	loader: issueOpen,
+	// The list's chunk and the open issue's.
+	loader: ({ preload, params, context }) =>
+		preloadAll(issuesLoad(preload, params.ref, context), preloadOpenIssue()),
 });
 
 const overviewRoute = createRoute({

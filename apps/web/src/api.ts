@@ -28,9 +28,9 @@ import {
 	type MilestoneList,
 	type MilestoneShow,
 	type ProjectDetail,
+	type ProjectHome,
 	type ProjectList,
 	type ProjectSummary,
-	type ReadyList,
 	type ReleaseChangelog,
 	type ReleaseList,
 	type ReleaseShow,
@@ -175,27 +175,19 @@ export const commentsQuery = (projectUid: string, ref: string) =>
 		},
 	});
 
-/** How many of a project's ready issues Home reads: enough for its section, whichever project they come from. */
-const HOME_READY_LIMIT = 10;
-
 /**
- * A project's next ready work (ADR 0013), its first page, for Home (SHIP-299.4). Under the project's key, so any change
- * in it (a claim included) reads it again.
+ * What Home shows of a project, in one read (SHIP-410.2). Under the project's key, so any change in it (a claim or an
+ * execution's end included) reads it again.
  */
-export const readyQuery = (projectUid: string) =>
+export const projectHomeQuery = (projectUid: string) =>
 	queryOptions({
-		queryKey: ["project", projectUid, "ready"],
-		queryFn: (): Promise<ReadyList> =>
-			unwrap(
-				service.readyIssues({
-					scope: { cwd: NO_FOLDER, project: projectUid },
-					limit: HOME_READY_LIMIT,
-				}),
-			),
+		queryKey: ["project", projectUid, "home"],
+		queryFn: (): Promise<ProjectHome> =>
+			unwrap(service.projectHome({ scope: { cwd: NO_FOLDER, project: projectUid } })),
 	});
 
 /**
- * A project's newest ended executions (ADR 0014), for Home's claims whose lease ran out (SHIP-299.4). Under the
+ * A project's newest ended executions (ADR 0014), for the agents view (SHIP-314.1). Under the
  * project's key, so an execution's end or a claim reads them again.
  */
 export const endedExecutionsQuery = (projectUid: string) =>

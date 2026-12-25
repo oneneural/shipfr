@@ -13,7 +13,7 @@ import {
 	stateLabel,
 	type WorkflowState,
 } from "@shipfr/contracts";
-import { liveClaims } from "./claims.ts";
+import { type LiveClaims, liveClaims } from "./claims.ts";
 import {
 	type LinkedSet,
 	linkedProjectsOf,
@@ -21,12 +21,13 @@ import {
 	resolveCrossPrerequisite,
 } from "./cross-projects.ts";
 import { compareNumbers, isNumberPath, numbersOfId } from "./issue-ids.ts";
+import type { IssueFile } from "./issue-view.ts";
 import { loadProjectIssues, refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
 import type { ClaimReader, Clock, ContentReader, RegistryReader } from "./ports.ts";
 import { type IssuesByUid, isFinished, issuesByUid, resolvePrerequisite } from "./prerequisites.ts";
 import { isRank, numberKey } from "./rank.ts";
-import { checkWorkflowValid, statesOf } from "./workflow.ts";
+import { checkWorkflowValid, type ProjectWorkflow, statesOf } from "./workflow.ts";
 
 /**
  * Where a ready issue sorts (ADR 0013, Order; ADR 0018): its priority's place (urgent 0 to low 3, none 4), its place in
@@ -130,15 +131,26 @@ export async function readyWork(
 ): Promise<Outcome<ReadyWork>> {
 	const loaded = await loadProjectIssues(content, project);
 	if (!loaded.ok) return loaded;
-	const { files, workflow } = loaded.value;
+	return judgeReady({ content, registry }, project, loaded.value, () =>
+		liveClaims(claims.reader, claims.clock, project.uid),
+	);
+}
+
+/** `readyWork` over issue files the caller has read, as `loadProjectIssues` gives them; the claims only when it needs them. */
+export async function judgeReady(
+	from: { readonly content: ContentReader; readonly registry: RegistryReader | undefined },
+	project: ProjectDetail,
+	{ files, workflow }: { readonly files: readonly IssueFile[]; readonly workflow: ProjectWorkflow },
+	claims: () => Promise<LiveClaims>,
+): Promise<Outcome<ReadyWork>> {
 	// With no categories, nothing can be judged ready (ADR 0013).
 	const valid = checkWorkflowValid(project, workflow);
 	if (!valid.ok) return valid;
 	const states = statesOf(workflow);
-	const live = await liveClaims(claims.reader, claims.clock, project.uid);
+	const live = await claims();
 	const issues = issuesByUid(files);
 	const parents = withOpenSubIssues(files, states);
-	const linked = await loadLinked({ content, registry }, project, linkedProjectsOf(files));
+	const linked = await loadLinked(from, project, linkedProjectsOf(files));
 
 	const excluded: Record<ReadyExclusion, number> = {
 		invalid: 0,
@@ -363,7 +375,7 @@ function decodeCursor(cursor: string, projectUid: string): SortKey | null {
 }
 
 /** Why an archived project's ready work is empty (ADR 0013). */
-function archivedWarning(project: ProjectDetail): Diagnostic {
+export function archivedWarning(project: ProjectDetail): Diagnostic {
 	const shown = project.key ?? project.path;
 	return {
 		code: "project.archived",

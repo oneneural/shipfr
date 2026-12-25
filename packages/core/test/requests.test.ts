@@ -882,6 +882,38 @@ describe("reading requests", () => {
 		content.unlistableRequests.set(ROOT, "permission denied");
 		expect(error(await api.listRequests({ scope })).code).toBe("io.failure");
 	});
+
+	// SHIP-410.2: the web app asks this of every project on every page.
+	it("reads only the issues its requests are named for", async () => {
+		const { api, content } = atlas();
+		content.issueReads.length = 0;
+		expect(value(await api.listRequests({ scope })).requests).toStrictEqual([]);
+		expect(content.issueReads).toStrictEqual([]);
+
+		value(await api.askRequest(question()));
+		content.issueReads.length = 0;
+		expect(value(await api.listRequests({ scope })).requests).toMatchObject([
+			{ id: "ATL-1-q1", issue: { uid: uid(1), id: "ATL-1" } },
+		]);
+		expect(content.issueReads).toStrictEqual(["ATL-1-one.md"]);
+	});
+
+	it("finds an issue that has a new ID since it was asked, and says the one it was asked under when it is gone", async () => {
+		const { api, content } = atlas();
+		value(await api.askRequest(question()));
+		content.issues.get(ROOT)?.delete("ATL-1-one.md");
+		content.issue(ROOT, "ATL-9-one.md", issueText(1).replace('"ATL-1"', '"ATL-9"'));
+		const shown = async () => value(await api.listRequests({ scope })).requests[0]?.issue;
+		expect(await shown()).toStrictEqual({ uid: uid(1), id: "ATL-9" });
+		content.issues.get(ROOT)?.delete("ATL-9-one.md");
+		expect(await shown()).toStrictEqual({ uid: uid(1), id: "ATL-1" });
+	});
+
+	it("says when the issues can't be read, with requests or without", async () => {
+		const { api, content } = atlas();
+		content.unlistable.set(ROOT, "permission denied");
+		expect(error(await api.listRequests({ scope })).code).toBe("io.failure");
+	});
 });
 
 describe("a request write that stopped mid-way", () => {

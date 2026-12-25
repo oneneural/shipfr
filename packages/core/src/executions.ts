@@ -28,7 +28,8 @@ import {
 } from "@shipfr/markdown";
 import { AGENT_NAME } from "./agents.ts";
 import { type ClaimTime, claimTime } from "./claims.ts";
-import { ownedText, ownsProjectUid, type ProjectOwner } from "./forks.ts";
+import { ownedText, ownedUids, ownsProjectUid, type ProjectOwner } from "./forks.ts";
+import { deepFreeze } from "./freeze.ts";
 import {
 	type FileRules,
 	hasError,
@@ -240,8 +241,38 @@ export interface ExecutionFile {
 	readonly keyLines: ReadonlyMap<string, number>;
 }
 
-/** An execution file as it is on disk: its values where they follow their rule, and every problem on its own. */
+/**
+ * The view of each frozen parse (SHIP-410.2), as `issue-view.ts` keeps an issue's: a content reader may give back the
+ * same frozen parse while a file's bytes are the same (the store does), and a view depends only on that parse, the
+ * file's name and the UIDs its project owns, so it is checked once. It is kept only as long as its parse is.
+ */
+const kept = new WeakMap<
+	ParsedSource,
+	{ readonly name: string; readonly owned: string; readonly view: ExecutionFile }
+>();
+
+/**
+ * An execution file as it is on disk: its values where they follow their rule, and every problem on its own. The view
+ * of a frozen parse is frozen, and reused for the same name and project. Its state is never kept: that is the runtime
+ * store's and the clock's (`livenessOf`), worked out on every read.
+ */
 export function viewExecution(
+	name: string,
+	read: Exclude<SourceRead, { kind: "missing" }>,
+	owner: ProjectOwner,
+): ExecutionFile {
+	if (read.kind !== "read" || !Object.isFrozen(read.source)) {
+		return checkExecution(name, read, owner);
+	}
+	const owned = ownedUids(owner).join(" ");
+	const found = kept.get(read.source);
+	if (found !== undefined && found.name === name && found.owned === owned) return found.view;
+	const view = deepFreeze(checkExecution(name, read, owner));
+	kept.set(read.source, { name, owned, view });
+	return view;
+}
+
+function checkExecution(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
 	owner: ProjectOwner,

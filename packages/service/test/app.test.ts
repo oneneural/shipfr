@@ -26,7 +26,7 @@ const status = (requests: number): ServiceStatus => ({
 	pid: 42,
 	address: BASE,
 	version: "0.2.0-pre.1",
-	api_version: "1.1",
+	api_version: "1.2",
 	started_at: "2026-11-30T10:00:00Z",
 	uptime_seconds: 5,
 	requests,
@@ -108,6 +108,7 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 	workspace: {},
 	listIssues: { scope, status: ["todo", "review"] },
 	readyIssues: { scope, limit: 5, cursor: "c" },
+	projectHome: { scope },
 	nextIssue: { scope, claim: true, holder: HOLDER, lease_minutes: 30, idempotency_key: "k-1" },
 	showIssue: { scope, ref: "ATL-42" },
 	issueContext: { scope, ref: "ATL-42", budget_bytes: 2048, format: "json", holder: HOLDER },
@@ -1047,9 +1048,9 @@ describe("the read token (ADR 0035)", () => {
 		return { ...service, calls, begun, read };
 	}
 
-	it("classes every method, 48 reads and 66 writes, with two reads that write by one key", () => {
+	it("classes every method, 49 reads and 66 writes, with two reads that write by one key", () => {
 		expect(Object.keys(API_ACCESS).sort()).toStrictEqual([...methods].sort());
-		expect([reads.length, writes.length]).toStrictEqual([48, 66]);
+		expect([reads.length, writes.length]).toStrictEqual([49, 66]);
 		expect(API_ACCESS.checkImportBundle).toBe("write");
 		expect(API_ACCESS_WRITE_WHEN).toStrictEqual({ nextIssue: "claim", listControls: "runner" });
 		for (const method of Object.keys(API_ACCESS_WRITE_WHEN) as (keyof ShipfrApi)[]) {

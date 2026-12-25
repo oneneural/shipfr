@@ -26,27 +26,26 @@ import {
 } from "../home.ts";
 import { isHiddenPath } from "../state.ts";
 import { StatesContext } from "../statuses.ts";
-import { useAcrossProjects, useHomeReads } from "../workspace-reads.ts";
+import { useHomeReads } from "../workspace-reads.ts";
 
 /**
  * `/` (SHIP-299.4): what matters now across every project. Needs attention (projects ShipFR can't read, issues blocked
  * on a person, claims whose lease ran out, issues in review), the next ready work, and the issues that changed last.
  * Every row opens its issue, or the projects page for a project; the keys move one selection across the sections.
- * Live through the projects' own queries.
+ * Live through each project's one read (`projectHome`).
  */
 export function Home(): ReactElement | null {
-	const across = useAcrossProjects();
+	const reads = useHomeReads();
 	const agents = useQuery(agentsQuery);
-	const reads = useHomeReads(across.projects, across.leasesEnded);
 	const attention = needsAttention({
-		lists: across.lists,
+		lists: reads.lists,
 		executions: reads.executions,
-		unavailable: across.unavailable,
+		unavailable: reads.unavailable,
 		agents: (agents.data?.agents ?? []).map((agent) => agent.name),
-		now: across.now,
+		now: reads.now,
 	});
 	const ready = nextReady(reads.ready);
-	const recent = recentChanges(across.lists);
+	const recent = recentChanges(reads.lists);
 
 	const shownAttention = attention.slice(0, SECTION_ROWS);
 	const shownReady = ready.rows.slice(0, SECTION_ROWS);
@@ -73,10 +72,9 @@ export function Home(): ReactElement | null {
 			? key === selection.selected
 			: key === keys[0];
 
-	if (across.projects === undefined) return null;
-	// Each project's reads arrive on their own; a section counts once every project has answered.
-	const settled = across.pending === 0;
-	const readsSettled = settled && reads.pending === 0;
+	if (reads.projects === undefined) return null;
+	// Each project's read arrives on its own; a section counts once every project has answered.
+	const settled = reads.pending === 0;
 	const rowOf = (key: string) => ({ ...selection.rowProps(key), tabbable: tabbable(key) });
 
 	return (
@@ -86,7 +84,7 @@ export function Home(): ReactElement | null {
 				<WorkSection
 					id="attention"
 					title="Needs attention"
-					count={readsSettled ? attention.length : null}
+					count={settled ? attention.length : null}
 					failed={reads.executionsFailed}
 					emptyTitle="Nothing needs you"
 					empty="Issues blocked on a person, expired claims, issues in review and projects ShipFR can't read show here."
@@ -101,7 +99,7 @@ export function Home(): ReactElement | null {
 						<AttentionRow
 							key={attentionKey(item)}
 							item={item}
-							now={across.now}
+							now={reads.now}
 							{...rowOf(attentionKey(item))}
 						/>
 					))}
@@ -109,7 +107,7 @@ export function Home(): ReactElement | null {
 				<WorkSection
 					id="ready"
 					title="Next ready"
-					count={readsSettled && reads.readyFailed.length === 0 ? ready.total : null}
+					count={settled && reads.readyFailed.length === 0 ? ready.total : null}
 					failed={reads.readyFailed}
 					emptyTitle="No ready work"
 					empty="An issue is ready when it is in a To Do state, isn't blocked, waits on nothing unfinished and no one holds it."
@@ -118,13 +116,13 @@ export function Home(): ReactElement | null {
 				>
 					{shownReady.map((row) => {
 						const key = `ready ${row.project.uid} ${row.issue.uid}`;
-						return <ReadyRowView key={key} row={row} now={across.now} {...rowOf(key)} />;
+						return <ReadyRowView key={key} row={row} now={reads.now} {...rowOf(key)} />;
 					})}
 				</WorkSection>
 				<WorkSection
 					id="recent"
 					title="Recent changes"
-					count={settled ? recent.length : null}
+					count={settled ? reads.changedTotal : null}
 					emptyTitle="No issues yet"
 					empty="Each issue whose file changes, from the browser, the CLI, an agent or an editor, shows here."
 					emptyAction={
@@ -132,11 +130,11 @@ export function Home(): ReactElement | null {
 							Go to Projects
 						</Link>
 					}
-					more={moreText(recent.length)}
+					more={moreText(reads.changedTotal)}
 				>
 					{shownRecent.map((row) => {
 						const key = `recent ${row.project.uid} ${row.issue.uid ?? row.issue.file}`;
-						return <RecentRow key={key} row={row} now={across.now} {...rowOf(key)} />;
+						return <RecentRow key={key} row={row} now={reads.now} {...rowOf(key)} />;
 					})}
 				</WorkSection>
 			</div>

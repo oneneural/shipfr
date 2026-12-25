@@ -50,6 +50,7 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 	workspace: [],
 	listIssues: [{ scope: { cwd: "/a" } }],
 	readyIssues: [{ scope: { cwd: "/a" }, limit: 5, cursor: "c" }],
+	projectHome: [{ scope: { cwd: "/a" } }],
 	nextIssue: [{ scope: { cwd: "/a" }, claim: true, holder: HOLDER, idempotency_key: "k-1" }],
 	showIssue: [{ scope: { cwd: "/a" }, ref: "ATL-1" }],
 	issueContext: [{ scope: { cwd: "/a" }, ref: "ATL-1", budget_bytes: 2048, format: "json" }],
@@ -272,7 +273,7 @@ describe("the service client", () => {
 					headers: {
 						authorization: "Bearer tk",
 						"content-type": "application/json",
-						"ShipFR-API-Version": "1.1",
+						"ShipFR-API-Version": "1.2",
 					},
 					body: inputs[method][0] ?? {},
 				},
@@ -461,7 +462,7 @@ describe("the client in the web app, with no token", () => {
 			{
 				url: API_ROUTES.listProjects,
 				method: "POST",
-				headers: { "content-type": "application/json", "ShipFR-API-Version": "1.1" },
+				headers: { "content-type": "application/json", "ShipFR-API-Version": "1.2" },
 				body: {},
 			},
 		]);
