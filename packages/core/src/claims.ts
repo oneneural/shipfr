@@ -923,7 +923,7 @@ export async function resetClaims(
 		by: actor.value,
 		at,
 	});
-	if (rotated.ended > 0) claimsReset(ports.events, project);
+	if (rotated.ended > 0) claimsReset(ports.events, project, actor.value);
 	return success({
 		project: refOf(project),
 		epoch: rotated.epoch,
@@ -932,10 +932,14 @@ export async function resetClaims(
 	});
 }
 
-/** Tells clients a project's claims ended at once (an epoch moved on), so they drop the owners they show. */
+/**
+ * Tells clients a project's claims ended at once (an epoch moved on), so they drop the owners they show. `actor` is who
+ * reset them; a recovery's epoch change names no one.
+ */
 export function claimsReset(
 	events: EventSink | undefined,
 	project: Pick<ProjectDetail, "uid" | "key" | "path">,
+	actor?: string,
 ): void {
 	try {
 		events?.publish({
@@ -945,6 +949,7 @@ export function claimsReset(
 			issue: null,
 			revision: null,
 			fields: null,
+			...(actor === undefined ? {} : { actor }),
 		});
 	} catch {
 		// The epoch moved on; a sink that fails changes nothing (ADR 0005).

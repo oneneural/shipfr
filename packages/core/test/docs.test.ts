@@ -559,8 +559,10 @@ describe("unmountDocs", () => {
 			code: "not_found.mount",
 			details: { key: "nope", mounts: ["docs", "readme"] },
 		});
+		// The hint shows the command as it is typed: only `doc mount` has a `--key` (SHIP-403).
 		expect(error(await api.unmountDocs({ scope, key: "No!" }))).toMatchObject({
 			code: "invalid_input",
+			hint: "Run `shipfr doc unmount <key>` with the mount's key, as `shipfr doc list` shows it.",
 			details: { reason: "key" },
 		});
 	});
