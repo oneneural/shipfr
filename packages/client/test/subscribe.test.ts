@@ -139,9 +139,9 @@ describe("subscribe", () => {
 		expect(sent[0]).toMatchObject({
 			authorization: "Bearer tk",
 			accept: "text/event-stream",
-			"ShipFR-API-Version": "1.0",
+			"ShipFR-API-Version": "1.1",
 		});
-		expect(sent[1]).toMatchObject({ "ShipFR-API-Version": "1.0" });
+		expect(sent[1]).toMatchObject({ "ShipFR-API-Version": "1.1" });
 		expect(end).toStrictEqual({ reason: "stopped", cursor: `${RUN}.2`, event: stopped(2) });
 	});
 
@@ -253,9 +253,9 @@ describe("subscribe", () => {
 			{
 				code: "api.version_unsupported",
 				message:
-					"This program was written for ShipFR's API 1.1, and this ShipFR serves API 1.0, so the service didn't run the request. Nothing was written.",
-				hint: "This program needs a newer ShipFR: upgrade it, or use the program's version for API 1.0.",
-				details: { requested: "1.1", supported: "1.0" },
+					"This program was written for ShipFR's API 1.2, and this ShipFR serves API 1.1, so the service didn't run the request. Nothing was written.",
+				hint: "This program needs a newer ShipFR: upgrade it, or use the program's version for API 1.1.",
+				details: { requested: "1.2", supported: "1.1" },
 			},
 		],
 		[
@@ -378,7 +378,7 @@ describe("subscribe in the web app, with no token", () => {
 		expect(seen).toStrictEqual([
 			{
 				url: "/v1/events",
-				headers: { accept: "text/event-stream", "ShipFR-API-Version": "1.0" },
+				headers: { accept: "text/event-stream", "ShipFR-API-Version": "1.1" },
 				credentials: "same-origin",
 			},
 		]);

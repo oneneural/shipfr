@@ -796,9 +796,12 @@ export type {
 } from "./prune.ts";
 export {
 	type IssueRank,
+	type MilestoneRank,
 	RANK_PLACES,
 	type RankedIssue,
+	type RankedMilestone,
 	type RankIssueInput,
+	type RankMilestoneInput,
 	type RankPlace,
 } from "./rank.ts";
 export {

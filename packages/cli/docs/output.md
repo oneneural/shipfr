@@ -574,13 +574,16 @@ A control is its own file, `.shipfr/controls/<execution ID>-c<n>.md`, and its ac
 
 Milestones group a project's issues (ADR 0017): files in `.shipfr/milestones/`, which an issue names with `milestone_uid` ([rules](../../core/docs/milestones.md)).
 
-- `milestone list` (`MilestoneList`): `project`, `milestones`, `total` and the workflow's `states`.
-  Each row (`MilestoneSummary`) has `uid`, `id`, `title`, `status` (`open` or `done`), `due`, `file`, `state`, `valid`, `diagnostics`, `revision`, `updated_at` and `progress`:
+- `milestone list` (`MilestoneList`): `project`, `milestones` in the project's order of them, `total` and the workflow's `states`.
+  Each row (`MilestoneSummary`) has `uid`, `id`, `title`, `status` (`open` or `done`), `due`, `rank` (null when never ranked), `file`, `state`, `valid`, `diagnostics`, `revision`, `updated_at` and `progress`:
   `{ "done", "open", "total", "canceled", "by_status" }`, where `total` counts its issues not `canceled` and `done` those in a `done` state.
   Text output: `m-1  open  1/3 done  2026-12-20  Email sign-in`; a done milestone with open issues adds the count (`1/2 done, 1 open issue`), since done is a person's call.
 - `milestone show` (`MilestoneShow`): `project`, `milestone` (the summary with `project_uid`, `created_at` and `body`), `issues` (`issue list` rows, by state in workflow order, then readable ID) and `states`. Text output groups the issues under each state's label with its count.
 - `milestone create` (`MilestoneCreate`): `project` and the new `milestone`.
 - `milestone edit` (`MilestoneEdit`): `project`, `milestone` after it, `change` (`replaced` or `unchanged`), `changes` (`{ "field", "previous", "value" }` for `title`, `status`, `due` and `body`), `previous_revision` and `revision`.
+- `milestone rank <ref>` (`MilestoneRank`) puts a milestone in the project's order of them, which `milestone list` follows ([rules](../../core/docs/order.md#milestones)); one never ranked sorts at the number in its ID, and a done one keeps its place.
+  It takes the same flags, writes the same one line and answers the same keys as [`issue rank`](#putting-issues-in-order), with `milestone` in place of `issue`. An unknown anchor is `not_found.milestone` (exit 3).
+  `milestone show` prints `Rank` when it has one, and a bad hand-written value is the warning `rank.invalid`.
 - `issue list --milestone m-1` keeps the issues filed under it, and `data.milestone_filter` is `{ "uid", "id" }`; `issues` holds the issues kept and `total` every issue file, so text output ends with `2 of 5 issues (milestone m-1)`, as `--parent` does.
   `issue edit --milestone` and `--no-milestone` change `milestone_uid`, shown in `changes` as that field.
 
@@ -2019,6 +2022,9 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
 Not an error: `issue ask --wait` or `request show --wait` ran out of time with the request still `pending` ([requests](#requests)). The envelope is `ok: true` with the request as it is, and the text says it waits.
 
 ## Changes by version
+
+**New after v0.13.0-beta.2, the order of milestones** ([ADR 0018](../../../docs/adr/0018-manual-order.md#2026-12-25-milestones-keep-a-manual-order-ship-3471), [above](#milestones)): `milestone rank` (`milestone.rank`; `rankMilestone` on `ShipfrApi`, `POST /v1/rankMilestone`; MCP's `milestone_rank`), `RankMilestoneInput`, `MilestoneRank` and `RankedMilestone`,
+`rank` on `MilestoneSummary`, the optional milestone key `rank` with the warning `rank.invalid`, and `API_VERSION` `1.1`. `milestone list` and `milestone_list` follow the order.
 
 **New after v0.12.0-pre.1, project check** ([ADR 0037](../../../docs/adr/0037-the-published-file-format-its-corpus-schemas-and-project-check.md#shipfr-project-check-call-3), [above](#checking-a-projects-files)): `project check` (`project.check`; `checkProject` on `ProjectChecker`, in the CLI's process only, no HTTP route or MCP tool), `CheckProjectInput`, `ProjectChecker`, `ProjectCheckCounts`, and `root` and `counts` on `ProjectCheck`; `checkProject` on `CliIo`.
 

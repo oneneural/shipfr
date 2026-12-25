@@ -17,7 +17,7 @@ type Method = keyof ShipfrApi;
  * view, the issue's agent work and the execution page, SHIP-314.1; the activity log for the Activity pages,
  * SHIP-314.3; a project's broken and ambiguous document links, SHIP-330.3), creating
  * an issue, editing one,
- * moving one in the manual order (SHIP-289.3), ending a project's claims after a confirmation (SHIP-289.9),
+ * moving one in the manual order (SHIP-289.3), moving a milestone in theirs (SHIP-347.1), ending a project's claims after a confirmation (SHIP-289.9),
  * creating a project in the home (SHIP-299.3), saving a document in a writable mount (SHIP-305.5), archiving or
  * unarchiving a project (SHIP-301), a person's review of an issue's plan with its reviews (ADR 0026: a token call
  * needs the CLI's terminal mark for that), a person's observation recorded as evidence, with an issue's evidence
@@ -31,7 +31,7 @@ type Method = keyof ShipfrApi;
  * and mounting and unmounting docs (ADR 0034), and the settings screen's reads (ADR 0034): health, the home and the
  * data folder from this machine's loopback only, the limits and retention from any page.
  * Everything else, initialising a folder, unregistering a project, changing the home or a setting,
- * binding, import, workflow, document create, milestone, agent and execution writes, every other claim write
+ * binding, import, workflow, document create, milestone create and edit, agent and execution writes, every other claim write
  * and the index rebuild, needs the token. A new browser feature amends ADR 0020 and this list.
  */
 const BROWSER_METHODS: readonly Method[] = [
@@ -88,6 +88,8 @@ const BROWSER_METHODS: readonly Method[] = [
 	// ADR 0031's amendment to ADR 0020: the browser changes many issues at once, as the local user.
 	"bulkEditIssues",
 	"rankIssue",
+	// ADR 0020: a page puts milestones in order, as the local user (SHIP-347.1). Making and editing one needs the token.
+	"rankMilestone",
 	"resetClaims",
 	"createProject",
 	"updateDoc",

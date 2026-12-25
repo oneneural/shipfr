@@ -26,7 +26,7 @@ const status = (requests: number): ServiceStatus => ({
 	pid: 42,
 	address: BASE,
 	version: "0.2.0-pre.1",
-	api_version: "1.0",
+	api_version: "1.1",
 	started_at: "2026-11-30T10:00:00Z",
 	uptime_seconds: 5,
 	requests,
@@ -248,6 +248,14 @@ const validInputs: Record<keyof ShipfrApi, unknown> = {
 		body: "y\n",
 		expected_revision: "sha256:abc",
 		idempotency_key: "k-3",
+	},
+	rankMilestone: {
+		scope,
+		ref: "m-11",
+		to: "after",
+		anchor: "m-7",
+		expected_revision: "sha256:abc",
+		idempotency_key: "k-mr",
 	},
 	listEpics: { scope },
 	showEpic: { scope, ref: "epic-1" },
@@ -1039,9 +1047,9 @@ describe("the read token (ADR 0035)", () => {
 		return { ...service, calls, begun, read };
 	}
 
-	it("classes every method, 48 reads and 65 writes, with two reads that write by one key", () => {
+	it("classes every method, 48 reads and 66 writes, with two reads that write by one key", () => {
 		expect(Object.keys(API_ACCESS).sort()).toStrictEqual([...methods].sort());
-		expect([reads.length, writes.length]).toStrictEqual([48, 65]);
+		expect([reads.length, writes.length]).toStrictEqual([48, 66]);
 		expect(API_ACCESS.checkImportBundle).toBe("write");
 		expect(API_ACCESS_WRITE_WHEN).toStrictEqual({ nextIssue: "claim", listControls: "runner" });
 		for (const method of Object.keys(API_ACCESS_WRITE_WHEN) as (keyof ShipfrApi)[]) {

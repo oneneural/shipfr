@@ -126,6 +126,14 @@ export function rebalanceOrder(old: readonly string[], fresh: readonly string[])
 	return [...down, ...up.reverse()];
 }
 
+/** Orders two strings byte by byte, null last: two places in the order, or what settles a tie. */
+export function nullLast(a: string | null, b: string | null): number {
+	if (a === b) return 0;
+	if (a === null) return 1;
+	if (b === null) return -1;
+	return a < b ? -1 : 1;
+}
+
 /** One issue of the project's order, the moved one left out: where it sorts, and whether that is a stored rank. */
 export interface OrderEntry {
 	/** Its rank, else its number key; null when it has neither, so it sorts last. */

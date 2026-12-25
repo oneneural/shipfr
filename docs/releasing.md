@@ -339,7 +339,7 @@ Then, in this order, against the installed package:
     - `diagnostics` writes one file only its owner can read (0600), never over another, and `doctor` runs beside the service and finds it.
     - It stops the service: the pid is gone when the command returns, and the stream ends with `stopped`. No record or lock is left, and commands run in-process again.
 15. **MCP.** `shipfr mcp start`, driven with hand-written JSON-RPC lines:
-    - `initialize` (2025-11-25), `tools/list` (77 tools), `health_check`, `issue_list` with revisions, and `issue_ready` answering the `issue.ready` envelope.
+    - `initialize` (2025-11-25), `tools/list` (78 tools), `health_check`, `issue_list` with revisions, and `issue_ready` answering the `issue.ready` envelope.
     - `issue_edit` with the revision it read (the file changes), the same edit again (`conflict.stale_revision`, nothing written), and `issue_criteria` adding an acceptance criterion.
     - `issue_ask` to a client that takes MCP elicitation shows the person the form, and records their answer as theirs.
     - Stdout held only the answers; it started the service and said so on stderr; closing its stdin exits 0 with the service still running; and `service stop` leaves no record or lock.

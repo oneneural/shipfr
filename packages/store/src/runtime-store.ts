@@ -1251,6 +1251,7 @@ const OPERATION_NAMES: Readonly<Record<KeyedOperation, true>> = {
 	"issue.submit": true,
 	"milestone.create": true,
 	"milestone.edit": true,
+	"milestone.rank": true,
 	"epic.create": true,
 	"epic.edit": true,
 	"cycle.create": true,

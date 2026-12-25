@@ -142,6 +142,7 @@ const inputs: { [K in keyof ShipfrApi]: Parameters<ShipfrApi[K]> } = {
 	showMilestone: [{ scope: { cwd: "/a" }, ref: "m-1" }],
 	createMilestone: [{ scope: { cwd: "/a" }, title: "Launch", due: "2026-12-20" }],
 	editMilestone: [{ scope: { cwd: "/a" }, ref: "m-1", status: "done", due: null }],
+	rankMilestone: [{ scope: { cwd: "/a" }, ref: "m-2", to: "before", anchor: "m-1" }],
 	listEpics: [{ scope: { cwd: "/a" } }],
 	showEpic: [{ scope: { cwd: "/a" }, ref: "epic-1" }],
 	createEpic: [{ scope: { cwd: "/a" }, title: "Sign in", due: "2027-01-15" }],
@@ -271,7 +272,7 @@ describe("the service client", () => {
 					headers: {
 						authorization: "Bearer tk",
 						"content-type": "application/json",
-						"ShipFR-API-Version": "1.0",
+						"ShipFR-API-Version": "1.1",
 					},
 					body: inputs[method][0] ?? {},
 				},
@@ -446,7 +447,7 @@ describe("the client in the web app, with no token", () => {
 			{
 				url: API_ROUTES.listProjects,
 				method: "POST",
-				headers: { "content-type": "application/json", "ShipFR-API-Version": "1.0" },
+				headers: { "content-type": "application/json", "ShipFR-API-Version": "1.1" },
 				body: {},
 			},
 		]);

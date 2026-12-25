@@ -9,6 +9,7 @@ export const examples: Examples = {
 		],
 		["shipfr issue edit ATL-1 --milestone m-1", "file an issue under it"],
 		["shipfr milestone list", "each milestone's status and done out of total"],
+		["shipfr milestone rank m-2 --before m-1", "put it in the order you'll work them"],
 		["shipfr milestone show m-1", "one milestone and its issues by state"],
 		["shipfr milestone edit m-1 --status done", "close it; done is your call"],
 	],

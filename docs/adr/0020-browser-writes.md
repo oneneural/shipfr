@@ -276,3 +276,7 @@ The browser may create and edit epics, cycles and releases, ship and roll back r
 - **`GET /v1/openapi.json`** joins the browser's list as a read: the reference of the running service.
 - **Every answer under `/v1/`** carries `ShipFR-API-Version`, a page's included.
 - **`removeView`** needs `expected_revision`, which the web already sends.
+
+## 2026-12-25: the browser moves milestones in the order (SHIP-347.1)
+
+`rankMilestone` joins the browser's list: it puts a milestone in the project's order of them ([ADR 0018](0018-manual-order.md#2026-12-25-milestones-keep-a-manual-order-ship-3471)), as `rankIssue` does an issue. The checks are the other writes'. The service sets `actor` to the user it runs as, replacing any the page sent. `createMilestone` and `editMilestone` still need the token.

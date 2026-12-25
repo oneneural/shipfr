@@ -93,6 +93,7 @@ export function routedApi(
 		showMilestone: through("showMilestone"),
 		createMilestone: through("createMilestone"),
 		editMilestone: through("editMilestone"),
+		rankMilestone: through("rankMilestone"),
 		listEpics: through("listEpics"),
 		showEpic: through("showEpic"),
 		createEpic: through("createEpic"),

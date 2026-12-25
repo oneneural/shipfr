@@ -62,6 +62,7 @@ function milestone(n: number, fields: Partial<MilestoneSummary> = {}): Milestone
 		title: `Milestone ${n}`,
 		status: "open",
 		due: null,
+		rank: null,
 		file: `.shipfr/milestones/m-${n}.md`,
 		state: "ok",
 		valid: true,

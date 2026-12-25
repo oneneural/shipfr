@@ -882,3 +882,7 @@ The rules as built: [packages/core/docs/import.md](../../packages/core/docs/impo
 ## 2026-12-09: Setting a section, and a milestone's body, need the revision (ADR 0035)
 
 Setting a body section replaces every line of it, so a set (`issue note --set`, `editIssue` with `section` and `mode: "set"`) needs `expected_revision` on every surface, as MCP's `issue_section` already required ([ADR 0035](0035-read-only-agents-and-a-versioned-http-api.md#a-guard-on-every-write-ship-194-call-9)). `issue note` takes `--expected-revision` for it. A milestone's whole body (`editMilestone` with `body`, `milestone edit --body-file`) needs it too. Without it the write is `invalid_input`, `details.reason: "revision_required"`, and the hint names the command that gives the revision: `shipfr issue show <id>` for an issue, `shipfr milestone show <ref>` for a milestone. Appending is unchanged: it is made on the file as read under the project lock.
+
+## 2026-12-25: Milestones keep a manual order (SHIP-347.1)
+
+"No order key. Milestones list by ID" above no longer holds. A milestone may have a `rank`, set by `shipfr milestone rank` or MCP's `milestone_rank`, and milestones list in that order; one never ranked sorts at the number in its ID. The rules are [ADR 0018](0018-manual-order.md#2026-12-25-milestones-keep-a-manual-order-ship-3471)'s.

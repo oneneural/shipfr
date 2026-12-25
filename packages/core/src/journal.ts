@@ -657,7 +657,8 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 				((execution || comment || gitLink || review || evidence || request || control) &&
 					entry.planned === null) ||
 				entry.operation === "issue.submit" ||
-				entry.operation === "issue.rank"
+				entry.operation === "issue.rank" ||
+				entry.operation === "milestone.rank"
 					? null
 					: execution ||
 							comment ||
@@ -1011,7 +1012,11 @@ function isControlWrite(entry: Pick<WriteEntry, "operation">): boolean {
 
 /** True for an entry of a write to a milestone file in `.shipfr/milestones/` (ADR 0017). */
 export function isMilestoneWrite(entry: Pick<WriteEntry, "operation">): boolean {
-	return entry.operation === "milestone.create" || entry.operation === "milestone.edit";
+	return (
+		entry.operation === "milestone.create" ||
+		entry.operation === "milestone.edit" ||
+		entry.operation === "milestone.rank"
+	);
 }
 
 /** True for an entry of a write to an epic file in `.shipfr/epics/` (ADR 0031). */
