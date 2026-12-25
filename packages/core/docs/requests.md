@@ -53,6 +53,7 @@ A resolution whose `request_revision` isn't the request file's revision now (the
 
 `showRequest` gives one request with its resolution; a missing one is `not_found.request`.
 `listRequests` lists the project's requests newest first, filtered by `issue` and by `state` (any of `pending`, `answered`, `withdrawn`; all when omitted).
+It reads the request files, then only the issue files the requests are named for, since the web app asks it of every project on every page. All the issues are read only when one of those isn't there (an issue renumbered since).
 A malformed request is listed with its diagnostics; an unreadable folder is `io.failure`.
 
 ## Changes and events
