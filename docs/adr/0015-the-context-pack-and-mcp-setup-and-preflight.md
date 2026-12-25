@@ -896,7 +896,8 @@ The pack gains a "Git links" section, shown after Repositories and filled after 
 A page may read the pack ([ADR 0020](0020-browser-writes.md#2026-12-26-the-browser-reads-an-issues-context-pack-ship-419)), to put it in a prompt that leaves the machine. Core builds that pack with `share`, which the service sets for a page and nothing else can: it is in neither the HTTP API, the CLI nor MCP.
 
 - **Masked first:** every text is masked by [ADR 0033](0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md)'s detector and against ShipFR's live credentials before the budget is filled. After the cut, half a private key would no longer look like one.
-- **No path of this machine:** a bound repository reads `bound on this machine`, and its `local_path` is `""`.
+- **No path in the pack's text:** ShipFR adds no path of this machine to it. A bound repository reads `bound on this machine`, and its `local_path` is `""`. What a person wrote stays as written.
+- **The answer still names the project's folder,** in `project.path`: a page on this machine needs it to open a tool there, and reads it with `showProject` already. A page on another machine gets `""`, as in every answer.
 - **`share: "network"`** (a page off loopback) leaves `AGENTS.md` out as `not_shared`, a new reason and `instructions` state. A project without the file says `absent`, as before.
 - **`shared: { title }`** in the answer says it is such a pack, and gives the issue's title masked.
 - **Without `share`** the pack is the same, byte for byte.

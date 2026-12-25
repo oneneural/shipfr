@@ -46,10 +46,11 @@ export interface IssueContextInput {
 	readonly holder?: ClaimHolder;
 	/**
 	 * A pack that may leave this machine, in a prompt for another tool (SHIP-419): every secret ShipFR recognizes is
-	 * masked, before the budget cuts anything, no path of this machine is in it, and the answer has `shared`. `network` is
-	 * for a page on another machine: the project's instructions file, which such a page can't read otherwise, is left out
-	 * and named (`not_shared`). The service sets it for every page's call, which can't ask for less; it isn't part of the
-	 * HTTP input.
+	 * masked, before the budget cuts anything, ShipFR adds no path of this machine to its text, a bound repository's
+	 * included, and the answer has `shared`. The answer's `project.path` is still the project's folder, which the service
+	 * tells only a page on this machine. `network` is for a page on another machine: the project's instructions file,
+	 * which such a page can't read otherwise, is left out and named (`not_shared`). The service sets it for every page's
+	 * call, which can't ask for less; it isn't part of the HTTP input.
 	 */
 	readonly share?: "here" | "network";
 }

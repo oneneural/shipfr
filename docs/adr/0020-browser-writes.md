@@ -314,6 +314,7 @@ No method joins the browser's list. Undoing or redoing a move of an issue is a n
 
 - **On this machine** a page gets `AGENTS.md` in the pack.
 - **From another machine,** with the network setting on, a page gets the same pack without it. The pack names it as left out (`not_shared`), in its header and in `omitted`. Every other text above reaches that page, as it already did.
-- **Always a pack to share.** The service asks core for one whatever the page sends: every secret ShipFR recognizes is masked before the budget cuts anything, and a bound repository is said to be bound, without its path. A page can't ask for the plain pack, and the input that says so isn't in the HTTP API.
+- **Always a pack to share.** The service asks core for one whatever the page sends: every secret ShipFR recognizes is masked before the budget cuts anything, and ShipFR adds no path of this machine to the pack's text: a bound repository is said to be bound, without its path. A page can't ask for the plain pack, and the input that says so isn't in the HTTP API.
+- **The project's folder** is in the answer beside the pack, `project.path`, for a page on this machine only, which can already read it with `showProject`. From another machine it is `""`.
 - **Never as a claim's holder.** A `holder` the page sends is dropped, as in every browser call.
 - **A token call is unchanged:** the CLI and MCP get the pack they always got, unmasked, `AGENTS.md` included.

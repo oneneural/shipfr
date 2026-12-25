@@ -4,7 +4,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## Unreleased
 
-- The HTTP API is 1.3: a page of the web app may read an issue's context pack, with the secrets ShipFR recognizes masked, no path of your machine, and `AGENTS.md` only on the machine ShipFR runs on. Nothing of 1.2 changed for a program ([versions](packages/service/docs/http-api.md#versions)).
+- The HTTP API is 1.3: a page of the web app may read an issue's context pack, with the secrets ShipFR recognizes masked, no path of your machine added to its text, and `AGENTS.md` only on the machine ShipFR runs on. The answer still names the project's folder to a page on that machine, as `showProject` does. Nothing of 1.2 changed for a program ([versions](packages/service/docs/http-api.md#versions)).
 
 ## 0.13.0-beta.4 (2026-12-26)
 

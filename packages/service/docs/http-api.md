@@ -217,7 +217,8 @@ A new method adds its own file, with the answers it gets; a file already there c
 
 A page's `issueContext` answers a pack that may leave the machine, whatever the page sends ([ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-26-the-browser-reads-an-issues-context-pack-ship-419), [how core builds it](../../core/docs/context.md#a-pack-to-share)):
 
-- secrets ShipFR recognizes read `[redacted:<pattern>]`, and no path of this machine is in it;
+- secrets ShipFR recognizes read `[redacted:<pattern>]`, and ShipFR adds no path of this machine to the pack's text, a bound repository's included;
+- the answer's `project.path` still names the project's folder to a page on this machine, as `showProject` does; a page that isn't on loopback gets `""`;
 - a page that isn't on loopback gets no `AGENTS.md`: the pack names it as left out, `not_shared`;
 - a `holder` is dropped.
 

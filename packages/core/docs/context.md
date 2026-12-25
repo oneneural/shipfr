@@ -66,7 +66,8 @@ the same files, claims, caller and arguments give the same bytes. The Git links'
 `share` asks for a pack that may leave this machine ([ADR 0015](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#2026-12-26-a-pack-to-share-ship-419)). The service sets it for a page's call, `here` on loopback and `network` off it; no other caller can.
 
 - Every part is masked (`redactValue`, [secrets](secrets.md)) before `renderContextPack` fills the budget, and so are the answer and its warnings.
-- A bound repository's `local_path` is `""`, shown as `bound on this machine`.
+- ShipFR adds no path of this machine to the pack's text: a bound repository's `local_path` is `""`, shown as `bound on this machine`.
+- The answer's `project.path` is still the project's folder. The service blanks it for a page on another machine.
 - With `network`, `AGENTS.md` is left out as `not_shared`.
 - The answer has `shared`, with the masked title.
 

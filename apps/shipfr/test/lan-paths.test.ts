@@ -310,7 +310,7 @@ async function framesUntil(response: Response, done: (text: string) => boolean):
 }
 
 describe("a page's context pack (ADR 0020, SHIP-419)", () => {
-	it("has AGENTS.md on this machine only, names it as left out on the network, and holds no path on either", async () => {
+	it("has AGENTS.md on this machine only, names it as left out on the network, and has no path in the pack's text on either", async () => {
 		const m = machine();
 		await workspace(m);
 		writeFileSync(join(m.home, "dev", "atlas", "AGENTS.md"), "# Atlas\n\nWrite tests first.\n");
@@ -332,6 +332,9 @@ describe("a page's context pack (ADR 0020, SHIP-419)", () => {
 			expect(markdown).toContain("## Repositories\n");
 			expect(markdown).not.toContain(m.root);
 		}
+		// The answer beside the pack names the project's folder, to a page on this machine only.
+		expect(loopback.project.path).toBe(join(m.home, "dev", "atlas"));
+		expect(lan.project.path).toBe("");
 	});
 });
 

@@ -13,8 +13,8 @@ import {
 import { PLANTED, planted } from "./secret-values.ts";
 
 // SHIP-419: the context pack that may leave this machine (`share`). Every secret ShipFR recognizes is masked before the
-// budget cuts anything, no path of this machine is in it, and a page on another machine isn't given AGENTS.md. Every
-// planted value is made at run time (secret-values.ts).
+// budget cuts anything, ShipFR adds no path of this machine to its text, and a page on another machine isn't given
+// AGENTS.md. Every planted value is made at run time (secret-values.ts).
 
 const ROOT = "/home/dana/dev/atlas";
 const CODE = "/home/dana/dev/code";
@@ -161,7 +161,9 @@ describe("a pack to share", () => {
 		expect((await pack()).markdown).toContain(`whole repository, bound here at ${CODE}\n`);
 		const shared = await pack({ share: "here" });
 		expect(shared.markdown).toContain("whole repository, bound on this machine\n");
+		// The pack's text has no path; the answer beside it names the project's folder, for the page on this machine.
 		expect(shared.markdown).not.toContain("/home/dana");
+		expect(shared.project.path).toBe(ROOT);
 		const { sections } = await pack({ share: "here", format: "json" });
 		expect(sections?.repositories?.[0]?.local_path).toBe("");
 	});

@@ -1021,8 +1021,9 @@ function asBrowser(
 	}
 	if (method === "issueContext") {
 		// A page's pack is for another tool's prompt (SHIP-419): always the one to share, its secrets masked and no path
-		// of this machine in it, and never as a claim's holder, which a page isn't. A page off loopback isn't given the
-		// project's instructions file, which no other call gives it.
+		// of this machine added to its text, and never as a claim's holder, which a page isn't. The answer's project.path
+		// stays, for a page on loopback (`forOffLoopback`). A page off loopback isn't given the project's instructions
+		// file, which no other call gives it.
 		const { holder: _holder, ...rest } = input as { readonly holder?: unknown };
 		return { ...rest, share: network ? "network" : "here" };
 	}
