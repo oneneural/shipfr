@@ -52,6 +52,16 @@
 					"key": "plan_revision"
 				}
 			]
+		},
+		".shipfr/reviews/atl-1-r5.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "identity.file_name_mismatch",
+					"severity": "warning",
+					"key": "id"
+				}
+			]
 		}
 	}
 }

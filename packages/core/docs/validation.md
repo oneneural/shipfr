@@ -98,6 +98,10 @@ Reserved at the top and in a state: `checks`, `approvals`, `evidence` (kept, not
 Any other key, at the top or in a state, is a `metadata.unknown_key` note, kept as written: a key that looks like a hook or a command is data like any other, and nothing it names is ever run.
 The presets are the same tables in `@shipfr/contracts` (`SIMPLE_WORKFLOW`, `SOFTWARE_WORKFLOW`).
 
+## A record file's name
+
+A comment, review, evidence, Git link, request, control or execution file is named `<id>.md`. `recordNameCheck` (`record-names.ts`) is the one check for them all: a name that is an ID of the kind in any case, but not the file's `id` ignoring case, is the warning `identity.file_name_mismatch`. The file stays valid.
+
 ## Across issue files
 
 Checked over every file in `.shipfr/issues/` each time issues are read. A value that broke its own rule is not compared again.

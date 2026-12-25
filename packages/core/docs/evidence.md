@@ -36,7 +36,7 @@ The journal settles a stopped evidence write as it settles a comment write: a fi
 
 ## Judging one
 
-A record that breaks a rule (`EVIDENCE_RULES`, or an ID that isn't its file's) is invalid: listed with its diagnostics, counted for no criterion.
+A record that breaks a rule (`EVIDENCE_RULES`) is invalid: listed with its diagnostics, counted for no criterion.
 A valid record is **stale** for a criterion it covers, with every reason that holds:
 
 | Reason | When |

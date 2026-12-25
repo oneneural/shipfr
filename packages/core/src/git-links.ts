@@ -23,6 +23,7 @@ import { ISSUE_ID_SOURCE } from "./issue-ids.ts";
 import { unreadableDiagnostic } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
 import type { ContentReader, SourceRead } from "./ports.ts";
+import { recordNameCheck } from "./record-names.ts";
 import { isRepositoryKey, normalizeRemote } from "./repositories.ts";
 import {
 	boolean,
@@ -39,6 +40,7 @@ import {
  * `ATL-44-g1`, `SHIP-331.1-g2`.
  */
 const GIT_LINK_ID = new RegExp(`^(${ISSUE_ID_SOURCE})-g([1-9][0-9]*)$`);
+const linkNameProblems = recordNameCheck(GIT_LINK_ID);
 
 /** A commit ID: 7 to 64 lowercase hex digits (SHA-1 or SHA-256, abbreviated or full). */
 const COMMIT = /^[0-9a-f]{7,64}$/;
@@ -381,16 +383,7 @@ export function viewGitLink(
 		});
 	}
 	const id = value<string>("id");
-	// The name's ID compared ignoring case, as the file was found (ADR 0037 C9).
-	const named = gitLinkNameId(name);
-	if (id !== null && named !== null && named.toLowerCase() !== id.toLowerCase()) {
-		diagnostics.push({
-			code: "identity.file_name_mismatch",
-			severity: "warning",
-			message: `The file is named ${name}, but its \`id\` is ${id}.`,
-			...at("id"),
-		});
-	}
+	diagnostics.push(...linkNameProblems(name, id, at));
 	const ordered = sortDiagnostics(diagnostics);
 	const note = trimBlankLines(source.body);
 	return {

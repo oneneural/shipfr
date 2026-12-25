@@ -18,7 +18,7 @@ import { loadExecutions } from "../src/executions.ts";
 import { loadIssueGitLinks } from "../src/git-links.ts";
 import { type ImportReader, readImportConfig } from "../src/import-config.ts";
 import { checkProjectFiles } from "../src/project-check.ts";
-import { loadRequests, requestViewOf } from "../src/requests.ts";
+import { findRequest, loadRequests, requestNameId, requestViewOf } from "../src/requests.ts";
 import { loadIssueReviews } from "../src/reviews.ts";
 import { type FileOwner, upgradeErrors } from "../src/upgrade-rules.ts";
 import { MemoryShipfrFiles } from "./archive-memory.ts";
@@ -139,8 +139,8 @@ const ISSUE_RECORD = /^(.+)-(?:c|r|ev|g)[0-9]+\.md$/;
 
 /**
  * What ShipFR's own reads give each record file of a case, by path and kind, through the loaders the commands use
- * (`issue show`'s comments, reviews, evidence and Git links, `request list`, `control list`, the executions) and an
- * import's own config reader. The check builds on the per-file rules; this holds it to the reads themselves.
+ * (`issue show`'s comments, reviews, evidence and Git links, `request list` and `request show`, `control list`, the
+ * executions) and an import's own config reader. The check builds on the per-file rules; this holds it to the reads themselves.
  */
 async function readsOf(
 	name: string,
@@ -193,6 +193,19 @@ async function readsOf(
 				diagnostics: view.resolution.diagnostics,
 			});
 		}
+	}
+	// The list reads only names in the IDs' own case; `request show` finds a file named in another by its `id`.
+	for (const path of files.files.keys()) {
+		const file = /^\.shipfr\/requests\/([^/]+-q[0-9]+\.md)$/i.exec(path)?.[1];
+		if (file === undefined || requestNameId(file) !== null) continue;
+		const read = await content.readRequestFile(ROOT, file);
+		if (read.kind !== "read" || !read.source.ok) continue;
+		if (typeof read.source.data.id !== "string") continue;
+		const ref = { kind: "id", id: read.source.data.id } as const;
+		const record = ok(await findRequest({ content, seals }, ROOT, owner, ref));
+		if (record === null) continue;
+		const view = requestViewOf(record, new Map());
+		found.set(view.file, { kind: "request", diagnostics: view.diagnostics });
 	}
 	const context = { attempts: new Map(), dispatched: new Map(), issueIds: new Map() };
 	for (const record of ok(await loadControls(content, ROOT, owner))) {

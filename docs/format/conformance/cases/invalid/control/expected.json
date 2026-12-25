@@ -20,6 +20,16 @@
 				}
 			]
 		},
+		".shipfr/controls/atl-1-e1-c3.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "identity.file_name_mismatch",
+					"severity": "warning",
+					"key": "id"
+				}
+			]
+		},
 		".shipfr/executions/ATL-1-e1.md": {
 			"valid": true,
 			"diagnostics": []

@@ -31,12 +31,14 @@ import { ISSUE_ID_SOURCE } from "./issue-ids.ts";
 import { unreadableDiagnostic } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
 import type { ContentReader, ReviewSeals, SourceRead } from "./ports.ts";
+import { recordNameCheck } from "./record-names.ts";
 import type { ReviewFile } from "./reviews.ts";
 import { loadIssueReviews } from "./reviews.ts";
 import { extensions, oneOf, singleLine, timestamp, uid, type ValueCheck } from "./values.ts";
 
 /** An evidence record's ID as ShipFR writes it (ADR 0026): the issue's readable ID, `-ev` and a number: `ATL-44-ev2`. */
 const EVIDENCE_ID = new RegExp(`^(${ISSUE_ID_SOURCE})-ev([1-9][0-9]*)$`);
+const evidenceNameProblems = recordNameCheck(EVIDENCE_ID);
 
 const SHA256 = /^sha256:[0-9a-f]{64}$/;
 const CRITERION_ID = /^AC-[1-9][0-9]*$/;
@@ -283,15 +285,7 @@ export function viewEvidence(
 		});
 	}
 	const id = value<string>("id");
-	const named = evidenceNameId(name);
-	if (id !== null && named !== null && named !== id) {
-		diagnostics.push({
-			code: "identity.file_name_mismatch",
-			severity: "warning",
-			message: `The file is named ${name}, but its \`id\` is ${id}.`,
-			...at("id"),
-		});
-	}
+	diagnostics.push(...evidenceNameProblems(name, id, at));
 	if (!Object.hasOwn(parsed.data, "plan_revision")) {
 		diagnostics.push({
 			code: "validation.missing_key",
