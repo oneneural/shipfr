@@ -1703,6 +1703,8 @@ Both take `--json`; `mcp doctor` takes no `--project` (exit 2), since a client's
   `protocol_versions` and `tools` (`count`, `names`).
   Warnings: `mcp.path_mismatch`, `mcp.client_not_configured` (`details.paths` read; `details.written` when only the checkout setup wrote in, not this worktree, has the entry),
   `mcp.client_entry_differs` (ShipFR's entry, by command `shipfr` or name `shipfr`, runs something else; other tools' entries are never reported).
+  With `--client`, an entry whose agent profile doesn't exist fails the `client` check with `invalid_input` (`details.value` the profile, `details.agents` the known ones, `details.path` and `details.name` the entry).
+  With `--agent` too, an entry that names another existing agent warns `mcp.client_entry_differs`. No output holds the entry's `env`.
   On Windows an entry starts only through `cmd /c`: one that runs `shipfr` itself warns `mcp.client_entry_differs`, its hint the local `claude mcp add` command for Claude Code (in `details.local_command`) or `mcp setup codex --write --replace`, and the `mcp` check starts `cmd /c shipfr mcp start`.
   With `--read-only` (or `SHIPFR_READ_ONLY`) it starts `mcp start --read-only` and adds the check `access`, which passes when `server_info` says `access: "read"` and fails `mcp.handshake_failed` (`details.reason: "access"`) otherwise; with `--client`, an entry without `--read-only` warns `mcp.client_entry_differs` with the hint `shipfr mcp setup <client> --read-only --write --replace`.
   The first failed check is the error, with every check in `details.checks`; in text the checks are printed on stdout above the error.

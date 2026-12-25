@@ -207,14 +207,14 @@ A profile is a label, not proof ([ADR 0014](https://github.com/oneneural/shipfr/
 ## When the doctor fails
 
 The doctor starts `shipfr mcp start` from `PATH`, as the client would, and talks to it with the MCP SDK's client.
-Without `--client` it checks `shipfr`, the project, the service and `mcp start`; with `--client claude-code` or `--client codex` it also checks the client has the entry. With `--agent <name>`, or `SHIPFR_AGENT` set, it checks that agent profile too.
+Without `--client` it checks `shipfr`, the project, the service and `mcp start`; with `--client claude-code` or `--client codex` it also checks the client has the entry, and that the agent profile the entry starts under exists. With `--agent <name>`, or `SHIPFR_AGENT` set, it checks that agent profile too.
 The first failed check is the command's error, with its fix:
 
 | Fails with | When | Fix |
 | --- | --- | --- |
 | `mcp.not_on_path` (exit 3) | No `shipfr` on `PATH` | Install ShipFR so `shipfr` is on `PATH` |
 | `scope.no_project` (exit 3), `scope.ambiguous` (exit 4) | The folder is in no registered project, or in more than one | Run it in the project's folder, or `shipfr project add` |
-| `invalid_input` (exit 2) | `--agent` or `SHIPFR_AGENT` names no agent profile | `shipfr agent add <name>`, or pick one from `shipfr agent list` |
+| `invalid_input` (exit 2) | `--agent`, `SHIPFR_AGENT` or, with `--client`, the client's own entry names no agent profile, so `mcp start` would refuse it | `shipfr agent add <name>`, or pick one from `shipfr agent list` |
 | `validation.failed` (exit 5) | The project's descriptor is invalid | `shipfr project show` lists why |
 | `service.start_failed`, `service.version_mismatch` (exit 6) | The local service doesn't start, or runs another version | `shipfr service stop`, then run the doctor again |
 | `mcp.handshake_failed` (exit 6) | `mcp start` exited, timed out (10 s) or resolved another project; `details.stderr` has its last 2 KiB. With `--read-only`, the server didn't say `access: "read"` (`details.reason: "access"`) | Run `shipfr mcp start` there yourself and read its stderr; check `shipfr --version` |
@@ -223,13 +223,15 @@ The first failed check is the command's error, with its fix:
 Warnings don't fail the doctor:
 
 - A `shipfr` on `PATH` that isn't the one you ran (`mcp.path_mismatch`). A wrapper script that runs this one, as some package and version managers install, counts as this one.
-- With `--client`, no entry for ShipFR (`mcp.client_not_configured`), or ShipFR's entry running something other than `shipfr mcp start` (`mcp.client_entry_differs`). With `--read-only --client`, an entry without `--read-only` warns `mcp.client_entry_differs` too, naming `shipfr mcp setup <client> --read-only --write --replace`.
+- With `--client`, no entry for ShipFR (`mcp.client_not_configured`), or ShipFR's entry running something other than `shipfr mcp start` (`mcp.client_entry_differs`). With `--read-only --client`, an entry without `--read-only` warns `mcp.client_entry_differs` too, naming `shipfr mcp setup <client> --read-only --write --replace`. With `--agent --client`, so does an entry that names another agent than the one you passed.
 - On Windows, with `--client`, an entry that runs `shipfr` without `cmd /c` warns `mcp.client_entry_differs`, naming the command that adds your own entry. The doctor itself starts `cmd /c shipfr mcp start`.
 
 What the doctor looks at:
 
 - **ShipFR's entry** is one whose command is `shipfr` (or a path to it) or whose name is `shipfr`. Other servers, such as another tool's `backlog mcp start`, are left alone: the doctor never suggests replacing them.
 - **For Claude Code** the doctor reads `.mcp.json` in the folder it runs in and each folder above it up to the root of its work tree: the project folder, the Git worktree, or the bound repository's checkout or worktree when the project lives in the ShipFR home. It also reads, never writes, `~/.claude.json` for entries added with `claude mcp add` without `--scope project`. In a worktree whose `.mcp.json` is missing while the checkout setup wrote it in has the entry, the warning says so: commit the file and bring it into the worktree.
+- **An entry in more than one scope:** when the local scope, `.mcp.json` and the user scope hold an entry of the same name, the doctor checks the one Claude Code uses, in that order.
+- **The entry's agent profile** is the `--agent` in its `args`, else `SHIPFR_AGENT` in its `env`, else the `SHIPFR_AGENT` the client passes on: Claude Code passes on its whole environment, Codex only what the entry's `env_vars` lists. `${VAR}` and `${VAR:-default}` in Claude Code's entry are read as it expands them, with this shell's values.
 - **What it can't see:** the `PATH` and environment of a client started some other way (from the Dock, or by another launcher).
 
 Inside a session, an agent calls the MCP tool `server_info` to see the same from its side: ShipFR's version, the protocol agreed, its session, the folder, the project its calls use (or `project_problem` with the fix), its `access` (`read` or `write`) and the tools.
