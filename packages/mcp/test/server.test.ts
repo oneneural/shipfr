@@ -106,6 +106,7 @@ function fakeApi(
 		showMilestone: answer("showMilestone"),
 		createMilestone: answer("createMilestone"),
 		editMilestone: answer("editMilestone"),
+		rankMilestone: answer("rankMilestone"),
 		listEpics: answer("listEpics"),
 		showEpic: answer("showEpic"),
 		createEpic: answer("createEpic"),
@@ -221,7 +222,7 @@ async function call(client: Client, name: string, args: Record<string, unknown> 
 }
 
 describe("tools/list", () => {
-	it("lists the seventy-six tools with titles, annotations and object input schemas", async () => {
+	it("lists the seventy-eight tools with titles, annotations and object input schemas", async () => {
 		const client = await connect(fakeApi());
 		const { tools } = await client.listTools();
 		expect(tools.map((t) => t.name)).toStrictEqual([
@@ -282,6 +283,7 @@ describe("tools/list", () => {
 			"milestone_show",
 			"milestone_create",
 			"milestone_edit",
+			"milestone_rank",
 			"epic_list",
 			"epic_show",
 			"epic_create",
@@ -1060,6 +1062,19 @@ describe("each tool calls ShipfrApi with the scope and its fields", () => {
 				status: "done",
 				due: null,
 				expected_revision: "sha256:abcdefabcdef",
+				actor: "ship-cl",
+			},
+		],
+		[
+			"milestone_rank",
+			{ ref: "m-11", to: "after", anchor: "m-7", idempotency_key: "k-mr" },
+			"rankMilestone",
+			{
+				scope: { cwd: CWD },
+				ref: "m-11",
+				to: "after",
+				anchor: "m-7",
+				idempotency_key: "k-mr",
 				actor: "ship-cl",
 			},
 		],
@@ -2747,7 +2762,7 @@ describe("server_info", () => {
 			service: { version: "1.2.3", current: true },
 			tools: { count: TOOLS.length, names: TOOLS.map((t) => t.name) },
 		});
-		expect(data.tools.count).toBe(77);
+		expect(data.tools.count).toBe(78);
 		expect(JSON.stringify(envelope)).not.toContain(TOKEN);
 		expect(calls).toContainEqual(["showProject", { cwd: CWD }]);
 	});

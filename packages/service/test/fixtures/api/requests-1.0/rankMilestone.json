@@ -1,0 +1,31 @@
+{
+  "method": "rankMilestone",
+  "requests": [
+    {
+      "method": "createMilestone",
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "title": "Passkeys"
+      },
+      "answer": {
+        "ok": true
+      }
+    },
+    {
+      "body": {
+        "scope": {
+          "cwd": "{project}"
+        },
+        "ref": "{0.value.milestone.id}",
+        "to": "before",
+        "anchor": "m-1",
+        "expected_revision": "{0.value.milestone.revision}"
+      },
+      "answer": {
+        "ok": true
+      }
+    }
+  ]
+}

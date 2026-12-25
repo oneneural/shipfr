@@ -88,7 +88,7 @@ describe("shipfr service start, status and stop", () => {
 				pid,
 				address: `http://127.0.0.1:${port}`,
 				version: VERSION,
-				api_version: "1.0",
+				api_version: "1.1",
 			},
 		});
 		expect(status.data.started_at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);
@@ -96,7 +96,7 @@ describe("shipfr service start, status and stop", () => {
 		const statusText = shipfr(["service", "status"], atlas, m).stdout;
 		expect(statusText).toMatch(
 			new RegExp(
-				`^Status       running\nAddress      http://127\\.0\\.0\\.1:${port}\nOwner check  enforced\nPID          ${pid}\nVersion      ${VERSION.replaceAll(".", "\\.")}\nAPI          1\\.0\nStarted      \\S+ \\(up \\d+s\\)\nRequests     \\d+\nData folder  ${tilded("shipfr-data").replaceAll("\\", "\\\\")}\n$`,
+				`^Status       running\nAddress      http://127\\.0\\.0\\.1:${port}\nOwner check  enforced\nPID          ${pid}\nVersion      ${VERSION.replaceAll(".", "\\.")}\nAPI          1\\.1\nStarted      \\S+ \\(up \\d+s\\)\nRequests     \\d+\nData folder  ${tilded("shipfr-data").replaceAll("\\", "\\\\")}\n$`,
 			),
 		);
 

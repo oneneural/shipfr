@@ -1,6 +1,6 @@
 # ADR 0036: Windows support, the release channels and the publishing method
 
-- **Status:** Accepted, 2026-12-09, with the coordinator's go on SHIP-364's plan (calls 4 and 7 to 12, as recommended) and the plan's calls 1, 2, 3, 5 and 6, answered in decision-77 (each as recommended). Actions minutes are spent only within the founder's spending limit (decision-76). Each part names the subtask that builds it. Nothing in this record has run on Windows yet: each Windows behaviour it names is to be confirmed by the first runner run, which SHIP-364.2 records. SHIP-364.11 claims Windows support from 0.13.0-beta.2 ([the claim, as made](#2026-12-24-the-support-claim-as-made-ship-36411)).
+- **Status:** Accepted, 2026-12-09, with the coordinator's go on SHIP-364's plan (calls 4 and 7 to 12, as recommended) and the plan's calls 1, 2, 3, 5 and 6, answered in decision-77 (each as recommended). Actions minutes are spent only within the founder's spending limit (decision-76). Each part names the subtask that builds it. Nothing in this record has run on Windows yet: each Windows behaviour it names is to be confirmed by the first runner run, which SHIP-364.2 records. SHIP-364.11 claims Windows support from 0.13.0-beta.2 ([the claim, as made](#2026-12-24-the-support-claim-as-made-ship-36411)). Call 2's approval of each version ended on 2026-12-25 ([a release publishes to npm directly](#2026-12-25-a-release-publishes-to-npm-directly-ship-409)).
 - **Date:** 2026-12-09
 - **Task:** SHIP-364.1, the first subtask of M5 slice 5, install anywhere (SHIP-364); the format for SHIP-364.2 to SHIP-364.11 and catalog items SHIP-197, SHIP-198 and SHIP-321
 - **Deciders:** the maintainers
@@ -539,8 +539,31 @@ What a person can meet on Windows, said on [the web app's page](https://shipfr.d
 
 **Where.** As [the support claim](#the-support-claim-ship-197) lists, with the CHANGELOG's Unreleased lines. The older records that say Windows is untested (ADRs 0002, 0003, 0004, 0005, 0006, 0010, 0016, 0025 and 0032) point to it, 0004, 0005 and 0025 too, which [publication day, as built](#2026-12-11-publication-day-as-built-ship-36411) left as written.
 
+## 2026-12-25: A release publishes to npm directly (SHIP-409)
+
+The founder no longer approves each version (decision-91, 2026-12-25). Releases go out each week that has something to ship, and when a feature is done end to end, once every check passes. This replaces the staged publish and its 2FA approval in [the publishing method](#the-publishing-method-ship-198-call-2), so call 2 is now its option B. The rest of call 2 stands: trusted publishing, and no token stored anywhere.
+
+- **The publish job** runs `npm publish` on the Release's own tarball, under `latest`, public, in place of `npm stage publish`. `NPM_PUBLISH` stays the switch.
+- **A script holds the logic,** `apps/shipfr/scripts/npm-publish.ts`, so it is tested with the real npm against a fake registry (`npm-publish.test.ts`). It checks the SHA-256, publishes, then waits up to 10 minutes until npm serves the version under `latest` with the Release's bytes.
+- **A rerun is safe.** A version already on npm with the same bytes is a success that publishes nothing and leaves `latest` alone; one with other bytes fails, saying so. A version older than npm's `latest` is refused, so a late rerun can't take users back.
+- **npm.** Trusted publishing needs npm 11.5.1 and Node 22.14.0, below what `.node-version`'s Node comes with, so the job no longer checks npm's version or installs one.
+- **Provenance** stays automatic. npm's docs don't say what it does for a tarball given by path; its source signs the tarball's SHA-512 either way, and 0.13.0-beta.2, staged from its path, has a SLSA statement naming `release.yml` at its tag. It proves which run published the bytes, not that the run built them.
+- **Who can release moves to GitHub.** The approval was the last stop, so the tag is now the release:
+  - two rulesets on `v*` tags: only repository admins create one, and nobody moves or deletes one. They are two because a bypass covers its whole ruleset. A tag that fails is therefore not moved: the next version replaces it;
+  - an environment, `npm`, that only `v*` tags may use, named in the trusted publisher. npm trusts the workflow by its file name, so without it anyone who can push a branch could publish from a `release.yml` changed there.
+- **The founder's one step on npm:** npm can't change a trusted publisher, so the stage-only one is deleted and added again, allowed to publish and with the environment, right before a release, since an unused one expires after 2 days. A tag pushed before that makes its GitHub Release and publishes nothing; the job runs again after the change.
+- **The cost:** a bad release reaches users at once. [Releasing](../releasing.md#stop-a-bad-release) says how to stop one: move `latest` back, deprecate it, release the next beta.
+- **Not proven until the next release:** npm accepting a direct publish from the new trusted publisher, and its provenance. The rulesets, the environment and the npm setting are applied by hand; this change applies none of them.
+
+| Option | Trade-off | Outcome |
+| --- | --- | --- |
+| **Publish directly from the tag** | No wait on a person; a bad release is live at once | **Chosen** (founder) |
+| Keep the staged publish and its approval | A last stop on npm, but each release waits for the founder | Replaced |
+| The tag rule alone, with no environment | One setting fewer, but a branch could still publish | Rejected |
+
 ## Sources
 
 - SHIP-364's plan, the coordinator's go and the plan's calls answered in decision-77, 2026-12-09, in the tracker; decision-76 on Actions minutes.
 - The code on main at 74806457.
-- npm's docs on [trusted publishers](https://docs.npmjs.com/trusted-publishers) and [staged publishing](https://docs.npmjs.com/staged-publishing), and GitHub's changelog of 2026-07-31, as read for the plan on 2026-12-09.
+- npm's docs on [trusted publishers](https://docs.npmjs.com/trusted-publishers) and [staged publishing](https://docs.npmjs.com/staged-publishing), and GitHub's changelog of 2026-07-31, as read for the plan on 2026-12-09; for SHIP-409, the trusted publishers, provenance, [`npm trust`](https://docs.npmjs.com/cli/v11/commands/npm-trust) and [unpublish](https://docs.npmjs.com/policies/unpublish) pages and npm 11.20.0's source, as read on 2026-12-25.
+- GitHub's docs on [rulesets](https://docs.github.com/en/repositories/configuring-branches-and-merges-in-your-repository/managing-rulesets/about-rulesets) and [environments](https://docs.github.com/en/actions/reference/workflows-and-actions/deployments-and-environments), as read on 2026-12-25.

@@ -17,7 +17,7 @@ import type { ViewParams } from "./view.ts";
 const PROGRESS_ROWS = 5;
 
 /**
- * The project's goals: its milestones not marked done, in the list's order (by the number in each ID). A file whose
+ * The project's goals: its milestones not marked done, in the list's order (the project's order of milestones). A file whose
  * status can't be read is kept, so a broken milestone never hides.
  */
 export function openGoals(milestones: readonly MilestoneSummary[]): readonly MilestoneSummary[] {

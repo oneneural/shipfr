@@ -17,6 +17,7 @@ import {
 	type FileRules,
 	hasError,
 	locate,
+	rankDiagnostics,
 	sortDiagnostics,
 	validateFrontmatter,
 } from "./frontmatter-rules.ts";
@@ -24,6 +25,7 @@ import { type IssueFile, withDiagnostics } from "./issue-view.ts";
 import { unreadableDiagnostic } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
 import type { ContentReader, SourceRead } from "./ports.ts";
+import { isRank, nullLast, numberKey } from "./rank.ts";
 import { date, extensions, oneOf, singleLine, timestamp, uid, type ValueCheck } from "./values.ts";
 
 // Milestones (ADR 0017): files in `.shipfr/milestones/`, named `<id>-<slug>.md`, that issues point to with
@@ -60,7 +62,8 @@ export const MILESTONE_RULES: FileRules = {
 		due: { required: false, check: date },
 		extensions: { required: false, check: extensions },
 	},
-	reserved: new Set(),
+	// `rank` (ADR 0018) is known but checked where the milestone is viewed: a bad one is a warning, not an error.
+	reserved: new Set(["rank"]),
 };
 
 /** A milestone file's values where they follow their rule, without its progress. */
@@ -95,6 +98,7 @@ export function viewMilestone(
 		title: null,
 		status: null,
 		due: null,
+		rank: null,
 		file,
 		revision: null,
 		updated_at: null,
@@ -127,13 +131,17 @@ export function viewMilestone(
 		keyLines: source.keyLines,
 		newerSchema: validation.newerSchema,
 		rawId: typeof rawId === "string" || typeof rawId === "number" ? rawId : null,
-		diagnostics: validation.diagnostics,
+		diagnostics: sortDiagnostics([
+			...validation.diagnostics,
+			...rankDiagnostics(source, "milestone"),
+		]),
 		fields: {
 			uid: value("uid") as string | null,
 			id: value("id") as string | null,
 			title: value("title") as string | null,
 			status: value("status") as MilestoneStatus | null,
 			due: value("due") as string | null,
+			rank: isRank(source.data.rank) ? source.data.rank : null,
 			file,
 			revision: source.revision,
 			updated_at: read.modifiedAt,
@@ -258,7 +266,25 @@ function numberOf({ name, fields }: MilestoneFile): bigint | null {
 	return id === null ? null : BigInt(id.slice(2));
 }
 
-function byNumber(a: MilestoneFile, b: MilestoneFile): number {
+/** Where a milestone sorts with no rank (ADR 0018): the number key of its ID; null without a readable number. */
+export function numberPlaceOf(file: MilestoneFile): string | null {
+	const number = numberOf(file);
+	return number === null ? null : numberKey(`m-${number}`);
+}
+
+/**
+ * The project's order of milestones (ADR 0018), done ones among them: by place, a milestone's rank or else its number
+ * key, then as `loadMilestones` gives them. A project nobody ordered is in the order of its IDs.
+ */
+export function inOrder(files: readonly MilestoneFile[]): MilestoneFile[] {
+	return files
+		.map((file) => ({ file, place: file.fields.rank ?? numberPlaceOf(file) }))
+		.sort((a, b) => nullLast(a.place, b.place) || byNumber(a.file, b.file))
+		.map(({ file }) => file);
+}
+
+/** By the number in the ID (none last), then file name: how milestones that share a place settle. */
+export function byNumber(a: MilestoneFile, b: MilestoneFile): number {
 	const na = numberOf(a);
 	const nb = numberOf(b);
 	if (na !== nb) {
@@ -398,6 +424,7 @@ export function detailOf(
 		title: fields.title,
 		status: fields.status,
 		due: fields.due,
+		rank: fields.rank,
 		file: fields.file,
 		state,
 		valid: state === "ok",

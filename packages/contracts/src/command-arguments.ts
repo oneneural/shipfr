@@ -79,6 +79,7 @@ export const COMMAND_ARGUMENTS: Readonly<Record<string, number>> = {
 	"milestone show": 1,
 	"milestone create": 0,
 	"milestone edit": 1,
+	"milestone rank": 1,
 	"epic list": 0,
 	"epic show": 1,
 	"epic create": 0,

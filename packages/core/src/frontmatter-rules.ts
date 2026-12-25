@@ -1,4 +1,5 @@
 import { type Diagnostic, FORMAT_VERSION, type ParsedSource } from "@shipfr/contracts";
+import { isRank, RANK_READ_MAX } from "./rank.ts";
 import type { ValueCheck } from "./values.ts";
 
 /** One key of a file kind in file format v1 (ADR 0001). */
@@ -125,6 +126,23 @@ export function locate(
 		const line = source.keyLines.get(key);
 		return line === undefined ? { key } : { key, line };
 	};
+}
+
+/**
+ * A `rank` that isn't one (ADR 0018) is a warning, never an error: the file stays valid, and sorts at its readable
+ * number until a move gives it a rank.
+ */
+export function rankDiagnostics(source: ReadSource, noun: "issue" | "milestone"): Diagnostic[] {
+	const { rank } = source.data;
+	if (rank === undefined || rank === null || isRank(rank)) return [];
+	return [
+		{
+			code: "rank.invalid",
+			severity: "warning",
+			message: `\`rank\` must be 1 to ${RANK_READ_MAX} of the digits 0-9, A-Z and a-z, not ending in 0; found ${JSON.stringify(rank) ?? String(rank)}. The ${noun} sorts at its readable number until \`shipfr ${noun} rank\` moves it.`,
+			...locate(source)("rank"),
+		},
+	];
 }
 
 export function hasError(diagnostics: readonly Diagnostic[]): boolean {

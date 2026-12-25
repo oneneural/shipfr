@@ -264,6 +264,7 @@ export function serviceApi(deps: McpApiDeps): McpApi {
 			showMilestone: through("showMilestone"),
 			createMilestone: through("createMilestone"),
 			editMilestone: through("editMilestone"),
+			rankMilestone: through("rankMilestone"),
 			listEpics: through("listEpics"),
 			showEpic: through("showEpic"),
 			createEpic: through("createEpic"),
@@ -357,6 +358,7 @@ function isKeyedWrite(method: keyof ShipfrApi, input: unknown): boolean {
 			method === "addGitLink" ||
 			method === "createMilestone" ||
 			method === "editMilestone" ||
+			method === "rankMilestone" ||
 			method === "createEpic" ||
 			method === "editEpic" ||
 			method === "createCycle" ||

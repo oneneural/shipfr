@@ -489,6 +489,27 @@ describe("asking Git before the project lock (SHIP-401)", () => {
 		expect(t.holds()).toBe(4);
 	});
 
+	it("never asks under the lock for a milestone's move, and refuses one whose checkout switched meanwhile", async () => {
+		const t = watched((hold) => {
+			if (hold === 4) MemoryGit.switch(t.main, "feature");
+		});
+		const scope = t.from(REPO);
+		let made = 0;
+		t.ports.ids.uuid = () => {
+			made += 1;
+			return `019b3fa1-2ce8-7000-8000-0000000001a${made}`;
+		};
+		value(await t.api.createMilestone({ scope, title: "One" }));
+		value(await t.api.createMilestone({ scope, title: "Two" }));
+		value(await t.api.rankMilestone({ scope, ref: "m-2", to: "top" }));
+		expect(t.asked).toStrictEqual(["before", "before", "before"]);
+		const written = t.content.milestoneWrites.length;
+		const refused = error(await t.api.rankMilestone({ scope, ref: "m-1", to: "top" }));
+		expect(refused.code).toBe("conflict.branch_switched");
+		expect(t.asked).not.toContain("under");
+		expect(t.content.milestoneWrites).toHaveLength(written);
+	});
+
 	it("refuses a write whose checkout switched branch while it waited for the lock, writing nothing", async () => {
 		const t = watched((hold) => {
 			if (hold === 1) MemoryGit.switch(t.main, "feature");

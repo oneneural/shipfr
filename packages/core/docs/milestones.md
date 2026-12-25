@@ -18,6 +18,7 @@ YAML frontmatter, then a free Markdown body that ShipFR shows and never parses.
 | `status` | yes | `open` or `done` |
 | `created_at` | no | A timestamp; ShipFR writes it on create, an imported milestone has none |
 | `due` | no | `YYYY-MM-DD`, a real date |
+| `rank` | no | Its place in the order of milestones, by an issue's rule; a bad value is the warning `rank.invalid` |
 | `extensions` | no | As for an issue |
 
 A milestone with an error is listed with its diagnostics and never written until fixed.
@@ -25,6 +26,7 @@ A milestone with an error is listed with its diagnostics and never written until
 ## Rules
 
 - **IDs:** `milestone create` gives `m-<n+1>`, `n` the highest number in any milestone's `id` or file name, or `m-1` when there is none. The file name's slug comes from the title at creation and never changes. Commands take the ID in any case (`M-1`) or the UID.
+- **Order:** `milestone list` and every other list of milestones follow the project's order of them, by `rank`, else the number in the ID ([order](order.md#milestones)). A done milestone keeps its place.
 - **Progress is derived** on each read, never stored: `done` (issues whose status is in the `done` category) out of `total` (every issue filed under it that is not `canceled`), with `open`, `canceled` and a count by status.
 - **Done is a person's call.** Only `milestone edit --status done` (or `milestone_edit`) closes one. ShipFR never closes a milestone because its issues are done, a done milestone may have open issues (its progress shows them), and it still takes issues.
 - **Filing an issue:** `issue edit --milestone <ref>` resolves the milestone under the project lock and writes its UID in `milestone_uid`; `--no-milestone` writes `null`.
@@ -37,6 +39,7 @@ A milestone with an error is listed with its diagnostics and never written until
 `createMilestone` and `editMilestone` (`milestone-writes.ts`) run under the project lock, journaled as `milestone.create` and `milestone.edit`, and take an idempotency key like an issue write.
 An edit splices only the changed values into the bytes read, refused as `conflict.stale_revision` when the file is no longer at `expected_revision`.
 A new `body` replaces text the caller must have read, so it needs `expected_revision` ([ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#a-guard-on-every-write-ship-194-call-9)): without it, `invalid_input` with `details.reason: "revision_required"`, nothing written.
+`rankMilestone` moves one in the order, journaled as `milestone.rank` ([order](order.md#milestones)).
 An interrupted milestone write is settled when the service starts, as an issue write is.
 
 ## Change events
@@ -53,3 +56,4 @@ Progress moves with the issues, whose own events already reach clients.
 | `milestones.ts` | Reading and checking the files, IDs, references, progress and the issue links (pure) |
 | `milestone-views.ts` | `milestone list` and `show`, with the issues |
 | `milestone-writes.ts` | `milestone create` and `edit` |
+| `rank-milestone.ts` | `milestone rank`, on the move issues share (`rank-move.ts`) |

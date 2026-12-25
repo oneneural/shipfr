@@ -10,14 +10,15 @@ A release is a GitHub Release with one tarball, `shipfr-<version>.tgz`, and its 
 | 1. [Version](#1-prepare-the-pull-request) | A maintainer | A pull request sets the version, moves the changelog's entries under it and updates the docs. `pnpm check`, `pnpm release:pack` and `pnpm release:smoke` pass locally, CI passes, and it merges |
 | 2. [Cut](#2-tag-the-merge-commit) | A maintainer | Tags the merge commit on `main` as `v<version>` and pushes the tag |
 | 3. [CI](#3-the-release-workflow-runs) | The Release workflow | Checks the tag, runs every check and test, packs the tarball once, smoke-tests it on Ubuntu, Windows and macOS, then makes the GitHub Release |
-| 4. [Staged publish](#how-the-publish-job-works) | The Release workflow | Stages the Release's own tarball on npm, which serves it to nobody until it is approved |
-| 5. [Approval](#approve-the-staged-version) | The owner | Approves the staged version with 2FA, which publishes it under `latest` |
-| 6. [Checks after](#5-check-the-release) | A maintainer | The Release's checksum and a smoke test, npm's bytes against the Release's, an install from npm, and the site |
+| 4. [npm](#how-the-publish-job-works) | The Release workflow | Publishes the Release's own tarball under `latest` and checks npm serves its bytes. Nobody approves it |
+| 5. [Checks after](#5-check-the-release) | A maintainer | The Release's checksum and a smoke test, npm's bytes against the Release's, an install from npm, and the site |
 
-- **A maintainer** can merge and tag; only maintainers tag releases ([MAINTAINERS.md](../MAINTAINERS.md)).
+- **When:** each week that has something to ship, and when a feature is done end to end. Every check below must pass first.
+- **Who can start one:** pushing the tag is the release, with no approval after it, so only the repository's admins may create a `v*` tag ([the rules](#who-can-release)). The maintainers are in [MAINTAINERS.md](../MAINTAINERS.md).
 - **The owner** is the maintainer who owns `@oneneural/shipfr` on npm.
+- **A bad release** reaches people at once: [stop it](#stop-a-bad-release).
 - **If a step fails,** nothing after it runs: [when it fails](#when-it-fails) says what to do.
-- **Why it works this way** is in [ADR 0036](adr/0036-windows-support-release-channels-and-publishing.md#the-publishing-method-ship-198-call-2).
+- **Why it works this way** is in [ADR 0036](adr/0036-windows-support-release-channels-and-publishing.md#2026-12-25-a-release-publishes-to-npm-directly-ship-409).
 
 ## Versions
 
@@ -67,13 +68,12 @@ gh run watch <run-id> --repo oneneural/shipfr --exit-status
 2. **The checks.** It runs CI's `check.yml` on the toolchain Node: it builds (the web app and the site too), packs, typechecks, lints, runs every test in 10 shards, checks the Info-ZIP test passed, and smoke-tests the tarball on Ubuntu on the toolchain Node and the [oldest supported Node](#smoke-test-on-the-oldest-supported-node).
 3. **The other systems.** Then it smoke-tests that tarball on Windows on both Nodes, and on macOS on the toolchain Node.
 4. **The GitHub Release.** Only once every job has passed, it creates the release `v<version>` with `shipfr-<version>.tgz` and `shipfr-<version>.tgz.sha256`, with notes from the merged pull requests: a pre-release for `-pre.<n>`, marked latest for `-beta.<n>`.
-5. **npm.** Its `publish` job stages that tarball on npm ([how](#how-the-publish-job-works)).
+5. **npm.** Its `publish` job publishes that tarball to npm and checks npm serves it ([how](#how-the-publish-job-works)).
 
-### 4. Approve it and finish the notes
+### 4. Finish the notes
 
-- **The owner approves the staged version** ([below](#approve-the-staged-version)).
-- **Thanks in the notes.** Add the changelog's Thanks section at the end of the GitHub Release's notes (Edit release on GitHub, or `gh release edit v<version> --notes-file <file>` with the notes and the section).
-  Once the release is out, the community loop tells each reporter on their GitHub issue, closes it as completed, and checks that both the changelog and the notes credit them.
+Add the changelog's Thanks section at the end of the GitHub Release's notes (Edit release on GitHub, or `gh release edit v<version> --notes-file <file>` with the notes and the section).
+Once the release is out, the community loop tells each reporter on their GitHub issue, closes it as completed, and checks that both the changelog and the notes credit them.
 
 ### 5. Check the release
 
@@ -86,7 +86,7 @@ gh run watch <run-id> --repo oneneural/shipfr --exit-status
    node <checkout>/apps/shipfr/scripts/smoke.ts shipfr-<version>.tgz
    ```
 
-2. npm, once the version is approved, in the same folder:
+2. npm, in the same folder. The `publish` job compared the bytes already; this installs them as a person does:
 
    ```bash
    npm view @oneneural/shipfr dist-tags          # latest: <version>
@@ -103,35 +103,26 @@ gh run watch <run-id> --repo oneneural/shipfr --exit-status
 
 ## Publish to npm
 
-The package is `@oneneural/shipfr`, published under `latest` through npm's trusted publishing with a staged publish ([ADR 0036](adr/0036-windows-support-release-channels-and-publishing.md#the-publishing-method-ship-198-call-2)).
-No npm token is stored anywhere: GitHub Actions proves the workflow to npm (OIDC), and a person approves each version with 2FA.
+The package is `@oneneural/shipfr`, published under `latest` through npm's trusted publishing ([ADR 0036](adr/0036-windows-support-release-channels-and-publishing.md#2026-12-25-a-release-publishes-to-npm-directly-ship-409)).
+No npm token is stored anywhere: GitHub Actions proves the workflow to npm (OIDC). Nobody signs in to npm or approves a version.
 
 ### How the publish job works
 
 The Release workflow's `publish` job runs after the `release` job, on `ubuntu-latest`, with `id-token: write`:
 
-1. It downloads `shipfr-<version>.tgz` and its `.sha256` from the GitHub Release the `release` job made, and checks the checksum. So npm gets the very bytes the Release holds, not a fresh pack.
-2. It checks `npm --version` is 11.15.0 or later, which `npm stage publish` needs, and installs a pinned npm if not.
-3. It runs `npm stage publish ./shipfr-<version>.tgz --tag latest --access public`. Every publish names `latest`, whatever the version's form.
+1. It downloads `shipfr-<version>.tgz` and its `.sha256` from the GitHub Release the `release` job made. So npm gets the very bytes the Release holds, not a fresh pack.
+2. It runs `apps/shipfr/scripts/npm-publish.ts` on them, which checks the SHA-256 and reads the version on npm:
+   - **not there:** it runs `npm publish ./shipfr-<version>.tgz --tag latest --access public`. Every publish names `latest`, whatever the version's form;
+   - **there with the same bytes:** it publishes nothing and succeeds, so the job can be run again. It leaves `latest` where it is;
+   - **there with other bytes:** it fails, saying so. npm never takes a version twice, so the fix is the next version;
+   - **older than npm's `latest`:** it fails, since publishing it would move `latest` back.
+3. It waits up to 10 minutes for npm to serve the version under `latest`, since npm's CDN keeps a package's metadata for 5. It downloads npm's tarball and compares it with the Release's.
 
-A staged version stays private until it is approved: until then nothing reaches `latest`.
-
-### Approve the staged version
-
-The `publish` job's log ends with `+ @oneneural/shipfr@<version> (staged)`.
-The owner approves it on npmjs.com (the package's staged versions) with 2FA, or from a terminal signed in to npm (npm 11.15.0 or later):
-
-```bash
-npm stage list @oneneural/shipfr      # the staged versions and their ids
-npm stage approve <stage-id>          # asks for 2FA, then publishes it under latest
-```
-
-A version staged by mistake is removed with `npm stage reject <stage-id>` (2FA too); its version number can't be staged again, so the fix is the next `-beta.<n>`.
-Then check it on npm ([check the release](#5-check-the-release)).
+- **What it needs:** npm 11.5.1 and Node 22.14.0 or later, which the toolchain's Node (`.node-version`) and its own npm are.
+- **Provenance** comes by itself, with no flag, because the repository and the package are public. npm signs a statement that names the tarball's SHA-512, this workflow and the tag.
+  It says which workflow run published those bytes, not that the run built them. `npm audit signatures` checks it, and npmjs.com shows it on the version's page.
 
 ### What publishing depends on
-
-Three settings, all in place since the first beta. A release changes none of them:
 
 - **The switch.** The job runs only while the repository variable `NPM_PUBLISH` is `true`, and is skipped otherwise, so a tag then makes its GitHub Release and nothing else.
 
@@ -141,15 +132,101 @@ Three settings, all in place since the first beta. A release changes none of the
   gh variable set NPM_PUBLISH --repo oneneural/shipfr --body true     # and on again
   ```
 
-- **The trusted publisher.** npm takes the job's publish only from the workflow the package trusts: GitHub Actions, organization `oneneural`, repository `shipfr`, workflow `release.yml`, allowed to stage a publish. It needs the repository to be public.
-  If it must be added again (the workflow file renamed, say), the owner does it right before a tag, since a trusted publisher not used within 2 days expires: on the package's settings page on npmjs.com, or from a terminal signed in to npm:
-
-  ```bash
-  npm trust github @oneneural/shipfr --repo oneneural/shipfr --file release.yml --allow-stage-publish
-  npm trust list @oneneural/shipfr
-  ```
-
+- **The trusted publisher.** npm takes a publish only from the workflow the package trusts: GitHub Actions, organization `oneneural`, repository `shipfr`, workflow `release.yml`, environment `npm`, allowed to publish. It needs the repository to be public.
+- **Who can release:** two tag rules and the `npm` environment ([below](#who-can-release)).
 - **No tokens.** The package's publishing access on npmjs.com is "Require two-factor authentication and disallow tokens". Trusted publishing works with it.
+
+### Allow direct publishing, once
+
+The trusted publisher made for the beta may only stage a version, which then waits for an approval. npm can't change one, so the owner replaces it, signed in to npm with 2FA and npm 11.15.0 or later.
+Set up [who can release](#who-can-release) first, since this removes the last stop.
+Then do it right before a release: a new trusted publisher that hasn't published within 2 days expires, and must be deleted and added again.
+
+```bash
+npm trust list @oneneural/shipfr                  # the current one's id
+npm trust revoke @oneneural/shipfr --id <id>
+npm trust github @oneneural/shipfr --repo oneneural/shipfr --file release.yml --env npm --allow-publish
+```
+
+The package's settings page on npmjs.com (Trusted publishing) does the same. npm doesn't check the names when it saves them: a wrong one shows as a failed `publish` job.
+The same steps replace it later, when the workflow file is renamed, say.
+
+**A tag pushed before this change** makes its GitHub Release, then the `publish` job fails because npm refuses the publish. Nothing reaches npm and `latest` stays.
+Make the change, then run the job again: `gh run rerun <run-id> --failed`.
+
+### Who can release
+
+Pushing a `v*` tag publishes to npm, so three settings decide who can. An admin of the repository applies each once.
+
+**Only admins create a `v*` tag, and nobody moves or deletes one.** These are two rulesets, because a bypass covers every rule of its ruleset. `5` is GitHub's ID for the repository admin role.
+
+```bash
+gh api --method POST repos/oneneural/shipfr/rulesets --input - <<'JSON'
+{
+  "name": "Release tags: only admins create",
+  "target": "tag",
+  "enforcement": "active",
+  "conditions": { "ref_name": { "include": ["refs/tags/v*"], "exclude": [] } },
+  "bypass_actors": [{ "actor_id": 5, "actor_type": "RepositoryRole", "bypass_mode": "always" }],
+  "rules": [{ "type": "creation" }]
+}
+JSON
+gh api --method POST repos/oneneural/shipfr/rulesets --input - <<'JSON'
+{
+  "name": "Release tags: nobody moves or deletes",
+  "target": "tag",
+  "enforcement": "active",
+  "conditions": { "ref_name": { "include": ["refs/tags/v*"], "exclude": [] } },
+  "bypass_actors": [],
+  "rules": [
+    { "type": "update", "parameters": { "update_allows_fetch_and_merge": false } },
+    { "type": "deletion" }
+  ]
+}
+JSON
+```
+
+**Only a `v*` tag publishes.** npm trusts the workflow by its file name, and anyone who can push a branch can change that file there.
+So the `publish` job runs in the environment `npm`, which only `v*` tags may use, and the trusted publisher names it: npm refuses a run without it.
+
+```bash
+gh api --method PUT repos/oneneural/shipfr/environments/npm --input - <<'JSON'
+{ "deployment_branch_policy": { "protected_branches": false, "custom_branch_policies": true } }
+JSON
+gh api --method POST repos/oneneural/shipfr/environments/npm/deployment-branch-policies -f name='v*' -f type=tag
+```
+
+Read them back:
+
+```bash
+gh api repos/oneneural/shipfr/rulesets --jq '.[] | [.id, .name, .enforcement] | @tsv'
+gh api repos/oneneural/shipfr/rulesets/<id>       # one rule's settings, with its bypass
+gh api repos/oneneural/shipfr/environments/npm/deployment-branch-policies --jq '.branch_policies[] | [.type, .name] | @tsv'
+```
+
+### Stop a bad release
+
+**Before npm has it,** while the Release workflow runs (about 20 minutes): `gh run cancel <run-id> --repo oneneural/shipfr`. If the GitHub Release is already there, also turn [the switch](#what-publishing-depends-on) off, so a rerun can't publish it.
+
+**Once npm has it,** the owner, signed in to npm with 2FA, does the first two; a maintainer does the rest:
+
+1. Move `latest` back, so new installs get the version before:
+
+   ```bash
+   npm dist-tag add @oneneural/shipfr@<previous version> latest
+   ```
+
+2. Deprecate it, so whoever installs that version by name is told:
+
+   ```bash
+   npm deprecate @oneneural/shipfr@<version> "<what is wrong>. Use <previous version>, or the next version"
+   ```
+
+3. Do the same on GitHub: `gh release edit v<version> --repo oneneural/shipfr --prerelease`, then `gh release edit v<previous version> --repo oneneural/shipfr --latest`, and say why at the top of the bad one's notes.
+4. Fix it and release the next `-beta.<n>`, which takes `latest` again.
+
+**`npm unpublish` is not the way back.** npm allows it only within 72 hours of the publish and while no package depends on it (later only for a package with one owner and under 300 downloads a week).
+It can't be undone, it frees no version number, and it doesn't reach a machine that already has the version. Keep it for something that must not stay public, such as a leaked secret, and change that secret first.
 
 ### Moving from a tarball install
 
@@ -165,11 +242,17 @@ Projects and ShipFR's data folder are untouched by either. A machine that instal
 
 ## When it fails
 
-- **The tag doesn't match the version:** the first step fails and no release is made. Delete the tag (`git push origin :refs/tags/<tag>` and `git tag -d <tag>`), fix the version or the tag, and push again.
+A pushed `v*` tag can't be moved or deleted ([the rules](#who-can-release)), so a version whose tag can't become a release is skipped: its fix ships as the next one.
+
+- **The tag doesn't match the version:** the first step fails and no release is made. Tag the merge commit with its own version. The number tagged by mistake is spent: when the versions reach it, skip it.
 - **A local check or the smoke test fails:** don't tag. Fix it in a pull request and run the checks again.
-- **A step of the Release workflow fails:** no release is made. `gh run view <run-id> --log-failed` shows why, and the test report and smoke logs are the run's artifacts ([what runs where](#what-runs-where)). Fix it in a pull request, then move the tag to the new commit (delete and push it again), or tag the next version.
-- **The `publish` job fails:** the GitHub Release stands. `gh run view <run-id> --log-failed` shows why: a checksum mismatch (don't publish; pull the release), an npm too old to install, or npm refusing the OIDC exchange (check the trusted publisher's organization, repository and workflow file name, and that the repo is public). Once fixed, `gh run rerun <run-id> --failed` runs the job again on the same Release.
-- **A release needs pulling:** `gh release delete <tag> --repo oneneural/shipfr` removes the release; the tag stays until you delete it.
+- **A step of the Release workflow fails:** no release is made. `gh run view <run-id> --log-failed` shows why, and the test report and smoke logs are the run's artifacts ([what runs where](#what-runs-where)).
+  If nothing in the code is wrong (a runner that died, say), `gh run rerun <run-id> --failed`. Otherwise fix it in a pull request and release the next version.
+- **The `publish` job fails:** the GitHub Release stands. `gh run view <run-id> --log-failed` shows why, and what to do depends on it:
+  - **npm refused the publish:** check the trusted publisher's organization, repository, workflow file name and environment, that it may publish and hasn't expired ([allow direct publishing](#allow-direct-publishing-once)), and that the repository is public. Then `gh run rerun <run-id> --failed` runs the job again on the same Release.
+  - **npm doesn't show the version yet:** it is published, but npm took longer than 10 minutes. Run the job again: it publishes nothing and checks it.
+  - **A checksum mismatch, or other bytes on npm:** don't publish it. Pull the GitHub Release and find out who changed what.
+- **A GitHub Release needs pulling:** `gh release delete <tag> --repo oneneural/shipfr` removes the release; its tag stays. If npm has the version too, [stop it there](#stop-a-bad-release) first.
 
 ## What runs where
 
@@ -177,7 +260,7 @@ Projects and ShipFR's data folder are untouched by either. A machine that instal
 | --- | --- | --- |
 | Your machine | Before every pull request and every tag | `pnpm check`, `pnpm release:pack` and `pnpm release:smoke`, one at a time |
 | CI (`.github/workflows/ci.yml`) | On every pull request and push to `main`, and by hand | Linux: `check.yml` (`pnpm check`'s steps, the tests in 10 shards, the Info-ZIP check, the pack, and the smoke test on Ubuntu beside the tests). Windows and macOS: the platform suite (`test/platform.ts`) in 3 and 2 shards, on a push to `main`, and on a pull request only with its label ([below](#windows-and-macos-on-a-pull-request)) |
-| Release (`.github/workflows/release.yml`) | On a `v*` tag | The tag check, then the same `check.yml` as CI, with its Ubuntu smoke test on the toolchain and the minimum Node. Windows: the smoke test of that tarball on both Nodes; macOS: on the toolchain Node. Then the GitHub Release, and the staged publish of that tarball to npm ([publish to npm](#publish-to-npm)) |
+| Release (`.github/workflows/release.yml`) | On a `v*` tag | The tag check, then the same `check.yml` as CI, with its Ubuntu smoke test on the toolchain and the minimum Node. Windows: the smoke test of that tarball on both Nodes; macOS: on the toolchain Node. Then the GitHub Release, and the publish of that tarball to npm ([publish to npm](#publish-to-npm)) |
 
 A public repo's standard runners cost nothing. To run CI by hand on a branch, a maintainer picks the platforms (Linux alone by default), and for Windows and macOS the suite: `platform`, `full` (every test) or test files ([run the tests on Windows](#run-the-tests-on-windows)):
 
@@ -339,7 +422,7 @@ Then, in this order, against the installed package:
     - `diagnostics` writes one file only its owner can read (0600), never over another, and `doctor` runs beside the service and finds it.
     - It stops the service: the pid is gone when the command returns, and the stream ends with `stopped`. No record or lock is left, and commands run in-process again.
 15. **MCP.** `shipfr mcp start`, driven with hand-written JSON-RPC lines:
-    - `initialize` (2025-11-25), `tools/list` (77 tools), `health_check`, `issue_list` with revisions, and `issue_ready` answering the `issue.ready` envelope.
+    - `initialize` (2025-11-25), `tools/list` (78 tools), `health_check`, `issue_list` with revisions, and `issue_ready` answering the `issue.ready` envelope.
     - `issue_edit` with the revision it read (the file changes), the same edit again (`conflict.stale_revision`, nothing written), and `issue_criteria` adding an acceptance criterion.
     - `issue_ask` to a client that takes MCP elicitation shows the person the form, and records their answer as theirs.
     - Stdout held only the answers; it started the service and said so on stderr; closing its stdin exits 0 with the service still running; and `service stop` leaves no record or lock.

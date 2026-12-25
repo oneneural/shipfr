@@ -3,5 +3,9 @@
     "version": "1.0",
     "sha256": "8a3d9e7f79adc60e055c4ce750da24f52a1569d8bd8b9e0758a25208b87ed9b0",
     "fixture": "811b0a1a034885859b4b8e0094f23cbe8b7cacb9b6550c1f9c3146e5d9b240dd"
+  },
+  {
+    "version": "1.1",
+    "sha256": "c6d08c039759dc77a503629330192f8ee7c18dfdcbd05690b250ffb9a16767d2"
   }
 ]

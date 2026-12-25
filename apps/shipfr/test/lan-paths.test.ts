@@ -165,7 +165,7 @@ function service(m: M) {
 		pid: 42,
 		address: LOOPBACK,
 		version: "0.0.0",
-		api_version: "1.0",
+		api_version: "1.1",
 		started_at: "2026-12-09T10:00:00Z",
 		uptime_seconds: 5,
 		requests,

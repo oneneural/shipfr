@@ -3,10 +3,10 @@
 # (.node-version), and the smoke test of that tarball on Ubuntu on the package's minimum Node and the toolchain's), then
 # smoke-tests the tarball on Windows on both Nodes and on macOS on the toolchain's (smoke.yml), and only then creates the
 # GitHub Release with the tarball and its SHA-256: a pre-release for a -pre.<n> version, marked latest for the beta's
-# -beta.<n> (ADR 0036). Then, once a maintainer has switched it on (the repository variable NPM_PUBLISH set to true, a
-# publication-day step), it stages that very tarball on npm as @oneneural/shipfr under `latest`, through trusted
-# publishing; a maintainer approves it with 2FA on npmjs.com. How to cut one: docs/releasing.md. Third-party actions are
-# pinned to commit SHAs (the version is in the comment).
+# -beta.<n> (ADR 0036). Then, while the repository variable NPM_PUBLISH is true (it has been since 2026-12-12), it
+# publishes that very tarball to npm as @oneneural/shipfr under `latest`, through trusted publishing, and checks npm
+# serves it. Nobody approves it on the way: whoever can push a v* tag releases. How to cut one, who can, and how to stop
+# a bad one: docs/releasing.md. Third-party actions are pinned to commit SHAs (the version is in the comment).
 #
 # check.yml takes about 5 min (its tests in 10 shards of about 4 min, the Ubuntu smoke beside them), then the Windows
 # smoke jobs about 5 min each and the macOS one: free on a public repo's standard runners.
@@ -34,7 +34,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
       # It also writes the release's kind: `prerelease` for -pre.<n>, `latest` for the beta's -beta.<n>.
@@ -95,17 +95,20 @@ jobs:
             "apps/shipfr/release/shipfr-$version.tgz" \
             "apps/shipfr/release/shipfr-$version.tgz.sha256"
 
-  # npm, through trusted publishing with a staged publish (ADR 0036): no token is stored anywhere. It publishes the
-  # tarball the Release holds, downloaded from it and checked against its SHA-256, so npm's bytes are the Release's.
-  # A staged version stays private until a maintainer approves it with 2FA on npmjs.com (or `npm stage approve`).
-  # Off until a maintainer sets the repository variable NPM_PUBLISH to true on publication day, after the repo is public
-  # and the trusted publisher is added on npmjs.com: npm's OIDC publish needs both, so a tag before then makes its
-  # GitHub Release and skips this job.
+  # npm, through trusted publishing (ADR 0036): no token is stored anywhere, and nobody approves the version on npm. It
+  # publishes the tarball the Release holds, downloaded from it and checked against its SHA-256, so npm's bytes are the
+  # Release's, then waits until npm serves them under `latest`. Rerunning it is safe: a version already on npm with these
+  # bytes is a success (apps/shipfr/scripts/npm-publish.ts).
+  # The switch: it runs while the repository variable NPM_PUBLISH is true, as it has been since 2026-12-12. Otherwise a
+  # tag makes its GitHub Release and skips this job.
+  # The environment: npm trusts this file's name, which a branch could hold with other steps, so the trusted publisher
+  # also names `npm`, an environment only v* tags may use (docs/releasing.md).
   publish:
     needs: release
     if: ${{ vars.NPM_PUBLISH == 'true' }}
     runs-on: ubuntu-latest
-    timeout-minutes: 10
+    timeout-minutes: 20
+    environment: npm
     permissions:
       contents: read
       id-token: write
@@ -113,29 +116,17 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-      # Trusted publishing needs Node 22.14 or later: the toolchain's. The registry, for npm's OIDC exchange.
-      - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
+      # Trusted publishing needs Node 22.14 and npm 11.5.1 or later: the toolchain's Node and the npm it comes with are.
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version-file: .node-version
           registry-url: https://registry.npmjs.org
-      - name: Download the Release's tarball and check it
+      - name: Download the Release's tarball
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
           version="${GITHUB_REF_NAME#v}"
           gh release download "$GITHUB_REF_NAME" --repo "$GITHUB_REPOSITORY" \
             --pattern "shipfr-$version.tgz" --pattern "shipfr-$version.tgz.sha256"
-          sha256sum -c "shipfr-$version.tgz.sha256"
-      # `npm stage publish` needs npm 11.15.0 or later; install this pinned one if the runner's is older.
-      - name: Check npm
-        env:
-          NEED: 11.15.0
-          PINNED: 11.20.0
-        run: |
-          have="$(npm --version)"
-          if [ "$(printf '%s\n%s\n' "$NEED" "$have" | sort -V | head -n 1)" != "$NEED" ]; then
-            npm install --global "npm@$PINNED"
-          fi
-          npm --version
-      - name: Stage the publish
-        run: npm stage publish "./shipfr-${GITHUB_REF_NAME#v}.tgz" --tag latest --access public
+      - name: Publish it and check npm serves it
+        run: node apps/shipfr/scripts/npm-publish.ts "shipfr-${GITHUB_REF_NAME#v}.tgz"

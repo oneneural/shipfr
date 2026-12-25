@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
-import { checkReleaseTag, releaseKind } from "../scripts/release-tag.ts";
+import { checkReleaseTag, compareVersions, releaseKind } from "../scripts/release-tag.ts";
 
 const script = fileURLToPath(new URL("../scripts/release-tag.ts", import.meta.url));
 const { version } = JSON.parse(
@@ -56,6 +56,36 @@ describe("releaseKind", () => {
 	it("marks the beta's -beta.<n> and a version without a pre-release part latest", () => {
 		expect(releaseKind("0.13.0-beta.1")).toBe("latest");
 		expect(releaseKind("1.0.0")).toBe("latest");
+	});
+});
+
+describe("compareVersions", () => {
+	it("orders versions by semver's precedence, both ways round", () => {
+		// The pre-release chain is semver.org's own example.
+		const ordered = [
+			"0.0.2",
+			"0.12.0-pre.2",
+			"0.13.0-beta.2",
+			"0.13.0-beta.10",
+			"0.13.0",
+			"0.14.0-beta.1",
+			"1.0.0-alpha",
+			"1.0.0-alpha.1",
+			"1.0.0-alpha.beta",
+			"1.0.0-beta",
+			"1.0.0-beta.2",
+			"1.0.0-beta.11",
+			"1.0.0-rc.1",
+			"1.0.0",
+		];
+		for (const [i, a] of ordered.entries())
+			for (const [j, b] of ordered.entries())
+				expect(Math.sign(compareVersions(a, b)), `${a} and ${b}`).toBe(Math.sign(i - j));
+	});
+
+	it("ignores build metadata and throws on a version that isn't semver", () => {
+		expect(compareVersions("1.0.0+a", "1.0.0+b")).toBe(0);
+		expect(() => compareVersions("1.0.0", "latest")).toThrow('"latest" is not semver');
 	});
 });
 

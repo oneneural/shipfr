@@ -188,3 +188,15 @@ Three rare cases from SHIP-289.1's review, settled within this record:
 - **No room between very long IDs.** Next to a rank of 64 characters a move already rebalances, like any move whose rank would pass 32 characters, so it always writes a valid rank. But between issues with no rank whose number keys pass 64 characters (readable IDs of several numbers of twenty-odd digits) no rank fits, and the midpoint, a rebalance or the duplicate-number tie would write one that isn't valid. Such a move is now refused: `invalid_input` with `details.reason` `no_room`, and nothing is written. Moving one of those issues elsewhere first gives it a rank and makes room.
 - **A bad rank value is replaced.** `none` (`--clear`) on an issue whose `rank` is a bad value (`rank.invalid`) writes `null` over it, where it used to answer `unchanged` and leave it; a move to the place the issue already sorts at writes a rank over it, as [the `rank` key](#the-rank-key-with-option-a) says a move does.
 - **The ready cursor** accepts the number key of an issue with no rank as its place however long it is ([ADR 0013](0013-ready-work-next-cross-project-dependencies-and-archived-projects.md#2026-12-05-a-parent-waits-for-its-sub-issues-ship-286-ship-3002)).
+
+## 2026-12-25: Milestones keep a manual order (SHIP-347.1)
+
+A project's milestones have an order of their own, set as an issue's is. This replaces "No order key. Milestones list by ID" in [ADR 0017](0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#milestones).
+
+- **Where it lives:** the same optional `rank` key, in each milestone's own file, so a move writes one file and two branches that move different milestones merge. The descriptor could have held a list of IDs instead: every move would then write the one file every branch shares, and a new milestone would need a write to have a place.
+- **The rules are this record's,** in the same code: rank strings, number keys (`m-7` is `A71`, `m-0` is `A01`), the move under the project lock, stale revisions, ties, the rebalance and `rank.invalid`. A milestone never ranked sorts at the number in its ID, so a project nobody ordered lists as before.
+- **Two orders, not one:** milestones are ranked among milestones. Issues and ready work keep their order, and a milestone's place changes neither.
+- **Done milestones keep their place** in `milestone list` and over MCP. Marking one done moves nothing.
+- **The commands:** `shipfr milestone rank <ref>` with `--top`, `--bottom`, `--before`, `--after` or `--clear`, and MCP's `milestone_rank`. A move publishes `project.edited` with `fields: ["milestones"]`, as an edit of a milestone does.
+- **An older ShipFR** reads the file as valid with one note (`metadata.unknown_key`), keeps the key when it edits the milestone, and lists by number. `schema_version` stays 1.
+- **The HTTP API** gains `rankMilestone`, a new method, so its version is 1.1 ([ADR 0035](0035-read-only-agents-and-a-versioned-http-api.md)). A browser may call it ([ADR 0020](0020-browser-writes.md#2026-12-25-the-browser-moves-milestones-in-the-order-ship-3471)).

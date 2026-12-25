@@ -4,6 +4,7 @@ import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import {
 	API_ROUTES,
+	API_VERSION,
 	API_VERSION_HEADER,
 	type ErrorCode,
 	type Outcome,
@@ -208,7 +209,7 @@ async function run(
 			pid: process.pid,
 			address: BASE,
 			version: "0.0.0",
-			api_version: "1.0",
+			api_version: API_VERSION,
 			started_at: NOW.toISOString(),
 			uptime_seconds: 0,
 			requests,

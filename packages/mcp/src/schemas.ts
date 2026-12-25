@@ -233,6 +233,8 @@ export type IssueEvidenceArgs = Project & Omit<AddEvidenceInput, "scope" | "auth
 export type MilestoneListArgs = Project & Paging;
 export type MilestoneShowArgs = Project & { readonly ref: string };
 export type MilestoneCreateArgs = Project & Omit<CreateMilestoneInput, "scope" | "actor">;
+/** Moves a milestone in its project's order of milestones (ADR 0018), as an issue is moved. */
+export type MilestoneRankArgs = IssueRankArgs;
 /** As `EditMilestoneInput`, but the revision the agent read is required, as for issue_edit. */
 export type MilestoneEditArgs = Project &
 	Omit<EditMilestoneInput, "scope" | "expected_revision" | "actor"> & {
@@ -1914,6 +1916,29 @@ export const milestoneEditSchema = exact<MilestoneEditArgs>()(
 		status: milestoneStatus.exactOptional(),
 		due: due.nullable().describe("YYYY-MM-DD; null clears it.").exactOptional(),
 		body: body.describe("The whole new body.").exactOptional(),
+		idempotency_key: idempotencyKey,
+	}),
+);
+
+export const milestoneRankSchema = exact<MilestoneRankArgs>()(
+	z.strictObject({
+		project,
+		ref: milestoneRef,
+		to: z
+			.enum(["top", "bottom", "before", "after", "none"])
+			.describe(
+				"Where the milestone goes in the project's order of milestones: top (above done ones too), bottom (new milestones still arrive after it), before or after the anchor milestone, or none to clear its rank so it sorts at the number in its ID again.",
+			),
+		anchor: text
+			.describe(
+				"For before and after only, and needed there: the milestone to go next to, by ID (m-1) or UID, found where it is now.",
+			)
+			.exactOptional(),
+		expected_revision: expectedRevision
+			.describe(
+				"Optional. The moved milestone's revision you read (from milestone_show or milestone_list); the move applies only if its file still has it.",
+			)
+			.exactOptional(),
 		idempotency_key: idempotencyKey,
 	}),
 );

@@ -141,10 +141,12 @@ import {
 	type MilestoneCreateArgs,
 	type MilestoneEditArgs,
 	type MilestoneListArgs,
+	type MilestoneRankArgs,
 	type MilestoneShowArgs,
 	milestoneCreateSchema,
 	milestoneEditSchema,
 	milestoneListSchema,
+	milestoneRankSchema,
 	milestoneShowSchema,
 	type ProjectListArgs,
 	type ProjectShowArgs,
@@ -1296,7 +1298,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "milestone_list",
 		title: "List milestones",
 		description:
-			"The project's milestones by ID (m-1, m-2), each with its status (open or done, a person's call), due date, revision and progress derived from its issues: done (issues in a done state) out of total (every one of its issues not canceled), open, canceled and a count by status (as `shipfr milestone list --json`). Paged: pass next_cursor back as cursor; total counts every milestone file.",
+			"The project's milestones in its order (milestone_rank; one never ranked sorts at the number in its ID), done ones among them, each with its status (open or done, a person's call), due date, revision and progress derived from its issues: done (issues in a done state) out of total (every one of its issues not canceled), open, canceled and a count by status (as `shipfr milestone list --json`). Paged: pass next_cursor back as cursor; total counts every milestone file.",
 		schema: milestoneListSchema,
 		command: "milestone.list",
 		readOnly: true,
@@ -1349,6 +1351,21 @@ export const TOOLS: readonly Tool[] = [
 		readOnly: false,
 		call: (api, args, cwd, session) =>
 			api.editMilestone({
+				scope: scopeOf(cwd, args.project),
+				...rest(args),
+				actor: session.holder().actor,
+			}),
+	}),
+	tool<MilestoneRankArgs>({
+		name: "milestone_rank",
+		title: "Put a milestone in the project's order",
+		description:
+			"Moves a milestone in its project's order of milestones (as `shipfr milestone rank --json`): to: top, bottom, before or after anchor (another milestone of the project), or none to take it out of the order. milestone_list and the web app list milestones in this order, done ones among them; the order of issues and ready work doesn't change. Writes only the milestone's rank; when the place has no room left, a rebalance also re-ranks the ranked milestones around it (listed in rebalanced). The answer gives the milestone's position and its previous and next milestones now. A milestone already in that place is change unchanged, nothing written. The anchor is found where it is now, so two agents moving at once each land as asked. With expected_revision, a changed file is conflict.stale_revision. Pass a new idempotency_key (a UUID) so the call can be sent again safely.",
+		schema: milestoneRankSchema,
+		command: "milestone.rank",
+		readOnly: false,
+		call: (api, args, cwd, session) =>
+			api.rankMilestone({
 				scope: scopeOf(cwd, args.project),
 				...rest(args),
 				actor: session.holder().actor,

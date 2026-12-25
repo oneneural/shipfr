@@ -65,6 +65,9 @@
           "$ref": "#/$defs/extensions"
         }
       ]
+    },
+    "rank": {
+      "description": "the milestone's place in the project's order of milestones, as an issue's rank is among its issues; a bad one is a warning (rank.invalid)"
     }
   },
   "$defs": {
