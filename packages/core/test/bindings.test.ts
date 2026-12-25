@@ -393,6 +393,17 @@ describe("project unbind", () => {
 			error(await t.api.unbindRepository({ cwd: "/", project: "ATL", key: "atlas" })).code,
 		).toBe("not_found.binding");
 	});
+
+	it("says how it is typed when the key isn't one, with no --key, which only a bind has", async () => {
+		const t = machine();
+		expect(
+			error(await t.api.unbindRepository({ cwd: "/", project: "ATL", key: "README.md" })),
+		).toMatchObject({
+			code: "invalid_input",
+			hint: "Run `shipfr project unbind <key>` with the repository's key, as `shipfr project show` shows it.",
+			details: { reason: "key", key: "README.md" },
+		});
+	});
 });
 
 describe("repositories in the descriptor", () => {

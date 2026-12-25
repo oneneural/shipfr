@@ -32,4 +32,19 @@ describe("shipfr activity names statuses and who changed the project", () => {
 			`${userInfo().username}  added the project`,
 		]);
 	});
+
+	it("says who reset the project's claims, and finds the reset by their name (SHIP-403)", () => {
+		const m = machine();
+		const atlas = m.project("atlas");
+		const run = (...args: string[]): string => {
+			const done = shipfr(args, atlas, m, { SHIPFR_ACTOR: "agent-a" });
+			if (done.code !== 0) throw new Error(`${args.join(" ")}: ${done.stderr}`);
+			return done.stdout;
+		};
+		run("project", "add");
+		run("issue", "claim", "ATL-42");
+		run("project", "reset-claims", "--actor", "dana");
+		expect(run("activity")).toMatch(/ dana +reset the project's claims\n/);
+		expect(run("activity", "--actor", "dana")).toContain("reset the project's claims");
+	});
 });

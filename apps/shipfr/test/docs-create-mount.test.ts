@@ -202,6 +202,7 @@ describe("mounting documentation over MCP", () => {
 				["doc", "mount", "README.md", "--expected-revision", stale],
 			],
 			["doc_unmount", { key: "nope" }, ["doc", "unmount", "nope"]],
+			["doc_unmount", { key: "README.md" }, ["doc", "unmount", "README.md"]],
 			[
 				"doc_unmount",
 				{ key: "docs", expected_revision: stale },

@@ -42,6 +42,9 @@ interface MountPorts {
 
 const KEY_HINT =
 	"Pass a key with `--key`: 2 to 32 lowercase letters, digits and hyphens, starting with a letter.";
+/** An unmount takes the key as its argument and has no `--key`. */
+const UNMOUNT_HINT =
+	"Run `shipfr doc unmount <key>` with the mount's key, as `shipfr doc list` shows it.";
 
 /**
  * Adds a mount to the descriptor's `documentation` list (ADR 0010, SHIP-28), as one source-preserving write: under
@@ -215,7 +218,7 @@ export async function unmountDocs(
 ): Promise<Outcome<DocMountResult>> {
 	if (typeof input.key !== "string" || !isMountKey(input.key)) {
 		return invalid(`${JSON.stringify(input.key)} is not a mount key.`, "key", {
-			hint: KEY_HINT,
+			hint: UNMOUNT_HINT,
 			key: input.key,
 		});
 	}

@@ -185,7 +185,8 @@ export interface RecordChange {
 	 * `createProject` named an `actor` for (a signed-in browser's is the local user, SHIP-299.3); who archived,
 	 * unarchived or unregistered a project, when the call named an `actor` (a browser's is the local user, SHIP-301); who
 	 * added, relocated, bound, unbound or mounted, made a `workflow use`, a milestone write or a Backlog.md import, when
-	 * the call named an `actor` (SHIP-314.4); and who made a claim change (the holder, or the person who revoked it).
+	 * the call named an `actor` (SHIP-314.4); who made a claim change (the holder, or the person who revoked it); and who
+	 * reset a project's claims (a `project.claims_reset` that a recovery gave names no one).
 	 * Absent otherwise.
 	 */
 	readonly actor?: string;
