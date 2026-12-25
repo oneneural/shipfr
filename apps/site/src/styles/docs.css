@@ -52,6 +52,13 @@ site-search button[data-open-modal] {
 	}
 }
 
+/* The search until its box is built (components/docs/SearchBox.astro). */
+#starlight__search:empty::before {
+	content: "Loading search…";
+	color: var(--muted-foreground);
+	font-size: 14px;
+}
+
 .sl-menu-button {
 	border: 1px solid var(--border-strong);
 	border-radius: 8px;

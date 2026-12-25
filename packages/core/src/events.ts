@@ -23,7 +23,8 @@ export interface Attribution {
 
 /**
  * A write's ports whose sink names `by` on each change it publishes that names no one, so the event and its activity
- * entry say who made it (ADR 0024). A change that names someone already keeps them.
+ * entry say who made it (ADR 0024). A change that names someone already keeps them. A claims reset names its actor
+ * itself, so one that names no one is a recovery's, which the write only met: it stays so.
  */
 export function attributed<P extends { readonly events?: EventSink | undefined }>(
 	ports: P,
@@ -36,7 +37,9 @@ export function attributed<P extends { readonly events?: EventSink | undefined }
 		events: {
 			publish: (change: Change): void =>
 				events.publish(
-					change.kind === "settings.changed" || change.actor !== undefined
+					change.kind === "settings.changed" ||
+						change.kind === "project.claims_reset" ||
+						change.actor !== undefined
 						? change
 						: { ...change, ...by },
 				),

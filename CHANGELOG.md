@@ -15,7 +15,9 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - `shipfr mcp doctor --client` fails when the client's own entry names an agent profile that doesn't exist, in its `--agent` or as `SHIPFR_AGENT` in its `env`, and says how to fix it. It passed, and `mcp start` then refused the entry. When Claude Code has an entry of one name in more than one scope, the doctor now checks the one Claude Code uses, and with `--agent` it warns when the entry names another agent.
 - A screen reader and voice control name the search page's scope picker by the words on it: "Search", then "In All projects" or "In" and the project. The two words on it ran together where a tool read the page's text, so its name didn't match them.
 - The web app's tab icon is the ShipFR mark with no background, as on shipfr.dev. It was the mark on a dark square.
-- ShipFR's background service holds its own code in about 5 MB of memory, where it took 12 MB: one byte a character, not two. The package is smaller too, 3.3 MB to download where it was 3.6 MB. Everything you read is the same.
+- ShipFR's background service takes about 11 MB less memory when idle, of about 330 MB on a workspace of 10,000 issues: its own code is held in one byte a character, not two. Each command starts about 1 ms later. The package is smaller too, 3.3 MB to download where it was 3.6 MB. Everything you read is the same.
+- `shipfr activity`, the web app's Activity page and MCP's `activity_list` name who reset a project's claims, where they said "someone reset the project's claims" even after `project reset-claims --actor dana`, and `activity --actor dana` finds it. When ShipFR itself ends the claims after a write was killed, the entry no longer names whoever wrote next. Entries already in the log stay as they are.
+- A refused `shipfr doc unmount` or `shipfr project unbind` shows the command as you type it, `shipfr doc unmount <key>`, and where to see the key. It said to pass `--key`, which only `doc mount` and `project bind` have.
 
 ## 0.13.0-beta.2 (2026-12-25)
 

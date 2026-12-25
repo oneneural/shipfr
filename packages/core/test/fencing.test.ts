@@ -280,6 +280,7 @@ describe("the claim epoch", () => {
 				issue: null,
 				revision: null,
 				fields: null,
+				actor: "dana",
 			},
 		]);
 	});
@@ -318,12 +319,43 @@ describe("the claim epoch", () => {
 		const lost = error(await t.edit(A, { status: "done" }));
 		expect(lost.details?.reason).toBe("reset");
 		expect(lost.message).toContain("recovered an interrupted write");
-		expect(
-			t.ports.events.changes.filter((change) => change.kind === "project.claims_reset"),
-		).toHaveLength(1);
+		// No one asked for it, so its event names no one.
+		const resets = t.ports.events.changes.filter(
+			(change) => change.kind === "project.claims_reset",
+		);
+		expect(resets).toHaveLength(1);
+		expect(resets[0]).not.toHaveProperty("actor");
 		// A blocked entry alone was settled before: it moves nothing on.
 		value(await t.edit(null, { ref: "ATL-43", title: "Once more" }));
 		expect(t.ports.runtime.epochs.get(ATLAS_UID)?.epoch).toBe(2);
+	});
+
+	it("a recovery's reset doesn't name whoever's write met it, who reset nothing (SHIP-403)", async () => {
+		const t = atlas();
+		value(await t.claim(A));
+		t.ports.runtime.interrupted({
+			projectUid: ATLAS_UID,
+			operation: "issue.edit",
+			key: null,
+			issueUid: uid(42),
+			issueId: "ATL-42",
+			file: FILE,
+			expectedRevision: await t.revision(),
+			newRevision: `sha256:${"1".repeat(64)}`,
+			temps: [],
+			planned: null,
+			startedAt: new Date(START).toISOString(),
+		});
+		const api = createShipfr(t.ports);
+		value(await api.createMilestone({ scope: { cwd: ROOT }, title: "Beta", actor: "lee" }));
+		expect(
+			t.ports.events.changes
+				.filter((change) => change.kind.startsWith("project."))
+				.map((change) => [change.kind, change.actor]),
+		).toStrictEqual([
+			["project.claims_reset", undefined],
+			["project.edited", "lee"],
+		]);
 	});
 
 	it("a clock that steps back ends leases but leaves the epoch as it is", async () => {

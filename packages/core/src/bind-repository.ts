@@ -38,6 +38,9 @@ import { checkProjectWritable } from "./writable.ts";
 
 const KEY_HINT =
 	"Pass a key with `--key`: 2 to 32 lowercase letters, digits and hyphens, starting with a letter.";
+/** An unbind takes the key as its argument and has no `--key`. */
+const UNBIND_HINT =
+	"Run `shipfr project unbind <key>` with the repository's key, as `shipfr project show` shows it.";
 
 /** What a bind decided before it takes the lock: the item, and where the repository is on this machine. */
 interface Planned {
@@ -161,7 +164,7 @@ export async function unbindRepository(
 	const { key } = input;
 	if (typeof key !== "string" || !isRepositoryKey(key)) {
 		return invalid(`${JSON.stringify(key)} is not a repository key.`, "key", {
-			hint: KEY_HINT,
+			hint: UNBIND_HINT,
 			key,
 		});
 	}

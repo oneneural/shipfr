@@ -108,7 +108,7 @@ Checked with official nodejs.org builds (linux-x64, each against its SHASUMS256)
 
 `dist/bin.js` and `dist/compose.js` hold no character past U+007F, and no JSDoc.
 
-**Why.** V8 holds a source that is all ASCII in one byte a character, but one `…` anywhere in it makes that two for the whole file. The idle service held the bundle's source in 12.25 MB, and holds it in 5.14 MB now ([performance](../performance.md#the-bundles-source)).
+**Why.** V8 holds a source that is all ASCII in one byte a character, but one `…` anywhere in it makes that two for the whole file. The idle service held the bundle's source in 11.7 MB, and holds it in 4.9 MB now; its RSS is about 11 MB lower ([performance](../performance.md#the-bundles-source)).
 
 **What changes.**
 
