@@ -164,6 +164,20 @@
  * Drawn over the item's padding, so nothing moves. Use it behind the item's own state, as
  * `data-highlighted:item-highlight` or `aria-selected:item-highlight`.
  */
+/*
+ * A list's row out of view (SHIP-410.1): the browser leaves its contents unstyled and undrawn until it nears the view.
+ * Its text is still there for find in page, screen readers and focus. Only for rows of exactly this height: a guess that
+ * is off moves what is in view as rows are drawn, so the board's cards don't use it. While a row holds focus or shows
+ * where a drag lands it is drawn whole, as its ring and that line may reach past its edge.
+ */
+@utility skip-row {
+	content-visibility: auto;
+	contain-intrinsic-size: auto 36px;
+	&:focus-within,
+	&[data-drop] {
+		content-visibility: visible;
+	}
+}
 @utility item-highlight {
 	position: relative;
 	background-color: var(--color-muted);

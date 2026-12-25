@@ -1,7 +1,15 @@
-import type { IssueListItem } from "@shipfr/contracts";
+import type { ClaimView, IssueListItem } from "@shipfr/contracts";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, Plus } from "lucide-react";
-import type { ReactElement } from "react";
+import {
+	memo,
+	type ReactElement,
+	type PointerEvent as ReactPointerEvent,
+	useMemo,
+	useRef,
+	useState,
+} from "react";
+import { useGradual } from "../gradual.ts";
 import {
 	fileName,
 	fullTime,
@@ -72,7 +80,12 @@ export interface IssueListProps {
 	readonly picked?: ReadonlySet<string>;
 	/** Picks the row or unpicks it, or with `range` picks every row from the anchor to it (Shift-click). */
 	readonly onPick?: (key: string, range: boolean) => void;
+	/** Where the list is about to be scrolled when it first shows, in px (a place gone back to). */
+	readonly startAt?: number;
 }
+
+/** A row's height, border included: what the rows not drawn yet keep free (`h-9`). */
+const ROW_HEIGHT = 36;
 
 /** Wireframe 01's list: one section per status, then a row per issue. Every row is a link to its detail. */
 export function IssueList({
@@ -90,12 +103,26 @@ export function IssueList({
 	orderHintId,
 	picked,
 	onPick,
+	startAt = 0,
 }: IssueListProps): ReactElement {
 	const picking = picked !== undefined && picked.size > 0;
 	const tabbable = selected ?? (groups[0]?.issues[0] ? issueRef(groups[0].issues[0]) : null);
+	const scroller = useRef<HTMLDivElement>(null);
+	const refs = useMemo(() => groups.map((group) => group.issues.map(issueRef)), [groups]);
+	const keys = useMemo(() => refs.flat(), [refs]);
+	const { limit, late } = useGradual({
+		keys,
+		total: keys.length,
+		// The open issue's row can wait: its keys act on the issue, and closing it makes the row the selected one.
+		needed: selected === null || selected === open ? -1 : keys.indexOf(selected),
+		rowHeight: ROW_HEIGHT,
+		scrolled: () => scroller.current?.scrollTop ?? startAt,
+	});
+	let before = 0;
 	const { drag, startDrag, swallowClick } = useRowDrag("[data-issue-list]", onReorder);
 	return (
 		<div
+			ref={scroller}
 			data-issue-list=""
 			data-dragging={drag === null ? undefined : ""}
 			onClickCapture={swallowClick}
@@ -116,10 +143,13 @@ export function IssueList({
 				<span className={ASSIGNEE_CELL}>Assignee</span>
 				<span className="text-right">Updated</span>
 			</div>
-			{groups.map((group) => {
+			{groups.map((group, at) => {
 				const id = `group-${group.status ?? "none"}`;
 				const reorderable = onReorder !== undefined && group.status !== null;
-				const refs = group.issues.map(issueRef);
+				const own = refs[at] ?? [];
+				const start = before;
+				const drawn = Math.min(Math.max(limit - start, 0), group.issues.length);
+				before += group.issues.length;
 				return (
 					<section key={id} aria-labelledby={id}>
 						<h2 id={id} className="flex h-9 items-center gap-2 px-4 pt-2 font-medium text-sm">
@@ -141,48 +171,42 @@ export function IssueList({
 								</button>
 							)}
 						</h2>
-						<ul aria-label={group.label}>
-							{group.issues.map((issue, index) => {
-								const ref = issueRef(issue);
-								const line = dropLine(drag, refs, index);
+						<ul
+							aria-label={group.label}
+							// The rows still to come keep their place, so the scrollbar and a place gone back to are right.
+							style={
+								drawn === group.issues.length
+									? undefined
+									: { paddingBottom: (group.issues.length - drawn) * ROW_HEIGHT }
+							}
+						>
+							{group.issues.slice(0, drawn).map((issue, index) => {
+								const ref = own[index] ?? issueRef(issue);
 								return (
-									<li
+									<IssueItem
 										key={issue.file}
-										data-row={ref}
-										data-drop={line ?? undefined}
-										onPointerDown={reorderable ? (event) => startDrag(event, ref) : undefined}
-										className={cn("group/pick relative", drag?.key === ref && "opacity-50")}
-									>
-										{onPick === undefined ? null : (
-											<PickBox
-												label={issue.id ?? issue.title ?? ref}
-												checked={picked?.has(ref) === true}
-												shown={picking}
-												onPick={(range) => onPick(ref, range)}
-												className="top-[11px] left-px"
-											/>
-										)}
-										<DropLine at={line} />
-										<IssueRow
-											issue={issue}
-											project={project}
-											scope={scope}
-											{...(savedView === undefined ? {} : { savedView })}
-											issueRef={ref}
-											selected={ref === selected}
-											open={ref === open}
-											tabbable={ref === tabbable}
-											now={now}
-											rowRef={rowRef}
-											onFocusRow={onFocusRow}
-											movable={reorderable}
-											picked={picked?.has(ref) === true}
-											{...(onPick === undefined ? {} : { onPick })}
-											{...(group.status !== null && orderHintId !== undefined
-												? { describedBy: orderHintId }
-												: {})}
-										/>
-									</li>
+										issue={issue}
+										project={project}
+										scope={scope}
+										savedView={savedView}
+										issueRef={ref}
+										selected={ref === selected}
+										open={ref === open}
+										tabbable={ref === tabbable}
+										claim={liveClaim(issue, now)}
+										updated={relativeTime(issue.updated_at, now)}
+										late={late(ref, start + index)}
+										rowRef={rowRef}
+										onFocusRow={onFocusRow}
+										movable={reorderable}
+										startDrag={startDrag}
+										dragged={drag?.key === ref}
+										line={drag === null ? null : dropLine(drag, own, index)}
+										picked={picked?.has(ref) === true}
+										picking={picking}
+										onPick={onPick}
+										describedBy={group.status === null ? undefined : orderHintId}
+									/>
 								);
 							})}
 						</ul>
@@ -193,6 +217,72 @@ export function IssueList({
 	);
 }
 
+interface IssueItemProps {
+	issue: IssueListItem;
+	project: string;
+	scope: IssueScope;
+	savedView: string | undefined;
+	issueRef: string;
+	selected: boolean;
+	open: boolean;
+	tabbable: boolean;
+	/** The live claim and the updated time in words, not the clock they come from, which would draw every row again. */
+	claim: ClaimView | null;
+	updated: string;
+	/** Whether the row comes in a later step of a long list (`gradual.ts`), so it doesn't fade in. */
+	late: boolean;
+	rowRef: IssueListProps["rowRef"];
+	onFocusRow: IssueListProps["onFocusRow"];
+	/** Whether the row can be dragged in its group: the link's own drag is then off, and so is selecting its text. */
+	movable: boolean;
+	startDrag: (event: ReactPointerEvent<HTMLElement>, key: string) => void;
+	dragged: boolean;
+	/** Where the line goes that says where the dragged row would land. */
+	line: "before" | "after" | null;
+	/** Picked for a bulk edit: tinted, and said so. */
+	picked: boolean;
+	/** Something is picked, so every row shows its box. */
+	picking: boolean;
+	onPick: ((key: string, range: boolean) => void) | undefined;
+	describedBy: string | undefined;
+}
+
+/**
+ * A row in its group. Memoised (SHIP-410.1): opening an issue, moving the selection or a filter draws only the rows that
+ * change, so every prop is a plain value or keeps its identity between renders.
+ */
+const IssueItem = memo(function IssueItem(props: IssueItemProps): ReactElement {
+	const { issue, scope, issueRef: ref, movable, startDrag, line, picked, onPick } = props;
+	// As it came in: a row already here never fades because it moved.
+	const [fades] = useState(!props.late);
+	return (
+		<li
+			data-row={ref}
+			data-drop={line ?? undefined}
+			onPointerDown={movable ? (event) => startDrag(event, ref) : undefined}
+			className={cn(
+				"group/pick relative",
+				fades && "animate-in fade-in [animation-duration:150ms]",
+				// Blocked's rows are as tall as what they say.
+				scope !== "blocked" && "skip-row",
+				props.dragged && "opacity-50",
+			)}
+		>
+			{onPick === undefined ? null : (
+				<PickBox
+					label={issue.id ?? issue.title ?? ref}
+					checked={picked}
+					shown={props.picking}
+					onPick={(range) => onPick(ref, range)}
+					className="top-[11px] left-px"
+				/>
+			)}
+			<DropLine at={line} />
+			<IssueRow {...props} />
+		</li>
+	);
+});
+
 function IssueRow({
 	issue,
 	project,
@@ -202,37 +292,19 @@ function IssueRow({
 	selected,
 	open,
 	tabbable,
-	now,
+	claim,
+	updated,
 	rowRef,
 	onFocusRow,
 	movable,
 	describedBy,
 	picked,
 	onPick,
-}: {
-	issue: IssueListItem;
-	project: string;
-	scope: IssueScope;
-	savedView?: string;
-	issueRef: string;
-	selected: boolean;
-	open: boolean;
-	tabbable: boolean;
-	now: number;
-	rowRef: IssueListProps["rowRef"];
-	onFocusRow: IssueListProps["onFocusRow"];
-	/** Whether the row can be dragged in its group: the link's own drag is then off, and so is selecting its text. */
-	movable: boolean;
-	describedBy?: string;
-	/** Picked for a bulk edit: tinted, and said so. */
-	picked: boolean;
-	onPick?: (key: string, range: boolean) => void;
-}): ReactElement {
+}: IssueItemProps): ReactElement {
 	const labels = visibleLabels(issue.labels);
 	const progress = progressText(issue.criteria_progress);
 	const stateText = STATE_TEXT[issue.state];
 	const troubled = issue.diagnostics.some((d) => d.severity !== "note");
-	const claim = liveClaim(issue, now);
 	const blockDetail = scope === "blocked" && issue.blocked;
 	return (
 		<Link
@@ -269,7 +341,7 @@ function IssueRow({
 			className={cn(
 				GRID,
 				blockDetail ? "min-h-9 py-1.5" : "h-9",
-				"border-b border-border/60 text-sm outline-none transition-colors duration-100 ease-out animate-in fade-in [animation-duration:150ms]",
+				"border-b border-border/60 text-sm outline-none transition-colors duration-100 ease-out",
 				"hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring",
 				(selected || open) && "bg-muted",
 				// Picked: the selected row's background, so its text keeps its contrast; the checked box marks it.
@@ -337,7 +409,7 @@ function IssueRow({
 				title={fullTime(issue.updated_at)}
 				className="text-right font-mono text-muted-foreground text-xs tabular-nums"
 			>
-				{relativeTime(issue.updated_at, now)}
+				{updated}
 			</time>
 			{blockDetail ? <BlockDetail issue={issue} /> : null}
 		</Link>

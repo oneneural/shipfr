@@ -16,6 +16,8 @@ The benchmark is `pnpm bench`. It is not part of `pnpm check`: it takes minutes,
 | `shipfr doctor`, every project, without `--links` | 3 s of CPU | The CPU time (user and system) of its own process, read by the process at its exit, from the fixture's home with the service running; the same in a fork of the first project, whose `project/fork` check reads every record |
 | The web app's first load | 900 kB of JavaScript, minified | The entry chunk and every chunk it imports statically; the build fails past it |
 
+Budgets for a long project's list and board in the browser are [proposed](#proposed-budgets), not agreed yet.
+
 Correctness and the user's bytes come first: no budget is met by skipping a check, a revision or a write's journal.
 
 ## The fixture
@@ -34,7 +36,8 @@ Everything comes from a seed (148 by default; `--seed`), with fixed timestamps, 
 ```bash
 pnpm build && pnpm build:web
 pnpm release:pack     # optional: stages the bundle a person installs, which the benchmark then measures
-pnpm bench            # node apps/shipfr/scripts/bench.ts [--runs 50] [--cli-runs 20] [--after-start-runs 3] [--port 4500] [--json] [--keep]
+pnpm bench            # node apps/shipfr/scripts/bench.ts [--runs 50] [--cli-runs 20] [--after-start-runs 3] [--long-list-runs 15] [--port 4500] [--json] [--keep]
+node apps/shipfr/scripts/bench-long-list.ts   # the long lists alone [--runs 15] [--layout list|board] [--port 4500] [--bin <bin.js>] [--json]
 ```
 
 It writes the fixture, then, with its own service on `--port` (or the next free port):
@@ -46,6 +49,7 @@ It writes the fixture, then, with its own service on `--port` (or the next free 
 5. **Warm start:** the same as the cold start, keeping the index.
 6. **Just after a start:** starts the service `--after-start-runs` times and, from the moment each writes its record, sends `GET /v1/service` every 5 ms and `listIssues` (the first page) every 100 ms for 3 s without waiting for the answers, while the watcher's first looks and checks run; each wait is from the request to its whole answer.
 7. **Doctor:** `shipfr doctor --json` over every project, `--cli-runs` times after a warm-up, `shipfr doctor --links` three times for reading (no budget), and `shipfr doctor` `--cli-runs` times in a fork of the first project (copied, then `project add --fork`), each the CPU time its own process reports at exit (`process.cpuUsage()`, loaded with `--import`). A run that finds a problem (exit 5) counts like one that doesn't.
+8. **Long lists:** a project of 800 issues, 720 of them Done, and the same project with its 80 open issues alone, added only now so the other measures are of the fixture. In Chrome (1440 by 900), `--long-list-runs` times each after a warm-up, the two projects in turn, on the list and the board: loading the page, opening an issue in the pane, applying a milestone filter from its menu and clearing it. *Shown* is from the click (or the navigation's start) to the first frame painted with the result; *busy* is the main thread's work until the page is still, so work put off until after that frame counts too.
 
 It prints a Markdown report with the binary, CPU, memory, OS, Node, the load average before and after, and the fixture's digest; `--json` prints the samples instead.
 It measures the release bundle `pnpm release:pack` staged (`apps/shipfr/release/package/dist/bin.js`) when there is one, else the tsc build, which starts slower; `--bin` names another.
@@ -245,12 +249,57 @@ In a fork, `project/fork` reads every record under `.shipfr/`, and parses only t
 `--links` reads every document of the ten projects for the record link audit, which is why it is opt-in.
 The other rows of that run aren't recorded here: other work shared the machine during it, and its CLI rows ran slower than in the results above.
 
+### Long lists
+
+A project keeps its Done issues, so its page used to get slower with every issue finished: it drew every row, and drew them all again when an issue opened, the selection moved or a filter changed.
+Measured 2026-12-25 and 2026-12-26 on the same machine (load 0.3 to 1.3), the release bundles of main at 450a462a and of this change, 15 runs each: the time shown, p50 / p95, with every issue kept (800, 720 Done) and, after the change, with the 80 open ones alone.
+
+| Shown | Before | After | After, open ones alone |
+| --- | ---: | ---: | ---: |
+| Load the page, list | 600 / 694 ms | 247 / 268 ms | 197 / 204 ms |
+| Open an issue, list | 322 / 351 ms | 50 / 55 ms | 38 / 46 ms |
+| Filter by a milestone, list | 129 / 148 ms | 64 / 69 ms | 27 / 32 ms |
+| Clear the filter, list | 280 / 356 ms | 36 / 40 ms | 32 / 39 ms |
+| Load the page, board | 544 / 567 ms | 245 / 281 ms | 196 / 212 ms |
+| Open an issue, board | 156 / 164 ms | 58 / 68 ms | 35 / 47 ms |
+| Filter by a milestone, board | 91 / 97 ms | 64 / 69 ms | 25 / 33 ms |
+| Clear the filter, board | 223 / 271 ms | 39 / 44 ms | 33 / 38 ms |
+
+The main thread's busy time until the page is still, p50, with every issue: on the list 762 to 339 ms (load), 470 to 175 (open), 226 to 105 (filter) and 518 to 187 (clear); on the board 643 to 520, 330 to 264, 161 to 120 and 438 to 319.
+
+What changed ([how it works](../apps/web/docs/structure.md#long-lists)):
+
+- **One date formatter.** Each row made its own for the time in its tooltip: 30 to 90 ms of every render of 800 rows.
+- **Only the rows that change render.**
+- **The rows in view come first,** the rest in steps after that frame. All 800 are in the page 0.2 s (list) to 0.3 s (board) after the first ones show, and 0.6 to 1 s with the processor slowed four times: until then the browser's find in page doesn't find the last of them.
+- **The browser skips the list's rows out of view** (`content-visibility`). On the board, whose cards vary in height, this put the card the End key goes to partly out of view, so the board doesn't use it.
+- **Rows added out of view don't fade in.** Fading them kept the main thread busy for 1.4 s on the board, against 0.4 s without.
+
+What still grows with the Done issues:
+
+- **The load,** by about 50 ms. About 30 ms is the service answering with 651 kB where the open issues are 66 kB; from the answer to the first rows both take 58 ms. A smaller answer needs a change to the API.
+- **The filter,** by about 40 ms: most of it is the browser and React taking some 630 rows out of the page. Drawing the filter's result in steps didn't make it sooner.
+- **Opening an issue,** by 12 ms on the list and 23 ms on the board.
+
+#### Proposed budgets
+
+A proposal of 2026-12-26 for the maintainers to agree: nothing fails on them, and the benchmark doesn't judge them. For the project of 800 issues on this machine, p95 of the time shown, on the list and the board:
+
+| What | Measured, the slower of the two | Proposed budget |
+| --- | ---: | ---: |
+| Load the page | 281 ms | 400 ms |
+| Open an issue | 68 ms | 100 ms |
+| Apply a milestone filter | 69 ms | 100 ms |
+| Clear it | 44 ms | 100 ms |
+
+About 100 ms is where an answer still feels immediate. They haven't been measured on a Mac.
+
 ### What misses
 
 Each is a task of its own, with these measurements.
 
 - **A workspace search through the CLI:** met in this run at 166 / 176 ms, but 187 / 203 ms in the run before (211 / 225 ms before the compile cache): close to the budget at p95. 64 / 71 ms of it is at the service, the rest the process start.
-- **The board:** met by about 0.9 s since the start's turns; the page still renders all 1,000 rows from a 739 KB list.
+- **The board:** met by about 0.9 s since the start's turns; the page still reads all 1,000 issues, a 739 KB list, though it draws the rows in view first ([long lists](#long-lists)).
 
 ## The web app's first load
 

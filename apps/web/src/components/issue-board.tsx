@@ -1,14 +1,17 @@
-import type { IssueListItem, IssueStatus, WorkflowState } from "@shipfr/contracts";
+import type { ClaimView, IssueListItem, IssueStatus, WorkflowState } from "@shipfr/contracts";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, Plus } from "lucide-react";
 import {
+	memo,
 	type ReactElement,
 	type PointerEvent as ReactPointerEvent,
 	useCallback,
+	useMemo,
 	useRef,
 	useState,
 } from "react";
 import { acceptsDrop } from "../board.ts";
+import { useGradual } from "../gradual.ts";
 import {
 	fileName,
 	type IssueGroup,
@@ -18,6 +21,7 @@ import {
 	visibleLabels,
 } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
+import { useStable } from "../lib/hooks.ts";
 import type { MoveNotice } from "../moving.ts";
 import { dropIndex } from "../order.ts";
 import { issueTarget, listKey } from "../view.ts";
@@ -89,6 +93,9 @@ export interface IssueBoardProps {
 	readonly onPick?: (key: string, range: boolean) => void;
 }
 
+/** About a card's height and the gap under it: what a card not in the page yet keeps free. */
+const CARD_HEIGHT = 108;
+
 /**
  * Wireframe 02's board (SHIP-289.4): a column per workflow state, each with its cards in the project's manual order.
  * Every card is a link to its issue. A card is dragged within its column to put it in order, or to another column the
@@ -118,6 +125,27 @@ export function IssueBoard({
 	const tabbable = selected ?? (first === undefined ? null : issueRef(first));
 	const { drag, startDrag, swallowClick } = useCardDrag(states, onReorder, onMove);
 	const writable = onMove !== undefined;
+	const dismissNotice = useStable(onDismissNotice);
+	const board = useRef<HTMLDivElement>(null);
+	const refs = useMemo(() => columns.map((column) => column.issues.map(issueRef)), [columns]);
+	const keys = useMemo(() => refs.flat(), [refs]);
+	// Every column draws its first cards, then the rest, side by side: the count is one column's.
+	const { limit, late } = useGradual({
+		keys,
+		total: Math.max(0, ...refs.map((column) => column.length)),
+		needed:
+			selected === null || selected === open
+				? -1
+				: Math.max(-1, ...refs.map((column) => column.indexOf(selected))),
+		rowHeight: CARD_HEIGHT,
+		scrolled: () =>
+			Math.max(
+				0,
+				...[...(board.current?.querySelectorAll("[data-column-cards]") ?? [])].map(
+					(cards) => cards.scrollTop,
+				),
+			),
+	});
 	const dragged =
 		drag === null
 			? undefined
@@ -141,13 +169,18 @@ export function IssueBoard({
 					<FieldNoticeView notice={{ ...notice, field: "status" }} onDismiss={onDismissNotice} />
 				</div>
 			)}
-			<div data-board-scroll="" className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-4">
-				{columns.map((column) => {
+			<div
+				ref={board}
+				data-board-scroll=""
+				className="flex min-h-0 flex-1 gap-3 overflow-x-auto p-4"
+			>
+				{columns.map((column, at) => {
 					const key = columnKey(column.status);
 					const id = `column-${column.status ?? "none"}`;
-					const refs = column.issues.map(issueRef);
+					const cards = refs[at] ?? [];
+					const drawn = Math.min(limit, column.issues.length);
 					const own = drag !== null && drag.from === column.status;
-					const from = own ? refs.indexOf(drag.key) : -1;
+					const from = own ? cards.indexOf(drag.key) : -1;
 					const over = drag !== null && drag.over === key;
 					// A column another card is dragged over says whether it takes it; the others wait, dimmed if they wouldn't.
 					const takes = drag === null || own ? null : acceptsDrop(states, drag.from, column.status);
@@ -163,7 +196,7 @@ export function IssueBoard({
 							return null;
 						const among = index < from ? index : index - 1;
 						if (among === drag.to) return "before";
-						return among === refs.length - 2 && drag.to === refs.length - 1 ? "after" : null;
+						return among === cards.length - 2 && drag.to === cards.length - 1 ? "after" : null;
 					};
 					return (
 						<section
@@ -205,68 +238,45 @@ export function IssueBoard({
 								data-column-cards=""
 								className="flex min-h-0 flex-1 flex-col gap-2 overflow-y-auto px-2 pb-2"
 							>
-								{column.issues.map((issue, index) => {
-									const ref = issueRef(issue);
-									const line = lineAt(index);
-									const movable =
-										writable && issue.state === "ok" && (issue.id ?? issue.uid) !== null;
+								{column.issues.slice(0, drawn).map((issue, index) => {
+									const ref = cards[index] ?? issueRef(issue);
 									return (
-										<li
+										<BoardItem
 											key={issue.file}
-											data-card={ref}
-											data-drop={line ?? undefined}
-											onPointerDown={
-												movable ? (event) => startDrag(event, ref, column.status) : undefined
-											}
-											className={cn("group/pick relative", drag?.key === ref && "opacity-40")}
-										>
-											{onPick === undefined ? null : (
-												// Over the card's status, which its column already says.
-												<PickBox
-													label={issue.id ?? issue.title ?? ref}
-													checked={picked?.has(ref) === true}
-													shown={picking}
-													onPick={(range) => onPick(ref, range)}
-													className="top-[11px] left-[13px]"
-												/>
-											)}
-											{line === null ? null : (
-												<span
-													aria-hidden="true"
-													className={cn(
-														"pointer-events-none absolute inset-x-1 z-10 h-0.5 rounded-full bg-ring",
-														line === "before" ? "-top-[5px]" : "-bottom-[5px]",
-													)}
-												/>
-											)}
-											<IssueCard
-												issue={issue}
-												project={project}
-												{...(savedView === undefined ? {} : { savedView })}
-												issueRef={ref}
-												selected={ref === selected}
-												open={ref === open}
-												tabbable={ref === tabbable}
-												now={now}
-												rowRef={rowRef}
-												onFocusRow={onFocusRow}
-												movable={movable}
-												picked={picked?.has(ref) === true}
-												boxShown={onPick === undefined ? "never" : picking ? "always" : "hover"}
-												{...(onPick === undefined ? {} : { onPick })}
-												{...(movable && hintId !== undefined ? { describedBy: hintId } : {})}
-											/>
-											{notice?.ref === ref ? (
-												<div data-move-notice={ref}>
-													<FieldNoticeView
-														notice={{ ...notice, field: "status" }}
-														onDismiss={onDismissNotice}
-													/>
-												</div>
-											) : null}
-										</li>
+											issue={issue}
+											project={project}
+											savedView={savedView}
+											issueRef={ref}
+											status={column.status}
+											selected={ref === selected}
+											open={ref === open}
+											tabbable={ref === tabbable}
+											claim={liveClaim(issue, now)}
+											late={late(ref, index)}
+											rowRef={rowRef}
+											onFocusRow={onFocusRow}
+											movable={writable && issue.state === "ok" && (issue.id ?? issue.uid) !== null}
+											startDrag={startDrag}
+											dragged={drag?.key === ref}
+											line={drag === null ? null : lineAt(index)}
+											picked={picked?.has(ref) === true}
+											picking={picking}
+											onPick={onPick}
+											hintId={hintId}
+											notice={notice?.ref === ref ? notice : null}
+											onDismissNotice={dismissNotice}
+										/>
 									);
 								})}
+								{drawn === column.issues.length ? null : (
+									// The cards still to come keep about their place, so the scrollbar is right.
+									<li
+										aria-hidden="true"
+										data-cards-to-come=""
+										className="shrink-0"
+										style={{ height: (column.issues.length - drawn) * CARD_HEIGHT }}
+									/>
+								)}
 							</ul>
 						</section>
 					);
@@ -284,12 +294,92 @@ export function IssueBoard({
 					}}
 					className="pointer-events-none fixed z-50 rotate-1 opacity-95 shadow-popover"
 				>
-					<CardBody issue={dragged} now={now} />
+					<CardBody issue={dragged} claim={liveClaim(dragged, now)} />
 				</div>
 			)}
 		</div>
 	);
 }
+
+interface BoardItemProps {
+	issue: IssueListItem;
+	project: string;
+	savedView: string | undefined;
+	issueRef: string;
+	/** The card's column. */
+	status: IssueStatus | null;
+	selected: boolean;
+	open: boolean;
+	tabbable: boolean;
+	/** The live claim, not the clock it comes from, which would draw every card again. */
+	claim: ClaimView | null;
+	/** Whether the card comes in a later step of a long board (`gradual.ts`), so it doesn't fade in. */
+	late: boolean;
+	rowRef: IssueBoardProps["rowRef"];
+	onFocusRow: IssueBoardProps["onFocusRow"];
+	movable: boolean;
+	startDrag: (event: ReactPointerEvent<HTMLElement>, key: string, from: IssueStatus | null) => void;
+	dragged: boolean;
+	/** Where the line goes that says where the dragged card would land. */
+	line: "before" | "after" | null;
+	/** Picked for a bulk edit: tinted, and said so. */
+	picked: boolean;
+	/** Something is picked, so every card shows its box. */
+	picking: boolean;
+	onPick: ((key: string, range: boolean) => void) | undefined;
+	hintId: string | undefined;
+	/** Why this card's last move didn't land. */
+	notice: MoveNotice | null;
+	onDismissNotice: () => void;
+}
+
+/** A card in its column. Memoised as the list's rows are (SHIP-410.1): only the cards that change are drawn again. */
+const BoardItem = memo(function BoardItem(props: BoardItemProps): ReactElement {
+	const { issue, issueRef: ref, movable, startDrag, line, picked, onPick, notice } = props;
+	// As it came in: a card already here never fades because it moved.
+	const [fades] = useState(!props.late);
+	return (
+		<li
+			data-card={ref}
+			data-drop={line ?? undefined}
+			onPointerDown={movable ? (event) => startDrag(event, ref, props.status) : undefined}
+			className={cn(
+				"group/pick relative",
+				fades && "animate-in fade-in [animation-duration:150ms]",
+				props.dragged && "opacity-40",
+			)}
+		>
+			{onPick === undefined ? null : (
+				// Over the card's status, which its column already says.
+				<PickBox
+					label={issue.id ?? issue.title ?? ref}
+					checked={picked}
+					shown={props.picking}
+					onPick={(range) => onPick(ref, range)}
+					className="top-[11px] left-[13px]"
+				/>
+			)}
+			{line === null ? null : (
+				<span
+					aria-hidden="true"
+					className={cn(
+						"pointer-events-none absolute inset-x-1 z-10 h-0.5 rounded-full bg-ring",
+						line === "before" ? "-top-[5px]" : "-bottom-[5px]",
+					)}
+				/>
+			)}
+			<IssueCard {...props} />
+			{notice === null ? null : (
+				<div data-move-notice={ref}>
+					<FieldNoticeView
+						notice={{ ...notice, field: "status" }}
+						onDismiss={props.onDismissNotice}
+					/>
+				</div>
+			)}
+		</li>
+	);
+});
 
 /** A card: status, ID and priority, the title, then what the list's row says beside it, and the assignee. */
 function IssueCard({
@@ -300,33 +390,15 @@ function IssueCard({
 	selected,
 	open,
 	tabbable,
-	now,
+	claim,
 	rowRef,
 	onFocusRow,
 	movable,
-	describedBy,
+	hintId,
 	picked,
-	boxShown,
+	picking,
 	onPick,
-}: {
-	issue: IssueListItem;
-	project: string;
-	savedView?: string;
-	issueRef: string;
-	selected: boolean;
-	open: boolean;
-	tabbable: boolean;
-	now: number;
-	rowRef: IssueBoardProps["rowRef"];
-	onFocusRow: IssueBoardProps["onFocusRow"];
-	movable: boolean;
-	describedBy?: string;
-	/** Picked for a bulk edit: tinted, and said so. */
-	picked: boolean;
-	/** When the pick box covers the status icon: never, on hover, or always (something is picked). */
-	boxShown: "never" | "hover" | "always";
-	onPick?: (key: string, range: boolean) => void;
-}): ReactElement {
+}: BoardItemProps): ReactElement {
 	return (
 		<Link
 			{...issueTarget(project, "all", ref, savedView)}
@@ -337,7 +409,7 @@ function IssueCard({
 			aria-current={open ? "page" : undefined}
 			data-issue={ref}
 			data-selected={selected ? "" : undefined}
-			aria-describedby={describedBy}
+			aria-describedby={movable ? hintId : undefined}
 			draggable={movable ? false : undefined}
 			data-picked={picked ? "" : undefined}
 			onFocus={() => onFocusRow(ref)}
@@ -360,14 +432,19 @@ function IssueCard({
 						}
 			}
 			className={cn(
-				"block rounded-md border bg-background outline-none transition-colors duration-100 ease-out animate-in fade-in [animation-duration:150ms]",
+				"block rounded-md border bg-background outline-none transition-colors duration-100 ease-out",
 				"hover:border-ring/40 focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-1 focus-visible:outline-ring",
 				(selected || open) && "border-ring/60 bg-muted/60",
 				picked && "border-ring",
 				movable && "select-none",
 			)}
 		>
-			<CardBody issue={issue} now={now} picked={picked} boxShown={boxShown} />
+			<CardBody
+				issue={issue}
+				claim={claim}
+				picked={picked}
+				boxShown={onPick === undefined ? "never" : picking ? "always" : "hover"}
+			/>
 		</Link>
 	);
 }
@@ -377,20 +454,20 @@ const STATE_TEXT = { ok: null, read_only: "Read-only", invalid: "Invalid" } as c
 
 function CardBody({
 	issue,
-	now,
+	claim,
 	picked = false,
 	boxShown = "never",
 }: {
 	issue: IssueListItem;
-	now: number;
+	claim: ClaimView | null;
 	picked?: boolean;
+	/** When the pick box covers the status icon: never, on hover, or always (something is picked). */
 	boxShown?: "never" | "hover" | "always";
 }): ReactElement {
 	const labels = visibleLabels(issue.labels);
 	const progress = progressText(issue.criteria_progress);
 	const stateText = STATE_TEXT[issue.state];
 	const troubled = issue.diagnostics.some((d) => d.severity !== "note");
-	const claim = liveClaim(issue, now);
 	return (
 		<span className="flex flex-col gap-1.5 rounded-md bg-background px-3 py-2.5 text-sm">
 			<span className="flex items-center gap-2">
@@ -484,7 +561,7 @@ function useCardDrag(
 	const [drag, setDrag] = useState<Drag | null>(null);
 	const dragged = useRef(false);
 
-	const startDrag = useCallback(
+	const startDrag = useStable(
 		(event: ReactPointerEvent<HTMLElement>, key: string, from: IssueStatus | null): void => {
 			if (onMove === undefined) return;
 			if (event.button !== 0 || event.pointerType === "touch") return;
@@ -536,7 +613,10 @@ function useCardDrag(
 						const middles = [...cards.children]
 							.filter(
 								(child): child is HTMLElement =>
-									child instanceof HTMLElement && child.dataset.card !== key,
+									child instanceof HTMLElement &&
+									// Not the room kept for the cards still to come.
+									child.dataset.card !== undefined &&
+									child.dataset.card !== key,
 							)
 							.map((child) => {
 								const rect = child.getBoundingClientRect();
@@ -584,7 +664,6 @@ function useCardDrag(
 			window.addEventListener("pointercancel", cancel);
 			window.addEventListener("keydown", onEscape, true);
 		},
-		[states, onReorder, onMove],
 	);
 
 	const swallowClick = useCallback(

@@ -103,7 +103,7 @@ import {
 } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { cookieText, cookieValue, writeCookie } from "../lib/cookies.ts";
-import { useDelayed, useNow, useWidth } from "../lib/hooks.ts";
+import { useDelayed, useNow, useStable, useWidth } from "../lib/hooks.ts";
 import { inWorkOrder } from "../milestones.ts";
 import { useStatusMoves } from "../moving.ts";
 import { IssueDetailPanel, IssuePage } from "../open-issue.ts";
@@ -424,10 +424,8 @@ export function ProjectIssues({
 		setSelection((now) => pruneSelection(now, order));
 	}, [order]);
 	const picked = useMemo(() => pickedInOrder(selection, order), [selection, order]);
-	const pick = useCallback(
-		(key: string, range: boolean): void =>
-			setSelection((now) => (range ? selectRange(now, order, key, selected) : toggle(now, key))),
-		[order, selected],
+	const pick = useStable((key: string, range: boolean): void =>
+		setSelection((now) => (range ? selectRange(now, order, key, selected) : toggle(now, key))),
 	);
 	// The palette's bulk commands and S, P and A act on the picked issues while the list is in view (not under the page).
 	const pickedKey = pageOpen ? "" : picked.join("\n");
@@ -517,12 +515,23 @@ export function ProjectIssues({
 		if (element === null) rows.current.delete(key);
 		else rows.current.set(key, element);
 	}, []);
+	/** A row to focus as soon as it is drawn: a long list's far rows come a moment after its first (`gradual.ts`). */
+	const focusDrawn = useRef<string | null>(null);
 	const focusRow = useCallback((key: string | null) => {
 		if (key === null) return;
 		const row = rows.current.get(key);
+		focusDrawn.current = row === undefined ? key : null;
 		row?.focus({ preventScroll: true });
 		row?.scrollIntoView({ block: "nearest" });
 	}, []);
+	// Every caller selects the row too, and the list draws down to the selected row at once: it is here after that render.
+	useLayoutEffect(() => {
+		const key = focusDrawn.current;
+		if (key === null) return;
+		if (rows.current.has(key)) focusRow(key);
+		// Not in the list at all: nothing to wait for.
+		else if (!order.includes(key)) focusDrawn.current = null;
+	});
 
 	// The bar goes with the last picked issue (Clear, or a change that moved them out of the filter): focus it held
 	// would fall to the page, so it goes to the list's selected row, or its first.
@@ -1347,6 +1356,7 @@ export function ProjectIssues({
 										{...(creatable ? { onCreateIn: setCreating } : {})}
 										{...(writable ? { orderHintId } : {})}
 										{...(writable && manual ? { onReorder: reorder } : {})}
+										startAt={recovered?.scroll ?? 0}
 									/>
 									<p id={orderHintId} className="sr-only" data-order-hint="">
 										{manual
