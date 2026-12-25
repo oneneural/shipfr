@@ -33,7 +33,7 @@ A version without a pre-release part (`1.0.0`) needs the maintainers' agreement 
 
 ### 1. Prepare the pull request
 
-- **The version.** Set `version` in `apps/shipfr/package.json` (for example `0.13.0-beta.2`, [versions](#versions)) and run `pnpm install` so the lockfile agrees.
+- **The version.** Set `version` in `apps/shipfr/package.json` (for example `0.13.0-beta.3`, [versions](#versions)) and run `pnpm install` so the lockfile agrees.
   Update the release's own case in `apps/shipfr/test/release-tag.test.ts` (it accepts this tag and refuses the previous one).
   `git grep -nF '<previous version>'` lists the other places that name it, such as the README's install steps, the issue templates and the site's install page: update those that mean the current release.
 - **The changelog.** In [CHANGELOG.md](../CHANGELOG.md), move the entries this version ships from Unreleased under its new heading, `## <version> (<date>)`. The site publishes only the release sections.
@@ -45,6 +45,9 @@ A version without a pre-release part (`1.0.0`) needs the maintainers' agreement 
   Run it in any pull request that changes how a captured screen looks, too. It is never part of `pnpm check` or the smoke test.
 - **The site's docs.** Update the pages for what this release ships, so the site shows it as released ([apps/site](../apps/site/README.md#write-the-docs)). `git grep -nE "<ComingSoon|next release" apps/site/src/content` lists each place.
   Remove `<ComingSoon />` from its section, delete the words "from the next release" (with the comma or brackets around them) from a sentence, and delete each aside that starts "until the next release" whole: it describes the release before this one.
+- **The upgrade.** Try it as a person would, in a throwaway `HOME`, `SHIPFR_HOME` and npm prefix: install the last release's tarball, make a project with a claim and a backup, and leave its service running.
+  Install the packed new version over it, then run `shipfr service stop` and `shipfr service start`: the old service ends and the new one starts.
+  The project's files keep their bytes, the claim still holds, and the backup restores in a second home (`shipfr backup restore <file> --into <folder>`). No test runs the last release's service, so only this step finds a break between the two.
 - **The checks.** Merge it once CI passes and `pnpm check`, `pnpm release:pack` and `pnpm release:smoke` pass locally on its last commit, one at a time, and record the commands and their results with the release.
   The Release workflow runs them again on the tag, the smoke test on Ubuntu, Windows and macOS; running them first spares a failed tag.
   On a machine others share, run them as [below](#run-the-release-checks-on-a-busy-machine).
@@ -348,7 +351,7 @@ The CI and Release workflows run `pnpm build:web` before the pack, and `pnpm bui
 
 ### Check a downloaded tarball
 
-`release:smoke` takes an optional path, so it also checks a downloaded tarball: `node apps/shipfr/scripts/smoke.ts ~/Downloads/shipfr-0.13.0-beta.2.tgz`.
+`release:smoke` takes an optional path, so it also checks a downloaded tarball: `node apps/shipfr/scripts/smoke.ts ~/Downloads/shipfr-0.13.0-beta.3.tgz`.
 It needs only Node and npm, and this checkout, for its fixtures and `playwright-core` (`pnpm install`).
 It uses a temporary HOME, npm prefix, npm cache and `SHIPFR_HOME`, a dead registry address and npm's offline mode, and removes them when it passes.
 

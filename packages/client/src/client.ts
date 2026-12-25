@@ -83,8 +83,8 @@ const DEFAULT_TIMEOUT_MS = 30_000;
 
 /**
  * A client for the local service. Each method sends its input to the method's route and returns the service's
- * `Outcome` unchanged. Every request, the event stream's too, says the API version it was written for
- * (`ShipFR-API-Version: 1.0`, ADR 0035). Transport failures become outcomes too: `service.unavailable` (with `details.sent` saying
+ * `Outcome` unchanged. Every request but the status and the stop, the event stream's too, says the API version it was
+ * written for (`ShipFR-API-Version`, ADR 0035). Transport failures become outcomes too: `service.unavailable` (with `details.sent` saying
  * whether the request left), or `service.refused` when the service turned it away (401, 403).
  */
 export function createServiceClient(options: ServiceClientOptions): ServiceClient {
@@ -96,6 +96,7 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 		method: "GET" | "POST",
 		path: string,
 		body?: unknown,
+		anyVersion = false,
 	): Promise<Outcome<T>> => {
 		let response: Response;
 		try {
@@ -106,7 +107,7 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 					...(body === undefined ? {} : { "content-type": "application/json" }),
 					// The API version this client was written for (ADR 0035): a service that doesn't serve it refuses the request
 					// unrun (`api.version_unsupported`) rather than answer it some other way.
-					[API_VERSION_HEADER]: API_VERSION,
+					...(anyVersion ? {} : { [API_VERSION_HEADER]: API_VERSION }),
 				},
 				credentials: "same-origin",
 				...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -255,9 +256,11 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 		showSettings: call("showSettings"),
 		setSettings: call("setSettings"),
 		pruneProject: call("pruneProject"),
-		status: () => request("GET", SERVICE_STATUS_ROUTE),
+		// Neither names an API version, so a service from before this one answers: after an upgrade `service stop` and
+		// `service start` must find the old service and end it (SHIP-415).
+		status: () => request("GET", SERVICE_STATUS_ROUTE, undefined, true),
 		webKey: () => request("GET", WEB_KEY_ROUTE),
-		stop: () => request("POST", SERVICE_STOP_ROUTE, {}),
+		stop: () => request("POST", SERVICE_STOP_ROUTE, {}, true),
 		subscribe: (subscription) =>
 			subscribeEvents(
 				{
