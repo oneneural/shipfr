@@ -188,6 +188,21 @@ A heap snapshot of the idle service on the full fixture (2026-12-07, the release
 
 Nothing is over the budget. Two savings are possible and are tasks of their own: an ASCII-only bundle (about 4 MB) and issue parses that don't keep their file's text (up to 11 MB here, growing with the issues).
 
+The issue parses have been done since (2026-12-25), and so has a second cost beside them: core kept two checked views of every issue, one for the lists, which know the workflow, and one for the watcher, the search index and backlinks, which don't.
+Now a kept parse has its own strings, and one view serves both ([ADR 0006](adr/0006-watching-project-files.md#2026-12-25-a-kept-parse-has-its-own-strings-and-one-view-ship-1486)).
+Release bundles of main (0.13.0-beta.2 and later changes) and of this change, both services side by side on the full fixture, five rounds, load 1.8 to 2.8, medians in MB of 2^20 bytes:
+
+| Idle, after a cold start, the board and the first searches | Before | After |
+| --- | ---: | ---: |
+| V8 heap used, after a full garbage collection | 78.4 MB | 62.5 MB |
+| RSS / PSS, 3 s later, where `pnpm bench` measures it | 342 / 291 MB | 310 / 261 MB |
+| RSS / PSS, 20 s after that | 332 / 283 MB | 302 / 251 MB |
+| RSS / PSS, after a full garbage collection | 212 / 163 MB | 187 / 137 MB |
+
+- Of the 16 MB less heap, 4 MB is the text: 9.0 MB of the fixture's 11.9 MB of issue text is bodies, which are kept anyway. The other 12 MB is the second view.
+- No read got slower: at the service, issue show, the lists, a document with its backlinks, edit and create are the same within noise, and so are the first searches after a start. The first list of 1,000 issues after a start went from 72 to 46 ms, since it uses the view the watcher made.
+- What holds the heap now: about 37 MB is the 10,000 issues' parses (23 MB, 9 MB of it their bodies) and views (14 MB). About 12 MB is compiled code, and the rest what Node and the libraries set up. The bundle's own source is held outside this figure.
+
 ### Doctor
 
 Measured 2026-12-09 on the same machine, the release bundle of 0.12.0-pre.1, the full fixture, from its home with the service running, 20 runs after a warm-up; load average 1.0 at the start and 6.1 at the end (other work on the machine).

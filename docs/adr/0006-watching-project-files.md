@@ -308,3 +308,23 @@ Controls on attempts and their acknowledgements are one Markdown file each in `.
 On Windows, each folder mount is watched by one recursive watcher on its folder, as on macOS, and a path under an excluded folder is dropped first. No handle is held on each folder, so a relocate or restore isn't blocked by one. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#watching-on-windows-ship-197-call-10) records it, to be confirmed by the first run on a Windows runner.
 
 That run showed a handle below the root still blocks the project's move, so on Windows (2026-12-10, SHIP-364.5) every watcher of a project, `.shipfr/`'s folders included, is a route of one recursive watcher on the project root, whose events are routed to each folder's listener; ADR 0036's section says how.
+
+## 2026-12-25: A kept parse has its own strings, and one view (SHIP-148.6)
+
+### Context
+
+The store keeps each issue file's parse and core the view it checked of it ([above](#2026-12-06-issue-files-are-read-synchronously-and-their-parses-reused-ship-1481)). A heap snapshot of the idle service on the 19.7 fixture showed two costs nobody had chosen:
+
+- **Every issue file's whole text, 12.1 MB,** was alive. V8 makes a string cut from another a slice that keeps the whole of it, and each parse's body was a slice of its file's text.
+- **Two views of every issue:** a view was kept per list of workflow states it was checked with, and the watcher, the search index and backlinks ask without the workflow, so they made and kept a second one.
+
+### Decision
+
+- **The parse cache copies a parse before it keeps it** (`ownCopy` in `parse-cache.ts`), whole, with `structuredClone`, so every string is its own and a field added later is too. It costs about 5 µs a file, only when the file is parsed.
+- **One kept view serves reads with and without the workflow** (`servesStates` in `issue-view.ts`). The states only decide whether `status` is accepted, so a view that has its status is the same view for any states that accept it. A view whose status was refused serves only the states it was checked with.
+
+### Consequences
+
+- The idle service's heap is 16 MB lower on the fixture (78.4 to 62.5 MB), 4 MB from the copy and 12 MB from the view, with no read slower ([performance](../performance.md#memory)).
+- An edit is unaffected: it works from the bytes its own read gave, never from a kept parse's text.
+- A new check that depends on the workflow's states, beyond the status, has to change `servesStates` too. A test compares each reused view with a fresh check.
