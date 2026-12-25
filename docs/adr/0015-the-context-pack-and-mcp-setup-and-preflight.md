@@ -1,6 +1,6 @@
 # ADR 0015: The context pack, and MCP setup and preflight
 
-- **Status:** Proposed, 2026-12-03 (it follows answer 8-A of the M2 plan, decision-35, as trimmed by decision-40)
+- **Status:** Accepted, 2026-12-25. Proposed 2026-12-03 (it follows answer 8-A of the M2 plan, decision-35, as trimmed by decision-40)
 - **Date:** 2026-12-03
 - **Task:** SHIP-278.1, in the Connect and get context slice (SHIP-278); the rules for SHIP-94, SHIP-95, SHIP-102 and SHIP-112, built by SHIP-278.2 and SHIP-278.3
 - **Deciders:** the maintainers
@@ -20,7 +20,7 @@ An agent gets everything it needs for one issue in one call, the **context pack*
 
 ### Calls made in this draft
 
-These are proposed with the record, and each is open to review.
+These were proposed with the record, and accepted with it.
 
 1. **No project instructions and no repository bindings in M2's pack.** Decision-40 moved project instructions (SHIP-96) to M3 and repository bindings (SHIP-74) to M2.1 (decision-42). The pack reserves their places in the order.
 2. **The budget is measured on the Markdown form,** from the first section heading to the end. The JSON form carries the same texts, so it is bounded by the same number.

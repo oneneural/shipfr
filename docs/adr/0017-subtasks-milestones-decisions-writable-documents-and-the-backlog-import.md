@@ -1,6 +1,6 @@
 # ADR 0017: Subtasks, milestones, decisions, writable documents and the Backlog.md import
 
-- **Status:** Proposed, 2026-12-03. It follows decisions 39, 42 and 43, and the proposals in decision-41
+- **Status:** Accepted, 2026-12-25. Proposed 2026-12-03. It follows decisions 39, 42 and 43, and the proposals in decision-41
 - **Date:** 2026-12-03
 - **Task:** SHIP-282.2, in M2.1 slice A (SHIP-282); the format and rules for SHIP-282.5 to SHIP-282.11
 - **Deciders:** the maintainers
