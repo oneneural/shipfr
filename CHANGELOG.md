@@ -6,6 +6,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 - Milestones keep an order you set. `shipfr milestone rank m-2 --before m-1` (or `--after`, `--top`, `--bottom`, `--clear`), and `milestone_rank` for agents over MCP, put a milestone where you'll work it, whatever its number, and `milestone list` follows. A move writes one line in that milestone's file, a project you never ordered lists as before, and an older ShipFR still reads the files. The HTTP API is 1.1, with `rankMilestone` ([ADR 0018](docs/adr/0018-manual-order.md#2026-12-25-milestones-keep-a-manual-order-ship-3471)).
 - A second writer is no longer refused with `store.locked` because Git was slow to answer the first. Every write asks Git which branch the project's checkout is on, and it did so while it held the project's lock, for up to 5 s a question, where another writer waits about 2 s. Git is now asked before the lock, and a branch switch in between is still caught before anything is written ([ADR 0008](docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md#2026-12-25-git-is-asked-before-the-project-lock-ship-401)).
+- A release reaches npm as soon as its checks pass, where each version waited for a maintainer's approval there. It is still the GitHub Release's own tarball, with npm's signed provenance and no npm token stored anywhere ([ADR 0036](docs/adr/0036-windows-support-release-channels-and-publishing.md#2026-12-25-a-release-publishes-to-npm-directly-ship-409)).
 
 ## 0.13.0-beta.2 (2026-12-25)
 

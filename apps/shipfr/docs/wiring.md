@@ -194,7 +194,12 @@ The package npm gets: its name, `@oneneural/shipfr`, the repository URL trusted 
 
 ### `scripts/release-tag.ts`
 
-Checks a tag against the version. In the Release workflow it also writes the release's kind: a pre-release for `-pre.<n>`, latest for the beta's `-beta.<n>`.
+Checks a tag against the version. In the Release workflow it also writes the release's kind: a pre-release for `-pre.<n>`, latest for the beta's `-beta.<n>`. `compareVersions` orders two versions, for `npm-publish.ts`.
+
+### `scripts/npm-publish.ts`
+
+The Release workflow's publish: checks the Release's tarball against its `.sha256`, publishes it to npm under `latest` through trusted publishing, and waits until npm serves those bytes.
+A version already there with the same bytes is a success, so a rerun is safe ([how the publish job works](../../../docs/releasing.md#how-the-publish-job-works)). `--registry` and `--wait` are for its test, which runs the real npm against a fake registry.
 
 ### `scripts/private-refs.ts`
 
