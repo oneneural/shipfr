@@ -1,5 +1,4 @@
 import {
-	API_VERSION,
 	API_VERSION_HEADER,
 	EVENTS_ROUTE,
 	SERVICE_EVENT_TYPES,
@@ -64,7 +63,12 @@ type Drop =
  * or one `resync`. Rejects only when `onEvent` throws.
  */
 export async function subscribeEvents(
-	target: { readonly address: string; readonly token?: string; readonly fetch: typeof fetch },
+	target: {
+		readonly address: string;
+		readonly token?: string;
+		readonly apiVersion: string;
+		readonly fetch: typeof fetch;
+	},
 	options: SubscribeOptions,
 ): Promise<SubscriptionEnd> {
 	const { signal } = options;
@@ -92,7 +96,7 @@ export async function subscribeEvents(
 						...(target.token === undefined ? {} : { authorization: `Bearer ${target.token}` }),
 						accept: "text/event-stream",
 						// The API version this client was written for (ADR 0035), as on every request.
-						[API_VERSION_HEADER]: API_VERSION,
+						[API_VERSION_HEADER]: target.apiVersion,
 						...(cursor === undefined ? {} : { "last-event-id": cursor }),
 					},
 					credentials: "same-origin",

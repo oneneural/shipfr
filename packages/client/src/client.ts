@@ -30,6 +30,11 @@ export interface ServiceClientOptions {
 	 * browser routes and from its own pages (ADR 0023).
 	 */
 	readonly token?: string;
+	/**
+	 * The API version each request says it was written for (ADR 0035): this ShipFR's by default, or an older service's
+	 * own, which it then answers. The caller sends that service only what it has (`apiMinorFor`).
+	 */
+	readonly apiVersion?: string;
 	/** Defaults to the global `fetch`. */
 	readonly fetch?: typeof fetch;
 	/** How long to wait for an answer before giving up with `service.unavailable`. Default 30 s. */
@@ -94,6 +99,7 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 	// Not the bare global: a browser's `fetch` throws "Illegal invocation" when called as a method of another object.
 	const send: typeof fetch = options.fetch ?? ((input, init) => fetch(input, init));
 	const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+	const apiVersion = options.apiVersion ?? API_VERSION;
 
 	const request = async <T>(
 		method: "GET" | "POST",
@@ -110,7 +116,7 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 					...(body === undefined ? {} : { "content-type": "application/json" }),
 					// The API version this client was written for (ADR 0035): a service that doesn't serve it refuses the request
 					// unrun (`api.version_unsupported`) rather than answer it some other way.
-					...(anyVersion ? {} : { [API_VERSION_HEADER]: API_VERSION }),
+					...(anyVersion ? {} : { [API_VERSION_HEADER]: apiVersion }),
 				},
 				credentials: "same-origin",
 				...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -270,6 +276,7 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 				{
 					address: options.address,
 					...(options.token === undefined ? {} : { token: options.token }),
+					apiVersion,
 					fetch: send,
 				},
 				subscription,

@@ -625,6 +625,55 @@ export const API_VERSION = "1.3";
  */
 export const API_VERSION_HEADER = "ShipFR-API-Version";
 
+/** What a minor of the API added to one method: the method itself, or keys and values of its input. */
+export interface ApiAddition {
+	/** The minor the method came with; none for one of 1.0. */
+	readonly method?: number;
+	/**
+	 * The minor each later input came with: a key by its dotted path, a list's items under the list's own (`items.ref`),
+	 * and a value a key newly takes as `<path>=<value>`.
+	 */
+	readonly inputs?: Readonly<Record<string, number>>;
+}
+
+/**
+ * What each API minor added since 1.0 (ADR 0035): a client that finds an older service looks here before it sends a call,
+ * so what that service lacks is told as such, not as a mistake in the input. A test holds it to the released references.
+ */
+export const API_SINCE: Readonly<Partial<Record<keyof ShipfrApi, ApiAddition>>> = {
+	rankMilestone: { method: 1 },
+	projectHome: { method: 2 },
+};
+
+/** The lowest API minor that takes this call: its method's, or a later key's or value's that the input sends. */
+export function apiMinorFor(
+	method: keyof ShipfrApi,
+	input: unknown,
+	since: Readonly<Partial<Record<keyof ShipfrApi, ApiAddition>>> = API_SINCE,
+): number {
+	const added = since[method];
+	const inputs = added?.inputs;
+	let minor = added?.method ?? 0;
+	if (inputs === undefined) return minor;
+	const need = (path: string): void => {
+		if (Object.hasOwn(inputs, path)) minor = Math.max(minor, inputs[path] ?? 0);
+	};
+	const visit = (value: unknown, at: string): void => {
+		if (typeof value === "string") need(`${at}=${value}`);
+		else if (Array.isArray(value)) for (const item of value) visit(item, at);
+		else if (typeof value === "object" && value !== null) {
+			for (const [key, child] of Object.entries(value)) {
+				if (child === undefined) continue;
+				const path = at === "" ? key : `${at}.${key}`;
+				need(path);
+				visit(child, path);
+			}
+		}
+	};
+	visit(input, "");
+	return minor;
+}
+
 /**
  * `GET ?project=<ref>&src=<address>[&document=<path>]`: an image's bytes, by `showImage`'s rules (SHIP-305.3); a
  * refusal answers its `Outcome` as JSON.
