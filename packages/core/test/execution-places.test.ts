@@ -703,9 +703,12 @@ describe("the folders an issue's work is in (SHIP-418)", () => {
 		expect(await live(t)).toMatchObject({ worktree_path: TREE, work_folder: null });
 	});
 
-	it("starts at the project's own folder when its records are in a folder of its repository", async () => {
+	it.each([
+		["the main checkout", "/code/mono"],
+		["a linked work tree", "/code/mono-home"],
+	])("starts at the project's own folder in its repository, registered in %s", async (_, at) => {
 		const mono = "/code/mono";
-		const root = `${mono}/apps/atlas`;
+		const root = `${at}/apps/atlas`;
 		const content = new MemoryContent()
 			.descriptor(root, descriptorText(ATLAS_UID, "ATL", "Atlas"))
 			.issue(root, "ATL-42-login.md", issueText(42))
@@ -719,7 +722,7 @@ describe("the folders an issue's work is in (SHIP-418)", () => {
 				git: { common_dir: `${mono}/.git`, branch: "refs/heads/main" },
 			}),
 		);
-		ports.git.add(mono, `${mono}/.git`, "main");
+		ports.git.add(at, `${mono}/.git`, "main");
 		ports.git.checkoutReads.set(
 			TREE,
 			checkout({ root: TREE, commonDir: `${mono}/.git`, gitDir: `${mono}/.git/worktrees/wt-42` }),

@@ -159,6 +159,41 @@ const CASES: readonly Case[] = [
 		want: ["none"],
 	},
 	{
+		name: "several bound, the kept one gone: the one left isn't chosen for the person",
+		given: facts({ repositories: [web, repository("api", { folder: null })] }),
+		kept: "repository:api",
+		want: ["/home/dana/dev/web"],
+	},
+	{
+		name: "several bound, one gone and none kept: the person picks the one left",
+		given: facts({ repositories: [web, repository("api", { folder: null })] }),
+		want: ["/home/dana/dev/web"],
+	},
+	{
+		name: "several bound, one gone and the other kept: that one",
+		given: facts({ repositories: [web, repository("api", { folder: null })] }),
+		kept: "repository:web",
+		want: ["*/home/dana/dev/web"],
+	},
+	{
+		name: "the project's own folder and a bound one gone: the person picks",
+		given: facts({ project: inCode, repositories: [repository("web", { folder: null })] }),
+		want: ["/home/dana/dev/atlas"],
+	},
+	{
+		name: "an attempt's worktree and another checkout gone: the person picks",
+		given: facts({
+			repositories: [web, repository("api", { folder: null })],
+			attempt: attempt({ repository: "api", folder: null }),
+		}),
+		want: ["/home/dana/dev/web"],
+	},
+	{
+		name: "a live attempt's worktree is chosen even when a checkout is gone",
+		given: facts({ repositories: [repository("web", { folder: null })], attempt: attempt() }),
+		want: ["*/home/dana/dev/wt-42"],
+	},
+	{
 		name: "a page on another machine: every path is blank",
 		given: facts({
 			project: { ...inCode, path: "" },
@@ -171,6 +206,17 @@ const CASES: readonly Case[] = [
 describe("the folder a tool opens in (AC-1 to AC-4, AC-6)", () => {
 	it.each(CASES)("$name", ({ given, kept, want }) => {
 		expect(said(folderPlan(given, kept ?? null))).toEqual(want);
+	});
+
+	it("shows one folder as a choice only when another of the project's isn't found", () => {
+		const pick = (given: FolderFacts): boolean | null => {
+			const plan = folderPlan(given, null);
+			return plan.kind === "folders" ? plan.pick : null;
+		};
+		expect(pick(facts({ repositories: [web] }))).toBe(false);
+		expect(pick(facts({ repositories: [web], attempt: attempt({ folder: null }) }))).toBe(false);
+		expect(pick(facts({ repositories: [web, repository("api", { folder: null })] }))).toBe(true);
+		expect(pick(facts({ repositories: [web, api] }))).toBe(true);
 	});
 
 	it("names what is gone, so the person knows why it isn't offered", () => {

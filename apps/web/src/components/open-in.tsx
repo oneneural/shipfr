@@ -78,7 +78,11 @@ export function OpenIn(): ReactElement {
 	const asked = openIn.use();
 	// What the menu shows while it closes, and what its dialog is of.
 	const [last, setLast] = useState<Asked | null>(null);
-	if (asked !== null && asked !== last) setLast(asked);
+	const [opening, setOpening] = useState(0);
+	if (asked !== null && asked !== last) {
+		setLast(asked);
+		setOpening(opening + 1);
+	}
 	const [step, setStep] = useState<Step | null>(null);
 	const [said, setSaid] = useState<Said | null>(null);
 	const projects = useQuery(projectsQuery).data?.projects;
@@ -119,6 +123,8 @@ export function OpenIn(): ReactElement {
 				>
 					{last === null || project === undefined ? null : (
 						<Choices
+							// Each opening reads afresh, with nothing picked.
+							key={opening}
 							asked={last}
 							project={project}
 							onStep={(next) => {
@@ -218,12 +224,17 @@ function Choices({
 	// Every tool with ShipFR's MCP gets the same short prompt.
 	const prompt = useQuery(promptQuery(project.uid, asked.issue, "copy", placeOf(project)));
 	const kept = useKeptFolder(project.uid);
-	// Picked in this menu: over the kept choice, and over a live attempt's folder, which is never kept.
-	const [picked, setPicked] = useState<string | null>(null);
 	const whereId = useId();
+	/**
+	 * Whether this opening's own reads are in. Every change in the project reads again, an agent's report included: the
+	 * items stay as they are meanwhile, and what comes replaces what they say, so none goes away under the pointer.
+	 */
+	const [ready, setReady] = useState(false);
+	/** The folder's id: the plan's own choice as the menu opened, else what the person picked. No later read changes it. */
+	const [picked, setPicked] = useState<string | null>(null);
 
 	const failure = read.error ?? prompt.error;
-	if (failure !== null) {
+	if (!ready && failure !== null) {
 		return (
 			<p role="alert" className="px-2 py-1.5 text-sm">
 				ShipFR couldn't read {asked.issue}.{" "}
@@ -231,7 +242,8 @@ function Choices({
 			</p>
 		);
 	}
-	if (read.data === undefined || prompt.data === undefined || read.isFetching) {
+	const fresh = read.isFetchedAfterMount && prompt.isFetchedAfterMount;
+	if (read.data === undefined || prompt.data === undefined || (!ready && !fresh)) {
 		return (
 			<p role="status" className="px-2 py-1.5 text-muted-foreground text-sm">
 				Finding the folder…
@@ -240,10 +252,12 @@ function Choices({
 	}
 	const { text } = prompt.data;
 	const plan = folderPlan(factsOf(project, read.data.project, read.data.attempt), kept);
+	if (!ready) {
+		setReady(true);
+		if (plan.kind === "folders") setPicked(plan.chosen);
+	}
 	const chosen =
-		plan.kind === "folders"
-			? (plan.folders.find(({ id }) => id === (picked ?? plan.chosen)) ?? null)
-			: null;
+		plan.kind === "folders" ? (plan.folders.find(({ id }) => id === picked) ?? null) : null;
 	const copyPrompt = async (): Promise<void> => {
 		onSaid(
 			(await copyText(text))
@@ -340,10 +354,10 @@ function Where({
 			</>
 		);
 	}
-	const [only, ...more] = plan.folders;
+	const [only] = plan.folders;
 	return (
 		<>
-			{only !== undefined && more.length === 0 ? (
+			{only !== undefined && !plan.pick && only.id === chosen ? (
 				<p id={id} data-open-in-where="folder" className={NOTE}>
 					Opens in
 					<span className={PATH}>{only.path}</span>

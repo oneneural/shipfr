@@ -20,7 +20,8 @@ The palette's "Open in…" opens the same menu for the issue in focus.
 
 ## The folder
 
-The menu reads the project and the issue's live attempt each time it opens.
+The menu reads the project and the issue's live attempt each time it opens, and again on every change in the project while it is open.
+A later read replaces what the items say in place: none goes away under the pointer, focus stays, and the folder chosen as it opened stays chosen for as long as it is there.
 
 Two fields say what is on the disk now, each null when the folder isn't: `repositories[].local.folder` of `showProject`, and `work_folder` of a live row of `listExecutions` for one issue.
 The check never waits for a disk that doesn't answer ([the folder check](../../../packages/store/docs/data-folder.md#whether-a-folder-is-there)), so a folder on a network mount that is slow or gone isn't offered either.
@@ -33,6 +34,7 @@ The check never waits for a disk that doesn't answer ([the folder check](../../.
 | Several repositories bound | Each, with its full path; the tools wait until one is picked, and the pick is kept for the project |
 | A live attempt with a recorded work tree | That work tree first, already chosen, then the rest |
 | A work tree or checkout that isn't on the disk any more | Not offered; its path is listed as not found on this machine now |
+| One folder left, because another of the project's isn't found now | That one to pick, not chosen: the issue's code may be in the missing one. Already chosen when it is the one kept |
 | Nothing bound here | No tool: why, and the `shipfr project bind` command to copy |
 | A page on another machine | No path: Claude Code by repository, for one on GitHub, and the prompt to copy |
 

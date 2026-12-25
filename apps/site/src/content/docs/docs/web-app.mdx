@@ -61,7 +61,7 @@ How it works: [ADR 0007](https://github.com/oneneural/shipfr/blob/main/docs/adr/
 The menu shows the full path of the folder before you open anything:
 
 - **An agent is working on the issue** in a worktree on this machine: that worktree comes first.
-- **Your project has several repositories:** pick one, and ShipFR remembers it for the project.
+- **Your project has several repositories:** pick one, and ShipFR remembers it for the project. If the one you picked isn't found, you pick again.
 - **ShipFR doesn't know where the code is:** the menu gives you the command that tells it, `shipfr project bind`. It never opens a guessed folder.
 - **You opened the board from another machine:** the menu shows no path. It offers Claude Code by GitHub repository, and the prompt to copy.
 

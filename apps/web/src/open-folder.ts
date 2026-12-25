@@ -43,11 +43,15 @@ interface OpenFolder {
 }
 
 export type FolderPlan =
-	/** One folder or more. `chosen` is null while the person has to pick. `gone`: known, but no longer on the disk. */
+	/**
+	 * One folder or more. `chosen` is null while the person has to pick. `pick`: there is a choice to make, so the
+	 * folders show as one, a single folder beside a missing one included. `gone`: known, but not found on the disk now.
+	 */
 	| {
 			readonly kind: "folders";
 			readonly folders: readonly OpenFolder[];
 			readonly chosen: string | null;
+			readonly pick: boolean;
 			readonly gone: readonly string[];
 	  }
 	/** No folder is known here: `bind` is the command that tells ShipFR one. */
@@ -69,8 +73,9 @@ const PROJECT = "project";
  *    holds records and no code.
  * 3. Each repository bound on this machine, at the folder its binding covers.
  *
- * The first kind is chosen at once. Otherwise the only folder is, or the one `kept` for the project; with several and
- * none kept, the person picks.
+ * The first kind is chosen at once. Otherwise the one `kept` for the project is, or the only one the project has. With
+ * several and none kept the person picks, and so they do when only one is left because another isn't found now: the
+ * issue's code may be in the missing one.
  */
 export function folderPlan(facts: FolderFacts, kept: string | null): FolderPlan {
 	const { project, repositories, attempt } = facts;
@@ -97,6 +102,8 @@ export function folderPlan(facts: FolderFacts, kept: string | null): FolderPlan 
 			known.push({ id: `repository:${key}`, label: key, path: folder });
 		}
 	}
+	/** A folder of the project itself isn't found; an attempt's work tree, looked at next, is not one. */
+	const missing = gone.length > 0;
 	let working: OpenFolder | null = null;
 	if (attempt !== null && (attempt.repository !== null || inOwnRepository)) {
 		if (attempt.folder === null) {
@@ -114,9 +121,9 @@ export function folderPlan(facts: FolderFacts, kept: string | null): FolderPlan 
 	}
 	const folders = working === null ? known : [working, ...known];
 	if (folders.length === 0) return { kind: "none", bind: bindCommand(facts), gone };
-	const chosen =
-		working ?? (folders.length === 1 ? folders[0] : folders.find(({ id }) => id === kept));
-	return { kind: "folders", folders, chosen: chosen?.id ?? null, gone };
+	const pick = folders.length > 1 || missing;
+	const chosen = working ?? folders.find(({ id }) => id === kept) ?? (pick ? null : folders[0]);
+	return { kind: "folders", folders, chosen: chosen?.id ?? null, pick, gone };
 }
 
 /** The command that binds a repository to the project, run in its checkout; with the key when only one is waiting. */

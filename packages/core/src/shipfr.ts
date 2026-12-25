@@ -1134,7 +1134,11 @@ function buildShipfr(ports: Ports): Shipfr {
 		listExecutions: ({ scope, ...ask }) =>
 			guard(() =>
 				inProject(scope, "read", (project) =>
-					listExecutions({ content: reader.content, claims, seals: ports.seals }, project, ask),
+					listExecutions(
+						{ content: reader.content, claims, seals: ports.seals, git: reader.git },
+						project,
+						ask,
+					),
 				),
 			),
 		showExecution: ({ scope, ...ask }) =>

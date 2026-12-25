@@ -274,12 +274,70 @@ describe.skipIf(browser === null)("Open in, on this machine (SHIP-418)", () => {
 			await openMenu(page);
 			await page.waitForSelector(`${tool("claude-code")}[href]`);
 			expect(parameters(await link(page, "claude-code")).cwd).toBe(join(api, "server"));
+			// The kept one gone: the one left is a choice to make, never taken for the person.
+			await page.keyboard.press("Escape");
+			await shows(page, `document.querySelector("${MENU}") === null`);
+			rmSync(api, { recursive: true });
+			await openMenu(page);
+			expect(
+				await js(
+					page,
+					`[...document.querySelectorAll("${MENU} [data-open-in-folder]")].map((item) => [item.dataset.openInFolder, item.getAttribute("aria-checked")])`,
+				),
+			).toStrictEqual([["repository:web", "false"]]);
+			expect(await link(page, "claude-code")).toBeNull();
+			expect(await text(page, `${MENU} [data-open-in-gone]`)).toBe(
+				`Not found on this machine now:${api}`,
+			);
+			await page.click('[data-open-in-folder="repository:web"]');
+			await page.waitForSelector(`${tool("claude-code")}[href]`);
+			expect(parameters(await link(page, "claude-code")).cwd).toBe(web);
 			// Kept sealed (ADR 0033), as the names and places are.
 			const kept = (await context.cookies()).filter(({ name }) => name.includes("open_in"));
 			expect(kept.map(({ name }) => name)).toStrictEqual(["shipfr_open_in_sealed"]);
 			expect(errors).toStrictEqual([]);
 		},
 	);
+
+	it("keeps its items, focus and folder while the project changes", spawns, async () => {
+		const m = machine();
+		const records = inHome(m);
+		run(m, records, "issue", "create", "--title", "Another");
+		const web = repository(m, "web", "acme/web");
+		run(m, web, "project", "bind", "--project", "NAV", "--key", "web");
+		const tree = join(m.home, "dev", "wt-1");
+		git(m, web, "worktree", "add", "-q", tree, "-b", "nav-1");
+		const { address } = await startService(m);
+		const { page, errors } = await open("/projects/NAV/issues/NAV-1", { origin: address });
+		await openMenu(page);
+		await page.focus(tool("vscode"));
+		await js(page, "void (globalThis.held = document.activeElement)");
+		const held = `globalThis.held.isConnected && document.activeElement === globalThis.held`;
+		expect(await js(page, held)).toBe(true);
+		// Whether the item ever left the page, however briefly.
+		await js(
+			page,
+			`void new MutationObserver(() => { if (!globalThis.held.isConnected) globalThis.left = true; }).observe(document.body, { childList: true, subtree: true })`,
+		);
+
+		// Another issue changes: the menu reads again.
+		const again = page.waitForResponse((answer) => answer.url().endsWith("/listExecutions"));
+		run(m, records, "issue", "edit", "NAV-2", "--priority", "high");
+		await (await again).finished();
+		// An agent starts on this one, in a worktree: the menu says so, and what the person had read stays chosen.
+		run(m, realpathSync(tree), "issue", "claim", "NAV-1", "--start");
+		await page.waitForSelector(`${MENU} [data-open-in-folder="attempt:NAV-1-e1"]`);
+		expect(await js(page, held)).toBe(true);
+		expect(await js(page, "globalThis.left === undefined")).toBe(true);
+		expect(
+			await js(
+				page,
+				`document.querySelector('[data-open-in-folder="repository:web"]').getAttribute("aria-checked")`,
+			),
+		).toBe("true");
+		expect(parameters(await link(page, "claude-code")).cwd).toBe(web);
+		expect(errors).toStrictEqual([]);
+	});
 
 	it("offers a live attempt's worktree first, and never one that is gone", spawns, async () => {
 		const m = machine();
