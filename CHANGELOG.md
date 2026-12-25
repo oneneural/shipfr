@@ -11,6 +11,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - On a Node older than 24.16.0, `shipfr` says so in one line, with the version you need and the one you have, and exits 1. It used to fail with a `SyntaxError` about `randomUUIDv7`. Nothing goes to standard output, `--json` and `mcp start` included.
 - A release reaches npm as soon as its checks pass, where each version waited for a maintainer's approval there. It is still the GitHub Release's own tarball, with npm's signed provenance and no npm token stored anywhere ([ADR 0036](docs/adr/0036-windows-support-release-channels-and-publishing.md#2026-12-25-a-release-publishes-to-npm-directly-ship-409)).
 - A bulk edit no longer waits for each issue of a project another process has locked. `shipfr issue bulk`, the web app's selection and `issue_bulk_edit` waited about 2 s an issue before failing it with `store.locked`, so 10 issues took 21 s. Now the first waits and the project's other issues fail with it at once; other projects' issues still change, and sending the same edit again changes the ones that failed.
+- An error or warning can no longer colour or move your terminal through text it repeats. A path, title or other program's message with control characters in it, such as `shipfr project check $'p/a\e[31mX'`, painted the rest of the line; those characters now print as `\u001b` and the like, as reports already did. `--json` is unchanged.
 
 ## 0.13.0-beta.2 (2026-12-25)
 

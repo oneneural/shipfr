@@ -1,5 +1,6 @@
 import type { McpCheck, McpClientName, McpDoctor, McpSetup } from "@shipfr/contracts";
 import { columns, type HumanContext, indent, tilde } from "./format.ts";
+import { printable } from "./plain.ts";
 
 // Human output of `mcp setup` and `mcp doctor` (ADR 0015).
 
@@ -85,7 +86,8 @@ function next(setup: McpSetup, ctx: HumanContext): string {
 }
 
 /** One line per check, then a summary. */
-export function mcpChecks(checks: readonly McpCheck[], ctx: HumanContext): string {
+export function mcpChecks(given: readonly McpCheck[], ctx: HumanContext): string {
+	const checks = printable(given);
 	const { style } = ctx;
 	const paint = (status: McpCheck["status"]): string =>
 		status === "ok"

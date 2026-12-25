@@ -1,11 +1,13 @@
 import type { HealthCheck, HealthReport, HealthStatus } from "@shipfr/contracts";
 import type { HumanContext } from "./format.ts";
+import { printable } from "./plain.ts";
 
 // Human output of `shipfr doctor` (ADR 0034, SHIP-357.5): one aligned line per check, `status group/name message`,
 // each warning and failure followed by a dimmed `fix:` line, then the summary.
 
 /** The table and its summary, whatever the outcome: a failed run prints it before the error. */
-export function healthReport(report: HealthReport, ctx: HumanContext): string {
+export function healthReport(given: HealthReport, ctx: HumanContext): string {
+	const report = printable(given);
 	const { style } = ctx;
 	const paint: Record<HealthStatus, (text: string) => string> = {
 		ok: style.ok,

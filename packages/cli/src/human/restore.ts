@@ -9,22 +9,11 @@ import type {
 	RestoreRegistration,
 } from "@shipfr/contracts";
 import { count, type HumanContext, labelled, tilde } from "./format.ts";
+import { plain } from "./plain.ts";
 
 // Human output of `backup restore` and `backup trust` (ADR 0032): what a restore did, would do or finds (the restore
 // report), and the reviews a backup's review key verifies. The key is shown only by its fingerprint, and every text
 // from a backup or a project file goes through `plain`.
-
-/**
- * Text from a backup or a project file, safe to print: every C0 and C1 control, DEL, bidi and invisible mark as
- * `\uXXXX`, so none can act on the terminal.
- */
-export function plain(text: string): string {
-	return text.replace(
-		// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this escapes.
-		/[\u0000-\u001f\u007f-\u009f\u00ad\u061c\u200b-\u200f\u2028-\u202e\u2060-\u2069\ufeff]/g,
-		(char) => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`,
-	);
-}
 
 /** A project's key and name, as printed. */
 function projectOf(project: { readonly key: string | null; readonly name: string | null }): string {

@@ -7,6 +7,7 @@ import type {
 	SetHomeResult,
 } from "@shipfr/contracts";
 import { columns, count, type HumanContext, labelled, shown, tilde, title } from "./format.ts";
+import { plain } from "./plain.ts";
 
 // Human output of `home`, `home set` and `project create` (ADR 0016).
 
@@ -55,7 +56,7 @@ export function homeInfo(info: HomeInfo, ctx: HumanContext): string {
 	});
 	const hints = info.projects
 		.filter((p) => p.hint !== null)
-		.map((p) => `${style.bold(p.folder)}: ${p.hint}`);
+		.map((p) => `${style.bold(plain(p.folder))}: ${plain(p.hint ?? "")}`);
 	lines.push(
 		"",
 		...table,

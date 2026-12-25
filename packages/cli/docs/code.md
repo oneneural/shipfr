@@ -62,4 +62,6 @@ The command table (`src/commands/table.ts`) reads Commander's tree once, after r
 Help, completion, usage errors and the command a failed parse names all read it, so the grammar is written once, in the `register...` functions.
 A flag's fixed values come from Commander's `.choices()`, or from `VALUES` in the table for a flag that checks its values itself; `test/completion.test.ts` fails for a `VALUES` key that names no flag.
 What every command shares is in `src/runner.ts` (reporting an outcome, usage errors, `--limit` and `--cursor`, the actor, claim and lease options, `--idempotency-key`) and `src/human/format.ts` (columns, labels, diagnostics, failures, values).
+Every failure is rendered by `failure` in `format.ts`, which escapes the whole error first.
+An error, warning or hint printed anywhere else goes through `plain` (one text) or `printable` (a whole report) from `src/human/plain.ts`, so text ShipFR repeats never acts on the terminal ([output](output.md#text-and-json)).
 Keep each file near 600 lines at most: split a module that grows past it.

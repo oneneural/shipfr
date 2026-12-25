@@ -1,6 +1,6 @@
 import type { CheckedFile, ProjectCheck, Severity } from "@shipfr/contracts";
 import { count, diagnosticLines, type HumanContext, tilde } from "./format.ts";
-import { plain } from "./restore.ts";
+import { plain } from "./plain.ts";
 
 // Human output of `shipfr project check` (ADR 0037): the folder and its counts, then every file with a diagnostic,
 // by its worst one (files with an error first, then a warning, then only notes), each diagnostic under its file,
@@ -41,15 +41,10 @@ export function projectCheck(check: ProjectCheck, ctx: HumanContext): string {
 		lines.push(
 			"",
 			`${painted(file.state.padEnd(7))}  ${plain(file.path)}  ${style.dim(`(${file.kind})`)}`,
-			diagnosticLines(safe(file), ctx),
+			diagnosticLines(file.diagnostics, ctx),
 		);
 	}
 	// With an error, the error that follows says how many and that nothing was changed.
 	if (counts.errors === 0) lines.push("", "No errors; nothing was changed.");
 	return `${lines.join("\n")}\n`;
-}
-
-/** The file's diagnostics with their messages safe to print. */
-function safe(file: CheckedFile): CheckedFile["diagnostics"] {
-	return file.diagnostics.map((d) => ({ ...d, message: plain(d.message) }));
 }
