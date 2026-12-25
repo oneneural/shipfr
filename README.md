@@ -121,7 +121,7 @@ pnpm check                                # build, types, lint, then every test 
 pnpm release:pack && pnpm release:smoke   # pack the installable tarball and smoke-test it
 ```
 
-How to contribute: [CONTRIBUTING.md](CONTRIBUTING.md). Who maintains ShipFR and how a pull request is merged: [MAINTAINERS.md](MAINTAINERS.md). The rules for agents and people changing the code: [AGENTS.md](AGENTS.md). How it is built: [ARCHITECTURE.md](ARCHITECTURE.md). Cutting a release: [docs/releasing.md](docs/releasing.md). The performance budgets and their benchmark: [docs/performance.md](docs/performance.md).
+How to contribute: [CONTRIBUTING.md](CONTRIBUTING.md). How we treat each other: [CODE_OF_CONDUCT.md](CODE_OF_CONDUCT.md). Reporting a vulnerability, privately: [SECURITY.md](SECURITY.md). Who maintains ShipFR and how a pull request is merged: [MAINTAINERS.md](MAINTAINERS.md). The rules for agents and people changing the code: [AGENTS.md](AGENTS.md), with [each app's and package's own guide](AGENTS.md#packages-and-boundaries). How it is built: [ARCHITECTURE.md](ARCHITECTURE.md). Cutting a release: [docs/releasing.md](docs/releasing.md). The performance budgets and their benchmark: [docs/performance.md](docs/performance.md).
 
 ## License
 
