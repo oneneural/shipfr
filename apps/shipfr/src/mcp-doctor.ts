@@ -23,7 +23,13 @@ import {
 import { pathCheck } from "@shipfr/core";
 import { MCP_PROTOCOL_VERSIONS } from "@shipfr/mcp";
 import { findShipfr, isProcessAlive, windowsTool } from "@shipfr/store";
-import { type ClaudeCodeFolders, claudeCodeFolders, readMcpClient } from "./mcp-clients.ts";
+import {
+	type ClaudeCodeFolders,
+	claudeCodeFolders,
+	type McpEntryRead,
+	readMcpClient,
+} from "./mcp-clients.ts";
+import type { EntryAgent } from "./mcp-entry-agent.ts";
 import { windowsEntry } from "./mcp-setup.ts";
 
 export interface McpDoctorDeps {
@@ -205,8 +211,7 @@ export async function mcpDoctor(
 	}
 
 	// client: only with --client; read-only.
-	const readOnly = input.read_only === true;
-	if (input.client === "codex") ran.push(await clientCheck(deps, "codex", null, readOnly));
+	if (input.client === "codex") ran.push(await clientCheck(deps, "codex", null, input));
 	else if (input.client === "claude-code") {
 		if (project.value === null) skip("client", "project");
 		else {
@@ -219,7 +224,7 @@ export async function mcpDoctor(
 						: (project.bound ?? project.value.path),
 				checkout: project.value.binding === null ? "registered" : "bound",
 			});
-			ran.push(await clientCheck(deps, "claude-code", folders, readOnly));
+			ran.push(await clientCheck(deps, "claude-code", folders, input));
 		}
 	}
 
@@ -533,26 +538,32 @@ async function closeServer(
 }
 
 /**
- * Read-only: the client's entry for ShipFR, judged by the one reader `shipfr doctor` uses too (ADR 0034). With
- * `readOnly`, an entry that starts the server without `--read-only` warns (ADR 0035).
+ * Read-only: the client's entry for ShipFR, judged by the one reader `shipfr doctor` uses too (ADR 0034). An entry
+ * whose agent profile doesn't exist fails, as `mcp start` refuses it (SHIP-402). With `--read-only`, an entry that
+ * starts the server without it warns (ADR 0035), and with `--agent`, one that names another agent.
  */
 async function clientCheck(
 	deps: McpDoctorDeps,
 	client: McpClientName,
 	folders: ClaudeCodeFolders | null,
-	readOnly: boolean,
+	input: McpDoctorInput,
 ): Promise<Ran> {
 	const read = await readMcpClient(
 		{ home: deps.home, env: deps.env, platform: deps.platform ?? osPlatform() },
 		client,
 		folders,
 	);
-	if (read.status === "ok" && readOnly) {
-		const { name, path, entry } = read.details as {
-			name?: string;
-			path?: string;
-			entry?: { readonly args?: readonly string[] };
-		};
+	const { name, path, entry } = read.details as {
+		name?: string;
+		path?: string;
+		entry?: { readonly args?: readonly string[] };
+	};
+	const { agent } = read;
+	if (agent !== undefined) {
+		const refused = await agentRefused(deps, read, agent);
+		if (refused !== null) return refused;
+	}
+	if (read.status === "ok" && input.read_only === true) {
 		if (!(entry?.args ?? []).includes("--read-only")) {
 			const named = name === undefined || name === MCP_ENTRY_NAME ? "" : ` --name ${name}`;
 			// Claude Code's entry on Windows is the person's own local one, which ShipFR never writes (ADR 0036).
@@ -568,6 +579,21 @@ async function clientCheck(
 			);
 		}
 	}
+	// The entry's own agent, not one it inherits: that one is this shell's, which `--agent` stood in for.
+	if (
+		agent !== undefined &&
+		agent.from !== "client" &&
+		input.agent !== undefined &&
+		agent.name !== input.agent
+	) {
+		return warned(
+			"client",
+			"mcp.client_entry_differs",
+			`${startsWith(read, agent)}, not the ${input.agent} this doctor checked.`,
+			`Run the doctor without --agent, or change it in ${path ?? "its file"}.`,
+			{ ...read.details, agent: agent.name },
+		);
+	}
 	if (read.status === "ok")
 		return { check: check("client", "ok", read.message, null, read.details) };
 	return warned(
@@ -577,6 +603,38 @@ async function clientCheck(
 		read.hint ?? `Run \`shipfr mcp setup ${client} --write\`.`,
 		{ ...read.details },
 	);
+}
+
+/** The failure of an entry whose agent profile `mcp start` would refuse, looked up as it looks it up; null when it's fine. */
+async function agentRefused(
+	deps: McpDoctorDeps,
+	read: McpEntryRead,
+	agent: EntryAgent,
+): Promise<Ran | null> {
+	const profile = await deps.api.showAgent({ name: agent.name });
+	if (profile.ok) return null;
+	const { code, details } = profile.error;
+	// `invalid_input`: a name no profile can have, which `agent add` refuses too.
+	const unknown = code === "not_found.agent";
+	if (!unknown && code !== "invalid_input") return failure("client", profile.error);
+	const change = `${agent.from === "client" ? "set SHIPFR_AGENT" : `change it in ${read.details.path}`} to one from \`shipfr agent list\`.`;
+	return failure("client", {
+		code: "invalid_input",
+		message: `${startsWith(read, agent)}, which names no agent profile, so mcp start would refuse it.`,
+		hint: unknown
+			? `Run \`shipfr agent add ${agent.name}\`, or ${change}`
+			: `${change.charAt(0).toUpperCase()}${change.slice(1)}`,
+		details: { ...read.details, field: "agent", value: agent.name, agents: details?.agents ?? [] },
+	});
+}
+
+/** The entry and its agent, as the person finds them: the flag, or the variable and where it is set. */
+function startsWith({ client, details }: McpEntryRead, { name, from }: EntryAgent): string {
+	const agent =
+		from === "args"
+			? `--agent ${name}`
+			: `SHIPFR_AGENT=${name} ${from === "env" ? "in its env" : "from this shell"}`;
+	return `${client}'s entry ${details.name} in ${details.path} starts the server with ${agent}`;
 }
 
 function definedOnly(env: Readonly<Record<string, string | undefined>>): Record<string, string> {

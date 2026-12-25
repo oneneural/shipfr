@@ -880,3 +880,13 @@ The pack gains a "Git links" section, shown after Repositories and filled after 
 - **`mcp start --read-only`** (or `SHIPFR_READ_ONLY`, read as `SHIPFR_AGENT` is, call 9) sends the service's read token, so the service refuses every write tool's call with `access.read_only`. Every tool stays listed.
 - **`mcp setup <client> --read-only --write`** writes `args: ["mcp", "start", "--read-only"]` by the same splice; `--replace` changes an existing entry's `args` to it. Under `SHIPFR_READ_ONLY` alone, `--write` is refused.
 - **`server_info`** gains `access`, `"read"` or `"write"`, and the doctor the check `access`. With `--client`, an entry without `--read-only` warns `mcp.client_entry_differs`.
+
+## 2026-12-25: The doctor checks the entry's own agent profile (SHIP-402)
+
+`mcp doctor --client` passed an entry that `mcp start` then refused: the doctor looked up the agent of `--agent` or `SHIPFR_AGENT`, never the one the client's entry names. The `client` check now looks that one up too, as `mcp start` does.
+
+- **Which agent:** `--agent` in the entry's `args`, else `SHIPFR_AGENT` in its `env`, else the client's own `SHIPFR_AGENT`, for which this shell's stands in. Claude Code passes on its whole environment and expands `${VAR}` and `${VAR:-default}`; Codex passes on only what `env_vars` lists and expands nothing (Claude Code 2.1.358, run with recording entries; Codex's source, 2026-12-25).
+- **No such profile** fails the check with `invalid_input`, naming the entry, its file and the profile, whatever `--agent` the doctor was given.
+- **Another agent than `--agent`** warns `mcp.client_entry_differs`: the handshake ran under an agent the client doesn't start. An entry that names none passes, as call 9 recommends for a shared `.mcp.json`.
+- **Which entry:** of two with one name, the one Claude Code uses: its local scope, then `.mcp.json`, then its user scope. The doctor read `.mcp.json` first.
+- **Never shown:** the entry's `env`, which can hold a secret.

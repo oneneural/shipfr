@@ -3,10 +3,16 @@ import type { McpClientName, McpEntry } from "@shipfr/contracts";
 import { MCP_ENTRY_NAME } from "@shipfr/contracts";
 import type { McpClientRead, McpClientsAsk } from "@shipfr/core";
 import { type ClientConfigFormat, entryOf, readClientConfig, serversAt } from "@shipfr/store";
+import { type EntryAgent, entryAgent } from "./mcp-entry-agent.ts";
 import { claudeLocalCommand, codexConfigPath, windowsEntry } from "./mcp-setup.ts";
 
 // The one reader of the MCP clients' entries for ShipFR (ADR 0034): `shipfr doctor`'s `install/mcp` and `shipfr mcp
 // doctor`'s `client` check both call it. It reads the clients' files and never writes them.
+
+/** A client's entry, judged, and for one that starts ShipFR's server the agent profile it starts under, if any. */
+export interface McpEntryRead extends McpClientRead {
+	readonly agent?: EntryAgent;
+}
 
 export interface McpClientsDeps {
 	readonly home: string;
@@ -76,6 +82,8 @@ interface Found {
 	readonly place: Place;
 	readonly name: string;
 	readonly entry: McpEntry;
+	/** The entry as the file has it. Never shown: its `env` can hold a secret. */
+	readonly raw: Readonly<Record<string, unknown>>;
 }
 
 /**
@@ -98,8 +106,9 @@ async function findEntry(
 			if (entry === null) continue;
 			const run = throughCmd(entry) ?? entry;
 			if (!(isShipfr(run.command) || name === MCP_ENTRY_NAME)) continue;
-			if (startsHere(entry, platform)) return { runs: true, place, name, entry };
-			other ??= { runs: false, place, name, entry };
+			const raw = value as Readonly<Record<string, unknown>>;
+			if (startsHere(entry, platform)) return { runs: true, place, name, entry, raw };
+			other ??= { runs: false, place, name, entry, raw };
 		}
 	}
 	return other;
@@ -113,19 +122,14 @@ export async function readMcpClient(
 	deps: McpClientsDeps,
 	client: McpClientName,
 	folders: ClaudeCodeFolders | null,
-): Promise<McpClientRead> {
+): Promise<McpEntryRead> {
 	const claude = join(deps.home, ".claude.json");
 	const places: Place[] =
 		folders === null
 			? [{ path: codexConfigPath(deps.env, deps.home), format: "toml", at: ["mcp_servers"] }]
 			: [
-					...folders.reads.map((folder) => ({
-						path: join(folder, ".mcp.json"),
-						format: "json" as const,
-						at: ["mcpServers"],
-						scope: "project" as const,
-					})),
-					// Claude Code's own file, read only: its local scope, under the folder it starts in, and its user scope.
+					// As Claude Code picks one of two entries with a name: its local scope, the project's file, its user scope.
+					// `~/.claude.json` is Claude Code's own file, read only; its local scope is under the folder it starts in.
 					...folders.reads.map((folder) => ({
 						path: claude,
 						format: "json" as const,
@@ -133,11 +137,18 @@ export async function readMcpClient(
 						scope: "local" as const,
 						folder,
 					})),
+					...folders.reads.map((folder) => ({
+						path: join(folder, ".mcp.json"),
+						format: "json" as const,
+						at: ["mcpServers"],
+						scope: "project" as const,
+					})),
 					{ path: claude, format: "json", at: ["mcpServers"], scope: "user" },
 				];
 	const windows = deps.platform === "win32";
 	const found = await findEntry(places, deps.platform);
 	if (found?.runs === true) {
+		const agent = entryAgent(client, found.raw, deps.env);
 		return {
 			client,
 			status: "ok",
@@ -145,6 +156,7 @@ export async function readMcpClient(
 			message: `${client} has the entry ${found.name} in ${found.place.path}.`,
 			hint: null,
 			details: { client, path: found.place.path, name: found.name, entry: found.entry },
+			...(agent === null ? {} : { agent }),
 		};
 	}
 	// On Windows, an entry that starts `shipfr mcp start` elsewhere but not through cmd (ADR 0036, call 11).
