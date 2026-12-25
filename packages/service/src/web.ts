@@ -1,4 +1,4 @@
-import { readFile } from "node:fs/promises";
+import { readdir, readFile } from "node:fs/promises";
 import { join } from "node:path";
 
 /**
@@ -44,7 +44,6 @@ export interface WebFile {
 /**
  * The built web app in `root`: `index.html`, files beside it, and the hashed files in `assets/`. Only plain names
  * are served (letters, digits, `.`, `_`, `-`, never starting with a dot), so no request reaches outside `root`.
- * Files are read on each request, so a rebuild shows on the next reload.
  */
 export interface WebApp {
 	/** The file at a request path such as `/assets/index-1a2b.js`, or undefined when there is none. */
@@ -55,6 +54,7 @@ export interface WebApp {
 
 const SERVED = /^\/(?:assets\/)?([A-Za-z0-9_-][A-Za-z0-9._-]*)$/;
 
+/** The app read from its files on each request, for a checkout, where a rebuild shows on the next reload. */
 export function createWebApp(root: string): WebApp {
 	const read = async (relative: string): Promise<WebFile | undefined> => {
 		const extension = relative.slice(relative.lastIndexOf(".") + 1);
@@ -74,6 +74,28 @@ export function createWebApp(root: string): WebApp {
 	return {
 		file: (path) => (SERVED.test(path) ? read(path.slice(1)) : Promise.resolve(undefined)),
 		page: () => read("index.html"),
+	};
+}
+
+/**
+ * The app read whole as the service starts, for the installed package (SHIP-421): an upgrade replaces the package's
+ * files while the older service may go on, and that one must keep serving the pages made for its own API.
+ */
+export async function loadWebApp(root: string): Promise<WebApp> {
+	const files = createWebApp(root);
+	const held = new Map<string, WebFile>();
+	const list = async (folder: string): Promise<string[]> => readdir(folder).catch(() => []);
+	const paths = [
+		...(await list(root)).map((name) => `/${name}`),
+		...(await list(join(root, "assets"))).map((name) => `/assets/${name}`),
+	];
+	for (const path of paths) {
+		const file = await files.file(path);
+		if (file !== undefined) held.set(path, file);
+	}
+	return {
+		file: async (path) => held.get(path),
+		page: async () => held.get("/index.html"),
 	};
 }
 

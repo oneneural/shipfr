@@ -19,8 +19,10 @@ import { type FileOps, nodeFileOps } from "../src/file-ops.ts";
 import {
 	createLiveCredentials,
 	createServiceFiles,
+	HANDOVER_MS,
 	nodeFolderGuard,
 	type ServiceFilesState,
+	type ServiceHandover,
 	type ServiceLock,
 	type ServiceRecord,
 	serviceLockFor,
@@ -99,6 +101,58 @@ describe("the service files", () => {
 			"service.lock",
 			"service.log",
 		]);
+	});
+
+	it("read how a service was started, and as not told what isn't whole (SHIP-421)", async () => {
+		const files = createServiceFiles(tempFolder());
+		const lock = lockOf("s1");
+		await files.claim(lock);
+		const started = { background: true, idle_ms: 5, projects_home: null, home: "/home/dana" };
+		const record: ServiceRecord = { ...recordOf(lock), api_version: "1.2", started };
+		await files.writeRecord(record);
+		expect((await files.read()).record).toStrictEqual(record);
+		for (const broken of [{ background: "true" }, { idle_ms: null }, { home: undefined }]) {
+			const text = JSON.stringify({
+				...record,
+				api_version: 1,
+				started: { ...started, ...broken },
+			});
+			writeFileSync(files.recordPath, text, { mode: 0o600 });
+			expect((await files.read()).record).toStrictEqual(recordOf(lock));
+		}
+	});
+
+	it("let one process at a time replace a service, and forget a note its writer died with (SHIP-421)", async () => {
+		const data = join(tempFolder(), "data");
+		const files = createServiceFiles(data);
+		const path = join(files.folder, "replacing.json");
+		const note = (session: string): ServiceHandover => ({
+			schema_version: 1,
+			session,
+			pid: 7,
+			version: "0.2.0",
+			port: 4301,
+			started: { background: true, idle_ms: 5, projects_home: null, home: "/home/dana" },
+			asked_by: "shipfr open",
+			at: "2026-11-30T10:00:00.000Z",
+		});
+		expect(await files.readHandover()).toBeNull();
+		expect(
+			await Promise.all([files.claimHandover(note("s1")), files.claimHandover(note("s2"))]),
+		).toContain(true);
+		await expectPrivate(path, 0o600, nodeFolderGuard.read);
+		const held = await files.readHandover();
+		expect(held).toStrictEqual(note(held?.session ?? "?"));
+		expect(await files.claimHandover(note("s3"))).toBe(false);
+		await files.removeHandover("s3");
+		expect(await files.readHandover()).toStrictEqual(held);
+
+		const past = new Date(Date.now() - HANDOVER_MS - 1_000);
+		utimesSync(path, past, past);
+		expect(await files.readHandover()).toBeNull();
+		expect(await files.claimHandover(note("s3"))).toBe(true);
+		await files.removeHandover("s3");
+		expect(existsSync(path)).toBe(false);
 	});
 
 	it("read a record's read token (ADR 0035), and an older record without one as it was", async () => {

@@ -10,7 +10,7 @@ import {
 	type ShipfrApi,
 } from "@shipfr/contracts";
 import { afterAll, describe, expect, it, vi } from "vitest";
-import { createEventLog, createServiceApp, createWebApp } from "../src/index.ts";
+import { createEventLog, createServiceApp, createWebApp, loadWebApp } from "../src/index.ts";
 
 const TOKEN = "s3cret-token";
 const PORT = 4321;
@@ -41,6 +41,35 @@ writeFileSync(join(root, "assets", "index-1a2b.js"), "console.log(1)");
 writeFileSync(join(root, "favicon-32.png"), "png");
 writeFileSync(join(root, ".secret.html"), "no");
 afterAll(() => rmSync(root, { recursive: true, force: true }));
+
+describe("the app of an installed package (SHIP-421)", () => {
+	it("is held from the start: an upgrade that replaces or removes its files changes nothing it serves", async () => {
+		const folder = mkdtempSync(join(tmpdir(), "shipfr-web-held-"));
+		try {
+			mkdirSync(join(folder, "assets"));
+			writeFileSync(join(folder, "index.html"), "old");
+			writeFileSync(join(folder, "assets", "index-old.js"), "old");
+			writeFileSync(join(folder, ".secret.html"), "no");
+			const held = await loadWebApp(folder);
+			const live = createWebApp(folder);
+			rmSync(join(folder, "assets", "index-old.js"));
+			writeFileSync(join(folder, "assets", "index-new.js"), "new");
+			writeFileSync(join(folder, "index.html"), "new");
+			const text = async (file: ReturnType<typeof held.page>) => {
+				const found = await file;
+				return found === undefined ? undefined : Buffer.from(found.body).toString();
+			};
+			expect(await text(held.page())).toBe("old");
+			expect(await text(live.page())).toBe("new");
+			expect(await held.file("/assets/index-old.js")).toMatchObject({ immutable: true });
+			expect(await text(held.file("/assets/index-new.js"))).toBeUndefined();
+			expect(await text(held.file("/.secret.html"))).toBeUndefined();
+			expect(await (await loadWebApp(join(folder, "none"))).page()).toBeUndefined();
+		} finally {
+			rmSync(folder, { recursive: true, force: true });
+		}
+	});
+});
 
 function setup(user?: string) {
 	const calls: string[] = [];

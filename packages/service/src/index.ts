@@ -64,4 +64,4 @@ export {
 	type WatchResult,
 	type WatchScope,
 } from "./watch.ts";
-export { createWebApp, type WebApp, type WebFile } from "./web.ts";
+export { createWebApp, loadWebApp, type WebApp, type WebFile } from "./web.ts";
