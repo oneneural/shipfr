@@ -11,7 +11,7 @@ The logo is **Dispatch**: two offset panels leaning forward, a folded dispatch i
 | [`mark-mono.svg`](mark-mono.svg), [`mark-mono-white.svg`](mark-mono-white.svg) | Single-colour mark, black or white |
 | [`app-icon-1024.png`](app-icon-1024.png) | App icon and social preview: lime on charcoal `#141810`, rounded square |
 
-The favicons the web app serves are in [`apps/web/public/`](../../../apps/web/public/).
+The favicons are the mark for light surfaces with no background, as an SVG and as PNGs for browsers without SVG icons. The web app's are in [`apps/web/public/`](../../../apps/web/public/), the site's in [`apps/site/public/`](../../../apps/site/public/).
 
 ## Using the logo
 
