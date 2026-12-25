@@ -4,6 +4,7 @@ import type {
 	IssueEdit,
 	IssueList,
 	IssueShow,
+	IssueStatus,
 	IssueSummary,
 	Outcome,
 } from "@shipfr/contracts";
@@ -32,6 +33,7 @@ import {
 	resolveConflict,
 	useFieldConflict,
 } from "./saves.ts";
+import { beginMove, moveKey } from "./undo.ts";
 import { enqueueWrite } from "./write-queue.ts";
 
 /** How long a refusal's notice stays: long enough to read its reasons. */
@@ -169,6 +171,8 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 			setNotice(null);
 			if (conflict?.field === field) resolveConflict(conflictKey);
 			const save = beginSave(projectUid, issueRef);
+			// A status change is a move, which the list or board can undo (`undo.ts`); it ends dropped unless it landed.
+			const tracked = field === "status" ? beginMove(projectUid) : null;
 			const label = before.id ?? issueRef;
 			const answered = (): void => {
 				pending.current = pending.current.filter((p) => p !== entry);
@@ -197,7 +201,7 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 						"ShipFR can't tell which version of the file this page shows, so nothing was sent.",
 					),
 				);
-			enqueueWrite(projectUid, issueRef, async () => {
+			const write = async (): Promise<void> => {
 				/**
 				 * Reads the issue again after a stale revision or a field changed on the server: the edit goes on with the
 				 * fresh revision when its field is still as the person saw it, else stops (done, or a conflict). Answers the
@@ -263,6 +267,18 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 						// A status out of Done reopened it (ADR 0026): the notice beside the status says what that did.
 						const { reopen } = outcome.value;
 						if (reopen !== undefined) setNotice({ field, ...reopenNotice(reopen, label) });
+						const rank = outcome.value.issue.rank ?? null;
+						tracked?.landed([
+							{
+								issue: moveKey(before),
+								uid: before.uid,
+								label,
+								from: { status: seen as IssueStatus | null, rank },
+								to: { status: value as IssueStatus | null, rank },
+								order: null,
+								reopened: reopen === undefined ? null : { review: reopen.review },
+							},
+						]);
 						return;
 					}
 					const { error } = outcome;
@@ -289,7 +305,8 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 						? failed("The issue changed and ShipFR couldn't read it again, so this wasn't saved.")
 						: failed("The issue kept changing while this was saved, so it wasn't. Try again."),
 				);
-			});
+			};
+			enqueueWrite(projectUid, issueRef, () => write().finally(() => tracked?.dropped()));
 		},
 		[queryClient, projectUid, issueRef, showKey, shown, setBoth, send, conflict, conflictKey],
 	);

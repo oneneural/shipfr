@@ -30,6 +30,7 @@ import {
 	PanelLeft,
 	PanelRight,
 	Plus,
+	Redo2,
 	Rocket,
 	RotateCcw,
 	ScrollText,
@@ -38,6 +39,7 @@ import {
 	Square,
 	Sun,
 	Tag,
+	Undo2,
 	UserRound,
 } from "lucide-react";
 import {
@@ -135,6 +137,7 @@ import { toggleSidebar } from "../sidebar-state.ts";
 import { isArchived, projectName, projectRef } from "../state.ts";
 import { StatesContext, viewStates } from "../statuses.ts";
 import { chooseTheme, useTheme } from "../theme.ts";
+import { useMoveHistory, useUndoRunner } from "../undo.ts";
 import { PriorityIcon } from "./priority-icon.tsx";
 import { projectViewOf } from "./sidebar.tsx";
 import { StatusIcon } from "./status-icon.tsx";
@@ -168,6 +171,8 @@ const SYMBOL: Readonly<Record<SymbolName, LucideIcon>> = {
 	pane: PanelRight,
 	project: Folder,
 	retry: RotateCcw,
+	undo: Undo2,
+	redo: Redo2,
 	search: Search,
 	sidebar: PanelLeft,
 	switch: ArrowLeftRight,
@@ -554,6 +559,12 @@ export function CommandPalette({
 		pickedReleases.data,
 	]);
 
+	// The moves the list or board in view can undo (`undo.ts`): it runs them, so they are offered only while it shows.
+	const undoRunner = useUndoRunner();
+	const moves = useMoveHistory(undoRunner?.projectUid ?? null);
+	const canUndo = moves.done.length > 0;
+	const canRedo = moves.undone.length > 0;
+
 	const context = useMemo(
 		(): CommandContext => ({
 			projects,
@@ -582,6 +593,7 @@ export function CommandPalette({
 			hasReleases,
 			views,
 			selection,
+			undoable: { undo: canUndo, redo: canRedo },
 		}),
 		[
 			projects,
@@ -596,6 +608,8 @@ export function CommandPalette({
 			hasReleases,
 			views,
 			selection,
+			canUndo,
+			canRedo,
 		],
 	);
 
@@ -705,8 +719,9 @@ export function CommandPalette({
 			toggleSidebar,
 			bulkEdit: (target, change, what) =>
 				void runBulk(queryClient, target.projectUid, target.refs, change, what),
+			undoMove: (direction) => undoRunner?.run(direction),
 		}),
-		[router, navigate, view, current, queryClient],
+		[router, navigate, view, current, queryClient, undoRunner],
 	);
 
 	// Searching every project, on a pause in typing, while the main list shows.

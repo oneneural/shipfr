@@ -17,6 +17,7 @@ import { type RecoverFrom, recoverView } from "./recent-views.ts";
 import type { ReleaseChoice } from "./releases.ts";
 import { isArchived, projectName, projectRef } from "./state.ts";
 import type { Theme } from "./theme.ts";
+import type { Direction } from "./undo.ts";
 
 /**
  * The app's commands, in one registry (SHIP-299.1): what each is called, its shortcut, when it applies and what it
@@ -216,6 +217,14 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
 		title: "Move to the column to the right (board)",
 		group: "list",
 		keys: [[["Alt", "ArrowRight"]]],
+	},
+	// Never while typing, so the field's own undo is untouched. Not ⌘Y or Ctrl+Y: ⌘Y is Chrome's History on a Mac.
+	{ id: "move.undo", title: "Undo the last move", group: "list", keys: [[["Mod", "Z"]]] },
+	{
+		id: "move.redo",
+		title: "Redo the move undone last",
+		group: "list",
+		keys: [[["Mod", "Shift", "Z"]]],
 	},
 ];
 
@@ -467,6 +476,8 @@ export interface CommandContext {
 	readonly selection?: SelectionInFocus | null;
 	/** The saved views of the project in view (ADR 0031), each with where it opens; left out, none. */
 	readonly views?: readonly SavedViewLink[];
+	/** Whether the list or board in view has a move to undo, or one to redo (`undo.ts`); left out, neither. */
+	readonly undoable?: { readonly undo: boolean; readonly redo: boolean };
 }
 
 /** A saved view as the palette offers it: its name and its page. */
@@ -512,6 +523,8 @@ export interface CommandActions {
 	 * is the change in words for its notice.
 	 */
 	readonly bulkEdit?: (selection: SelectionInFocus, change: BulkChange, what: string) => void;
+	/** Undoes the last move made in the list or board in view, or redoes the one undone last (`undo.ts`). */
+	readonly undoMove?: (direction: Direction) => void;
 }
 
 /** What draws beside an item: a status or priority as the list draws it, or a symbol (`palette.tsx` maps them). */
@@ -548,6 +561,8 @@ export type SymbolName =
 	| "theme-dark"
 	| "theme-system"
 	| "settings"
+	| "undo"
+	| "redo"
 	| ProjectView;
 
 const symbol = (name: SymbolName): ItemIcon => ({ kind: "symbol", name });
@@ -1416,6 +1431,27 @@ export const COMMANDS: readonly Command[] = [
 		run: (context, actions) => {
 			if (context.issue?.attempt !== undefined) actions.control(context.issue, "retry");
 		},
+	},
+	{
+		id: "move.undo",
+		title: "Undo the last move",
+		group: "issue",
+		keywords: ["undo", "back", "revert", "move", "status", "order"],
+		icon: symbol("undo"),
+		shortcut: shortcutOf("move.undo"),
+		// In the list or board, once this page has moved an issue (`undo.ts`).
+		when: (context) => context.undoable?.undo === true,
+		run: (_context, actions) => actions.undoMove?.("undo"),
+	},
+	{
+		id: "move.redo",
+		title: "Redo the move undone last",
+		group: "issue",
+		keywords: ["redo", "again", "move", "status", "order"],
+		icon: symbol("redo"),
+		shortcut: shortcutOf("move.redo"),
+		when: (context) => context.undoable?.redo === true,
+		run: (_context, actions) => actions.undoMove?.("redo"),
 	},
 	{
 		id: "create.issue",

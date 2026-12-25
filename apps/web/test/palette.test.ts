@@ -177,9 +177,20 @@ const actions = () => ({
 	toggleSidebar: vi.fn<CommandActions["toggleSidebar"]>(),
 	control: vi.fn<CommandActions["control"]>(),
 	bulkEdit: vi.fn<NonNullable<CommandActions["bulkEdit"]>>(),
+	undoMove: vi.fn<NonNullable<CommandActions["undoMove"]>>(),
 });
 
 describe("the command registry (SHIP-299.1)", () => {
+	it("offers undo and redo only while the list in view has a move for them", () => {
+		expect(ids(context())).not.toContain("move.undo");
+		const offered = ids(context({ undoable: { undo: true, redo: false } }));
+		expect(offered).toContain("move.undo");
+		expect(offered).not.toContain("move.redo");
+		const act = actions();
+		COMMANDS.find((c) => c.id === "move.redo")?.run?.(context(), act);
+		expect(act.undoMove).toHaveBeenCalledWith("redo");
+	});
+
 	it("names each command once, each shortcut read from the map (SHIP-299.2)", () => {
 		const all = COMMANDS.map((c) => c.id);
 		expect(new Set(all).size).toBe(all.length);
@@ -197,6 +208,8 @@ describe("the command registry (SHIP-299.1)", () => {
 			"issue.status": ["S"],
 			"issue.priority": ["P"],
 			"issue.assignee": ["A"],
+			"move.undo": ["⌘Z"],
+			"move.redo": ["⌘⇧Z"],
 			"create.issue": ["C"],
 			"go.home": ["G", "H"],
 			"go.my-work": ["G", "W"],

@@ -56,6 +56,8 @@ const MAP: Readonly<Record<string, readonly string[]>> = {
 		"order.bottom",
 		"board.move-left",
 		"board.move-right",
+		"move.undo",
+		"move.redo",
 	],
 	document: ["doc.edit"],
 };
