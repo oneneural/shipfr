@@ -6,11 +6,11 @@
  * folds the sidebar into its menu button, the header keeps the lockup, the search button and the theme button, and
  * GitHub moves into the menu (MobileMenuFooter.astro).
  */
-import Search from "@astrojs/starlight/components/Search.astro";
 import { SITE } from "../../data/site.ts";
 import Lockup from "../Lockup.astro";
 import ThemeSwitch from "../ThemeSwitch.astro";
 import GitHubMark from "./GitHubMark.astro";
+import SearchBox from "./SearchBox.astro";
 ---
 
 <div class="flex h-full items-center gap-3 min-[50rem]:gap-7">
@@ -26,7 +26,7 @@ import GitHubMark from "./GitHubMark.astro";
 		<a class="text-muted-foreground no-underline transition-colors duration-150 hover:text-foreground" href="/changelog/">Changelog</a>
 	</nav>
 	<div class="flex-1"></div>
-	<div class="docs-search flex justify-end min-[50rem]:w-[300px]"><Search /></div>
+	<div class="docs-search flex justify-end min-[50rem]:w-[300px]"><SearchBox /></div>
 	<div class="flex items-center gap-5">
 		<ThemeSwitch />
 		<a

@@ -1,0 +1,52 @@
+---
+/**
+ * Starlight's search, which always opens to something (SHIP-405). Starlight builds the box in an idle callback with no
+ * deadline, from a script it fetches then, so an opened search stayed empty on a page the browser never calls idle (a
+ * busy machine), while that script was slow, and for good once it failed. Here an idle callback runs within a second,
+ * the box takes the focus if it arrives after the search opens, and a script that fails says so, with a reload.
+ * styles/docs.css shows "Loading search…" while the box is empty. The script is inline, so it runs before any module.
+ */
+import Search from "@astrojs/starlight/components/Search.astro";
+---
+
+<Search />
+<template data-search-failed>
+	<div role="alert" class="flex flex-col items-start gap-3 text-sm text-foreground">
+		<p id="search-failed" class="m-0">Search didn't load.</p>
+		<button
+			type="button"
+			aria-describedby="search-failed"
+			class="cursor-pointer rounded-md border border-solid border-border-strong bg-transparent px-3 py-1.5 font-medium text-foreground hover:bg-muted focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-primary"
+		>
+			Reload the page
+		</button>
+	</div>
+</template>
+<script is:inline>
+	(() => {
+		// Every idle callback on the page gets the deadline, since Starlight's search gives no way to pass one: the others
+		// (its table of contents, Expressive Code's scrolling blocks) starve on a busy page too, and are short. A callback
+		// that names its own deadline keeps it. A browser with no idle callbacks (Safari) gets Starlight's timer.
+		const whenIdle = window.requestIdleCallback;
+		if (whenIdle) {
+			window.requestIdleCallback = (callback, options) =>
+				whenIdle.call(window, callback, { timeout: 1000, ...options });
+		}
+
+		const box = document.querySelector("#starlight__search");
+		const failed = document.querySelector("template[data-search-failed]");
+		if (!box || !failed) return;
+		new MutationObserver((_, observer) => {
+			const input = box.querySelector("input");
+			if (!input) return;
+			observer.disconnect();
+			if (box.closest("dialog")?.open) input.focus();
+		}).observe(box, { childList: true });
+		// Vite's event for a script a page imports late and can't have.
+		window.addEventListener("vite:preloadError", () => {
+			if (box.childElementCount > 0) return;
+			box.append(failed.content.cloneNode(true));
+			box.querySelector("button")?.addEventListener("click", () => location.reload());
+		});
+	})();
+</script>

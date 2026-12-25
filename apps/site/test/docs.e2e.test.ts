@@ -8,11 +8,14 @@ import { browser, builtFiles, DIST, js, openPage } from "./harness.ts";
 
 // SHIP-353: the docs, in Chrome against the built site (harness.ts). The Quickstart has the approved layout (header,
 // sidebar groups, "On this page", previous and next, the edit link and the tagline), shows the approved commands with
-// copy buttons, the docs describe ShipFR in the site's own words, search finds a page by a word in its body, a phone
-// folds the sidebar and the table of contents, no docs page scrolls sideways at 320 px, every page passes axe in both
-// themes on a desktop and a phone, and with JavaScript off a light system gets light code blocks.
+// copy buttons, the docs describe ShipFR in the site's own words, search finds a page by a word in its body and never
+// opens empty, a phone folds the sidebar and the table of contents, no docs page scrolls sideways at 320 px, every page
+// passes axe in both themes on a desktop and a phone, and with JavaScript off a light system gets light code blocks.
 
 const QUICKSTART = "/docs/quickstart/";
+
+/** The script that builds the search box, Pagefind's UI, which Starlight's search imports once the page is idle. */
+const SEARCH_BOX_SCRIPT = "**/_astro/ui-core.*.js";
 
 /** The relative luminance (0 black, 1 white) of a CSS colour, as the page paints it. */
 async function luminance(page: Page, color: string): Promise<number> {
@@ -181,6 +184,83 @@ describe.skipIf(browser === null)("the docs", () => {
 			await close();
 		}
 	});
+
+	// SHIP-405: Starlight builds the search box when the browser is idle, from a script it fetches then. On a busy machine
+	// Chrome may never call a page idle, and the fetch can be slow or fail, so each once left an opened search empty.
+	test("search opens in a browser that is never idle", async () => {
+		// An idle callback runs at its deadline only, as in a Chrome kept busy: with no deadline it never runs.
+		const { page, pageErrors, close } = await openPage(QUICKSTART, {
+			init: `window.requestIdleCallback = (callback, options) =>
+				options?.timeout ? setTimeout(callback, options.timeout, { didTimeout: true, timeRemaining: () => 0 }) : 0;`,
+		});
+		try {
+			await page.locator("button[data-open-modal]").click();
+			await page.locator("#starlight__search input").fill("collides");
+			await page.locator("#starlight__search .pagefind-ui__result-link").first().waitFor();
+			expect(pageErrors).toEqual([]);
+		} finally {
+			await close();
+		}
+	});
+
+	test("search says it is loading, then takes the focus", async () => {
+		let arrive = (): void => {};
+		const arrived = new Promise<void>((resolve) => {
+			arrive = resolve;
+		});
+		const { page, close } = await openPage(QUICKSTART, {
+			before: async (page) => {
+				await page.route(SEARCH_BOX_SCRIPT, async (route) => {
+					await arrived;
+					await route.continue();
+				});
+			},
+		});
+		try {
+			await page.locator("button[data-open-modal]").click();
+			expect(
+				await js(
+					page,
+					`getComputedStyle(document.querySelector("#starlight__search"), "::before").content`,
+				),
+			).toBe('"Loading search…"');
+			arrive();
+			await page.locator("#starlight__search input:focus").waitFor();
+		} finally {
+			arrive();
+			await close();
+		}
+	});
+
+	test.for(["light", "dark"] as const)(
+		"search that can't load says so and offers a reload, $0",
+		async (colorScheme) => {
+			let failing = true;
+			const { page, close } = await openPage(QUICKSTART, {
+				colorScheme,
+				before: async (page) => {
+					await page.route(SEARCH_BOX_SCRIPT, (route) =>
+						failing ? route.abort() : route.continue(),
+					);
+				},
+			});
+			try {
+				await page.locator("button[data-open-modal]").click();
+				// By role, as a screen reader finds it: an alert is announced when it appears, or when the search opens on it.
+				const alert = page.getByRole("dialog").getByRole("alert");
+				await alert.waitFor();
+				expect(await alert.textContent()).toContain("Search didn't load.");
+				expect(await axeViolations(page)).toEqual([]);
+				failing = false;
+				await alert.getByRole("button", { name: "Reload the page" }).click();
+				await page.locator("#starlight__search input").waitFor({ state: "attached" });
+				await page.locator("button[data-open-modal]").click();
+				await page.locator("#starlight__search input:focus").waitFor();
+			} finally {
+				await close();
+			}
+		},
+	);
 
 	test("folds on a phone", async () => {
 		const { page, close } = await openPage(QUICKSTART, { width: 390, height: 844 });
