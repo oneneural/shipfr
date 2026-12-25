@@ -23,6 +23,7 @@ import { extname, join, relative, sep } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { rolldown } from "rolldown";
+import { firstNonAscii } from "./ascii.ts";
 import { bundleTarget } from "./node-target.ts";
 import { npmTarball, PACKAGE_NAME, releaseTarball, stagedManifest } from "./npm-package.ts";
 import { namedImports } from "./old-node.ts";
@@ -145,6 +146,18 @@ function checkOnlyBuiltins(imports: readonly string[], code: string): void {
 }
 
 /**
+ * Fails on the first non-ASCII character of a bundled file. rolldown escapes them all but in a tagged template's text,
+ * which its tag can read raw, and in a comment it keeps.
+ */
+function checkAscii(file: string, code: string): void {
+	const found = firstNonAscii(code);
+	if (found === undefined) return;
+	fail(
+		`dist/${file} must be all ASCII, so V8 holds its source in one byte a character, not two; the first other character is ${found.character} at ${file}:${found.line}:${found.column}: ${found.around}`,
+	);
+}
+
+/**
  * Bundles into two files: `dist/bin.js`, the entry, holds only bin.ts, compile-cache.ts and node-version.ts, so it
  * says when Node is too old and turns on Node's compile cache before it imports `dist/compose.js`, everything else,
  * which an old Node can't link and the cache then covers (ADR 0002's 2026-12-06 and 2026-12-25 amendments).
@@ -164,6 +177,10 @@ async function bundle(target: string): Promise<ThirdParty[]> {
 		entryFileNames: "bin.js",
 		// The rest keeps its module's name, as in the tsc build: dist/compose.js.
 		chunkFileNames: "[name].js",
+		// All ASCII, so V8 holds the source in one byte a character (ADR 0002): non-ASCII text is escaped, and JSDoc,
+		// which the escapes leave alone, goes. License comments stay, and checkAscii refuses what is left.
+		charset: "ascii",
+		comments: { jsdoc: false },
 	});
 	await build.close();
 	const chunks = output.filter((item) => item.type === "chunk");
@@ -194,6 +211,7 @@ async function bundle(target: string): Promise<ThirdParty[]> {
 		);
 	}
 	for (const chunk of chunks) {
+		checkAscii(chunk.fileName, chunk.code);
 		checkOnlyBuiltins(
 			[...chunk.imports, ...chunk.dynamicImports].filter((id) => id !== "compose.js"),
 			chunk.code,
