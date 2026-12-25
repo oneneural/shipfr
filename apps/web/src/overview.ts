@@ -1,9 +1,4 @@
-import type {
-	IssueList,
-	IssueListItem,
-	MilestoneSummary,
-	WorkflowCategory,
-} from "@shipfr/contracts";
+import type { IssueList, IssueListItem, WorkflowCategory } from "@shipfr/contracts";
 import { liveClaim } from "./issues.ts";
 import { statusCategory, viewStates } from "./statuses.ts";
 import type { ViewParams } from "./view.ts";
@@ -15,14 +10,6 @@ import type { ViewParams } from "./view.ts";
 
 /** How many rows each part of Recent progress shows; the rest are counted. */
 const PROGRESS_ROWS = 5;
-
-/**
- * The project's goals: its milestones not marked done, in the list's order (the project's order of milestones). A file whose
- * status can't be read is kept, so a broken milestone never hides.
- */
-export function openGoals(milestones: readonly MilestoneSummary[]): readonly MilestoneSummary[] {
-	return milestones.filter((milestone) => milestone.status !== "done");
-}
 
 /** One status and how many issues are in it. */
 interface StatusCount {

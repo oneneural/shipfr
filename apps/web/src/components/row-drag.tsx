@@ -53,8 +53,8 @@ export function DropLine({ at }: { at: "before" | "after" | null }): ReactElemen
 /**
  * Dragging a row within its group (SHIP-289.3), with pointer events: the button held and moved past `DRAG_START_PX`
  * starts it, a line shows where the row lands among the others (by their middles), the list scrolls near its edges,
- * Esc cancels and letting go drops it. The click that ends a drag doesn't open the row. Each row is a `[data-row]` child of its
- * group's list.
+ * Esc cancels and letting go drops it. The click that ends a drag doesn't open the row. Each row is a `[data-row]`
+ * child of its group's list.
  */
 export function useRowDrag(
 	/** The element that scrolls the rows. */

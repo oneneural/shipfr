@@ -8,6 +8,7 @@ import { CopyCommand } from "../components/copy-command.tsx";
 import { EMPTY_LINK, EmptyButtons, EmptyState } from "../components/empty-state.tsx";
 import { MachinePath } from "../components/machine-path.tsx";
 import { Markdown } from "../components/markdown.tsx";
+import { CurrentMark, MilestoneIcon } from "../components/milestone-mark.tsx";
 import { MilestoneProgressBar } from "../components/milestone-progress.tsx";
 import { Problems } from "../components/problems.tsx";
 import { Mounts, Repositories } from "../components/project-setup.tsx";
@@ -17,14 +18,8 @@ import { useIssueRefs } from "../issue-refs.ts";
 import { fileName, fullTime, relativeTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useDelayed, useNow } from "../lib/hooks.ts";
-import { milestoneRef } from "../milestones.ts";
-import {
-	openGoals,
-	recentProgress,
-	type StatusCounts,
-	statusCounts,
-	statusLinks,
-} from "../overview.ts";
+import { byWork, milestoneRef } from "../milestones.ts";
+import { recentProgress, type StatusCounts, statusCounts, statusLinks } from "../overview.ts";
 import { issueCountLabel, LOCATION_LABEL, projectName, projectRef, STATE_LABEL } from "../state.ts";
 import { StatesContext, viewStates } from "../statuses.ts";
 
@@ -206,7 +201,8 @@ function Goals({ project }: { project: ProjectListItem }): ReactElement {
 	const ref = projectRef(project);
 	const list = useQuery(milestonesQuery(project.uid));
 	const milestones = list.data?.milestones;
-	const goals = milestones === undefined ? undefined : openGoals(milestones);
+	const work = milestones === undefined ? undefined : byWork(milestones);
+	const goals = work?.open;
 	return (
 		<Section title="Goals" {...(goals === undefined ? {} : { count: goals.length })}>
 			{list.isError ? (
@@ -233,7 +229,7 @@ function Goals({ project }: { project: ProjectListItem }): ReactElement {
 				<ul data-goals="" className="flex flex-col">
 					{goals.map((goal) => (
 						<li key={goal.file} className="border-b border-border/60 last:border-b-0">
-							<GoalRow goal={goal} projectRef={ref} />
+							<GoalRow goal={goal} projectRef={ref} current={goal === work?.current} />
 						</li>
 					))}
 				</ul>
@@ -248,20 +244,30 @@ const GOAL_GRID =
 function GoalRow({
 	goal,
 	projectRef: ref,
+	current,
 }: {
 	goal: MilestoneSummary;
 	projectRef: string;
+	/** The first open one in the project's order: the one being worked. */
+	current: boolean;
 }): ReactElement {
 	const target = milestoneRef(goal);
 	const troubled = goal.diagnostics.some((d) => d.severity !== "note");
 	const cells = (
 		<>
-			<Flag className="size-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
+			<MilestoneIcon status={goal.status} current={current} />
 			<span className="truncate font-mono text-muted-foreground text-xs">{goal.id ?? "-"}</span>
 			<span className="flex min-w-0 items-center gap-2">
-				<span className={cn("truncate", goal.title === null && "text-muted-foreground")}>
+				<span
+					className={cn(
+						"truncate",
+						goal.title === null && "text-muted-foreground",
+						current && "font-medium",
+					)}
+				>
 					{goal.title ?? fileName(goal.file)}
 				</span>
+				{current ? <CurrentMark /> : null}
 				{troubled ? (
 					<span
 						className="flex shrink-0 items-center text-status-progress"

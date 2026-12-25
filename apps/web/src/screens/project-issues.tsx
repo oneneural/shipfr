@@ -99,6 +99,7 @@ import {
 import { cn } from "../lib/cn.ts";
 import { cookieText, cookieValue, writeCookie } from "../lib/cookies.ts";
 import { useDelayed, useNow, useWidth } from "../lib/hooks.ts";
+import { inWorkOrder } from "../milestones.ts";
 import { useStatusMoves } from "../moving.ts";
 import { IssueDetailPanel, IssuePage } from "../open-issue.ts";
 import { keyTarget, movedText, placeInGroup } from "../order.ts";
@@ -277,7 +278,7 @@ export function ProjectIssues({
 	const milestoneList = useQuery(milestonesQuery(project.uid));
 	const milestones = useMemo<MilestoneChoice[]>(
 		() =>
-			(milestoneList.data?.milestones ?? []).flatMap((each) =>
+			inWorkOrder(milestoneList.data?.milestones ?? []).flatMap((each) =>
 				each.id === null || each.uid === null
 					? []
 					: [{ id: each.id, uid: each.uid, title: each.title, names: [each.uid] }],

@@ -2,13 +2,22 @@ import { answerLost } from "@shipfr/client";
 import type {
 	IssueList,
 	IssueListItem,
+	MilestoneList,
+	MilestoneSummary,
 	Outcome,
 	RankIssueInput,
 	RankMilestoneInput,
 } from "@shipfr/contracts";
 import { hashKey, type QueryClient, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { issueQuery, issuesQuery, NO_FOLDER, service } from "./api.ts";
+import {
+	issueQuery,
+	issuesQuery,
+	milestoneQuery,
+	milestonesQuery,
+	NO_FOLDER,
+	service,
+} from "./api.ts";
 import { newKey } from "./edits.ts";
 import { applyMove, type OrderMove, rankRefusal, restoreOrder } from "./order.ts";
 import { beginSave } from "./saves.ts";
@@ -101,6 +110,30 @@ export function useRanking(projectUid: string): Ranking<IssueListItem> {
 					return { rank: issue.rank ?? null, revision: issue.revision };
 				},
 				send: (input) => service.rankIssue(input),
+			}),
+			[projectUid],
+		),
+	);
+}
+
+/** Moving milestones in the project's order of them from the browser (SHIP-347.2), as the CLI's `milestone rank` does. */
+export function useMilestoneRanking(projectUid: string): Ranking<MilestoneSummary> {
+	return useOrder(
+		projectUid,
+		useMemo(
+			(): Order<MilestoneList, MilestoneSummary> => ({
+				queryKey: milestonesQuery(projectUid).queryKey,
+				queue: "#milestone-order",
+				rows: (list) => list.milestones,
+				withRows: (list, milestones) => ({ ...list, milestones }),
+				read: async (queryClient, ref) => {
+					const { milestone } = await queryClient.fetchQuery({
+						...milestoneQuery(projectUid, ref),
+						staleTime: 0,
+					});
+					return { rank: milestone.rank, revision: milestone.revision };
+				},
+				send: (input) => service.rankMilestone(input),
 			}),
 			[projectUid],
 		),
