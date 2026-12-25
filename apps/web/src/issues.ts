@@ -494,7 +494,7 @@ export function relativeTime(iso: string | null, now: number, locale?: string): 
 	});
 }
 
-/** How a claim's holder reaches ShipFR, as the CLI words it: `mcp claude-code, agent ship-cl`; the profile when it has one. */
+/** How a claim's holder reaches ShipFR, as the CLI words it: `mcp claude-code, agent agent-1`; the profile when it has one. */
 export function holderVia(claim: Pick<ClaimView, "via" | "agent">): string {
 	return claim.agent == null ? claim.via : `${claim.via}, agent ${claim.agent}`;
 }

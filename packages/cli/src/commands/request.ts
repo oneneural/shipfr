@@ -119,7 +119,7 @@ export function registerAsk(cli: Runner, issue: Command): void {
 			const actor = cli.actorOf(options);
 			if (actor === null) {
 				return cli.usage(
-					"No actor for the request: give --actor <name> or set SHIPFR_ACTOR, such as --actor ship-cl.",
+					"No actor for the request: give --actor <name> or set SHIPFR_ACTOR, such as --actor agent-1.",
 				);
 			}
 			const scope = scopeOf(cli.io.cwd, options.project);

@@ -84,7 +84,7 @@ function commentLines(comment: CommentView, ctx: HumanContext): string[] {
 	return lines;
 }
 
-/** `ship-cl (dana, mcp claude-code)`, or `dana (cli)` without a profile. */
+/** `agent-1 (dana, mcp claude-code)`, or `dana (cli)` without a profile. */
 function authorText(comment: Pick<CommentView, "actor" | "agent" | "via">): string {
 	const actor = comment.actor ?? "unknown";
 	const via = comment.via === null ? "" : comment.via;

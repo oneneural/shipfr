@@ -229,7 +229,7 @@ export interface ClaimOptions {
 }
 
 export const NO_ACTOR =
-	"No actor for the claim: give --actor <name> or set SHIPFR_ACTOR, such as --actor ship-cl.";
+	"No actor for the claim: give --actor <name> or set SHIPFR_ACTOR, such as --actor agent-1.";
 
 function nonEmpty(value: string | undefined): string | undefined {
 	return value === undefined || value === "" ? undefined : value;

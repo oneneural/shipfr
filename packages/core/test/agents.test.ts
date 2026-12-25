@@ -61,12 +61,12 @@ describe("agent profiles", () => {
 
 	it("answers an unknown name with not_found.agent and the known names", async () => {
 		const { ports, api } = setup();
-		const none = error(await api.showAgent({ name: "ship-cl" }));
+		const none = error(await api.showAgent({ name: "agent-1" }));
 		expect(none).toMatchObject({
 			code: "not_found.agent",
-			details: { name: "ship-cl", agents: [] },
+			details: { name: "agent-1", agents: [] },
 		});
-		expect(none.hint).toContain("shipfr agent add ship-cl");
+		expect(none.hint).toContain("shipfr agent add agent-1");
 		value(await api.addAgent({ name: "ship-cx" }));
 		value(await api.addAgent({ name: "ship-cd" }));
 		const unknown = error(await api.removeAgent({ name: "ship-cl" }));
@@ -90,6 +90,7 @@ describe("agent profiles", () => {
 		const { ports, api } = setup();
 		expect(error(await api.addAgent({ name }))).toMatchObject({
 			code: "invalid_input",
+			message: expect.stringMatching(/, such as agent-1\.$/),
 			details: { field },
 		});
 		expect(error(await api.showAgent({ name }))).toMatchObject({ code: "invalid_input" });
