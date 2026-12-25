@@ -16,6 +16,8 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - A screen reader and voice control name the search page's scope picker by the words on it: "Search", then "In All projects" or "In" and the project. The two words on it ran together where a tool read the page's text, so its name didn't match them.
 - The web app's tab icon is the ShipFR mark with no background, as on shipfr.dev. It was the mark on a dark square.
 - Errors that ask for an actor or an agent profile's name show `agent-1` as the example, as `--help` does. Five of them (`shipfr issue claim` and `issue ask` with no actor, a profile name or `--delegate` that isn't valid, and a file's bad `delegate`) showed the name of an agent the maintainers run.
+- `shipfr activity`, the web app's Activity page and MCP's `activity_list` name who reset a project's claims, where they said "someone reset the project's claims" even after `project reset-claims --actor dana`, and `activity --actor dana` finds it. When ShipFR itself ends the claims after a write was killed, the entry no longer names whoever wrote next. Entries already in the log stay as they are.
+- A refused `shipfr doc unmount` or `shipfr project unbind` shows the command as you type it, `shipfr doc unmount <key>`, and where to see the key. It said to pass `--key`, which only `doc mount` and `project bind` have.
 
 ## 0.13.0-beta.2 (2026-12-25)
 
