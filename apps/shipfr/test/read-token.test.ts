@@ -85,7 +85,7 @@ describe("a read-only connection (AC-1)", () => {
 		const before = snapshot(project);
 		const refused: string[] = [];
 		const writes = methods.filter((method) => API_ACCESS[method] === "write");
-		expect(writes.length).toBe(65);
+		expect(writes.length).toBe(66);
 		const calls: [string, string, unknown][] = [
 			...writes.map((method): [string, string, unknown] => [
 				method,
