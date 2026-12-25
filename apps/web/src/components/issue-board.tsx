@@ -25,10 +25,10 @@ import { AssigneeDelegate } from "./assignee-delegate.tsx";
 import { BlockedBadge } from "./blocked-badge.tsx";
 import { ClaimBadge } from "./claim-badge.tsx";
 import { FieldNoticeView } from "./edit-fields.tsx";
-import { DRAG_START_PX, SCROLL_EDGE_PX, SCROLL_STEP_PX } from "./issue-list.tsx";
 import { PickBox } from "./pick-box.tsx";
 import { PriorityIcon } from "./priority-icon.tsx";
 import { Progress } from "./progress.tsx";
+import { DRAG_START_PX, SCROLL_EDGE_PX, SCROLL_STEP_PX } from "./row-drag.tsx";
 import { StatusIcon } from "./status-icon.tsx";
 
 /** A column's name in the DOM: its status, or empty for "No status". */
