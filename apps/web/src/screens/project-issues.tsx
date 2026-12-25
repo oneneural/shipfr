@@ -10,10 +10,12 @@ import {
 	List,
 	type LucideIcon,
 	Plus,
+	Redo2,
 	Rocket,
 	SignalHigh,
 	SquareKanban,
 	Tag,
+	Undo2,
 	UserRound,
 	X,
 } from "lucide-react";
@@ -46,8 +48,11 @@ import {
 	SELECTION_FIELDS,
 	type SelectionField,
 	selectionOffers,
+	shortcutOf,
+	shortcutWords,
 } from "../commands.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
+import { FieldNoticeView } from "../components/edit-fields.tsx";
 import { EmptyButtons, EmptyState } from "../components/empty-state.tsx";
 import { ImportCommands } from "../components/import-commands.tsx";
 import { IssueBoard } from "../components/issue-board.tsx";
@@ -147,6 +152,8 @@ import {
 	STATE_LABEL,
 } from "../state.ts";
 import { StatesContext, statusLabel, viewStates } from "../statuses.ts";
+import { type Direction, movesOnTheirWay, offerUndo, type UndoReport } from "../undo.ts";
+import { useUndoing } from "../undoing.ts";
 import {
 	backlogStates,
 	type IssueScope,
@@ -471,6 +478,15 @@ export function ProjectIssues({
 		notice: moveNotice,
 		dismiss: dismissMove,
 	} = useStatusMoves(project.uid);
+	const {
+		offered: undoShown,
+		undo: undoText,
+		redo: redoText,
+		run: runUndo,
+		report: undoReport,
+		link: undoLink,
+		dismiss: dismissUndo,
+	} = useUndoing(project.uid, states, moveStatus, moveIssue);
 	/** The last move in words, for screen readers (SHIP-289.3). */
 	const [announcement, setAnnouncement] = useState("");
 	const orderHintId = useId();
@@ -591,6 +607,42 @@ export function ProjectIssues({
 		},
 		[issues, moveStatus, states],
 	);
+	/**
+	 * Undoes the last move or redoes the one undone last (`undoing.ts`), selecting its issue. From the keys, focus goes
+	 * to the issue too, as after a move; a button or the palette keeps its own.
+	 */
+	const undoMove = useCallback(
+		(direction: Direction, focus: boolean, turn?: number): void =>
+			runUndo(
+				direction,
+				(row) => {
+					const key = issueRef(row);
+					setSelected(key);
+					if (!focus) {
+						rows.current.get(key)?.scrollIntoView({ block: "nearest" });
+						return;
+					}
+					focusRow(key);
+					refocus.current = key;
+					keepFocus.current = key;
+				},
+				turn,
+			),
+		[runUndo, focusRow],
+	);
+	// The report goes to the live region in the words the page shows, and an old move's words never outlive it.
+	useEffect(() => {
+		if (undoReport !== null) setAnnouncement([undoReport.message, ...undoReport.details].join(" "));
+	}, [undoReport]);
+	// The palette runs an undo through the list in view, never under an issue's page.
+	const undoOffered = writable && !pageOpen;
+	useEffect(() => {
+		if (!undoOffered) return;
+		return offerUndo({
+			projectUid: project.uid,
+			run: (direction) => undoMove(direction, false),
+		});
+	}, [undoOffered, project.uid, undoMove]);
 	useEffect(() => {
 		const key = refocus.current;
 		if (key === null || !flat.includes(key)) return;
@@ -859,7 +911,17 @@ export function ProjectIssues({
 		focusRow(key);
 		return true;
 	};
+	/** ⌘Z and ⌘⇧Z: with nothing to undo or redo they say so, once this page has shown the list. */
+	const undoKey = (direction: Direction) => (): boolean => {
+		if (overPage() || !writable) return false;
+		if ((direction === "undo" ? undoText : redoText) === null && !movesOnTheirWay()) {
+			setAnnouncement(`Nothing to ${direction}.`);
+		} else undoMove(direction, true);
+		return true;
+	};
 	useShortcuts({
+		"move.undo": undoKey("undo"),
+		"move.redo": undoKey("redo"),
 		"select.toggle": toggleKey,
 		"select.down": extendKey,
 		"select.up": extendKey,
@@ -1101,6 +1163,13 @@ export function ProjectIssues({
 						{!writable || savedView !== undefined || scope !== "all" || !hasIssues ? null : (
 							<SaveViewButton projectUid={project.uid} project={ref} state={viewState} />
 						)}
+						{!writable || !undoShown ? null : (
+							<UndoButtons
+								undo={undoText}
+								redo={redoText}
+								onRun={(direction) => undoMove(direction, false)}
+							/>
+						)}
 						{saved === undefined || !writable ? null : (
 							<SavedViewActions
 								// Another view starts from its own revision.
@@ -1159,6 +1228,23 @@ export function ProjectIssues({
 							)}
 							{bulk === null ? null : (
 								<BulkNotice run={bulk} onRetry={retryBulk} onDismiss={dismissNotice} />
+							)}
+							{undoReport === null ? null : (
+								<UndoNotice
+									report={undoReport}
+									link={undoLink}
+									onRun={(direction, turn) => undoMove(direction, false, turn)}
+									onDismiss={dismissUndo}
+								/>
+							)}
+							{/* The board shows it under its card; a list undoes status changes too. */}
+							{board || moveNotice === null ? null : (
+								<div data-move-notice={moveNotice.ref} className="mx-4 my-1">
+									<FieldNoticeView
+										notice={{ ...moveNotice, field: "status" }}
+										onDismiss={dismissMove}
+									/>
+								</div>
 							)}
 							{manual || !writable || !hasIssues ? null : (
 								<SortedNote sort={sort} onManual={() => setSort(MANUAL)} />
@@ -1441,6 +1527,143 @@ function LayoutSwitch({
 				</button>
 			))}
 		</fieldset>
+	);
+}
+
+const UNDO_ICON: Readonly<Record<Direction, LucideIcon>> = { undo: Undo2, redo: Redo2 };
+
+/**
+ * Undo and Redo of this page's moves (SHIP-240), in the header once there is one, so a move never shifts the list or
+ * board. A button with nothing left to do stays, dimmed, so focus on it isn't lost.
+ */
+function UndoButtons({
+	undo,
+	redo,
+	onRun,
+}: {
+	/** The move each takes, in words (`moving ATL-44 to Review`); null when there is none. */
+	undo: string | null;
+	redo: string | null;
+	onRun: (direction: Direction) => void;
+}): ReactElement {
+	const mac = /Mac|iPhone|iPad/.test(navigator.platform);
+	const buttons = [
+		{ direction: "undo", name: "Undo", what: undo },
+		{ direction: "redo", name: "Redo", what: redo },
+	] as const;
+	return (
+		<fieldset aria-label="Undo and redo" data-undo-buttons="" className="flex items-center">
+			{buttons.map(({ direction, name, what }) => {
+				const Icon = UNDO_ICON[direction];
+				const label = what === null ? `Nothing to ${direction}` : `${name} ${what}`;
+				const keys = shortcutOf(`move.${direction}`);
+				return (
+					<Button
+						key={direction}
+						size="icon"
+						variant="ghost"
+						data-undo={direction}
+						aria-label={label}
+						aria-disabled={what === null}
+						title={keys === null ? label : `${label} (${shortcutWords(keys, mac)})`}
+						onClick={() => {
+							if (what !== null) onRun(direction);
+						}}
+						className={cn(what === null && "cursor-default opacity-50 hover:bg-transparent")}
+					>
+						<Icon aria-hidden="true" strokeWidth={1.5} />
+					</Button>
+				);
+			})}
+		</fieldset>
+	);
+}
+
+/**
+ * What an undo or redo did (SHIP-240), where a bulk edit says what it did: the live region says the same words, so
+ * this has no role of its own. It goes by itself, unless it has more to read or holds focus. Its link takes the moves it
+ * is about the other way, and shows only while it can; focus the link held then goes to Dismiss.
+ */
+function UndoNotice({
+	report,
+	link,
+	onRun,
+	onDismiss,
+}: {
+	report: UndoReport;
+	link: Direction | null;
+	onRun: (direction: Direction, turn: number) => void;
+	onDismiss: () => void;
+}): ReactElement {
+	const box = useRef<HTMLDivElement>(null);
+	const stays = report.details.length > 0;
+	useEffect(() => {
+		if (stays) return;
+		const timer = setInterval(() => {
+			if (box.current?.contains(document.activeElement) !== true) onDismiss();
+		}, BULK_DONE_MS);
+		return () => clearInterval(timer);
+	}, [stays, onDismiss]);
+	const { turn } = report;
+	const dismiss = useRef<HTMLButtonElement>(null);
+	const linkFocused = useRef(false);
+	useEffect(() => {
+		// A focused link that goes sends no blur.
+		if (link !== null || !linkFocused.current) return;
+		linkFocused.current = false;
+		dismiss.current?.focus();
+	}, [link]);
+	const Icon = report.failed ? AlertTriangle : UNDO_ICON[report.direction];
+	return (
+		<div
+			ref={box}
+			data-undo-notice={report.failed ? "failed" : report.direction}
+			className="mx-4 mt-2 flex items-start gap-2 rounded-sm border px-2.5 py-2 text-[13px] animate-in fade-in [animation-duration:150ms]"
+		>
+			<Icon
+				className={cn(
+					"mt-0.5 size-3.5 shrink-0",
+					report.failed ? "text-destructive" : "text-muted-foreground",
+				)}
+				strokeWidth={1.5}
+				aria-hidden="true"
+			/>
+			<div className="flex min-w-0 flex-1 flex-col gap-1">
+				<p className="wrap-anywhere">{report.message}</p>
+				{report.details.length === 0 ? null : (
+					<ul className="flex max-h-40 list-disc flex-col gap-1 overflow-y-auto pl-4 text-muted-foreground">
+						{report.details.map((detail) => (
+							<li key={detail}>{detail}</li>
+						))}
+					</ul>
+				)}
+			</div>
+			{link === null || turn === null ? null : (
+				<button
+					type="button"
+					data-undo-notice-run={link}
+					onClick={() => onRun(link, turn)}
+					onFocus={() => {
+						linkFocused.current = true;
+					}}
+					onBlur={() => {
+						linkFocused.current = false;
+					}}
+					className="rounded-sm underline underline-offset-4 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+				>
+					{link === "redo" ? "Redo" : "Undo"}
+				</button>
+			)}
+			<button
+				ref={dismiss}
+				type="button"
+				onClick={onDismiss}
+				aria-label="Dismiss"
+				className="rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 focus-visible:outline-solid"
+			>
+				<X className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+			</button>
+		</div>
 	);
 }
 

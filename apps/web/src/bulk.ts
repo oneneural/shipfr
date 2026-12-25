@@ -1,5 +1,5 @@
 import { answerLost } from "@shipfr/client";
-import type { BulkChange, IssueBulkEdit, IssueList, Outcome } from "@shipfr/contracts";
+import type { BulkChange, IssueBulkEdit, IssueList, IssueStatus, Outcome } from "@shipfr/contracts";
 import type { QueryClient } from "@tanstack/react-query";
 import { useSyncExternalStore } from "react";
 import { issuesQuery, NO_FOLDER, service } from "./api.ts";
@@ -20,6 +20,8 @@ import {
 	reportFailed,
 	reportText,
 } from "./selection.ts";
+import { viewStates } from "./statuses.ts";
+import { beginMove, type MoveStep, moveKey, reopens } from "./undo.ts";
 
 /**
  * A bulk edit from the web (ADR 0031, SHIP-337.10): the picked issues of a project's list or board changed at once
@@ -142,6 +144,10 @@ export async function runBulk(
 		return;
 	}
 	const save = beginProjectSave();
+	// A bulk status change is one move, which the list or board can undo (`undo.ts`).
+	const tracked = change.status === undefined ? null : beginMove(projectUid);
+	const moved: MoveStep[] = [];
+	const states = viewStates(queryClient.getQueryData<IssueList>(listKey)?.states);
 	const calls = bulkCalls(scoped);
 	const reports: BulkReport[] = [];
 	let lost = false;
@@ -159,13 +165,45 @@ export async function runBulk(
 			break;
 		}
 		reports.push(bulkReport(outcome.value, call));
+		if (change.status !== undefined) {
+			moved.push(...movedSteps(outcome.value, rows, change.status, states));
+		}
 		patchRows(queryClient, listKey, outcome.value);
 	}
+	tracked?.landed(moved);
 	const report = joinReports(reports);
 	void queryClient.invalidateQueries({ queryKey: ["project", projectUid] });
 	if (!reportFailed(report)) save.saved();
 	else save.failed(reportText(report), lost);
 	done(report);
+}
+
+/** The status moves a bulk edit made, from the rows as the page held them: what an undo takes back. */
+function movedSteps(
+	result: IssueBulkEdit,
+	rows: IssueList["issues"],
+	status: IssueStatus,
+	states: IssueList["states"] & object,
+): MoveStep[] {
+	const byUid = new Map(rows.map((row) => [row.uid, row]));
+	return result.items.flatMap((item) => {
+		const now = item.issue;
+		const row = now?.uid == null ? undefined : byUid.get(now.uid);
+		if (item.result !== "changed" || now === null || row === undefined) return [];
+		const rank = now.rank ?? null;
+		return [
+			{
+				issue: moveKey(row),
+				uid: row.uid,
+				label: row.id ?? item.ref,
+				from: { status: row.status, rank },
+				to: { status, rank },
+				order: null,
+				// The bulk's answer doesn't name a reopen's review: the move says whether there was one.
+				reopened: reopens(states, row.status, status) ? { review: null } : null,
+			},
+		];
+	});
 }
 
 /** The changed rows show their new values and revisions at once; the read after brings the rest (an epic, a cycle). */

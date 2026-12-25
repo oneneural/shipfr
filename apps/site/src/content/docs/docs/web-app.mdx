@@ -32,6 +32,11 @@ The web app works the same on macOS, Linux and, from version `0.13.0-beta.2`, Wi
 - **Home and My work:** what needs attention, what is ready and what changed across every project, and your issues across them.
 - **Inbox:** the questions and decisions agents asked you, across every project, answered in place (an option and Enter, or your text), withdrawn with a reason, or read once resolved; with the plans in review that wait for your approval. The sidebar counts what waits (G then N). `shipfr inbox` lists the same in a terminal.
 - **Issues:** a project's issues grouped by workflow state, filtered and sorted, as a list or a board. Drag (or ⌥ ↑ ↓) to put issues in order; drag a card to another column to change its status where the workflow allows. Pick several with `X`, Shift-click or ⌘A and change their status, priority, assignee, labels, milestone, epic, cycle or release at once from the bar (or `S`, `P`, `A`); an issue someone changed meanwhile fails alone, with Retry failed.
+- **Undo a move** with ⌘Z (Ctrl+Z) or Undo above the issues: the last issue you dragged, reordered or gave another status goes back where it was, a bulk status change all at once. ⌘⇧Z (Ctrl+Shift+Z) moves it again.
+  - It is a new move, so the workflow can refuse it, as when going back into a status needs a claim.
+  - If someone else moved the issue since, it stays where they put it and the page says who or what moved it.
+  - Undoing a move out of Done leaves the reopen on record, and evidence from before it stale.
+  - The page remembers its last 50 moves in one project, until you reload it.
 - **An issue** opens as a full page or in a pane beside the list: its body rendered as Markdown (safely: no HTML, remote images or unsafe links; local images show, see [Images in docs and issues](/docs/docs-and-decisions/#images-in-docs-and-issues)), criteria you can tick, sub-issues, milestone, links, claims and comments.
 - **Edit in place:** title, status, priority, assignee, delegate, epic, cycle, release and labels. A field someone else changed since you opened it shows both values; nothing is overwritten silently ([ADR 0020](https://github.com/oneneural/shipfr/blob/main/docs/adr/0020-browser-writes.md)).
 - **Backlog, Blocked, Milestones, Epics, Cycles and Releases (each once a project has one), Changelog, Docs, Overview and Projects** views, and search across issues, documents and comments (`/`). The Projects view creates a project or adds a folder you have, and archives or unarchives one from its row's actions menu; a project's Overview and Docs mount and unmount doc folders.
@@ -62,6 +67,7 @@ A move shows at once, in every open browser. If ShipFR can't make it, the list g
 - ⌘K (Ctrl+K) opens the command palette.
 - `?` lists every shortcut.
 - `C` creates an issue.
+- ⌘Z (Ctrl+Z) undoes the last move, and ⌘⇧Z (Ctrl+Shift+Z) redoes it. In a text field they undo your typing, as always.
 - G then a letter goes to a view, and G then `,` to settings.
 
 ## Settings

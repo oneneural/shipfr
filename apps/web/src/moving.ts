@@ -1,12 +1,13 @@
 import { answerLost } from "@shipfr/client";
-import type {
-	EditIssueInput,
-	IssueEdit,
-	IssueList,
-	IssueListItem,
-	IssueShow,
-	IssueStatus,
-	Outcome,
+import {
+	type EditIssueInput,
+	type IssueEdit,
+	type IssueList,
+	type IssueListItem,
+	type IssueShow,
+	type IssueStatus,
+	isRetryable,
+	type Outcome,
 } from "@shipfr/contracts";
 import { hashKey, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -22,6 +23,7 @@ import {
 import { issueRef } from "./issues.ts";
 import { beginSave } from "./saves.ts";
 import { statusLabel } from "./statuses.ts";
+import { beginMove, moveKey as keyOf, type MoveEnd, type Place, type Reversal } from "./undo.ts";
 import { enqueueWrite } from "./write-queue.ts";
 
 /** How long a refused move's notice stays: long enough to read its reasons. */
@@ -39,8 +41,14 @@ export interface StatusMoves {
 	/**
 	 * Puts the card in the column of `status` at once and writes the status under the revision the page read (ADR
 	 * 0020). `seen` is the status the person saw when they moved it: a change that landed since is never written over.
+	 * `reversal` is an undo's or a redo's (`undoing.ts`): its own check stops it too, and it is told how it ended.
 	 */
-	readonly move: (row: IssueListItem, status: IssueStatus, seen: IssueStatus | null) => void;
+	readonly move: (
+		row: IssueListItem,
+		status: IssueStatus,
+		seen: IssueStatus | null,
+		reversal?: Reversal,
+	) => void;
 	readonly notice: MoveNotice | null;
 	readonly dismiss: () => void;
 }
@@ -51,11 +59,6 @@ interface Pending {
 	readonly status: IssueStatus;
 }
 
-/** A row's identity across reads: its UID, which a renamed file keeps, else its file. */
-function keyOf(row: Pick<IssueListItem, "uid" | "file">): string {
-	return row.uid ?? `file:${row.file}`;
-}
-
 /**
  * Moving cards between the board's columns (SHIP-289.4): a column move is the status edit the pane's status menu makes
  * (`editIssue` with `status`, ADR 0020), so it follows the same rules as `editing.ts`. The card moves at once, and the
@@ -64,7 +67,7 @@ function keyOf(row: Pick<IssueListItem, "uid" | "file">): string {
  * reads the issue again: with the status unchanged it goes again (answer 1-A); otherwise the move stops. A lost answer
  * goes once more with the same key. A move that fails for any reason puts the card back in the column the service
  * gives, and `notice` says why, with each reason a gate gave. Nothing is ever written over a status the page hasn't
- * shown.
+ * shown. A move that lands goes into the page's history, so it can be undone (`undo.ts`).
  */
 export function useStatusMoves(projectUid: string): StatusMoves {
 	const queryClient = useQueryClient();
@@ -137,23 +140,51 @@ export function useStatusMoves(projectUid: string): StatusMoves {
 	}, []);
 
 	const move = useCallback(
-		(row: IssueListItem, status: IssueStatus, seen: IssueStatus | null): void => {
+		(
+			row: IssueListItem,
+			status: IssueStatus,
+			seen: IssueStatus | null,
+			reversal?: Reversal,
+		): void => {
 			const ref = row.id ?? row.uid;
-			if (ref === null || status === seen) return;
+			const list = queryClient.getQueryData<IssueList>(listKey);
+			if (ref === null || status === seen || list === undefined) {
+				reversal?.end({ landed: false, why: "refused", message: "", reasons: [] });
+				return;
+			}
 			const label = row.id ?? ref;
 			const key = keyOf(row);
-			const list = queryClient.getQueryData<IssueList>(listKey);
-			if (list === undefined) return;
 			// With nothing pending, the page shows the service's list as it is.
 			if (pending.current.length === 0) {
 				server.current = new Map(list.issues.map((each) => [keyOf(each), each]));
 			}
 			// A read on its way would put the old status back over the new one.
 			void queryClient.cancelQueries({ queryKey: listKey });
+			/** The issue's rank as the page has it: its moves in the order patch the list with their answers. */
+			const rankNow = (): string | null =>
+				queryClient.getQueryData<IssueList>(listKey)?.issues.find((each) => keyOf(each) === key)
+					?.rank ?? null;
+			/** Why a reversal must stop, by the row the service last gave: read again before it is believed. */
+			const stopped = (): string | null => {
+				const now = server.current.get(key);
+				if (reversal === undefined || now === undefined) return null;
+				return reversal.stop({ status: now.status, rank: rankNow(), revision: now.revision });
+			};
 			const entry: Pending = { key, status };
-			pending.current.push(entry);
-			setRow(row, { status });
+			// A card the page already shows elsewhere stays there until a fresh read says the reversal may go.
+			const waits = stopped() !== null;
+			if (!waits) {
+				pending.current.push(entry);
+				setRow(row, { status });
+			}
 			setNotice(null);
+			const tracked = reversal === undefined ? beginMove(projectUid) : null;
+			let ended = false;
+			const end = (how: MoveEnd): void => {
+				if (ended) return;
+				ended = true;
+				reversal?.end(how);
+			};
 			const save = beginSave(projectUid, label);
 			const states = list.states;
 			const target = statusLabel(status, states);
@@ -169,18 +200,24 @@ export function useStatusMoves(projectUid: string): StatusMoves {
 			 */
 			const putBack = (
 				refusal: EditRefusal,
-				end: "failed" | "lost" | "conflict" = "failed",
+				how: "failed" | "lost" | "conflict" | "refused" = "failed",
 			): void => {
 				answered();
 				if (!superseded()) setRow(row, { status: server.current.get(key)?.status ?? seen });
 				void queryClient.invalidateQueries({ queryKey: ["project", projectUid] });
-				setNotice({ ref: issueRef(row), ...refusal });
-				if (end === "conflict") save.conflict(refusal.message);
-				else save.failed(refusal.message, end === "lost");
+				if (reversal?.several !== true) setNotice({ ref: issueRef(row), ...refusal });
+				if (how === "conflict") save.conflict(refusal.message);
+				else save.failed(refusal.message, how === "lost");
+				end({
+					landed: false,
+					why: how === "conflict" ? "changed" : how === "refused" ? "refused" : "unsent",
+					message: refusal.message,
+					reasons: refusal.reasons,
+				});
 			};
 			const failed = (message: string): EditRefusal => ({ kind: "failed", message, reasons: [] });
 
-			enqueueWrite(projectUid, ref, async () => {
+			const write = async (): Promise<void> => {
 				/** After a stale revision: the revision to send again, or null when the move stopped. */
 				const recheck = async (): Promise<string | null> => {
 					const fresh = await queryClient
@@ -196,6 +233,12 @@ export function useStatusMoves(projectUid: string): StatusMoves {
 					}
 					const before = server.current.get(key);
 					if (before !== undefined) server.current.set(key, { ...before, ...fresh.issue });
+					const place: Place = { status: fresh.issue.status, rank: fresh.issue.rank ?? null };
+					const why = reversal?.stop({ ...place, revision: fresh.issue.revision }) ?? null;
+					if (why !== null) {
+						putBack(failed(why), "conflict");
+						return null;
+					}
 					const next = afterStale(seen, status, fresh.issue.status);
 					if (next === "resend" && fresh.issue.revision !== null) return fresh.issue.revision;
 					if (next === "done") {
@@ -222,12 +265,16 @@ export function useStatusMoves(projectUid: string): StatusMoves {
 					return null;
 				};
 
-				const start = firstSend(server.current.get(key) ?? null, "status", seen);
+				const start =
+					stopped() === null
+						? firstSend(server.current.get(key) ?? null, "status", seen)
+						: ({ kind: "recheck" } as const);
 				if (start.kind === "no_revision") {
 					putBack(
 						failed(
 							`ShipFR can't tell which version of ${label} this page shows, so it wasn't moved.`,
 						),
+						"refused",
 					);
 					return;
 				}
@@ -246,13 +293,30 @@ export function useStatusMoves(projectUid: string): StatusMoves {
 						const before = server.current.get(key);
 						if (before !== undefined)
 							server.current.set(key, { ...before, status, revision: written });
-						setRow(row, { revision: written });
+						setRow(
+							row,
+							waits && !superseded() ? { status, revision: written } : { revision: written },
+						);
 						save.saved();
 						// A move out of Done reopened it (ADR 0026): the notice says what that did.
 						const { reopen } = outcome.value;
-						if (reopen !== undefined) {
+						if (reopen !== undefined && reversal?.several !== true) {
 							setNotice({ ref: issueRef(row), ...reopenNotice(reopen, label, target) });
 						}
+						const reopened = reopen === undefined ? null : { review: reopen.review };
+						const rank = outcome.value.issue.rank ?? null;
+						tracked?.landed([
+							{
+								issue: key,
+								uid: row.uid,
+								label,
+								from: { status: seen, rank },
+								to: { status, rank },
+								order: null,
+								reopened,
+							},
+						]);
+						end({ landed: true, rank, reopened });
 						return;
 					}
 					const { error } = outcome;
@@ -269,13 +333,20 @@ export function useStatusMoves(projectUid: string): StatusMoves {
 						);
 						return;
 					}
-					putBack(editRefusal(error, label));
+					putBack(editRefusal(error, label), isRetryable(error.code) ? "failed" : "refused");
 					return;
 				}
 				if (revision !== null) {
 					putBack(failed(`${label} kept changing while it was moved, so it wasn't. Try again.`));
 				}
-			});
+			};
+			enqueueWrite(projectUid, ref, () =>
+				write().finally(() => {
+					// Whatever ended it, what waits for this move goes on.
+					tracked?.dropped();
+					end({ landed: false, why: "unsent", message: "", reasons: [] });
+				}),
+			);
 		},
 		[queryClient, projectUid, listKey, setRow, send],
 	);

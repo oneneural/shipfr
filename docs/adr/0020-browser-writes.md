@@ -280,3 +280,12 @@ The browser may create and edit epics, cycles and releases, ship and roll back r
 ## 2026-12-25: the browser moves milestones in the order (SHIP-347.1)
 
 `rankMilestone` joins the browser's list: it puts a milestone in the project's order of them ([ADR 0018](0018-manual-order.md#2026-12-25-milestones-keep-a-manual-order-ship-3471)), as `rankIssue` does an issue. The checks are the other writes'. The service sets `actor` to the user it runs as, replacing any the page sent. `createMilestone` and `editMilestone` still need the token.
+
+## 2026-12-25: the browser undoes its moves (SHIP-240)
+
+No method joins the browser's list. Undoing or redoing a move of an issue is a new `editIssue`, `rankIssue` or, for a bulk change, one `editIssue` an issue, under the same checks as any move, so a gate or a claim refuses it alike and it is on record like one.
+
+- **The history is the page's:** kept in memory, never stored, and gone with a reload.
+- **It never writes over a change:** it goes only while the issue's status and rank are both what the move left, under the revision read.
+- **What a move did besides stays:** an undone reopen keeps its review, and evidence from before it stays stale ([ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md)).
+
