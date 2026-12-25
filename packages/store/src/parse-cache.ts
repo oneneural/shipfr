@@ -45,7 +45,7 @@ export function createParseCache(maxBytes: number = PARSE_CACHE_BYTES): ParseCac
 					return kept.source;
 				}
 			}
-			const source = freeze(parseSource(bytes));
+			const source = freeze(ownCopy(parseSource(bytes)));
 			if (bytes.length > maxBytes) return source;
 			entries.set(path, { revision, size: bytes.length, source });
 			total += bytes.length;
@@ -59,6 +59,16 @@ export function createParseCache(maxBytes: number = PARSE_CACHE_BYTES): ParseCac
 			return { entries: entries.size, bytes: total };
 		},
 	};
+}
+
+/**
+ * The parse with every string its own (SHIP-148.6). V8 makes a long enough string cut from a file's text a slice of it,
+ * which keeps the whole text in memory for as long as the slice is kept, so one such field in a kept parse keeps its
+ * file's text. Slicing or trimming the field again gives another slice; `structuredClone` writes the characters out and
+ * reads new strings back (a heap snapshot shows it). It takes the whole parse, so a field added later is copied too.
+ */
+function ownCopy(source: ParsedSource): ParsedSource {
+	return structuredClone(source);
 }
 
 /** Freezes a parse and every object and array in its data. The key-lines map is read-only by its type. */
