@@ -145,7 +145,7 @@ The API's version is `1.3`: `API_VERSION` in `@shipfr/contracts`, a major and a 
   Otherwise it is `422 api.version_unsupported` (`schema_unsupported`, CLI exit 5), `details: { requested, supported: "1.3" }`, hint "This program needs a newer ShipFR: upgrade it, or use the program's version for API 1.3.", and nothing runs.
   A value that isn't two whole numbers is `400 invalid_input`, `details.field: "ShipFR-API-Version"`. Without the header nothing is checked.
 - **Where it is checked:** after the owner, Host, Origin, peer, URL and token checks, and before the read-only check and the body, on every route under `/v1/`.
-- **`@shipfr/client`** sends `ShipFR-API-Version: 1.3` on the event stream and on every request but the status and the stop, which a service of any 1.x must answer so that an upgraded `shipfr` can restart it. ShipFR's own CLI and MCP also keep requiring the service's exact shipfr version (`service.version_mismatch`); the header is for every other program.
+- **`@shipfr/client`** sends `ShipFR-API-Version: 1.3`, or an older service's own version (`apiVersion`), on the event stream and on every request but the status and the stop, which a service of any 1.x must answer so that an upgraded `shipfr` can restart it. ShipFR's own CLI and MCP work with any service of their API major ([the rule](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-26-a-service-of-another-version-ship-421)), and look in `API_SINCE` (`@shipfr/contracts`) for what an older one lacks. A change that adds a method, an input key or an input value adds it there.
 
 **1.3** adds no method: a page may call `issueContext` ([ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-26-the-browser-reads-an-issues-context-pack-ship-419)).
 

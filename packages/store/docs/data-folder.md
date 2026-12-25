@@ -586,12 +586,13 @@ For [the import](../../core/docs/import.md#the-import), core plans every byte an
 
 ## The service's files
 
-The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.md)) keeps three files in `service/` in the data folder:
+The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.md)) keeps three files in `service/`, and a fourth while one service replaces another, in the data folder:
 
 | File | Holds | Written |
 | --- | --- | --- |
 | `service.lock` | The session, pid, host, start time and [computer](#whose-lock-it-is) | O_EXCL when the service starts (on Windows a lock still being removed is tried again for about 1 s), removed last when it stops |
-| `service.json` | The record clients use: `schema_version` 1, the session, pid, host, `address` (`http://127.0.0.1:<port>`, also when the service listens on the network), `port`, the bearer `token`, the `read_token` ([ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#the-read-token-ship-190-call-1): a second bearer that calls only the reads; absent from an older service's record, which still reads) and the `version` | Atomically (temp, fsync, rename) once the port is bound; removed first when it stops |
+| `service.json` | The record clients use: `schema_version` 1, the session, pid, host, `address` (`http://127.0.0.1:<port>`, also when the service listens on the network), `port`, the bearer `token`, the `read_token` ([ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#the-read-token-ship-190-call-1): a second bearer that calls only the reads; absent from an older service's record, which still reads), the `version`, its `api_version`, and `started`: `background` (whether ShipFR started it in the background itself), `idle_ms`, `projects_home` and `home`, which a replacement keeps | Atomically (temp, fsync, rename) once the port is bound; removed first when it stops |
+| `replacing.json` | Only while a newer ShipFR replaces an older service ([ADR 0004](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-26-a-service-of-another-version-ship-421)): the old service's session, pid, version, port and `started`, who asked, and when. No token | O_EXCL before the old service is asked to stop; removed once the new one runs. One over 2 minutes old is ignored, and the next replacement takes its place |
 | `service.log` | One line each, through the funnel ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#private-logs-ship-105-call-6)): the start and stop lines, errors, an uncaught error's `crash` line and a library's `console` or Node's `warning` lines, secrets masked, at most 500 characters of message; never a request, a file's content or the token | Replaced at each start |
 
 - **Private whatever the data folder's mode:** `service/` is created 0700, and on every start it must be a folder (not a link) owned by this user, or the start fails; a looser mode is set back to 0700. The three files are 0600. The data folder itself is still created 0700 when missing.

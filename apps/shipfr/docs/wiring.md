@@ -70,7 +70,9 @@ It runs in-process instead when:
 - nothing listens at its address (the request was never sent);
 - the service refused the call because it is stopping (`details.reason: "stopping"`: it never ran);
 - the connection closed with no answer and the service's files show it stopped cleanly (`closedUnanswered` and `stoppedCleanly`): a clean stop never cuts a call it ran ([HTTP API](../../../packages/service/docs/http-api.md#lifecycle));
-- the service is another version, with a `service.version_mismatch` warning.
+- the service has another API major, or is older and lacks this call, with a `service.version_mismatch` warning.
+
+A newer service is used as it is, and an older one at its own API version, with a warning ([`older-service.ts`](#srcolder-servicets)). No command replaces it.
 
 Any other call that was sent and lost its answer is reported, never run again: it may have been applied.
 
@@ -78,6 +80,10 @@ A [read-only](../../../packages/cli/docs/output.md#read-only) run (`--read-only`
 The CLI switches to it once Commander has parsed the global flag; the in-process calls `SHIPFR_PROJECTS_HOME` makes go through the service too.
 
 `shipfr project check` is no `ShipfrApi` call: `compose.ts` gives the CLI `checkProject`, core's check over the content store, the `.shipfr/` listing, doctor's seal check (`createSealChecks`), and the registry and Git reader to find the project of a folder with no descriptor, always in this process, read-only runs included. It reads the registry and uses no index, lock or runtime store, so nothing in the data folder changes ([ADR 0037](../../../docs/adr/0037-the-published-file-format-its-corpus-schemas-and-project-check.md#shipfr-project-check-call-3)).
+
+### `src/older-service.ts`
+
+What every client shares about a service of another version ([ADR 0004](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-26-a-service-of-another-version-ship-421)): how it fits (`fitOf`, core's `serviceFit` over the record, or the service's status when the record doesn't say its API), whether it lacks a call (`lacks`), and the words that say it is older, why it was left and what to do.
 
 ### `src/service-control.ts`
 
@@ -88,6 +94,10 @@ Runs the `service` commands:
 - `open` starts the service when none runs, reads the project the folder (or `--project`) names and answers the board's address on that project's page; there is no sign-in ([ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)).
 - `status` and `stop` ask the running service. `stop` answers only once the service's pid has exited (`isProcessAlive`, polled for up to 60 s, since closing its file watchers can block for that long on a busy macOS).
 - `start` and `stop` remove files a stopped service left.
+- `replaceOlder` replaces an older service, or says why it stays ([the rule](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-26-a-service-of-another-version-ship-421)). `start` and `open` use it, and MCP through `mcp-api.ts`.
+  It writes `service/replacing.json` with O_EXCL, so one process does it at a time, stops the service with that service's own token, and starts the next one.
+  Whichever process starts the next service reads that note, so it gets the old one's port and settings and none of the starter's own `SHIPFR_*` variables or home (`handoverEnv`). The new service logs what it replaced and removes the note.
+  `SHIPFR_SERVICE_BACKGROUND` is how a background start tells the service that ShipFR started it. Nothing else sets it.
 - `set` writes the port and network settings in `config.json` (the store's `createServiceSettings`) and compares them with a running service's to say whether it needs a restart ([ADR 0022](../../../docs/adr/0022-the-service-can-listen-on-the-local-network.md)).
   `start` and `--foreground` read them at every start: the port when neither `--port` nor `SHIPFR_SERVICE_PORT` gives one, and `network` for `runService`.
   When a background start's service exits on a taken port, `start` answers the same `port_in_use` error the service logged, and on a refused one (EACCES) the same `port_reserved` error.
@@ -109,7 +119,8 @@ The `ShipfrApi` the MCP server gets: always through the service, never in-proces
 
 - Each call reads the record. With none or a stale one, it starts the service through `ServiceControl`, and a call that never ran is sent once more: never sent, refused by a stopping service (after its record is gone, up to 5 s), or cut off with no answer by a clean stop, as the CLI judges it.
 - A keyed write or a holder's claim call whose answer was lost is sent once more too, after the service that lost it answers its status again or is gone (up to 5 s).
-- A running service of another version is the error `service.version_mismatch`.
+- An older service is replaced when it may be, once for all calls that wait, and looked at again at most every 30 s. One that stays is used at its own API version, and a call it lacks is `service.version_mismatch`, unsent. A newer one is used as it is; another API major is `service.version_mismatch`.
+- `mcp doctor` itself never replaces a service, but the `mcp start` it runs is a real one, and may.
 - With `readOnly` ([ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md)), every call and status poll carries the record's `read_token`, never its `token`; a record without one is `service.version_mismatch` (`details.reason: "no_read_token"`).
 
 ### `src/mcp-control.ts`

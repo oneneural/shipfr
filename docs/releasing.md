@@ -45,9 +45,12 @@ A version without a pre-release part (`1.0.0`) needs the maintainers' agreement 
   Run it in any pull request that changes how a captured screen looks, too. It is never part of `pnpm check` or the smoke test.
 - **The site's docs.** Update the pages for what this release ships, so the site shows it as released ([apps/site](../apps/site/README.md#write-the-docs)). `git grep -nE "<ComingSoon|next release" apps/site/src/content` lists each place.
   Remove `<ComingSoon />` from its section, delete the words "from the next release" (with the comma or brackets around them) from a sentence, and delete each aside that starts "until the next release" whole: it describes the release before this one.
-- **The upgrade.** Try it as a person would, in a throwaway `HOME`, `SHIPFR_HOME` and npm prefix: install the last release's tarball, make a project with a claim and a backup, and leave its service running.
-  Install the packed new version over it, then run `shipfr service stop` and `shipfr service start`: the old service ends and the new one starts.
-  The project's files keep their bytes, the claim still holds, and the backup restores in a second home (`shipfr backup restore <file> --into <folder>`). No test runs the last release's service, so only this step finds a break between the two.
+- **The upgrade.** Run the last release and this one against each other, once this one is packed: `pnpm release:upgrade <the last release's .tgz>`.
+  It takes a real agent session of each across the other's service, in throwaway homes, and says what it saw. `pnpm check` can't run it, since it needs the released tarball.
+  Then try it as a person would, in a throwaway `HOME`, `SHIPFR_HOME` and npm prefix: install the last release's tarball, make a project with a claim and a backup, leave its service running, install the packed version over it and run `shipfr service start`.
+  With the claim live it says the service is older and leaves it. After `shipfr issue release` it replaces it (one from 0.13.0-beta.4 or earlier it always leaves: `shipfr service stop` first).
+  The project's files keep their bytes, and the backup restores in a second home (`shipfr backup restore <file> --into <folder>`).
+- **The recorded session.** Record the last release's agent session if `apps/shipfr/test/fixtures/sessions/` has none for it: `pnpm release:upgrade <the last release's .tgz> --record`. Every later build must answer it.
 - **The checks.** Merge it once CI passes and `pnpm check`, `pnpm release:pack` and `pnpm release:smoke` pass locally on its last commit, one at a time, and record the commands and their results with the release.
   The Release workflow runs them again on the tag, the smoke test on Ubuntu, Windows and macOS; running them first spares a failed tag.
   On a machine others share, run them as [below](#run-the-release-checks-on-a-busy-machine).

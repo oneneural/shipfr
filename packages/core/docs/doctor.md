@@ -86,6 +86,7 @@ What the copies checks judge ([ADR 0034](../../../docs/adr/0034-first-run-help-d
 
 - **CLI:** `shipfr doctor` runs `checkHealth` in its own process, never through the service (`routed-api.ts`), so it works with the service down and judges it from outside. It alone turns a report with a fail into `doctor.problems_found` (exit 5, `details.report`).
 - **HTTP:** `POST /v1/checkHealth` runs in the service's process, `ran_in: "service"`.
+- **`service/service` and versions:** a newer service of this API major is ok, and the line names both versions. An older one, or one of another major, warns.
 - **MCP:** `health_check` goes through the service when one of this version runs, and runs in the MCP server's own process (`ran_in: "mcp"`) otherwise. Unlike every other tool's call, it never starts the service itself (`mcp-api.ts`, the `local` route), though `mcp start` starts one in the background as it begins.
 
 ## Speed

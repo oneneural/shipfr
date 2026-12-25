@@ -119,7 +119,7 @@ Failure:
 - Every project record (`ProjectSummary`, `ProjectDetail`) has `archived_at`: when the project was archived on this machine (UTC, to the second), or null ([below](#archiving-and-unregistering-a-project)).
   `project list` marks an archived project `archived` and dims it on a terminal, a project whose folder can't be read `unavailable` (`state` `missing`), and counts the archived ones in its summary; `project show` adds an `Archived` line.
 - Every project record (`ProjectSummary`, `ProjectDetail`) has `git`: `{ "common_dir", "home_branch" }` as the registry records them for a checkout in Git, or null.
-- `meta.warnings` holds diagnostics with severity `warning` that didn't stop the command, such as `registry.duplicate_key`, `schema.unsupported` when `project add` or `project relocate` takes a newer-schema project read-only, or `service.version_mismatch` when a running service is another version,
+- `meta.warnings` holds diagnostics with severity `warning` that didn't stop the command, such as `registry.duplicate_key`, `schema.unsupported` when `project add` or `project relocate` takes a newer-schema project read-only, or `service.version_mismatch` when a running service is older than this `shipfr` or has another API major,
   so the command ran in-process (in text, one `warning:` line on stderr).
 - `hint` is never null for a known code: it is core's hint for the case, or the code's next step ([below](#every-error-names-the-next-step)).
   `details` is always an object; `validation.failed`, `schema.unsupported` (from a write) and `edit.refused` put the `file` and its `diagnostics` there, `conflict.stale_revision` the `file`, `expected_revision` and `current_revision`, `conflict.issue_exists` the `file`,
@@ -1582,7 +1582,7 @@ Setting the variable empty for one command (`SHIPFR_READ_ONLY= shipfr ...`) turn
 
 - **Every method call goes through the service** with its read token, never in-process: a read answers as usual, and every write answers `access.read_only` (exit 5) before it runs, so nothing is written. `issue next --claim` is a write; `issue next` alone is a read.
 - **The service is started** when none runs, as MCP starts it. A call it never ran (it stopped, or was stopping) is sent once more to a new one.
-- **A service of another version** is refused with `service.version_mismatch` (exit 6) instead of running in-process, and so is one whose record has no read token (from before it); the full token is never used instead. The hint asks the person you work with to run `shipfr service stop`.
+- **A service of another API major** is refused with `service.version_mismatch` (exit 6) instead of running in-process, as is a call an older service lacks, and so is one whose record has no read token (from before it); the full token is never used instead. The hint asks the person you work with to run `shipfr service stop`.
 - **The CLI's own writes** are refused by the CLI with `access.read_only`, `details: { command, access: "read", where: "cli" }`: `backup restore` (any mode, `--into` too), `backup trust`, `service set`, `service stop`, and `mcp setup --write` under the variable alone. `backup create --output` is refused with the review key (`details.reason: "review_key"`) and runs with `--no-review-key`.
 - **These run in this process,** reading: `doctor`, and the exports to a new file (`export archive`, `export site`, `backup create --output --no-review-key`, and `diagnostics --output`, which reads the diagnostics through the service). `service start`, `service status`, `open` and `completion` change no record and run as usual, and send only the read token, even to see that a service they start answers.
 - **`--output` names a new file only.** `export bundle --output` and `release changelog --output`, which replace their file in a normal run, refuse a file already there under read-only, a ShipFR record or any other: `export.exists` (exit 4), `details: { path, command, access: "read", where: "cli" }`, and the file is left as it was. The other exports never replace a file in any mode.
@@ -1655,7 +1655,7 @@ Only these differ:
 - Every list is paged, 50 rows when `limit` is left out: `project_list` adds `total` and `next_cursor` to `data`, and `issue_list` and `doc_list` are the [pages](#paging-a-list) of `issue list --limit` and `doc list --limit`.
   `issue_ready` is `issue ready`, 20 rows when `limit` is left out ([ready work](#ready-work)).
 - `issue_edit`, `issue_block` and `issue_unblock` require `expected_revision`. `issue_edit` doesn't take the blocked keys: blocks go through `issue_block` and `issue_unblock`.
-- MCP never runs in-process: a running service of another version is the error `service.version_mismatch`, not a warning, and nothing is written.
+- MCP never runs in-process: a running service of another API major, or a call an older service lacks, is the error `service.version_mismatch`, not a warning, and nothing is written.
 - `mcp start --read-only` (or with `SHIPFR_READ_ONLY`) serves a [read-only](#read-only) session: every tool listed, every write tool answering `access.read_only`, and `server_info.access` `read` ([the tools](../../mcp/docs/tools.md#read-only)).
 - A keyed `issue_create` or `issue_edit` (`idempotency_key`) whose answer was lost is sent once more; an unkeyed one never is.
   `issue_claim` (with `start` too), `issue_renew` and `issue_release` are sent once more too: a repeat by the same holder changes nothing more.
@@ -1727,7 +1727,9 @@ Both take `--json`; `mcp doctor` takes no `--project` (exit 2), since a client's
   `owner_check` is `enforced` when only this OS user reaches the service from this machine, `unavailable` where it can't be checked (a UID or Windows account the service can't tell, or an older service), and null when it isn't running ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#only-the-owner-reaches-the-service-ship-61-calls-2-3)); text shows `Owner check  enforced`, or `unavailable: another user on this machine can reach this service`.
 
 - Not running: `running: false` (exit 0), with `pid`, `address`, `version`, `api_version`, `started_at`, `uptime_seconds`, `requests` and `owner_check` null, and `stale: true` when a stopped service left its files (the next `start` or `stop` removes them). `requests` counts the requests the service answered before this one.
-- `service start` (`ServiceStart`): `outcome` (`started`, or `already_running` when one runs; nothing changed) and `status`.
+- `service start` (`ServiceStart`): `outcome` and `status`. `started`; `already_running` when one runs and nothing changed; or `restarted` when it replaced an older one, with `replaced` (its `version` and `pid`).
+  An older service it leaves running is `already_running` with a `service.version_mismatch` warning that says why and what changes it ([the rule](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-26-a-service-of-another-version-ship-421)).
+- `shipfr` in the status of `service start` and `service status` is the version and API version of the `shipfr` you ran. Where the service's version differs, text shows both: `Version  0.13.0 (this shipfr is 0.14.0)`.
 - `service stop` (`ServiceStop`): `outcome` (`stopped` or `not_running`), the `pid` and `address` it stopped (null when none), and `removed_stale` (files a stopped service left were removed).
 - `service set` (`service.set`, `ServiceSet`): `previous` and `settings` (each `{ port, network }`) and `restart_needed`, true when a running service listens otherwise than the new settings say.
   `--port auto` sets `port` back to null. Warnings: `service.restart_needed` (stop it, and the next start uses them), `service.port_not_set` (`network` on with no port: the address changes at every start).
@@ -2019,9 +2021,9 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
   Retryable once checked; `details.sent` says whether the request left.
 - `service.refused` (`store_unavailable`): the service refused the request: no or a wrong token (or, from a browser, no valid session), or a foreign Host or Origin, or on a network address a peer outside the local network; `details.reason` is `token`, `host`, `origin` or `peer`.
   The CLI reads the token from the service's own record, so this means another program's request or a record replaced by hand.
-- `service.version_mismatch` (`store_unavailable`): MCP, or the [read-only](#read-only) CLI: the running service is another version of ShipFR (or, read-only, has no read token: `details.reason: "no_read_token"`), so the call was not sent and nothing was written.
-  Run `shipfr service stop`; the next call starts this version.
-  For other CLI commands it is a warning and the command runs in-process.
+- `service.version_mismatch` (`store_unavailable`): MCP, or the [read-only](#read-only) CLI: the running service has another API major, is older and lacks this call (`details.reason: "older_service"`), or, read-only, has no read token (`"no_read_token"`), so the call was not sent and nothing was written.
+  The hint says what changes it: usually `shipfr service stop`, and the next call starts this version.
+  For other CLI commands it is a warning, as it is on an answer from an older service: a command that service lacks, or any with another API major, runs in-process.
 - `service.start_failed` (`io_failure`): `service start`: the service couldn't start (its port is taken, the data folder can't be written); `details.log_tail` has the log's last lines.
   A taken port has `details.reason: "port_in_use"`, `port` and `host`: the service never moves to another port.
   A port the system refuses (EACCES) has `details.reason: "port_reserved"`, `port` and `host`: on Windows the message names its excluded port ranges and the hint how to list them, elsewhere ports below 1024.

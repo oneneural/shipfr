@@ -63,9 +63,11 @@ They run every command in-process and check:
 
 The service suites (`service-*.test.ts`) start real services from the built binary:
 
-- the lifecycle, the network boundary, files left by a killed service, another version, the idle exit, and a start that outlives its shell;
+- the lifecycle, the network boundary, files left by a killed service, another API major, the idle exit, and a start that outlives its shell;
 - every command both ways with the same text, JSON, stderr, exit code and file bytes (`service-parity`);
 - the service and an in-process CLI racing one edit (`service-locks`);
+- a service of another version (`older-service`): a real service whose record is rewritten to say another release;
+- a released agent session replayed across a restart (`old-session`), from `test/fixtures/sessions/`, recorded with `pnpm release:upgrade <tarball> --record`;
 - the test teardown stopping a start that no lock names yet (`service-teardown`).
 
 `service-stop.test.ts` checks that `service stop` waits for the process to exit.
@@ -149,7 +151,7 @@ It also covers:
 - the service started on demand;
 - two agents sharing it and racing one edit;
 - a killed or idle-stopped service started again;
-- another version refused;
+- another API major refused;
 - stdout only protocol, and exit 0 when the client goes.
 
 ## No network
