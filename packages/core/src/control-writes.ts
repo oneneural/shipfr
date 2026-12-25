@@ -55,7 +55,7 @@ import { characters, isPersonVia, sameAsker } from "./requests.ts";
 import { wholeSeconds } from "./time.ts";
 import { isSingleLine } from "./values.ts";
 import { statesOf } from "./workflow.ts";
-import { decorate, gateWrite } from "./worktree.ts";
+import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 
 interface ControlPorts {
@@ -126,10 +126,7 @@ async function createControl(
 					// The author is not compared, as for requests.
 					input: { ref: input.ref, kind, reason: reason.value, idempotency_key: key.value },
 				};
-	return ports.locks.withProjectLock(project.uid, async () => {
-		// A paused project writes nothing and settles no journal entry (ADR 0008).
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		return decorate(
 			await journaledWrite<ControlCreate>(
 				ports,
@@ -365,9 +362,7 @@ export async function ackControl(
 						idempotency_key: key.value,
 					},
 				};
-	return ports.locks.withProjectLock(project.uid, async () => {
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		return decorate(
 			await journaledWrite<ControlAck>(ports, project, "control.ack", keyed, async (session) => {
 				const current = await viewProject(ports.content, entryOf(project));

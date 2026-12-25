@@ -461,6 +461,75 @@ describe("an entry registered before ADR 0008", () => {
 	});
 });
 
+describe("asking Git before the project lock (SHIP-401)", () => {
+	/** Notes whether each question to Git came under the lock, and runs `onLock` just before each hold. */
+	function watched(onLock: (hold: number) => void = () => undefined) {
+		const t = setup();
+		const { locks, git } = t.ports;
+		const asked: ("before" | "under")[] = [];
+		locks.beforeLock = () => onLock(locks.taken.length + 1);
+		const inspect = git.inspect.bind(git);
+		git.inspect = (folder) => {
+			asked.push(locks.held.size > 0 ? "under" : "before");
+			return inspect(folder);
+		};
+		const edit = () =>
+			t.api.editIssue({ scope: t.from(REPO), ref: "ATL-1", title: "Renamed", actor: "dana" });
+		return { ...t, asked, edit, holds: () => locks.taken.length };
+	}
+
+	it("never asks under the lock while HEAD stays where it was, whatever the write", async () => {
+		const t = watched();
+		value(await t.edit());
+		value(await t.api.createIssue({ scope: t.from(REPO), title: "Two" }));
+		value(await t.api.claimIssue({ scope: t.from(REPO), ref: "ATL-1", holder: A }));
+		value(await t.api.releaseClaim({ scope: t.from(REPO), ref: "ATL-1", holder: A }));
+		// A release asks twice: it reads the project first, for its warnings.
+		expect(t.asked).toStrictEqual(["before", "before", "before", "before", "before"]);
+		expect(t.holds()).toBe(4);
+	});
+
+	it("refuses a write whose checkout switched branch while it waited for the lock, writing nothing", async () => {
+		const t = watched((hold) => {
+			if (hold === 1) MemoryGit.switch(t.main, "feature");
+		});
+		const before = t.content.issues.get(REPO)?.get("ATL-1-one.md");
+		expect(error(await t.edit()).code).toBe("conflict.branch_switched");
+		expect(t.asked).toStrictEqual(["before", "before"]);
+		expect(t.content.issues.get(REPO)?.get("ATL-1-one.md")).toStrictEqual(before);
+	});
+
+	it("writes when the checkout came back to its home branch while the write waited", async () => {
+		const t = watched((hold) => {
+			if (hold === 1) MemoryGit.switch(t.main, "main");
+		});
+		MemoryGit.switch(t.main, "feature");
+		value(await t.edit());
+		expect(t.asked).toStrictEqual(["before", "before"]);
+	});
+
+	it("asks under the lock after three tries when HEAD never stays", async () => {
+		const t = watched((hold) => {
+			MemoryGit.switch(t.main, hold % 2 === 0 ? "main" : "feature");
+		});
+		value(await t.edit());
+		expect(t.asked).toStrictEqual(["before", "before", "before", "under"]);
+		expect(t.holds()).toBe(4);
+	});
+
+	it("asks under the lock when HEAD has no mark, or its mark is of another work tree than Git found", async () => {
+		const t = watched();
+		t.ports.git.unmarked = true;
+		value(await t.edit());
+		expect(t.asked).toStrictEqual(["under"]);
+
+		const u = watched();
+		u.ports.git.headMark = async () => ({ root: "/dev", state: "" });
+		value(await u.edit());
+		expect(u.asked).toStrictEqual(["before", "under"]);
+	});
+});
+
 describe("project add and relocate", () => {
 	it("add records the repository and the branch checked out, and none outside Git", async () => {
 		const ports = memoryPorts(

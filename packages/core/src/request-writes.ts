@@ -63,7 +63,7 @@ import {
 } from "./requests.ts";
 import { wholeSeconds } from "./time.ts";
 import { isSingleLine } from "./values.ts";
-import { decorate, gateWrite } from "./worktree.ts";
+import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 
 interface RequestPorts {
@@ -149,10 +149,7 @@ export async function askRequest(
 						idempotency_key: key.value,
 					},
 				};
-	return ports.locks.withProjectLock(project.uid, async () => {
-		// A paused project writes nothing and settles no journal entry (ADR 0008).
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		return decorate(
 			await journaledWrite<RequestAsk>(ports, project, "request.ask", keyed, async (session) => {
 				const current = await viewProject(ports.content, entryOf(project));
@@ -382,9 +379,7 @@ async function resolveRequest(
 						idempotency_key: key.value,
 					},
 				};
-	return ports.locks.withProjectLock(project.uid, async () => {
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		return decorate(
 			await journaledWrite<RequestResolve>(
 				ports,

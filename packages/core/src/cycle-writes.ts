@@ -60,7 +60,7 @@ import { entryOf, viewProject } from "./project-view.ts";
 import { revisionRequired, WHOLE_BODY } from "./revision-required.ts";
 import { wholeSeconds } from "./time.ts";
 import { date } from "./values.ts";
-import { decorate, gateWrite } from "./worktree.ts";
+import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 
 interface CyclePorts {
@@ -120,10 +120,7 @@ export async function createCycle(
 		key.value === null
 			? null
 			: { key: key.value, operation: "cycle.create" as const, projectUid: project.uid, input };
-	return ports.locks.withProjectLock(project.uid, async () => {
-		// A paused project writes nothing and settles no journal entry (ADR 0008).
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		return decorate(
 			await journaledWrite(ports, project, "cycle.create", keyed, async (session) => {
 				// Read again under the lock: another writer may have changed the project since it was resolved.
@@ -305,9 +302,7 @@ export async function editCycle(
 					projectUid: project.uid,
 					input: { ...submitted, idempotency_key: key.value },
 				};
-	return ports.locks.withProjectLock(project.uid, async () => {
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		return decorate(
 			await journaledWrite<CycleEdit>(ports, project, "cycle.edit", keyed, (session) =>
 				edit(ports, project, ref.value, asked.value, expected.value, session),

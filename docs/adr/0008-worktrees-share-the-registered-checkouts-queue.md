@@ -217,3 +217,17 @@ Run on 2026-12-02 in new `mktemp -d` folders with a temporary `HOME` and `SHIPFR
 ## 2026-12-09: Attached checkouts (ADR 0034)
 
 [ADR 0034](0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#attach-call-6) settles this record's out-of-scope "attaching or forking a copied project" (SHIP-73). A copy that the person attaches with `shipfr project add --attach` is listed in the registry entry's `checkouts` and shares the registered checkout's queue as another worktree does, with or without Git; the output names it as `meta.checkout`. A copy forked with `--fork` becomes a new project with a new UID. A copy that is neither is still `conflict.project_moved`, now with a hint that names both.
+
+## 2026-12-25: Git is asked before the project lock (SHIP-401)
+
+A write asked Git for the registered checkout's branch while it held the project lock. Git may take up to 5 s, and another writer gives a holder about 2 s, so one slow answer refused the second writer with `store.locked`. Git is now asked first, and the promise that a switch can't slip between the check and the write stays:
+
+1. The write takes a mark of the checkout's HEAD, asks Git, takes the lock and takes the mark again.
+2. **The same mark:** HEAD didn't move while Git answered or while the write waited, so the answer is as good as one asked under the lock.
+3. **Another mark:** the write lets go of the lock and asks Git again. After three tries, or when there is no mark, it asks under the lock as before.
+
+- **The mark only says whether HEAD moved,** from the HEAD file and, for reftable, the work tree's list of tables. Which branch it is still comes from Git, so the rejected "read `.git` files instead of running Git" stays rejected.
+- **Under reftable** a commit in the main work tree changes the mark too, which costs one more question to Git, never a wrong answer.
+- **What a write is refused for, records and writes is unchanged,** and so are the lock, its waits and when it is broken.
+- **`project relocate` still asks under the lock:** a person runs it once, and it records what Git says there.
+- **Measured** on Linux with a `git` that takes 3 s a call, in a repository with no commit yet (three calls): an edit held the lock for 9.1 s before and about 0.05 s after, in-process.

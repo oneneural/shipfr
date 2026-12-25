@@ -51,7 +51,7 @@ import { entryOf, viewProject } from "./project-view.ts";
 import { normalizeRemote } from "./repositories.ts";
 import { wholeSeconds } from "./time.ts";
 import { isSingleLine } from "./values.ts";
-import { decorate, gateWrite } from "./worktree.ts";
+import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 
 interface GitLinkPorts {
@@ -173,10 +173,7 @@ export async function addGitLink(
 					// The author is not compared: a resend after a reconnect may come from a new session.
 					input: { ...withoutAuthor(input), idempotency_key: key.value },
 				};
-	return ports.locks.withProjectLock(project.uid, async () => {
-		// A paused project writes nothing and settles no journal entry (ADR 0008).
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		return decorate(
 			await journaledWrite<GitLinkAdd>(ports, project, "git_link.add", keyed, async (session) => {
 				// Read again under the lock: another writer may have changed the project since it was resolved.

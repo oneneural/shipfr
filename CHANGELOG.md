@@ -4,6 +4,8 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## Unreleased
 
+- A second writer is no longer refused with `store.locked` because Git was slow to answer the first. Every write asks Git which branch the project's checkout is on, and it did so while it held the project's lock, for up to 5 s a question, where another writer waits about 2 s. Git is now asked before the lock, and a branch switch in between is still caught before anything is written ([ADR 0008](docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md#2026-12-25-git-is-asked-before-the-project-lock-ship-401)).
+
 ## 0.13.0-beta.2 (2026-12-25)
 
 - ShipFR supports Windows 10 and 11 on x64, beside macOS and Linux (WSL counts as Linux), with Node 24.16 or later. Locking, safe writes, paths, file watching, the local service and its owner check pass their tests on Windows, and every release is installed and run end to end on all three systems before it is published. Windows on ARM is untested, and a project on a network drive, a FAT32 or exFAT volume or in a OneDrive folder isn't supported ([install](https://shipfr.dev/docs/install/)). An earlier version installs on Windows, but isn't supported there. If PowerShell's execution policy blocks npm's `shipfr.ps1`, run `shipfr.cmd`.

@@ -29,7 +29,7 @@ import { entryOf, viewProject } from "./project-view.ts";
 import { detailsOf, SECRET_HINT, type SecretPolicy } from "./secret-writes.ts";
 import { findSecrets } from "./secrets.ts";
 import { wholeSeconds } from "./time.ts";
-import { decorate, gateWrite } from "./worktree.ts";
+import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 
 const WORKFLOWS_FOLDER = ".shipfr/workflows";
@@ -101,9 +101,7 @@ export async function applyBacklogImport(
 			},
 		);
 	}
-	return ports.locks.withProjectLock(project.uid, async () => {
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		return decorate(
 			await journaledWrite(ports, project, "import.backlog", null, (session) =>
 				apply(ports, project, input, given, cwd, session),

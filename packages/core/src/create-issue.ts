@@ -18,7 +18,7 @@ import { parseIdempotencyKey } from "./idempotency.ts";
 import { heldNumbers, numbersOfId } from "./issue-ids.ts";
 import { ISSUES_FOLDER, type IssueFile, viewIssue } from "./issue-view.ts";
 import { loadIssues, refOf } from "./issues.ts";
-import { dryRunWrite, journaledWrite, unlocked, type WriteSession } from "./journal.ts";
+import { dryRunWrite, journaledWrite, type WriteSession } from "./journal.ts";
 import { moveReasons, parseDryRun, refusedMove } from "./move.ts";
 import { failure, success } from "./outcome.ts";
 import { resolveParent } from "./parents.ts";
@@ -38,7 +38,7 @@ import { entryOf, viewProject } from "./project-view.ts";
 import { loadReleases, resolveReleaseTarget } from "./releases.ts";
 import { wholeSeconds } from "./time.ts";
 import { checkWorkflowValid, readWorkflow, statesOf } from "./workflow.ts";
-import { decorate, gateWrite } from "./worktree.ts";
+import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 
 interface CreatePorts {
@@ -97,12 +97,10 @@ export async function createIssue(
 				};
 
 	// A dry run reads as `issue show` does, without the lock (whose file it would create); the write checks again.
-	return (dryRun ? unlocked : ports.locks.withProjectLock.bind(ports.locks))(
-		project.uid,
-		async () => {
-			// A paused project writes nothing and settles no journal entry (ADR 0008).
-			const gate = await gateWrite(ports, project, undefined, dryRun);
-			if (!gate.ok) return gate;
+	return withWriteLock(
+		ports,
+		project,
+		async (gate) => {
 			const run = (session: WriteSession): Promise<Outcome<IssueCreate>> =>
 				create(ports, project, values.value, session, actor, dryRun);
 			return decorate(
@@ -113,6 +111,7 @@ export async function createIssue(
 				undefined,
 			);
 		},
+		dryRun,
 	);
 }
 

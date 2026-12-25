@@ -56,7 +56,7 @@ import {
 	numberInName,
 	parseRecordId,
 } from "./record-ids.ts";
-import { decorate, gateWrite } from "./worktree.ts";
+import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 
 export interface DocWritePorts {
@@ -104,9 +104,7 @@ export async function createDoc(
 					input: { ...submitted, idempotency_key: idempotency.value },
 				};
 
-	return ports.locks.withProjectLock(project.uid, async () => {
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		const written = await journaledWrite<DocWriteResult>(
 			ports,
 			project,
@@ -250,9 +248,7 @@ export async function updateDoc(
 				};
 	const wanted = expected.value ?? "";
 
-	return ports.locks.withProjectLock(project.uid, async () => {
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		const written = await journaledWrite<DocWriteResult>(
 			ports,
 			project,

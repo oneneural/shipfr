@@ -101,6 +101,7 @@ export type {
 	FieldsEdit,
 	GitRead,
 	GitReader,
+	HeadMark,
 	HealthFolder,
 	HealthFolderAcl,
 	HealthInstall,

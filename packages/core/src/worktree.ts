@@ -10,6 +10,7 @@ import { isInside } from "./paths.ts";
 import type {
 	GitRead,
 	GitReader,
+	HeadMark,
 	Ports,
 	ProjectLocks,
 	RegistryDecision,
@@ -73,7 +74,10 @@ type BranchState =
 	/** Git can't say, or the checkout is no longer in the recorded repository. */
 	| { readonly kind: "unknown"; readonly why: string };
 
-async function branchState(git: GitReader, project: Registered): Promise<BranchState> {
+async function branchState(
+	git: Pick<GitReader, "inspect">,
+	project: Registered,
+): Promise<BranchState> {
 	if (project.git === null) return { kind: "unrecorded" };
 	const read = await git.inspect(project.path);
 	if (read.kind === "unavailable")
@@ -115,6 +119,96 @@ export async function readWarnings(git: GitReader, project: Registered): Promise
 	}
 }
 
+/** A project a write is gated for. */
+type GatedProject = Registered & Pick<ProjectSummary, "state">;
+
+/** How many times a write asks Git before its lock, when HEAD keeps changing, before it asks under it. */
+const ASKS_BEFORE_LOCK = 3;
+
+/** What Git said about a folder before the lock, and the folder's HEAD just before Git was asked. */
+interface Asked {
+	readonly folder: string;
+	readonly mark: HeadMark;
+	readonly read: GitRead;
+}
+
+/** Thrown to a write's own `withGate` alone: HEAD changed since Git was asked, so nothing was decided or written. */
+class HeadMoved extends Error {}
+
+/**
+ * Runs `work` under the project's lock with the gate every write passes (`gateWrite`): refused while the project is
+ * paused or when Git can't tell (ADR 0008).
+ *
+ * Git is asked before the lock (SHIP-401): it may take seconds to answer, and another writer gives a holder 2 s. Under the
+ * lock only the mark of HEAD is read again, from files. The same mark means no switch came between, so the answer is as
+ * good as one asked there. Another one lets go of the lock and asks Git again; when there is no mark to compare, or HEAD
+ * keeps changing, Git is asked under the lock. Nothing is ever decided on an answer that may be out of date.
+ */
+export async function withGate<T>(
+	ports: Pick<Ports, "git" | "registry" | "locks">,
+	project: GatedProject,
+	/** Calls `gate` once, before it writes anything, with the project as it read it there (default: `project`). */
+	work: (gate: (current?: GatedProject) => Promise<Outcome<Diagnostic[]>>) => Promise<T>,
+): Promise<T> {
+	for (let left = ASKS_BEFORE_LOCK; ; left -= 1) {
+		const asked = left > 0 && project.state !== "missing" ? await askFirst(ports, project) : null;
+		const git = asked === null ? ports.git : answered(ports.git, asked);
+		try {
+			return await ports.locks.withProjectLock(project.uid, () =>
+				work((current = project) => gateWrite({ git, registry: ports.registry }, current)),
+			);
+		} catch (error) {
+			if (!(error instanceof HeadMoved)) throw error;
+		}
+	}
+}
+
+/** `withGate` for a write that does nothing when the gate refuses it; a dry run takes no lock and records nothing. */
+export function withWriteLock<T>(
+	ports: Pick<Ports, "git" | "registry" | "locks">,
+	project: GatedProject,
+	work: (gate: Extract<Outcome<Diagnostic[]>, { ok: true }>) => Promise<Outcome<T>>,
+	dryRun = false,
+): Promise<Outcome<T>> {
+	const run = async (gate: () => Promise<Outcome<Diagnostic[]>>): Promise<Outcome<T>> => {
+		const gated = await gate();
+		return gated.ok ? work(gated) : gated;
+	};
+	return dryRun
+		? run(() => gateWrite(ports, project, undefined, true))
+		: withGate(ports, project, run);
+}
+
+/** Asks Git about the registered checkout, with HEAD's mark taken first; null when the mark and Git don't agree. */
+async function askFirst(
+	{ git, registry }: Pick<Ports, "git" | "registry">,
+	project: Registered,
+): Promise<Asked | null> {
+	const entry = (await registry.read()).entries.find((e) => e.uid === project.uid);
+	const folder = entry?.path ?? project.path;
+	const mark = await git.headMark(folder);
+	if (mark === null) return null;
+	const read = await git.inspect(folder);
+	// The mark is of another repository than Git found (a `.git` Git passes over, say): it proves nothing.
+	const root = read.kind === "worktree" ? read.root : read.kind === "none" ? null : mark.root;
+	return root === mark.root ? { folder, mark, read } : null;
+}
+
+/** Git as the gate asks it under the lock: the answer from before it, while the folder's HEAD is still as it was then. */
+function answered(git: GitReader, { folder, mark, read }: Asked): Pick<GitReader, "inspect"> {
+	return {
+		async inspect(asked) {
+			const now = asked === folder ? await git.headMark(folder) : null;
+			// Another folder: the project was relocated meanwhile.
+			if (now === null || now.root !== mark.root || now.state !== mark.state) throw new HeadMoved();
+			return read;
+		},
+	};
+}
+
+/** What the gate needs: Git's one question, and the registry. */
+type GatePorts = Pick<Ports, "registry"> & { readonly git: Pick<GitReader, "inspect"> };
+
 /**
  * Checks a write, claim or renewal against the registered checkout's branch, under the project lock the caller
  * holds: refused while paused (`conflict.branch_switched`) or when Git can't tell (`store.git_unavailable`). An entry
@@ -124,7 +218,7 @@ export async function readWarnings(git: GitReader, project: Registered): Promise
  * project was resolved.
  */
 async function guardWrite(
-	ports: Pick<Ports, "git" | "registry">,
+	ports: GatePorts,
 	project: Registered,
 	locks?: ProjectLocks,
 	dryRun = false,
@@ -168,8 +262,8 @@ async function guardWrite(
 
 /** `guardWrite` for a project that is there; a missing one is left to the write's own checks (`project.unavailable`). */
 export function gateWrite(
-	ports: Pick<Ports, "git" | "registry">,
-	project: Registered & Pick<ProjectSummary, "state">,
+	ports: GatePorts,
+	project: GatedProject,
 	locks?: ProjectLocks,
 	/** A dry run (SHIP-300.6): refused as the write would be, but a home branch is not recorded. */
 	dryRun = false,
@@ -180,7 +274,7 @@ export function gateWrite(
 }
 
 async function recordHomeBranch(
-	ports: Pick<Ports, "git" | "registry">,
+	ports: GatePorts,
 	project: Registered,
 	seen: RegistryEntry,
 	locks: ProjectLocks | undefined,

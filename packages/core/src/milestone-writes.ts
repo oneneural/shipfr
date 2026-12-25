@@ -46,7 +46,7 @@ import type {
 import { entryOf, viewProject } from "./project-view.ts";
 import { revisionRequired, WHOLE_BODY } from "./revision-required.ts";
 import { wholeSeconds } from "./time.ts";
-import { decorate, gateWrite } from "./worktree.ts";
+import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 
 interface MilestonePorts {
@@ -106,10 +106,7 @@ export async function createMilestone(
 		key.value === null
 			? null
 			: { key: key.value, operation: "milestone.create" as const, projectUid: project.uid, input };
-	return ports.locks.withProjectLock(project.uid, async () => {
-		// A paused project writes nothing and settles no journal entry (ADR 0008).
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		return decorate(
 			await journaledWrite(ports, project, "milestone.create", keyed, async (session) => {
 				// Read again under the lock: another writer may have changed the project since it was resolved.
@@ -199,9 +196,7 @@ export async function editMilestone(
 					projectUid: project.uid,
 					input: { ...submitted, idempotency_key: key.value },
 				};
-	return ports.locks.withProjectLock(project.uid, async () => {
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		return decorate(
 			await journaledWrite<MilestoneEdit>(ports, project, "milestone.edit", keyed, (session) =>
 				edit(ports, project, ref.value, asked.value, expected.value, session),
