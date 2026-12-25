@@ -319,31 +319,140 @@ describe("bulk edits", () => {
 		]);
 	});
 
-	it("fails an item whose project is locked alone, and goes on with the next project", async () => {
-		const { ports, scoped, text } = workspace();
-		const items = await scoped(["ATL-1", "ATL-2", "WEB-7"], { priority: "low" });
-		const locked = createShipfr({
-			...ports,
-			locks: {
-				withProjectLock: (uid, work) => {
-					if (uid !== ATLAS_UID) return ports.locks.withProjectLock(uid, work);
-					throw new PortFailure({
-						code: "store.locked",
-						message: "Another ShipFR process holds Atlas's lock.",
-					});
+	// SHIP-342: each try at a held lock waits its full time (about 2 s), so a locked project is tried once.
+	describe("in a project whose lock another process holds", () => {
+		const HELD = {
+			code: "store.locked",
+			message: "Another ShipFR process holds Atlas's lock.",
+			details: { path: "/data/locks/atlas.lock", pid: 4242, host: "desk" },
+		} as const;
+
+		/**
+		 * The workspace with Atlas's lock held by another process while `held` is true; `tries` counts the waits for it.
+		 * `takenNext`: the other process takes it as soon as the next write to Atlas lets go.
+		 */
+		function lockedAtlas() {
+			const made = workspace();
+			const lock = { held: true, takenNext: false, tries: 0 };
+			const api = createShipfr({
+				...made.ports,
+				locks: {
+					withProjectLock: async (uid, work) => {
+						if (uid === ATLAS_UID && lock.held) {
+							lock.tries += 1;
+							throw new PortFailure(HELD);
+						}
+						const done = await made.ports.locks.withProjectLock(uid, work);
+						if (uid === ATLAS_UID && lock.takenNext) lock.held = true;
+						return done;
+					},
 				},
-			},
+			});
+			const bulk = async (input: Omit<BulkEditIssuesInput, "scope">): Promise<IssueBulkEdit> =>
+				value(await api.bulkEditIssues({ scope: { cwd: ATL }, ...input }));
+			return { ...made, lock, bulk };
+		}
+
+		it("waits for the lock once, fails that project's items alike and applies the other project's", async () => {
+			const { bulk, lock, scoped, text } = lockedAtlas();
+			const items = await scoped(["ATL-1", "WEB-7", "ATL-2", "ATL-3", "WEB-8"], {
+				priority: "low",
+			});
+			const result = await bulk({ items, change: { priority: "low" } });
+			expect(lock.tries).toBe(1);
+			expect(result.items.map((item) => [item.ref, item.result])).toEqual([
+				["ATL-1", "failed"],
+				["WEB-7", "changed"],
+				["ATL-2", "failed"],
+				["ATL-3", "failed"],
+				["WEB-8", "changed"],
+			]);
+			// Each failed item names its own issue and carries the whole error, as the one that waited does.
+			for (const at of [0, 2, 3]) {
+				expect(result.items[at]).toMatchObject({
+					project: { uid: ATLAS_UID },
+					issue: { id: items[at]?.ref },
+					revision: null,
+					error: HELD,
+					warnings: [],
+				});
+			}
+			expect(result.counts).toEqual({ changed: 2, unchanged: 0, failed: 3, not_reached: 0 });
+			expect(text(WEB, "WEB-7-web.md")).toContain("priority: low");
+			expect(text(WEB, "WEB-8-web.md")).toContain("priority: low");
+			for (const n of [1, 2, 3])
+				expect(text(ATL, `ATL-${n}-issue.md`)).not.toContain("priority: low");
 		});
-		const result = value(
-			await locked.bulkEditIssues({ scope: { cwd: ATL }, items, change: { priority: "low" } }),
-		);
-		expect(result.items.map((item) => [item.ref, item.result, item.error?.code ?? null])).toEqual([
-			["ATL-1", "failed", "store.locked"],
-			["ATL-2", "failed", "store.locked"],
-			["WEB-7", "changed", null],
-		]);
-		expect(text(WEB, "WEB-7-web.md")).toContain("priority: low");
-		expect(text(ATL, "ATL-1-issue.md")).not.toContain("priority: low");
+
+		it("still says what is wrong with an item the lock has no part in", async () => {
+			const { bulk, lock, scoped } = lockedAtlas();
+			const [one] = await scoped(["ATL-1"], { priority: "low" });
+			if (one === undefined) throw new Error("no item");
+			const result = await bulk({
+				items: [one, one, { ...one, ref: "not a ref" }, { ...one, ref: "ATL-99" }],
+				change: { priority: "low" },
+			});
+			expect(
+				result.items.map((item) => [item.error?.code, item.error?.details?.reason ?? null]),
+			).toEqual([
+				["store.locked", null],
+				["invalid_input", "duplicate_item"],
+				["invalid_input", null],
+				// Whether an issue is there is read under the lock.
+				["store.locked", null],
+			]);
+			expect(lock.tries).toBe(1);
+		});
+
+		it("applies what failed, and nothing twice, when the same bulk is sent again with its key", async () => {
+			const { bulk, lock, ports, scoped, text } = lockedAtlas();
+			const change = { add_labels: ["urgent-fix"] };
+			const items = await scoped(["ATL-1", "ATL-2", "ATL-3", "WEB-7"], change);
+			const input = { items, change, idempotency_key: KEY };
+			// Another process takes the lock once the first item is written.
+			lock.held = false;
+			lock.takenNext = true;
+			const first = await bulk(input);
+			expect(first.items.map((item) => [item.result, item.error?.code ?? null])).toEqual([
+				["changed", null],
+				["failed", "store.locked"],
+				["failed", "store.locked"],
+				["changed", null],
+			]);
+			expect(lock.tries).toBe(1);
+			const written = {
+				atlas: text(ATL, "ATL-1-issue.md"),
+				web: text(WEB, "WEB-7-web.md"),
+				events: ports.events.changes.length,
+			};
+
+			lock.held = false;
+			lock.takenNext = false;
+			const again = await bulk(input);
+			expect(
+				again.items.map((item) => [item.result, item.warnings.map((warning) => warning.code)]),
+			).toEqual([
+				["changed", ["idempotency.replayed"]],
+				["changed", []],
+				["changed", []],
+				["changed", ["idempotency.replayed"]],
+			]);
+			expect(text(ATL, "ATL-1-issue.md")).toBe(written.atlas);
+			expect(text(WEB, "WEB-7-web.md")).toBe(written.web);
+			expect(ports.events.changes.length).toBe(written.events + 2);
+			for (const n of [2, 3]) expect(text(ATL, `ATL-${n}-issue.md`)).toContain("urgent-fix");
+		});
+
+		it("answers a dry run without the lock", async () => {
+			const { bulk, lock } = lockedAtlas();
+			const result = await bulk({
+				items: [{ ref: "ATL-1" }, { ref: "ATL-2" }],
+				change: { priority: "low" },
+				dry_run: true,
+			});
+			expect(result.counts.changed).toBe(2);
+			expect(lock.tries).toBe(0);
+		});
 	});
 
 	it("stops at an unexpected error: that item fails with internal and the rest are not reached", async () => {

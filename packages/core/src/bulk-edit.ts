@@ -183,8 +183,9 @@ function errorOf(error: ShipfrError): NonNullable<BulkItem["error"]> {
 /**
  * Applies one change to every item (ADR 0031): checks the whole input first and writes nothing when it is refused;
  * then resolves each item's project, and applies the projects one after another in the order first named, each
- * project's items in the given order. An item fails alone; an unexpected error stops the bulk, and the items after
- * it are `not_reached`.
+ * project's items in the given order. An item fails alone, but once one fails `store.locked`, its project's later
+ * items fail with that error at once: each would wait the lock's whole time again (SHIP-342). An unexpected error stops
+ * the bulk, and the items after it are `not_reached`.
  */
 export async function bulkEditIssues(
 	ports: BulkPorts,
@@ -265,6 +266,8 @@ export async function bulkEditIssues(
 		const read = await loadProjectIssues(ports.content, project);
 		const files = read.ok ? read.value.files : [];
 		const seen = new Set<string>();
+		// The error of the item that waited for a lock another process holds, which the project's later items share.
+		let locked: ShipfrError | null = null;
 		for (const index of at) {
 			const item = input.items[index];
 			if (item === undefined) continue;
@@ -300,6 +303,11 @@ export async function bulkEditIssues(
 				}
 				seen.add(uid);
 			}
+			// A ref that can't be one goes on to its edit, which refuses it before any lock.
+			if (locked !== null && asked.ok) {
+				fail(index, locked, shown);
+				continue;
+			}
 			let edited: Outcome<IssueEdit>;
 			try {
 				edited = await ports.edit(project, {
@@ -317,13 +325,14 @@ export async function bulkEditIssues(
 					...(input.reopen === undefined ? {} : { reopen: input.reopen }),
 				});
 			} catch (error) {
-				// A port's own failure (`store.locked`, `io.failure`, ...) fails this item alone, as a refusal does; only an
-				// error no rule expects (`internal`) stops the bulk.
+				// A port's own failure (`store.locked`, `io.failure`, ...) fails this item, as a refusal does; only an error no
+				// rule expects (`internal`) stops the bulk.
 				edited = caught<IssueEdit>(error);
 			}
 			if (!edited.ok) {
 				fail(index, edited.error, shown);
 				if (edited.error.code === "internal") stopped = true;
+				if (edited.error.code === "store.locked") locked = edited.error;
 				continue;
 			}
 			results[index] = {
