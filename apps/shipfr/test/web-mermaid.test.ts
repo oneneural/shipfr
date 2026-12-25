@@ -29,6 +29,17 @@ const SEQUENCE = [
 
 const BROKEN = ["flowchart TD", "  A -->"];
 
+/** Kinds whose drawing is sized by measuring its parts where they were just placed (SHIP-483). */
+const MEASURED = [
+	["flowchart LR", "  A[Plan] --> B[Review] --> C[Build] --> D[Check] --> E[Ship]"],
+	["flowchart BT", "  A[Plan] --> B[Review] --> C[Build]"],
+	["stateDiagram-v2", "  [*] --> Todo", "  Todo --> Doing : claim", "  Doing --> Done"],
+	["classDiagram", "  class Issue {", "    +claim() Lease", "  }", "  Issue <|-- Bug"],
+	["erDiagram", "  PROJECT ||--o{ ISSUE : holds", "  ISSUE ||--o{ COMMENT : has"],
+	["mindmap", "  root((ShipFR))", "    Plan", "      Issues", "    Ship", "      Releases"],
+	["timeline", "  2025 : Build", "  2026 : Ship : Grow"],
+];
+
 /**
  * Every trick a diagram's text might try: its own config (security, HTML labels, ELK, CSS), HTML in labels, links and
  * callbacks. (A remote style can't be written at all: mermaid's grammar refuses `url(` in `style` and `classDef`.)
@@ -64,21 +75,23 @@ ${fence(SEQUENCE)}
 ${fence(BROKEN)}
 `;
 
-const ISSUE = `---
+const issue = (id: number, title: string, body: string): string => `---
 schema_version: 1
-uid: "019b3fa1-2ce8-7000-8000-000000000078"
-id: "ATL-78"
+uid: "019b3fa1-2ce8-7000-8000-0000000000${id}"
+id: "ATL-${id}"
 project_uid: "${ATLAS_UID}"
-title: "Draw the claim flow"
+title: "${title}"
 status: todo
 created_at: "2026-12-05T10:00:00Z"
 ---
-How a claim goes:
+${body}
+`;
+
+const CLAIM = `How a claim goes:
 
 ${fence(SEQUENCE)}
 
-${fence(FLOWCHART)}
-`;
+${fence(FLOWCHART)}`;
 
 /** Atlas with its diagrams, its service, and the board's address from `shipfr open`. */
 async function openBoard(): Promise<{ origin: string; again: () => string }> {
@@ -91,7 +104,11 @@ async function openBoard(): Promise<{ origin: string; again: () => string }> {
 		join(atlas, "docs", "plain.md"),
 		"# Plain\n\nNo diagrams here.\n\n```ts\nconst x = 1;\n```\n",
 	);
-	writeFileSync(join(atlas, ".shipfr", "issues", "ATL-78-claim-flow.md"), ISSUE);
+	const measured = MEASURED.map(fence).join("\n\n");
+	writeFileSync(join(atlas, "docs", "measured.md"), `# Measured\n\n${measured}\n`);
+	const issues = join(atlas, ".shipfr", "issues");
+	writeFileSync(join(issues, "ATL-78-claim-flow.md"), issue(78, "Draw the claim flow", CLAIM));
+	writeFileSync(join(issues, "ATL-79-measured.md"), issue(79, "Draw every kind", measured));
 	expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
 	expect(shipfr(["doc", "mount", "docs"], atlas, m).code).toBe(0);
 	await startService(m);
@@ -109,8 +126,12 @@ async function openBoard(): Promise<{ origin: string; again: () => string }> {
 async function context(
 	url: string,
 	pane = false,
+	reducedMotion: "reduce" | "no-preference" = "no-preference",
 ): Promise<{ ctx: BrowserContext; page: Page; requests: string[]; problems: string[] }> {
-	const ctx = await (browser as Browser).newContext({ viewport: { width: 1280, height: 900 } });
+	const ctx = await (browser as Browser).newContext({
+		viewport: { width: 1280, height: 900 },
+		reducedMotion,
+	});
 	if (pane) await ctx.addCookies([PANE_COOKIE]);
 	const page = await ctx.newPage();
 	const requests: string[] = [];
@@ -139,6 +160,18 @@ const LIGHT_TEXT = `[...${blocks("drawn")}].map((b) => {
 	const text = b.querySelector("svg text");
 	const [r, g, bl] = getComputedStyle(text.querySelector("tspan") ?? text).fill.match(/[\\d.]+/g).map(Number);
 	return (0.2126 * r + 0.7152 * g + 0.0722 * bl) / 255 > 0.5;
+})`;
+
+/** Each drawn diagram's `viewBox`, and by how many pixels its furthest part is outside it. */
+const SIZES = `[...${blocks("drawn")}].map((b) => {
+	const svg = b.querySelector("svg");
+	const box = svg.getBoundingClientRect();
+	const parts = [...svg.querySelectorAll("path, rect, circle, ellipse, line, polygon, text")]
+		.filter((part) => part.closest("defs, marker") === null)
+		.map((part) => part.getBoundingClientRect())
+		.filter((part) => part.width > 0 || part.height > 0);
+	const outside = parts.map((p) => Math.max(box.left - p.left, box.top - p.top, p.right - box.right, p.bottom - box.bottom));
+	return { viewBox: svg.getAttribute("viewBox"), outside: Math.max(0, ...outside.map(Math.floor)) };
 })`;
 
 /** Checks both themes: every diagram drawn in the light theme's colours, then drawn again in the dark's. */
@@ -279,6 +312,41 @@ describe.skipIf(browser === null)("Mermaid diagrams in a browser (SHIP-305.4)", 
 			).toStrictEqual([]);
 			expect(problems, label).toStrictEqual([]);
 			await ctx.close();
+		}
+	});
+
+	it("draws a diagram whole, at the same size, with reduced motion on (SHIP-483)", async () => {
+		const { origin, again } = await openBoard();
+		const places = [
+			{ label: "document", path: "/projects/ATL/docs/docs/measured.md", pane: false },
+			{ label: "issue page", path: "/projects/ATL/issues/ATL-79", pane: false },
+			{ label: "issue pane", path: "/projects/ATL/issues/ATL-79", pane: true },
+		];
+		type Sizes = { viewBox: string; outside: number }[];
+		for (const { label, path, pane } of places) {
+			const sizes: Record<string, { light: Sizes; dark: Sizes }> = {};
+			for (const motion of ["no-preference", "reduce"] as const) {
+				const { ctx, page, problems } = await context(again(), pane, motion);
+				await page.emulateMedia({ colorScheme: "light" });
+				await page.goto(new URL(path, origin).href);
+				await shows(page, `${blocks("drawn")}.length === ${MEASURED.length}`, DRAWN);
+				const light = await js<Sizes>(page, SIZES);
+				// Loaded again, so what is measured is the dark theme's own first drawing.
+				await page.emulateMedia({ colorScheme: "dark" });
+				await page.reload();
+				await shows(page, `${blocks("drawn")}.length === ${MEASURED.length}`, DRAWN);
+				sizes[motion] = { light, dark: await js<Sizes>(page, SIZES) };
+				expect(problems, label).toStrictEqual([]);
+				await ctx.close();
+			}
+			for (const theme of ["light", "dark"] as const) {
+				const still = sizes.reduce?.[theme];
+				expect(
+					still?.map((size) => size.outside),
+					`${label} ${theme}`,
+				).toStrictEqual(MEASURED.map(() => 0));
+				expect(still, `${label} ${theme}`).toStrictEqual(sizes["no-preference"]?.[theme]);
+			}
 		}
 	});
 

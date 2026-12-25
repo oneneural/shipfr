@@ -57,7 +57,7 @@ async function draw(text: string, dark: boolean): Promise<DiagramResult> {
 	} catch (error) {
 		return { kind: "failed", message: messageOf(error) };
 	} finally {
-		// Mermaid draws in a scratch element on the page and leaves it behind when drawing fails.
+		// Mermaid draws in a scratch element on the page and leaves it behind when drawing fails. `styles.css` names it too.
 		document.getElementById(`d${id}`)?.remove();
 	}
 }
