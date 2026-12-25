@@ -1,9 +1,10 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, rmSync } from "node:fs";
-import { constants, enableCompileCache } from "node:module";
-import { join, posix, win32 } from "node:path";
+import fs from "node:fs";
+import nodeModule from "node:module";
+import path from "node:path";
 
 // Node's compile cache for everything the entry imports after it (SHIP-148.4, the data folder doc's "The compile
-// cache"). This file is part of the entry, loaded before the rest of shipfr, so it imports Node's modules only.
+// cache"). This file is part of the entry, loaded before the rest of shipfr, so it imports Node's modules only, and
+// by default import, as node-version.ts says.
 
 export interface CompileCacheInput {
 	/** The environment, passed in so nothing here reads `process.env`. */
@@ -28,15 +29,15 @@ export function compileCacheFolder({
 		nonEmpty(env.NODE_COMPILE_CACHE) !== undefined
 	)
 		return undefined;
-	if (platform === "darwin") return posix.join(home, "Library", "Caches", "shipfr", "compile");
+	if (platform === "darwin") return path.posix.join(home, "Library", "Caches", "shipfr", "compile");
 	if (platform === "win32") {
-		const local = nonEmpty(env.LOCALAPPDATA) ?? win32.join(home, "AppData", "Local");
-		return win32.join(local, "shipfr-cache", "compile");
+		const local = nonEmpty(env.LOCALAPPDATA) ?? path.win32.join(home, "AppData", "Local");
+		return path.win32.join(local, "shipfr-cache", "compile");
 	}
 	const xdg = nonEmpty(env.XDG_CACHE_HOME);
 	// The XDG spec ignores a relative XDG_CACHE_HOME.
-	return posix.join(
-		xdg?.startsWith("/") === true ? xdg : posix.join(home, ".cache"),
+	return path.posix.join(
+		xdg?.startsWith("/") === true ? xdg : path.posix.join(home, ".cache"),
 		"shipfr",
 		"compile",
 	);
@@ -50,35 +51,25 @@ export function startCompileCache(input: CompileCacheInput): void {
 	try {
 		const root = compileCacheFolder(input);
 		if (root === undefined || !safeName(input.version)) return;
-		const folder = join(root, input.version);
-		const isNew = !existsSync(folder);
-		mkdirSync(folder, { recursive: true, mode: 0o700 });
-		if (enableCompileCache(folder).status !== constants.compileCacheStatus.ENABLED) return;
+		const folder = path.join(root, input.version);
+		const isNew = !fs.existsSync(folder);
+		fs.mkdirSync(folder, { recursive: true, mode: 0o700 });
+		if (
+			nodeModule.enableCompileCache(folder).status !==
+			nodeModule.constants.compileCacheStatus.ENABLED
+		)
+			return;
 		if (isNew) removeOtherVersions(root, input.version);
 	} catch {
 		// No cache: the command is only slower to start.
 	}
 }
 
-/** ShipFR's version, from the package.json beside `dist/` as compose.ts reads it; empty when it can't be read. */
-export function ownVersion(): string {
-	try {
-		const manifest = JSON.parse(
-			readFileSync(new URL("../package.json", import.meta.url), "utf8"),
-		) as {
-			version?: unknown;
-		};
-		return typeof manifest.version === "string" ? manifest.version : "";
-	} catch {
-		return "";
-	}
-}
-
 function removeOtherVersions(root: string, version: string): void {
-	for (const entry of readdirSync(root, { withFileTypes: true })) {
+	for (const entry of fs.readdirSync(root, { withFileTypes: true })) {
 		if (entry.name === version || !entry.isDirectory()) continue;
 		try {
-			rmSync(join(root, entry.name), { recursive: true, force: true });
+			fs.rmSync(path.join(root, entry.name), { recursive: true, force: true });
 		} catch {
 			// Another process may be removing it, or it isn't ours to remove: it stays.
 		}

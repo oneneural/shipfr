@@ -25,6 +25,7 @@ import { fileURLToPath } from "node:url";
 import { rolldown } from "rolldown";
 import { bundleTarget } from "./node-target.ts";
 import { npmTarball, PACKAGE_NAME, releaseTarball, stagedManifest } from "./npm-package.ts";
+import { namedImports } from "./old-node.ts";
 import {
 	type Allows,
 	type Manifest,
@@ -144,9 +145,9 @@ function checkOnlyBuiltins(imports: readonly string[], code: string): void {
 }
 
 /**
- * Bundles into two files: `dist/bin.js`, the entry, holds only bin.ts and compile-cache.ts, so it turns on Node's
- * compile cache before it imports `dist/compose.js`, everything else, which the cache then covers (ADR 0002's
- * 2026-12-06 amendment).
+ * Bundles into two files: `dist/bin.js`, the entry, holds only bin.ts, compile-cache.ts and node-version.ts, so it
+ * says when Node is too old and turns on Node's compile cache before it imports `dist/compose.js`, everything else,
+ * which an old Node can't link and the cache then covers (ADR 0002's 2026-12-06 and 2026-12-25 amendments).
  */
 async function bundle(target: string): Promise<ThirdParty[]> {
 	const build = await rolldown({
@@ -172,9 +173,9 @@ async function bundle(target: string): Promise<ThirdParty[]> {
 		fail("expected the bundle to be exactly two files, dist/bin.js and dist/compose.js");
 	}
 	const entryModules = main.moduleIds.map((id) => relative(join(app, "dist"), id)).sort();
-	if (entryModules.join(" ") !== "bin.js compile-cache.js") {
+	if (entryModules.join(" ") !== "bin.js compile-cache.js node-version.js") {
 		fail(
-			`dist/bin.js must hold only bin.js and compile-cache.js, so the compile cache covers the rest; it holds ${entryModules.join(", ")}`,
+			`dist/bin.js must hold only bin.js, compile-cache.js and node-version.js, so an old Node can load it and the compile cache covers the rest; it holds ${entryModules.join(", ")}`,
 		);
 	}
 	if (
@@ -184,6 +185,12 @@ async function bundle(target: string): Promise<ThirdParty[]> {
 	) {
 		fail(
 			`expected dist/bin.js to import dist/compose.js, got ${main.fileName} importing ${main.dynamicImports.join(", ")}`,
+		);
+	}
+	const named = namedImports(main.code);
+	if (named.length > 0) {
+		fail(
+			`dist/bin.js must take Node's modules by default import, since a named one an older Node lacks fails before it can say so; it has ${named.join("; ")}`,
 		);
 	}
 	for (const chunk of chunks) {

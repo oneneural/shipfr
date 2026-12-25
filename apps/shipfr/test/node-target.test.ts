@@ -1,4 +1,5 @@
 import { readFileSync } from "node:fs";
+import { NODE_MIN } from "@shipfr/core";
 import { describe, expect, it } from "vitest";
 import { bundleTarget } from "../scripts/node-target.ts";
 
@@ -39,6 +40,10 @@ describe("bundleTarget", () => {
 describe("the shipped package's Node", () => {
 	it("is a minimum the bundle can target", () => {
 		expect(bundleTarget(engines.node).ok).toBe(true);
+	});
+
+	it("is the minimum `shipfr doctor` judges by", () => {
+		expect(engines.node).toBe(`>=${NODE_MIN}`);
 	});
 
 	it("is no newer than the contributor toolchain (.node-version), which builds and tests it", () => {

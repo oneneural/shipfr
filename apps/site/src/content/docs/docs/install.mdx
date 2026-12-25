@@ -24,6 +24,14 @@ ShipFR is tested on all three, and every release is installed and run end to end
    node --version
    ```
 
+   On an older Node, npm warns with `EBADENGINE` but still installs ShipFR, and every `shipfr` command stops with one line:
+
+   ```text
+   error: ShipFR needs Node 24.16.0 or later, and this is Node 22.24.0. Install a newer Node from https://nodejs.org, then run shipfr again.
+   ```
+
+   With a version manager such as nvm, each Node has its own global packages: switch to the newer Node, then install ShipFR there.
+
 2. Install the package from npm.
 
    ```sh

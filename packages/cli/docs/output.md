@@ -1824,6 +1824,14 @@ Lists that contain broken projects or issues still succeed and show them; so doe
 
 - `internal` (`internal`): a bug in ShipFR. The message ends with `This is a bug in ShipFR.` and the hint is ``Run `shipfr diagnostics` and include the file in a report; nothing is sent.``; no stack trace is printed.
 - `mcp.no_tools` (`internal`): `mcp doctor`: the MCP server listed no tools.
+- **A Node that is too old.** On a Node below the package's minimum (`engines.node`), no command runs. One line on stderr names the minimum, the Node it ran on and what to do, and nothing is written.
+  Stdout stays empty, `--json` and `mcp start` included: there is no envelope and no error code, because the check runs before ShipFR loads.
+
+  ```text
+  error: ShipFR needs Node 24.16.0 or later, and this is Node 22.24.0. Install a newer Node from https://nodejs.org, then run shipfr again.
+  ```
+
+  Node 14 and later print it; an older one can't read the entry and fails with a `SyntaxError`.
 
 Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` changed what it could, but some issues failed ([cycles](#cycles), [bulk edits](#bulk-edits)). The envelope is `ok: true` with every issue's result, and `counts.failed` says how many.
 
