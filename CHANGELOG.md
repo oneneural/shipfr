@@ -5,6 +5,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 ## Unreleased
 
 - A second writer is no longer refused with `store.locked` because Git was slow to answer the first. Every write asks Git which branch the project's checkout is on, and it did so while it held the project's lock, for up to 5 s a question, where another writer waits about 2 s. Git is now asked before the lock, and a branch switch in between is still caught before anything is written ([ADR 0008](docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md#2026-12-25-git-is-asked-before-the-project-lock-ship-401)).
+- On a Node older than 24.16.0, `shipfr` says so in one line, with the version you need and the one you have, and exits 1. It used to fail with a `SyntaxError` about `randomUUIDv7`. Nothing goes to standard output, `--json` and `mcp start` included.
 
 ## 0.13.0-beta.2 (2026-12-25)
 

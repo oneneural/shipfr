@@ -1,22 +1,36 @@
 #!/usr/bin/env node
-import { writeSync } from "node:fs";
-import { homedir, userInfo } from "node:os";
+import fs from "node:fs";
+import os from "node:os";
 import process from "node:process";
-import { ownVersion, startCompileCache } from "./compile-cache.ts";
+import { startCompileCache } from "./compile-cache.ts";
+import { oldNodeLine, ownPackage } from "./node-version.ts";
 
 // The one file that reads the process; everything else gets these values passed in.
-// It turns on Node's compile cache before it imports the rest of shipfr, which the cache then covers (SHIP-148.4), so
-// it imports nothing else statically: the pack fails if the entry grows past this file and compile-cache.ts.
-const home = homedir();
-startCompileCache({ env: process.env, platform: process.platform, home, version: ownVersion() });
+// It says which Node ShipFR needs when this one is too old (SHIP-309), then turns on Node's compile cache before it
+// imports the rest of shipfr, which the cache then covers (SHIP-148.4). So it imports nothing else statically, and
+// Node's modules by default import only (node-version.ts says why): the pack fails if the entry grows past this file,
+// compile-cache.ts and node-version.ts, or names an import.
+
+/** Standard error written at once: a pipe's stream would write it after the exit. */
+const writeError = (text: string): number => fs.writeSync(2, text);
+const own = ownPackage();
+const tooOld = oldNodeLine(process.versions.node, own.node);
+if (tooOld !== undefined) {
+	try {
+		writeError(`${tooOld}\n`);
+	} finally {
+		process.exit(1);
+	}
+}
+const home = os.homedir();
+startCompileCache({ env: process.env, platform: process.platform, home, version: own.version });
 const { main, createLogFunnel, logModeOf, routeConsole } = await import("./compose.ts");
 // Every line ShipFR logs goes through one funnel (ADR 0033), uncaught errors too: one bounded, redacted line with the
-// error's class, code, message and frames, written at once (a pipe's stream would write it after the exit), then the
-// process exits with 1, as Node's own handling would.
+// error's class, code, message and frames, written at once, then the process exits with 1, as Node's own handling would.
 const mode = logModeOf(process.argv.slice(2));
 const logs = createLogFunnel((text) => process.stderr.write(text), {
 	mode,
-	writeSync: (text) => writeSync(2, text),
+	writeSync: writeError,
 });
 const crash =
 	(kind: "uncaughtException" | "unhandledRejection") =>
@@ -65,7 +79,7 @@ process.exitCode = await main({
 /** The user's login name; none when the system can't say (a uid without a passwd entry). */
 function osUser(): string | undefined {
 	try {
-		return userInfo().username;
+		return os.userInfo().username;
 	} catch {
 		return undefined;
 	}

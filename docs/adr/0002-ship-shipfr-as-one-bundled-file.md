@@ -1,6 +1,6 @@
 # ADR 0002: Ship shipfr as one bundled file
 
-- **Status:** Accepted, 2026-11-30. Amended 2026-12-05 by SHIP-307 ([the package runs on Node 24.16.0 or later](#2026-12-05-the-package-runs-on-node-24160-or-later-ship-307)) and 2026-12-06 by SHIP-148.4 ([the bundle is an entry and the code it loads](#2026-12-06-the-bundle-is-an-entry-and-the-code-it-loads-ship-1484)). Amended 2026-12-09 by ADR 0036 ([npm, the beta's version and the Release](#2026-12-09-npm-the-betas-version-and-the-release-adr-0036)).
+- **Status:** Accepted, 2026-11-30. Amended 2026-12-05 by SHIP-307 ([the package runs on Node 24.16.0 or later](#2026-12-05-the-package-runs-on-node-24160-or-later-ship-307)) and 2026-12-06 by SHIP-148.4 ([the bundle is an entry and the code it loads](#2026-12-06-the-bundle-is-an-entry-and-the-code-it-loads-ship-1484)). Amended 2026-12-09 by ADR 0036 ([npm, the beta's version and the Release](#2026-12-09-npm-the-betas-version-and-the-release-adr-0036)) and 2026-12-25 by SHIP-309 ([the entry refuses an older Node](#2026-12-25-the-entry-refuses-an-older-node-ship-309)).
 - **Date:** 2026-11-30
 - **Task:** SHIP-9.5, the Read slice's pre-release (SHIP-9)
 - **Deciders:** the maintainers
@@ -86,3 +86,20 @@ The [decision](#decision) and [consequences](#consequences) above say "one file"
 The package goes to npm as `@oneneural/shipfr` under `latest`, published by the Release workflow through npm's trusted publishing with a staged publish the founder approves with 2FA. The staged manifest drops `private: true` and gains `publishConfig.access` and an exact `repository.url`; the Release keeps `shipfr-<version>.tgz` and its `.sha256`, the same bytes npm holds. The beta's version is `0.13.0-beta.<n>`, and its Release is marked latest, not pre-release. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#the-npm-package-ship-198-decision-71) records the rules.
 
 "Never on npm" and "every release is marked pre-release" in the [decision](#decision) above stand as they were on 2026-11-30, and the Windows paragraph of the [2026-12-05 section](#2026-12-05-the-package-runs-on-node-24160-or-later-ship-307) holds until ADR 0036's claim is made, which it was for 0.13.0-beta.2 ([the support claim](0036-windows-support-release-channels-and-publishing.md#the-support-claim-ship-197)).
+
+## 2026-12-25: The entry refuses an older Node (SHIP-309)
+
+npm only warns (`EBADENGINE`) when it installs the package on a Node below `engines.node`, and `shipfr` then failed with a `SyntaxError` about `randomUUIDv7`. Now the entry checks first: on an older Node it prints one line on stderr with the minimum, the running version and what to do, and exits 1. The package stays two files.
+
+**What changes.**
+
+- `dist/bin.js` holds a third module, `node-version.ts`. It compares `process.versions.node` with the minimum before the compile cache and `compose.js`.
+- The minimum is `engines.node` in the package's own `package.json`, which the entry already read for its version. There is no second copy of the number and no second read, so the start takes no longer.
+- The entry has to load on the Nodes it refuses. It took `enableCompileCache` and `constants` from `node:module` by name, which Node 20 and older lack, so the entry itself failed there. It now takes Node's modules by default import only, and the pack fails on a named one.
+- Nothing goes to stdout: an MCP client gets no line that isn't JSON-RPC, and `--json` gives no envelope.
+
+Checked with official nodejs.org builds (linux-x64, each against its SHASUMS256): 14.21.3, 16.20.2, 18.20.8, 20.20.2, 22.24.0, 24.0.0 and 24.15.0 print the line; 24.16.0 and 26.13.1 run. Node 12 can't parse the entry's top-level `await` and still ends in a `SyntaxError`.
+
+**In CI** the smoke test runs the installed command with its own Node reporting itself as 22.0.0, so both Nodes it runs on cover the check with no download. That can't show that the entry links on a real old Node, so it also runs every older Node the runner's tool cache already holds. The import rule in the pack holds where there is none.
+
+**Alternatives.** A separate launcher file that imports `bin.js` adds a third file and a module load to every start. `engine-strict` is the installing person's npm setting, not the package's. A `preinstall` script would run code at install, which the package never does, and npm can be told to skip it.

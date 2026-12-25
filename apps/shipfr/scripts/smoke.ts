@@ -37,6 +37,7 @@ import { compileCacheFolder } from "../src/compile-cache.ts";
 import { installedLayout, npmCommand, runnable, system32, windowsEnv } from "./installed.ts";
 import { PACKAGE_NAME } from "./npm-package.ts";
 import { offlineNpmEnv, packedTarball } from "./offline-install.ts";
+import { cachedOldNodes, reportsNode } from "./old-node.ts";
 
 const windows = process.platform === "win32";
 // The service's port in the smoke test, kept for it in the workspace's test/ports.ts (no other test binds it).
@@ -920,6 +921,54 @@ try {
 		publish,
 	);
 
+	// SHIP-309: on a Node older than engines.node, one line on stderr says which one to install and nothing goes to
+	// stdout, before anything is written. This Node reports itself as Node 22, so no other is downloaded; the rest of the
+	// run shows this Node itself is let through.
+	const range = (manifest.engines as { node?: string } | undefined)?.node ?? "";
+	const minimum = range.replace(">=", "");
+	const needs = (node: string): string =>
+		`error: ShipFR needs Node ${minimum} or later, and this is Node ${node}. Install a newer Node from https://nodejs.org, then run shipfr again.\n`;
+	const cacheRoot = compileCacheFolder({ env: {}, platform: process.platform, home }) ?? "";
+	const refusedOn = (node: string, how: string, run: (args: readonly string[]) => Run): void => {
+		for (const args of [["--version"], ["project", "list", "--json"], ["mcp", "start"]]) {
+			const old = run(args);
+			check(
+				old.code === 1 &&
+					old.stdout === "" &&
+					old.stderr === needs(node) &&
+					!existsSync(data) &&
+					!existsSync(cacheRoot),
+				`shipfr ${args.join(" ")} on Node ${node} (${how}) names Node ${minimum} in one line on stderr, exit 1, and writes nothing`,
+				old,
+			);
+		}
+	};
+	const olderEnv = { ...shipfrEnv, NODE_OPTIONS: reportsNode("22.0.0") };
+	refusedOn("22.0.0", "as this Node reports itself", (args) => shipfr(args, home, "", olderEnv));
+	// A GitHub runner's tool cache holds real older Nodes: run each on the installed entry.
+	const oldNodes = cachedOldNodes(process.env.RUNNER_TOOL_CACHE, minimum);
+	for (const { version: node, path: file } of oldNodes) {
+		refusedOn(node, "a real one", (args) => {
+			const command = [join(pkg, "dist", "bin.js"), ...args];
+			const ran = spawnSync(file, command, {
+				cwd: home,
+				env: shipfrEnv,
+				encoding: "utf8",
+				timeout: 120_000,
+				input: "",
+			});
+			return {
+				label: `${file} ${command.join(" ")}`,
+				code: ran.status,
+				stdout: ran.stdout,
+				stderr: ran.stderr,
+			};
+		});
+	}
+	if (oldNodes.length === 0) {
+		process.stdout.write("  --  no real older Node to run it on (RUNNER_TOOL_CACHE holds none)\n");
+	}
+
 	// --version
 	const versionRun = shipfr(["--version"], home);
 	check(
@@ -938,10 +987,7 @@ try {
 		);
 	}
 	// SHIP-148.4: the entry turns on Node's compile cache in the platform's cache folder, and a warm start prints the same.
-	const cache = join(
-		compileCacheFolder({ env: {}, platform: process.platform, home }) ?? "",
-		version,
-	);
+	const cache = join(cacheRoot, version);
 	const cached = existsSync(cache)
 		? readdirSync(cache).flatMap((node) => readdirSync(join(cache, node)))
 		: [];

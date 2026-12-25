@@ -12,8 +12,10 @@ The service serves the web app from `web/` beside `dist/`: `apps/shipfr/web/`, w
 ### `src/bin.ts`
 
 The only file of the app that reads `process`: argv, cwd, env, standard input and output.
-It first turns on Node's compile cache (`src/compile-cache.ts`), then imports `compose.ts` and everything behind it, so the cache covers all of that code and the next command starts faster.
-It imports nothing else statically, and the pack fails if the entry grows past those two files.
+It first checks this Node against the package's `engines.node` (`src/node-version.ts`): on an older one it prints [one line on stderr](../../../packages/cli/docs/output.md#exit-1) and exits 1.
+Then it turns on Node's compile cache (`src/compile-cache.ts`) and imports `compose.ts` and everything behind it, so the cache covers all of that code and the next command starts faster.
+It imports nothing else statically, and the pack fails if the entry grows past those three files.
+The three must load on the old Nodes they refuse, so they take Node's modules by default import (`import fs from "node:fs"`): a named import that Node lacks fails before any code runs. The pack fails on a named one.
 It makes the log funnel (`src/log-funnel.ts`) over the process's stderr in the process's mode (`logModeOf`: the service's for `service start --foreground`, MCP's for `mcp start`, the CLI's otherwise), passes it to `main`, and sends an `uncaughtException` or `unhandledRejection` through it as one `crash` line, written synchronously, then exits with 1 as Node would.
 In the service and MCP it also routes the console and Node's warnings through the funnel (`routeConsole`), and `compose.ts` sends the CLI's stderr in the service through it (`funnelledOutput`).
 
@@ -124,7 +126,7 @@ A read-only session (`read_only`) gets `mcpApi` with `readOnly`, `access: "read"
 
 Bundles and packs the tarball:
 
-- into two files, the entry `dist/bin.js` (only `bin.ts` and `compile-cache.ts`) and `dist/compose.js` (the rest), failing on any other split;
+- into two files, the entry `dist/bin.js` (only `bin.ts`, `compile-cache.ts` and `node-version.ts`, with no named import of a Node module) and `dist/compose.js` (the rest), failing on any other split;
 
 - with the licenses of code a package carries inside its own files, listed in `vendored.ts` with their texts in `licenses/`;
 - judging each license in `third-party.ts`: the allowlist, an SPDX `OR` by its allowed alternative, and the few manifests without a `license` field by their license file;
@@ -133,7 +135,7 @@ Bundles and packs the tarball:
 
 ### `scripts/smoke.ts`
 
-Installs a tarball offline, checks its manifest and that `npm publish --dry-run --tag latest --access public` passes on it, and runs, with outbound network denied (`sandbox-exec` on macOS, `unshare` on Linux):
+Installs a tarball offline, checks its manifest, that `npm publish --dry-run --tag latest --access public` passes on it and that a Node too old is told so (`old-node.ts`), and runs, with outbound network denied (`sandbox-exec` on macOS, `unshare` on Linux):
 
 - the Read journey, field edits, a clear, labels, an estimate, a body edit, a move with `project relocate`, a closed pipe and a quoted `no`;
 - dependencies and blocks, workflows with gated moves, acceptance criteria and issue creation;
@@ -183,6 +185,11 @@ A stranger's first run, end to end, on the packed tarball installed into a prefi
 - a site exported and opened from `file://`: search, a result's page, a link between documents, no request outside the folder.
 
 Without Chrome the browser parts go through the CLI and are named as skipped (smoke then prints a warning), and in CI they fail, as the browser tests do. Its PATH holds only Node and Git, so no system-wide `shipfr` stands in for the installed one; each shell runs by its absolute path. SIGTERM or SIGINT stops the service and Chrome before it exits. `smoke.ts` runs it last; `node apps/shipfr/scripts/first-run.ts [tarball] [--port <n>]` runs it alone.
+
+### `scripts/old-node.ts`
+
+What `smoke.ts` and `test/old-node.test.ts` share to run `shipfr` on a Node that is too old without downloading one: a preload that makes this Node report an older version and refuse to load `compose.js`, and the real older Nodes in a GitHub runner's tool cache.
+It also finds the named imports the pack refuses in the entry.
 
 ### `scripts/offline-install.ts`
 
