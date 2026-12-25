@@ -1,13 +1,7 @@
 import type { IssueListItem } from "@shipfr/contracts";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, Plus } from "lucide-react";
-import {
-	type ReactElement,
-	type PointerEvent as ReactPointerEvent,
-	useCallback,
-	useRef,
-	useState,
-} from "react";
+import type { ReactElement } from "react";
 import {
 	fileName,
 	fullTime,
@@ -19,7 +13,6 @@ import {
 	visibleLabels,
 } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
-import { dropIndex } from "../order.ts";
 import { type IssueScope, issueTarget, listKey } from "../view.ts";
 import { AssigneeDelegate } from "./assignee-delegate.tsx";
 import { BlockedBadge } from "./blocked-badge.tsx";
@@ -27,6 +20,7 @@ import { ClaimBadge } from "./claim-badge.tsx";
 import { PickBox } from "./pick-box.tsx";
 import { PriorityIcon } from "./priority-icon.tsx";
 import { Progress } from "./progress.tsx";
+import { DropLine, dropLine, useRowDrag } from "./row-drag.tsx";
 import { StatusIcon } from "./status-icon.tsx";
 
 /**
@@ -41,18 +35,6 @@ const GRID =
 const LABELS_CELL = "@max-[800px]:hidden";
 /** The assignee cell and heading: gone below 640 px of list width. */
 const ASSIGNEE_CELL = "@max-[640px]:hidden";
-
-/** How far the pointer goes with the button down before a row starts to move: less is a click. */
-export const DRAG_START_PX = 4;
-/** Within this distance of the list's top or bottom edge a drag scrolls the list. */
-export const SCROLL_EDGE_PX = 40;
-export const SCROLL_STEP_PX = 12;
-
-/** A row being dragged: its ref and the index it would land at among the other rows of its group. */
-interface Drag {
-	readonly key: string;
-	readonly to: number;
-}
 
 /** What the list says about a file that isn't fine, beside its title. */
 const STATE_TEXT = { ok: null, read_only: "Read-only", invalid: "Invalid" } as const;
@@ -111,7 +93,7 @@ export function IssueList({
 }: IssueListProps): ReactElement {
 	const picking = picked !== undefined && picked.size > 0;
 	const tabbable = selected ?? (groups[0]?.issues[0] ? issueRef(groups[0].issues[0]) : null);
-	const { drag, startDrag, swallowClick } = useRowDrag(onReorder);
+	const { drag, startDrag, swallowClick } = useRowDrag("[data-issue-list]", onReorder);
 	return (
 		<div
 			data-issue-list=""
@@ -138,14 +120,6 @@ export function IssueList({
 				const id = `group-${group.status ?? "none"}`;
 				const reorderable = onReorder !== undefined && group.status !== null;
 				const refs = group.issues.map(issueRef);
-				const from = drag === null ? -1 : refs.indexOf(drag.key);
-				// The line where the dragged row would land: above the row now at its index among the others, or below the last.
-				const lineAt = (index: number): "before" | "after" | null => {
-					if (drag === null || from < 0 || drag.to === from || index === from) return null;
-					const among = index < from ? index : index - 1;
-					if (among === drag.to) return "before";
-					return among === refs.length - 2 && drag.to === refs.length - 1 ? "after" : null;
-				};
 				return (
 					<section key={id} aria-labelledby={id}>
 						<h2 id={id} className="flex h-9 items-center gap-2 px-4 pt-2 font-medium text-sm">
@@ -170,7 +144,7 @@ export function IssueList({
 						<ul aria-label={group.label}>
 							{group.issues.map((issue, index) => {
 								const ref = issueRef(issue);
-								const line = lineAt(index);
+								const line = dropLine(drag, refs, index);
 								return (
 									<li
 										key={issue.file}
@@ -188,15 +162,7 @@ export function IssueList({
 												className="top-[11px] left-px"
 											/>
 										)}
-										{line === null ? null : (
-											<span
-												aria-hidden="true"
-												className={cn(
-													"pointer-events-none absolute inset-x-2 z-10 h-0.5 rounded-full bg-ring",
-													line === "before" ? "-top-px" : "-bottom-px",
-												)}
-											/>
-										)}
+										<DropLine at={line} />
 										<IssueRow
 											issue={issue}
 											project={project}
@@ -421,101 +387,6 @@ function BlockDetail({
 			</span>
 		</span>
 	);
-}
-
-/**
- * Dragging a row within its group (SHIP-289.3), with pointer events: the button held and moved past `DRAG_START_PX`
- * starts it, a line shows where the row lands among the others (by their middles), the list scrolls near its edges,
- * Esc cancels and letting go drops it. The click that ends a drag doesn't open the issue.
- */
-function useRowDrag(onReorder: IssueListProps["onReorder"]): {
-	readonly drag: Drag | null;
-	readonly startDrag: (event: ReactPointerEvent<HTMLElement>, key: string) => void;
-	readonly swallowClick: (event: {
-		preventDefault: () => void;
-		stopPropagation: () => void;
-	}) => void;
-} {
-	const [drag, setDrag] = useState<Drag | null>(null);
-	const dragged = useRef(false);
-
-	const startDrag = useCallback(
-		(event: ReactPointerEvent<HTMLElement>, key: string): void => {
-			if (onReorder === undefined || event.button !== 0 || event.pointerType === "touch") return;
-			if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
-			const item = event.currentTarget;
-			const startY = event.clientY;
-			let current: Drag | null = null;
-			/** Esc ends the drag; the pointer's release still ends the gesture, without a drop or a click. */
-			let cancelled = false;
-			const others = (): HTMLElement[] => {
-				const list = item.parentElement;
-				if (list === null) return [];
-				return [...list.children].filter(
-					(child): child is HTMLElement =>
-						child instanceof HTMLElement && child.dataset.row !== key,
-				);
-			};
-			const scroller = item.closest<HTMLElement>("[data-issue-list]");
-			const move = (e: PointerEvent): void => {
-				if (cancelled || (current === null && Math.abs(e.clientY - startY) < DRAG_START_PX)) return;
-				e.preventDefault();
-				if (scroller !== null) {
-					const edge = scroller.getBoundingClientRect();
-					if (e.clientY < edge.top + SCROLL_EDGE_PX) scroller.scrollBy(0, -SCROLL_STEP_PX);
-					else if (e.clientY > edge.bottom - SCROLL_EDGE_PX) scroller.scrollBy(0, SCROLL_STEP_PX);
-				}
-				const middles = others().map((row) => {
-					const box = row.getBoundingClientRect();
-					return box.top + box.height / 2;
-				});
-				const to = dropIndex(middles, e.clientY);
-				if (current?.to === to) return;
-				current = { key, to };
-				setDrag(current);
-			};
-			const finish = (drop: boolean): void => {
-				window.removeEventListener("pointermove", move);
-				window.removeEventListener("pointerup", up);
-				window.removeEventListener("pointercancel", cancel);
-				window.removeEventListener("keydown", onEscape, true);
-				setDrag(null);
-				if (current === null) return;
-				// The click this pointerup makes would open the issue.
-				dragged.current = true;
-				setTimeout(() => {
-					dragged.current = false;
-				}, 0);
-				if (drop && !cancelled) onReorder(current.key, current.to);
-			};
-			const up = (): void => finish(true);
-			const cancel = (): void => finish(false);
-			const onEscape = (e: KeyboardEvent): void => {
-				if (e.key !== "Escape" || current === null || cancelled) return;
-				e.preventDefault();
-				e.stopPropagation();
-				cancelled = true;
-				setDrag(null);
-			};
-			window.addEventListener("pointermove", move);
-			window.addEventListener("pointerup", up);
-			window.addEventListener("pointercancel", cancel);
-			window.addEventListener("keydown", onEscape, true);
-		},
-		[onReorder],
-	);
-
-	const swallowClick = useCallback(
-		(event: { preventDefault: () => void; stopPropagation: () => void }): void => {
-			if (!dragged.current) return;
-			dragged.current = false;
-			event.preventDefault();
-			event.stopPropagation();
-		},
-		[],
-	);
-
-	return { drag, startDrag, swallowClick };
 }
 
 /** Rows in the real layout while the list loads for longer than 150 ms; no spinner. */

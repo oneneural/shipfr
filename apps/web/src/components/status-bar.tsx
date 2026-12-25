@@ -2,7 +2,7 @@ import type { ProjectSummary } from "@shipfr/contracts";
 import { useIsFetching, useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, Check, Circle, UserRound, X } from "lucide-react";
-import { type ReactElement, useEffect, useState } from "react";
+import { type ReactElement, type ReactNode, useEffect, useState } from "react";
 import { indexStatusQuery, issuesQuery, liveClaimsQuery } from "../api.ts";
 import { AGENTS_HREF } from "../commands.ts";
 import { activeHolders, activeLabel, agentsLabel, heldIssues } from "../issues.ts";
@@ -55,15 +55,17 @@ export function StatusBar({
 	return (
 		<footer
 			className={cn(
-				"flex h-7 shrink-0 items-center gap-4 border-t px-4 text-muted-foreground text-xs transition-colors duration-200",
+				"flex h-7 shrink-0 items-center gap-4 border-t px-4 text-muted-foreground text-xs transition-colors duration-200 max-sm:gap-3 max-sm:overflow-x-clip max-sm:whitespace-nowrap",
 				connection === "reconnecting" && "bg-status-progress/10",
 			)}
 		>
-			<span className="flex items-center gap-1.5">
-				<Circle className="size-3" strokeWidth={1.5} aria-hidden="true" />
-				Local
-			</span>
-			<Divider />
+			<WideOnly>
+				<span className="flex items-center gap-1.5">
+					<Circle className="size-3" strokeWidth={1.5} aria-hidden="true" />
+					Local
+				</span>
+				<Divider />
+			</WideOnly>
 			<span className="flex items-center gap-1.5" role="status">
 				<span
 					className={cn(
@@ -78,18 +80,20 @@ export function StatusBar({
 			<Divider />
 			<Agents project={current} />
 			<Divider />
-			<IndexState />
-			<Divider />
+			<WideOnly>
+				<IndexState />
+				<Divider />
+			</WideOnly>
 			<SaveState connection={connection} />
 			<Conflicts projects={projects} />
 			<PrivateMemoryOnly />
 			{projects === undefined ? null : (
-				<>
+				<WideOnly>
 					<Divider />
 					<span className="tabular-nums">
 						{projects.length === 1 ? "1 project" : `${projects.length} projects`}
 					</span>
-				</>
+				</WideOnly>
 			)}
 		</footer>
 	);
@@ -115,6 +119,11 @@ function PrivateMemoryOnly(): ReactElement | null {
 			</span>
 		</>
 	);
+}
+
+/** Parts a phone's width has no room for: the connection, the agents and the saves stay (SHIP-347.2). */
+function WideOnly({ children }: { children: ReactNode }): ReactElement {
+	return <span className="contents max-sm:hidden">{children}</span>;
 }
 
 function Divider(): ReactElement {
@@ -280,21 +289,28 @@ function ConflictItem({
 	projectRef: string;
 	onOpen: () => void;
 }): ReactElement {
+	const open = {
+		onClick: onOpen,
+		"data-conflict-open": "",
+		className:
+			"shrink-0 rounded-sm px-1.5 py-0.5 font-medium text-foreground underline-offset-4 outline-none hover:underline focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid",
+		children: `Open ${conflict.issue}`,
+	};
 	return (
 		<li data-conflict-item={conflict.issue} className="flex items-start gap-2">
 			<p className="min-w-0 flex-1 text-muted-foreground">
 				{conflict.message}
 				{conflict.field === null ? null : " Keep yours or take theirs on the issue."}
 			</p>
-			<Link
-				to="/projects/$ref/issues/$issue"
-				params={{ ref, issue: conflict.issue }}
-				onClick={onOpen}
-				data-conflict-open=""
-				className="shrink-0 rounded-sm px-1.5 py-0.5 font-medium text-foreground underline-offset-4 outline-none hover:underline focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid"
-			>
-				Open {conflict.issue}
-			</Link>
+			{conflict.record === "milestone" ? (
+				<Link
+					to="/projects/$ref/milestones/$milestone"
+					params={{ ref, milestone: conflict.issue }}
+					{...open}
+				/>
+			) : (
+				<Link to="/projects/$ref/issues/$issue" params={{ ref, issue: conflict.issue }} {...open} />
+			)}
 			<button
 				type="button"
 				data-conflict-dismiss=""

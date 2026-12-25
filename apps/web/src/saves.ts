@@ -21,8 +21,10 @@ export interface SaveConflict {
 	/** The issue's key (`issueKey`) for a field's conflict; with ` write` after it for a move's or a tick's. */
 	readonly key: string;
 	readonly projectUid: string;
-	/** The ID (or UID) the link to the issue names. */
+	/** The ID (or UID) the link to the issue, or to the milestone, names. */
 	readonly issue: string;
+	/** What `issue` names; an issue when left out. */
+	readonly record?: "milestone";
 	/** What happened, in a sentence. */
 	readonly message: string;
 	/** A field edit's conflict, settled in place on the issue (Keep mine or Take theirs); null for a move or a tick. */
@@ -123,8 +125,8 @@ export function beginProjectSave(): Pick<Save, "saved" | "failed"> {
 	};
 }
 
-/** Starts one write of `issue` (its ID or UID) in `projectUid`. */
-export function beginSave(projectUid: string, issue: string): Save {
+/** Starts one write of `issue` (its ID or UID) in `projectUid`, or of the milestone it names. */
+export function beginSave(projectUid: string, issue: string, record?: "milestone"): Save {
 	set(step.begin(state));
 	const once = onceOnly();
 	return {
@@ -140,6 +142,7 @@ export function beginSave(projectUid: string, issue: string): Save {
 							: issueKey(projectUid, issue),
 					projectUid,
 					issue,
+					...(record === undefined ? {} : { record }),
 					message,
 					field: field ?? null,
 				}),

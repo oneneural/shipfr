@@ -6,6 +6,7 @@ The pictures in the README and the docs on shipfr.dev. Each comes in a light and
 | --- | --- | --- |
 | `hero-light.webp`, `hero-dark.webp` | The issues of a demo project, Atlas, by status, with one issue open beside the list | [README](../../README.md) |
 | `board-light.webp`, `board-dark.webp` | The same issues as a board | [The web app](https://shipfr.dev/docs/web-app/#whats-in-it) |
+| `milestones-light.webp`, `milestones-dark.webp` | The milestones page: the open ones in the order of work, the current one marked, and a done one below | [The web app](https://shipfr.dev/docs/web-app/#order-your-milestones) |
 | `doc-light.webp`, `doc-dark.webp` | A mounted document with the issues that link to it and its table of contents | [Docs and decisions](https://shipfr.dev/docs/docs-and-decisions/#docs-in-the-web-app) |
 | `mcp-doctor-light.webp`, `mcp-doctor-dark.webp` | The output of `shipfr mcp doctor` in a terminal | [Connect an agent](https://shipfr.dev/docs/connect-an-agent/#set-up-and-check) |
 | `architecture-light.svg`, `architecture-dark.svg` | How the clients, the service, core and the files fit together | [ARCHITECTURE.md](../../ARCHITECTURE.md#shape) |
