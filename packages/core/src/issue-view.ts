@@ -15,10 +15,10 @@ import type {
 } from "@shipfr/contracts";
 import { readPlan } from "@shipfr/markdown";
 import { criteriaDiagnostics, criteriaOf, readCriteria } from "./criteria.ts";
-import { hasError, locate, sortDiagnostics } from "./frontmatter-rules.ts";
+import { hasError, locate, rankDiagnostics, sortDiagnostics } from "./frontmatter-rules.ts";
 import { unreadableDiagnostic } from "./limits.ts";
 import type { SourceRead } from "./ports.ts";
-import { isRank, RANK_READ_MAX } from "./rank.ts";
+import { isRank } from "./rank.ts";
 import { suspectedInSource } from "./secret-writes.ts";
 import { validateIssue } from "./validate-issue.ts";
 
@@ -266,7 +266,7 @@ function checkIssue(
 			detail,
 			[
 				...validation.diagnostics,
-				...rankDiagnostics(source),
+				...rankDiagnostics(source, "issue"),
 				...(links.self ? [selfEntryDiagnostic(source)] : []),
 				...(relatedSelf ? [selfEntryDiagnostic(source, "related")] : []),
 				...criteriaDiagnostics(criteria, source.bodyLine),
@@ -351,10 +351,6 @@ export function standInIssue(name: string, values: StandInValues): IssueFile {
 }
 
 /**
- * A `rank` that isn't one (ADR 0018) is a warning, never an error: the issue stays valid and ready, and sorts at its
- * readable number until a move gives it a rank.
- */
-/**
  * A valid `blocked_by` split by ADR 0013's two forms: this project's UIDs (a mapping naming `home`, the descriptor's
  * `uid`, reads as its plain UID), and the entries naming another project, each issue once, in file order. `self` is
  * true when an entry of this project, in either form, names the issue itself: one error for the file, however many
@@ -433,21 +429,6 @@ function selfEntryDiagnostic(
 				: "`blocked_by` must be a list of issue UIDs, or mappings of project_uid and issue_uid; one names the issue itself.",
 		...locate(source)(key),
 	};
-}
-
-function rankDiagnostics(
-	source: Parameters<typeof locate>[0] & { data: Readonly<Record<string, unknown>> },
-): Diagnostic[] {
-	const rank = source.data.rank;
-	if (rank === undefined || rank === null || isRank(rank)) return [];
-	return [
-		{
-			code: "rank.invalid",
-			severity: "warning",
-			message: `\`rank\` must be 1 to ${RANK_READ_MAX} of the digits 0-9, A-Z and a-z, not ending in 0; found ${JSON.stringify(rank) ?? String(rank)}. The issue sorts at its readable number until \`shipfr issue rank\` moves it.`,
-			...locate(source)("rank"),
-		},
-	];
 }
 
 /** The file with more diagnostics, such as those the cross-file checks found, and its state recomputed. */

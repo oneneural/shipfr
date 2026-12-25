@@ -27,6 +27,7 @@ An issue points to a milestone, an epic, a cycle or a release by its UID ([plann
 | `status` | yes | string | `open` or `done` | `validation.wrong_type`, `validation.bad_value` |
 | `created_at` | no | string | A timestamp | `validation.wrong_type`, `validation.bad_value` |
 | `due` | no | string | A date | `validation.wrong_type`, `validation.bad_value` |
+| `rank` | no | string | 1 to 64 of the digits `0-9`, `A-Z` and `a-z`, not ending in `0`: the milestone's place in the project's order of milestones, compared byte by byte ([order](#the-order-of-milestones)) | `rank.invalid`, a warning: the milestone stays valid and sorts at the number in its ID |
 | `extensions` | no | mapping | Namespaces ([files](files.md#unknown-keys-and-extensions)) | `validation.wrong_type`, `validation.bad_value` |
 
 <!-- fixture: cases/valid/planning/project/.shipfr/milestones/m-1-email-sign-in.md -->
@@ -40,8 +41,17 @@ title: "Email sign-in"
 status: open
 created_at: "2026-11-29T10:00:00Z"
 due: "2026-12-18"
+rank: "U"
 ---
 ````
+
+### The order of milestones
+
+A project has one order of its milestones, and `rank` holds a milestone's place in it, by the same rules as an issue's `rank` in the order of issues ([ADR 0018](../adr/0018-manual-order.md#2026-12-25-milestones-keep-a-manual-order-ship-3471)). The two orders never mix.
+
+- **Its place** is its `rank` when it has a valid one, else the number key of its ID: a length digit (`A` for a number of one base-62 digit, `B` for two), the number in base 62, then `1`. `m-1` is `A11`; the number 0 gives `A01`, 11 gives `AB1` and 62 gives `B101`.
+- **The order** is by place, compared byte by byte, a milestone with neither last. Equal places sort by the number in the ID, then file name.
+- So milestones no one has ranked list by number, and a done milestone keeps its place.
 
 ## Epics
 

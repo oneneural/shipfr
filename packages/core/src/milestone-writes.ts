@@ -49,7 +49,7 @@ import { wholeSeconds } from "./time.ts";
 import { decorate, gateWrite } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 
-interface MilestonePorts {
+export interface MilestonePorts {
 	readonly content: ContentStore;
 	readonly registry: Registry;
 	readonly git: GitReader;
@@ -65,7 +65,10 @@ interface MilestonePorts {
  * change is said (SHIP-272), so clients read the project's milestones again. The revision is the descriptor's, which
  * a milestone write leaves as it was.
  */
-function publishMilestones(ports: MilestonePorts, project: ProjectDetail): void {
+export function publishMilestones(
+	ports: Pick<MilestonePorts, "events">,
+	project: ProjectDetail,
+): void {
 	publish(ports.events, {
 		kind: "project.edited",
 		origin: "shipfr",

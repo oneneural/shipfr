@@ -30,6 +30,16 @@
 				}
 			]
 		},
+		".shipfr/milestones/m-3-bad-rank.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "rank.invalid",
+					"severity": "warning",
+					"key": "rank"
+				}
+			]
+		},
 		".shipfr/project.md": {
 			"valid": true,
 			"diagnostics": []

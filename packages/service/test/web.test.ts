@@ -25,7 +25,7 @@ const status = (requests: number): ServiceStatus => ({
 	pid: 42,
 	address: BASE,
 	version: "0.2.0-pre.1",
-	api_version: "1.0",
+	api_version: "1.1",
 	started_at: "2026-11-30T10:00:00Z",
 	uptime_seconds: 5,
 	requests,
@@ -246,6 +246,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"editIssue",
 			"bulkEditIssues",
 			"rankIssue",
+			"rankMilestone",
 			"resetClaims",
 			"createProject",
 			"updateDoc",
@@ -430,7 +431,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		expect(unnamed.inputs).toStrictEqual([withoutActor]);
 	});
 
-	it("calls only ADR 0020's list: the app's reads, listComments, listReviews, listEvidence, listDocLinks, readyIssues, listExecutions, showExecution and listActivity among them, createIssue, editIssue, rankIssue, resetClaims, createProject, updateDoc, appendDoc, renameDoc, archiveProject, unarchiveProject, reviewPlan, addEvidence, listGitLinks, addGitLink, showRequest, listRequests, answerRequest, withdrawRequest, the epics' four, the cycles' five, the releases' four, the release notes and changelog and a person's cancel, retry and withdrawal of a control (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1, SHIP-301, SHIP-314.3, ADR 0026, SHIP-330.7, ADR 0028, SHIP-330.3, SHIP-330.6, SHIP-333.3, ADR 0031, ADR 0030)", async () => {
+	it("calls only ADR 0020's list: the app's reads, listComments, listReviews, listEvidence, listDocLinks, readyIssues, listExecutions, showExecution and listActivity among them, createIssue, editIssue, rankIssue, rankMilestone, resetClaims, createProject, updateDoc, appendDoc, renameDoc, archiveProject, unarchiveProject, reviewPlan, addEvidence, listGitLinks, addGitLink, showRequest, listRequests, answerRequest, withdrawRequest, the epics' four, the cycles' five, the releases' four, the release notes and changelog and a person's cancel, retry and withdrawal of a control (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1, SHIP-301, SHIP-314.3, ADR 0026, SHIP-330.7, ADR 0028, SHIP-330.3, SHIP-330.6, SHIP-333.3, ADR 0031, ADR 0030, SHIP-347.1)", async () => {
 		const { fromPage, calls } = setup("dana");
 		const allowed = [
 			"listProjects",
@@ -479,6 +480,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"editIssue",
 			"bulkEditIssues",
 			"rankIssue",
+			"rankMilestone",
 			"resetClaims",
 			"createProject",
 			"updateDoc",
@@ -670,6 +672,25 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			}),
 		});
 		await request(API_ROUTES.rankIssue, {
+			method: "POST",
+			headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` },
+			body: JSON.stringify({ ...move, actor: "ship-cl" }),
+		});
+		expect(inputs).toStrictEqual([
+			{ ...move, actor: "dana" },
+			{ ...move, actor: "ship-cl" },
+		]);
+	});
+
+	it("moves a milestone in the order as the local user, whatever actor the page sent (SHIP-347.1)", async () => {
+		const { request, inputs } = setup("dana");
+		const move = { scope: { cwd: "/", project: "ATL" }, ref: "m-11", to: "after", anchor: "m-7" };
+		await request(API_ROUTES.rankMilestone, {
+			method: "POST",
+			headers: { "content-type": "application/json", origin: BASE },
+			body: JSON.stringify({ ...move, actor: "mallory" }),
+		});
+		await request(API_ROUTES.rankMilestone, {
 			method: "POST",
 			headers: { "content-type": "application/json", authorization: `Bearer ${TOKEN}` },
 			body: JSON.stringify({ ...move, actor: "ship-cl" }),

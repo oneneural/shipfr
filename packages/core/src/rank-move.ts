@@ -251,7 +251,13 @@ async function writeRank<F extends OrderedFile>(
 			session.wrote();
 			if (!last) await session.finish();
 			move.written(file, write.revision);
-			return success({ ...file, rank, revision: write.revision, updatedAt: write.modifiedAt });
+			return success({
+				...file,
+				rank,
+				revision: write.revision,
+				updatedAt: write.modifiedAt,
+				diagnostics: file.diagnostics.filter(({ code }) => code !== "rank.invalid"),
+			});
 		case "unchanged":
 			return success({ ...file, rank });
 		case "stale":

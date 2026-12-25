@@ -1,4 +1,4 @@
-import { API_ROUTES, ERROR_CATEGORY, type ShipfrApi } from "@shipfr/contracts";
+import { API_ROUTES, API_VERSION, ERROR_CATEGORY, type ShipfrApi } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { type Answered, answerFixtures } from "./api-requests.ts";
 import { machine } from "./harness.ts";
@@ -12,7 +12,7 @@ import { machine } from "./harness.ts";
 function differs(answered: Answered): string | undefined {
 	const { file, index, method, outcome, recorded, version } = answered;
 	const where = `${file} #${index} (${method})`;
-	if (version !== "1.0") {
+	if (version !== API_VERSION) {
 		return `${where}: answered with ShipFR-API-Version ${version ?? "missing"}`;
 	}
 	if (typeof outcome?.ok !== "boolean") return `${where}: no outcome`;

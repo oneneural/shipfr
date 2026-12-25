@@ -209,7 +209,7 @@ export type DiagnosticCode =
 	| "project.checkout_differs"
 	| "project.binding_stale"
 	| "repositories.invalid"
-	/** A `rank` that isn't 1 to 64 base-62 digits ending in another digit than 0 (ADR 0018): it sorts at its number. */
+	/** A `rank` that isn't 1 to 64 base-62 digits ending in another digit than 0 (ADR 0018): it sorts at its number. An issue's or a milestone's. */
 	| "rank.invalid"
 	| "home.overridden"
 	| "index.bypassed"

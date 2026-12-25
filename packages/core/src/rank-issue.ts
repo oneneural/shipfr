@@ -213,6 +213,7 @@ function resultOf(
 			rank: moved.rank,
 			revision: moved.revision,
 			updated_at: moved.updatedAt,
+			diagnostics: moved.diagnostics,
 		}),
 		change: done.change,
 		to,

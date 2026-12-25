@@ -48,6 +48,7 @@ const EXAMPLE_DOMAIN = /(?:^|\.)(?:example\.(?:com|org|net)|example|test|invalid
 const PRODUCT_EXAMPLES = new Set([
 	"m-1",
 	"m-2",
+	"m-3",
 	"decision-1",
 	"decision-2",
 	"decision-3",

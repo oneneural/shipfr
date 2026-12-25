@@ -93,6 +93,7 @@ const WRITES: readonly [readonly string[], string][] = [
 		["milestone", "edit", "m-1", "--status", "done", "--expected-revision", REVISION],
 		"editMilestone",
 	],
+	[["milestone", "rank", "m-1", "--top"], "rankMilestone"],
 	[["workflow", "use", "software"], "useWorkflow"],
 	[["view", "save", "--name", "Todo work", "--status", "todo"], "saveView"],
 	[["view", "remove", "view-1"], "removeView"],

@@ -39,7 +39,7 @@ import { WORKFLOW_CATEGORIES, WORKFLOW_GATES } from "./workflow.ts";
  * compares files, a status against its workflow, or a body rule, which the spec's prose gives. So the rules are:
  * - every key a ShipFR read reports an error for is constrained as the read judges it, a null optional key being the
  *   same as an omitted one;
- * - a key whose every problem is only a warning (a descriptor's `documentation` and `repositories`, an issue's `rank`,
+ * - a key whose every problem is only a warning (a descriptor's `documentation` and `repositories`, a `rank`,
  *   an execution's runner keys, a document's record keys) has a description of the shape a writer gives it, and no
  *   constraint, so a file ShipFR accepts never fails its schema;
  * - an object is open to unknown keys, which format 1 keeps, but the import config's, which ShipFR refuses.
@@ -483,6 +483,9 @@ const KINDS: Readonly<Record<ProjectFileKind, Kind>> = {
 			id: idOf(
 				"m- and a number without leading zeros, in lowercase, such as m-0 or m-6",
 				"m-(?:0|[1-9][0-9]*)",
+			),
+			rank: WARNED(
+				"the milestone's place in the project's order of milestones, as an issue's rank is among its issues; a bad one is a warning (rank.invalid)",
 			),
 		},
 	},

@@ -99,6 +99,7 @@ function fields(milestone: MilestoneShow["milestone"]): [string, string][] {
 		["Status", shown(milestone.status, "-")],
 		["Progress", progressText(milestone.status, milestone.progress)],
 		...optional("Due", milestone.due),
+		...optional("Rank", milestone.rank),
 		...optional("Created", milestone.created_at),
 		...optional("UID", milestone.uid),
 		[

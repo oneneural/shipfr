@@ -32,7 +32,7 @@ const status = (requests: number): ServiceStatus => ({
 	pid: 42,
 	address: LOOPBACK,
 	version: "0.2.0-pre.1",
-	api_version: "1.0",
+	api_version: "1.1",
 	started_at: "2026-11-30T10:00:00Z",
 	uptime_seconds: 5,
 	requests,
@@ -94,7 +94,7 @@ describe("GET /v1/openapi.json (ADR 0035)", () => {
 			expect(answer.status).toBe(200);
 			expect(answer.headers.get("content-type")).toBe("application/json; charset=utf-8");
 			expect(answer.headers.get("cache-control")).toBe("no-cache");
-			expect(answer.headers.get(API_VERSION_HEADER)).toBe("1.0");
+			expect(answer.headers.get(API_VERSION_HEADER)).toBe("1.1");
 			expect(await answer.text()).toBe(committed);
 		}
 		// It runs no method, and isn't a call a stopping service holds back.
@@ -108,7 +108,7 @@ describe("GET /v1/openapi.json (ADR 0035)", () => {
 			await get({ authorization: "Bearer nope" }),
 			await get({ "sec-fetch-site": "cross-site" }),
 			await get({ authorization: `Bearer ${TOKEN}`, origin: "http://evil.example" }),
-			await get({ authorization: `Bearer ${TOKEN}`, [API_VERSION_HEADER]: "1.1" }),
+			await get({ authorization: `Bearer ${TOKEN}`, [API_VERSION_HEADER]: "1.2" }),
 			await get({ authorization: `Bearer ${READ_TOKEN}`, [API_VERSION_HEADER]: "2.0" }),
 		];
 		const said = await Promise.all(
@@ -122,11 +122,11 @@ describe("GET /v1/openapi.json (ADR 0035)", () => {
 			}),
 		);
 		expect(said).toStrictEqual([
-			{ status: 401, code: "service.refused", version: "1.0" },
-			{ status: 403, code: "service.refused", version: "1.0" },
-			{ status: 403, code: "service.refused", version: "1.0" },
-			{ status: 422, code: "api.version_unsupported", version: "1.0" },
-			{ status: 422, code: "api.version_unsupported", version: "1.0" },
+			{ status: 401, code: "service.refused", version: "1.1" },
+			{ status: 403, code: "service.refused", version: "1.1" },
+			{ status: 403, code: "service.refused", version: "1.1" },
+			{ status: 422, code: "api.version_unsupported", version: "1.1" },
+			{ status: 422, code: "api.version_unsupported", version: "1.1" },
 		]);
 		const url = await setup().get(
 			{ authorization: `Bearer ${TOKEN}` },
@@ -140,7 +140,7 @@ describe("GET /v1/openapi.json (ADR 0035)", () => {
 		const { get } = setup({ network: { addresses: () => [HERE] } });
 		const answer = await get(page(NETWORK), { url: NETWORK, peer: PEER });
 		expect(answer.status).toBe(200);
-		expect(answer.headers.get(API_VERSION_HEADER)).toBe("1.0");
+		expect(answer.headers.get(API_VERSION_HEADER)).toBe("1.1");
 		const text = await answer.text();
 		expect(text).toBe(committed);
 		expect(text).not.toContain("/home/dana");

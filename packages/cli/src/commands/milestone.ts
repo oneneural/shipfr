@@ -2,8 +2,9 @@ import type { Command } from "commander";
 import * as human from "../human.ts";
 import { byActor, keyedHint, keyOf, type Runner, scopeOf } from "../runner.ts";
 import { readBody } from "./issue-input.ts";
+import { type PlaceOptions, placeOf, placeOptions, placeUsage } from "./rank.ts";
 
-// `milestone` (ADR 0017, SHIP-282.6): create, list, show and edit a project's milestones, files in
+// `milestone` (ADR 0017, SHIP-282.6): create, list, show, edit and rank a project's milestones, files in
 // .shipfr/milestones/. Issues are filed under one with `issue edit --milestone`.
 export function registerMilestone(cli: Runner, program: Command): void {
 	const milestone = program
@@ -12,7 +13,9 @@ export function registerMilestone(cli: Runner, program: Command): void {
 
 	milestone
 		.command("list")
-		.description("the project's milestones by ID, each with its status and done out of total")
+		.description(
+			"the project's milestones in its order (milestone rank; one never ranked sorts at the number in its ID), each with its status and done out of total",
+		)
 		.action(async (_options: unknown, command: Command) => {
 			cli.ran = "milestone.list";
 			const { project } = command.optsWithGlobals<{ project?: string }>();
@@ -141,4 +144,34 @@ export function registerMilestone(cli: Runner, program: Command): void {
 				human.milestoneEdit(value, here),
 			);
 		});
+
+	// The order of milestones (ADR 0018): one rank per milestone, written only by this command.
+	placeOptions(
+		milestone
+			.command("rank <ref>")
+			.description(
+				"put a milestone in the project's order: at the top or bottom, or before or after another milestone; writes only its rank",
+			),
+		"milestone",
+		"the number in its ID",
+	).action(async (ref: string, _options: unknown, command: Command) => {
+		cli.ran = "milestone.rank";
+		const options = command.optsWithGlobals<PlaceOptions & { readonly project?: string }>();
+		const place = placeOf(options);
+		if (place === null) return cli.usage(placeUsage("milestone rank", "m-2"));
+		const actor = cli.actorOf(options);
+		const outcome = await cli.io.api.rankMilestone({
+			scope: scopeOf(cli.io.cwd, options.project),
+			ref,
+			...place,
+			...(options.expectedRevision === undefined
+				? {}
+				: { expected_revision: options.expectedRevision }),
+			...keyOf(options),
+			...(actor === null ? {} : { actor }),
+		});
+		cli.report("milestone.rank", keyedHint(outcome, options), (value, here) =>
+			human.milestoneRank(value, here),
+		);
+	});
 }

@@ -192,6 +192,7 @@ export const API_ROUTES: Readonly<Record<keyof ShipfrApi, string>> = {
 	showMilestone: "/v1/showMilestone",
 	createMilestone: "/v1/createMilestone",
 	editMilestone: "/v1/editMilestone",
+	rankMilestone: "/v1/rankMilestone",
 	listEpics: "/v1/listEpics",
 	showEpic: "/v1/showEpic",
 	createEpic: "/v1/createEpic",
@@ -318,6 +319,7 @@ const ACCESS = {
 	showMilestone: "read",
 	createMilestone: "write",
 	editMilestone: "write",
+	rankMilestone: "write",
 	listEpics: "read",
 	showEpic: "read",
 	createEpic: "write",
@@ -511,6 +513,7 @@ export const API_GUARD: Readonly<Record<GuardedMethod, ApiGuard>> = {
 		],
 	},
 	rankIssue: { class: "revision_optional", fields: REVISION },
+	rankMilestone: { class: "revision_optional", fields: REVISION },
 	editMilestone: { class: "revision_optional", fields: REVISION, modes: [BODY_REPLACE] },
 	editEpic: { class: "revision_optional", fields: REVISION, modes: [BODY_REPLACE] },
 	editCycle: { class: "revision_optional", fields: REVISION, modes: [BODY_REPLACE] },
@@ -611,7 +614,7 @@ export function isWriteCall(method: keyof ShipfrApi, input: unknown): boolean {
  * goes up by one in a change that adds to the API. Within a major only additions are made, so a program written for
  * `1.0` keeps working on every `1.N`.
  */
-export const API_VERSION = "1.0";
+export const API_VERSION = "1.1";
 
 /**
  * The header that says the API version (ADR 0035): on every answer under `/v1/`, `API_VERSION`; on a request,

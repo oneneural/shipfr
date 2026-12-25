@@ -116,6 +116,7 @@ import {
 import { markDuplicateKeys, summarize, viewProject } from "./project-view.ts";
 import { pruneProject } from "./prune.ts";
 import { rankIssue } from "./rank-issue.ts";
+import { rankMilestone } from "./rank-milestone.ts";
 import { readyIssues } from "./ready.ts";
 import { listReleases, releaseChangelog, releaseNotes, showRelease } from "./release-views.ts";
 import { createRelease, editRelease } from "./release-writes.ts";
@@ -811,7 +812,7 @@ function buildShipfr(ports: Ports): Shipfr {
 			guard(() =>
 				inProject(scope, "read", (project) => showMilestone(reader.content, project, ref)),
 			),
-		// The two writes to milestone files: the writer, the project lock, the branch gate and the journal.
+		// The writes to milestone files: the writer, the project lock, the branch gate and the journal.
 		createMilestone: ({ scope, actor, ...input }) =>
 			guard(() =>
 				inProject(scope, "write", (project) =>
@@ -822,6 +823,12 @@ function buildShipfr(ports: Ports): Shipfr {
 			guard(() =>
 				inProject(scope, "write", (project) =>
 					as(actor, (by) => editMilestone(by, project, input, scope.project)),
+				),
+			),
+		rankMilestone: ({ scope, actor, ...input }) =>
+			guard(() =>
+				inProject(scope, "write", (project) =>
+					as(actor, (by) => rankMilestone(by, project, input)),
 				),
 			),
 		// Epic files (ADR 0031), read and written as milestone files are.

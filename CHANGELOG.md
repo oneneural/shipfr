@@ -4,6 +4,8 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## Unreleased
 
+- Milestones keep an order you set. `shipfr milestone rank m-2 --before m-1` (or `--top`, `--bottom`, `--before`, `--clear`), and `milestone_rank` for agents over MCP, put a milestone where you'll work it, whatever its number, and `milestone list` follows. A move writes one line in that milestone's file, a project you never ordered lists as before, and an older ShipFR still reads the files. The HTTP API is 1.1, with `rankMilestone` ([ADR 0018](docs/adr/0018-manual-order.md#2026-12-25-milestones-keep-a-manual-order-ship-3471)).
+
 ## 0.13.0-beta.2 (2026-12-25)
 
 - ShipFR supports Windows 10 and 11 on x64, beside macOS and Linux (WSL counts as Linux), with Node 24.16 or later. Locking, safe writes, paths, file watching, the local service and its owner check pass their tests on Windows, and every release is installed and run end to end on all three systems before it is published. Windows on ARM is untested, and a project on a network drive, a FAT32 or exFAT volume or in a OneDrive folder isn't supported ([install](https://shipfr.dev/docs/install/)). An earlier version installs on Windows, but isn't supported there. If PowerShell's execution policy blocks npm's `shipfr.ps1`, run `shipfr.cmd`.

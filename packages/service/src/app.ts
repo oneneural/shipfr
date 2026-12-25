@@ -991,6 +991,7 @@ function asBrowser(method: Method, input: unknown, user: string | undefined): un
 		method === "unmountDocs" ||
 		method === "archiveProject" ||
 		method === "unarchiveProject" ||
+		method === "rankMilestone" ||
 		method === "createEpic" ||
 		method === "editEpic" ||
 		method === "createCycle" ||

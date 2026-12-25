@@ -1,6 +1,6 @@
 # MCP tools
 
-`shipfr mcp start` serves these 77 tools (`TOOLS` in `src/tools.ts`).
+`shipfr mcp start` serves these 78 tools (`TOOLS` in `src/tools.ts`).
 Every result is the `--json` envelope of the matching CLI command ([output](../../cli/docs/output.md)), so an agent branches on `error.code` exactly as a script does.
 
 ## The tools
@@ -199,7 +199,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - `data`: `DocMountResult`: `change` `unmounted` and the `mount` removed; with the last mount the `documentation` key goes too. An unknown key is `not_found.mount` with `details.mounts`
 - `milestone_list`, as `shipfr milestone list`
   - Arguments: `limit?`, `cursor?`
-  - `data`: `MilestoneList` with this page's `milestones` (each with `status`, `due`, `revision` and `progress`: `done` out of `total`, the issues not canceled, with `open`, `canceled` and `by_status`), `total`, `next_cursor`
+  - `data`: `MilestoneList` with this page's `milestones` in the project's order of them (each with `status`, `due`, `rank`, `revision` and `progress`: `done` out of `total`, the issues not canceled, with `open`, `canceled` and `by_status`), `total`, `next_cursor`
 - `milestone_show`, as `shipfr milestone show`
   - Arguments: `ref` (`m-1` in any case, or UID)
   - `data`: `MilestoneShow`: the `milestone` with its `body` and `progress`, and its `issues` by state in workflow order
@@ -210,6 +210,9 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   - Arguments: `ref`, `expected_revision`, then any of `title`, `status`, `due` (null clears it), `body`; `idempotency_key?`
   - `data`: `MilestoneEdit`: `changes`, `previous_revision` and the new `revision`.
     Done is a person's call: a done milestone may still have open issues
+- `milestone_rank`, as `shipfr milestone rank`
+  - Arguments: `ref`, `to` (`top`, `bottom`, `before`, `after` or `none`), `anchor` (the other milestone, for `before` and `after`), `expected_revision?`, `idempotency_key?`
+  - `data`: `MilestoneRank`, as `IssueRank` with the `milestone`. `milestone_list` follows the order; a milestone never ranked sorts at the number in its ID, and a done one keeps its place
 - `epic_list`, as `shipfr epic list` ([ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#epics-ship-156-calls-1-to-3))
   - Arguments: `limit?`, `cursor?`
   - `data`: `EpicList` with this page's `epics` (each with `status`, `due`, `revision`, `diagnostics` and `progress`: `done` out of `total`, the issues not canceled), `total`, `next_cursor`

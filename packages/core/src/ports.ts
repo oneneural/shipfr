@@ -1553,6 +1553,8 @@ export type KeyedOperation =
 	/** A milestone file made or edited (ADR 0017): its key, and the journal entry of the file. */
 	| "milestone.create"
 	| "milestone.edit"
+	/** A milestone moved in the project's order of them (ADR 0018): as `issue.rank`, for milestone files. */
+	| "milestone.rank"
 	/** An epic file made or edited (ADR 0031): its key, and the journal entry of the file. */
 	| "epic.create"
 	| "epic.edit"
