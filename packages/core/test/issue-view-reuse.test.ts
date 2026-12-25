@@ -114,6 +114,25 @@ describe("viewIssue on a parse that can't change", () => {
 		);
 	});
 
+	it("keeps one view for a workflow that has its status and for no workflow, and each gives its own checks", () => {
+		const workflows = [null, ["todo", "review"], ["review", "done"], ["done"]];
+		for (const status of ["review", "Not A Slug", "[a]", "other"]) {
+			for (const kept of workflows) {
+				for (const wanted of workflows) {
+					const text = issueText(1, { status });
+					const one = read(text);
+					const first = viewIssue("ATL-1-one.md", one, ATLAS_UID, kept);
+					const second = viewIssue("ATL-1-one.md", one, ATLAS_UID, wanted);
+					// What a check of its own gives: a parse that isn't frozen is never reused.
+					const own = { ...one, source: parseSource(new TextEncoder().encode(text)) };
+					expect(second).toStrictEqual(viewIssue("ATL-1-one.md", own, ATLAS_UID, wanted));
+					const both = [kept, wanted].every((states) => states === null || states.includes(status));
+					if (status === "review" && both) expect(second).toBe(first);
+				}
+			}
+		}
+	});
+
 	it("checks the parse again for another project, which judges its link mappings", () => {
 		const other = "019b3fa1-2ce8-7000-8000-00000000ffff";
 		const one = read(
