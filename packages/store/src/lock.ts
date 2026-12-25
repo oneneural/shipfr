@@ -4,7 +4,14 @@ import { hostname, platform } from "node:os";
 import { dirname } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { PortFailure } from "@shipfr/core";
-import { type FileOps, heldOnWindows, plainFileOps } from "./file-ops.ts";
+import {
+	FIRST_WAIT_MS,
+	type FileOps,
+	HELD_FILE_BOUND_MS,
+	heldOnWindows,
+	LONGEST_WAIT_MS,
+	plainFileOps,
+} from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
 import { type LockMachine, type Machine, parseLockMachine, thisMachine } from "./machine.ts";
 
@@ -24,13 +31,20 @@ export interface LockOptions {
 	 */
 	readonly timeoutMs?: number;
 	readonly retryMs?: number;
-	/** Removes the lock file; tests pass a failing one. Tried once a pass, never retried (see `removeIfToken`). */
+	/**
+	 * How long a writer whose release is refused keeps trying to remove its own lock (`releaseOwn`); `HELD_FILE_BOUND_MS`
+	 * when omitted.
+	 */
+	readonly releaseMs?: number;
+	/** Removes the lock file; tests pass a failing one. A stale lock's is tried once a pass (see `removeIfToken`). */
 	readonly unlink?: (path: string) => Promise<void>;
+	/** Reads the lock file; tests pass a failing one. */
+	readonly read?: (path: string) => Promise<string>;
 	/** Creates the lock file; tests pass a failing one. */
 	readonly open?: FileOps["open"];
 	/** Whose rules: on win32 a create refused as held waits as for a live holder. Default: this system's. */
 	readonly platform?: NodeJS.Platform;
-	/** The time now in milliseconds, for the deadline; tests pass a fake clock. */
+	/** The time now in milliseconds, for the deadline and the release's bound; tests pass a fake clock. */
 	readonly now?: () => number;
 	/** This computer, named in the lock and used to judge another's; tests pass their own. */
 	readonly machine?: Machine;
@@ -44,10 +58,29 @@ export interface LockOptions {
 const LONGEST_WAITS = 10;
 
 /**
+ * The locks this process let go of but couldn't remove, by path: the token of each (SHIP-407). This process still runs,
+ * so no other may break them; its own next write there does. A token is here only after its release stopped trying, so
+ * never while its write runs.
+ */
+const leftBehind = new Map<string, string>();
+
+/**
+ * Takes the lock left behind at `path` out of the record, if `token` is its token: true for one caller only. It is
+ * synchronous, so of two writes of this process that read the same token one removes the lock. Were both to try, the
+ * second's unlink could delete the lock the first had made in its place.
+ */
+function takeLeftBehind(path: string, token: string): boolean {
+	if (leftBehind.get(path) !== token) return false;
+	leftBehind.delete(path);
+	return true;
+}
+
+/**
  * Runs `work` holding an exclusive lock file at `path`: created with O_EXCL and holding the owner's pid, host, computer
  * and a token. A lock left by a process that no longer runs (`judgeLock`) is broken; any other is waited for, then
  * reported as `store.locked`; a new holder, one that took the lock as the last let go, is waited for afresh, within
- * `LONGEST_WAITS` timeouts in all. Only the owner's token releases the lock.
+ * `LONGEST_WAITS` timeouts in all. Only the owner's token releases the lock. A release that is refused is tried again for
+ * `releaseMs`, then left to this process's next write; it never changes what `work` gives or throws.
  */
 export async function withLock<T>(
 	path: string,
@@ -55,7 +88,9 @@ export async function withLock<T>(
 	{
 		timeoutMs = 2000,
 		retryMs = 25,
+		releaseMs = HELD_FILE_BOUND_MS,
 		unlink = plainFileOps.unlink,
+		read = readText,
 		open: create = plainFileOps.open,
 		platform: os = platform(),
 		now = Date.now,
@@ -77,7 +112,12 @@ export async function withLock<T>(
 	let seen: string | null = null;
 	for (;;) {
 		if (await tryCreate(path, holder, create, os)) break;
-		const current = await readHolder(path);
+		const current = await readHolder(path, read);
+		if (current !== null && takeLeftBehind(path, current.token)) {
+			if (await removeOwn(path, current.token, read, unlink)) continue;
+			// Still refused: waited for as a live one, and known again for the next pass or write.
+			if (!leftBehind.has(path)) leftBehind.set(path, current.token);
+		}
 		if (current !== null && current.token !== seen) {
 			// Another token: the holder waited for let go, and this one took the lock first. The wait is for it now.
 			if (seen !== null) deadline = Math.min(now() + timeoutMs, longest);
@@ -95,14 +135,63 @@ export async function withLock<T>(
 		const stale = judged?.dead === true;
 		// A stale lock that can't be removed (Windows refuses while another program has it open) waits as a live one;
 		// the next pass reads its holder again before trying once more.
-		if (stale && current !== null && (await removeIfToken(path, current.token, unlink))) continue;
+		if (stale && current !== null && (await removeIfToken(path, current.token, read, unlink)))
+			continue;
 		if (late) throw locked(path, current, judged);
 		await sleep(retryMs);
 	}
 	try {
 		return await work();
 	} finally {
-		await removeIfToken(path, holder.token, unlink);
+		await releaseOwn(path, holder.token, { releaseMs, read, unlink, now });
+	}
+}
+
+/**
+ * Removes this process's own lock once its write is done. Refused, by any error on any system (on Windows most often
+ * another program has the file open), it is tried again with growing waits until `releaseMs` has passed: a lock left
+ * with a process that still runs keeps every other writer out. After that the lock is known as left behind. Never
+ * throws, and waits only after a refusal.
+ */
+async function releaseOwn(
+	path: string,
+	token: string,
+	{
+		releaseMs,
+		read,
+		unlink,
+		now,
+	}: Required<Pick<LockOptions, "releaseMs" | "read" | "unlink" | "now">>,
+): Promise<void> {
+	const start = now();
+	let delay = FIRST_WAIT_MS;
+	while (!(await removeOwn(path, token, read, unlink))) {
+		const waited = now() - start;
+		if (waited >= releaseMs) {
+			leftBehind.set(path, token);
+			return;
+		}
+		await sleep(Math.min(delay, releaseMs - waited));
+		delay = Math.min(delay * 2, LONGEST_WAIT_MS);
+	}
+}
+
+/**
+ * One try at removing a lock this process wrote, `token` read again first. True when it is gone or no longer this one.
+ * False when the read or the unlink was refused, since a lock that couldn't be read may still be there.
+ */
+async function removeOwn(
+	path: string,
+	token: string,
+	read: (path: string) => Promise<string>,
+	unlink: (path: string) => Promise<void>,
+): Promise<boolean> {
+	try {
+		if (parseHolder(await read(path))?.token !== token) return true;
+		await unlink(path);
+		return true;
+	} catch (error) {
+		return errorCode(error) === "ENOENT";
 	}
 }
 
@@ -157,9 +246,25 @@ async function tryCreate(
 }
 
 /** The lock's holder, or null when the file is gone or not yet fully written (treated as live). */
-async function readHolder(path: string): Promise<LockHolder | null> {
+async function readHolder(
+	path: string,
+	read: (path: string) => Promise<string>,
+): Promise<LockHolder | null> {
 	try {
-		const parsed: unknown = JSON.parse(await readFile(path, "utf8"));
+		return parseHolder(await read(path));
+	} catch {
+		return null;
+	}
+}
+
+function readText(path: string): Promise<string> {
+	return readFile(path, "utf8");
+}
+
+/** The holder a lock's text names, or null when it isn't one (still being written). */
+function parseHolder(text: string): LockHolder | null {
+	try {
+		const parsed: unknown = JSON.parse(text);
 		if (!isHolder(parsed)) return null;
 		const { pid, host, created_at, token } = parsed;
 		const machine = parseLockMachine((parsed as { machine?: unknown }).machine);
@@ -286,18 +391,23 @@ export function isProcessAlive(pid: number): boolean {
 }
 
 /**
- * Removes the lock if it still holds `token`. False only when that removal failed; the lock is still there.
+ * Removes a stale lock, another process's, if it still holds `token`. False only when that removal failed; the lock is
+ * still there.
  *
  * One unlink, never the held-file retry, on every system: a retry would unlink without reading the token again, so
  * once the file was let go it could remove the lock another writer had just made in its place. `withLock`'s loop
  * reads the holder again before each try.
+ *
+ * The owner's release differs (`releaseOwn`): it may try again, since no writer breaks a live process's lock, so nothing
+ * takes its place between the read of the token and the unlink. Here any writer may break the same stale lock.
  */
 async function removeIfToken(
 	path: string,
 	token: string,
+	read: (path: string) => Promise<string>,
 	unlink: (path: string) => Promise<void>,
 ): Promise<boolean> {
-	const current = await readHolder(path);
+	const current = await readHolder(path, read);
 	if (current?.token !== token) return true;
 	return unlink(path).then(
 		() => true,

@@ -4,6 +4,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## Unreleased
 
+- One write can no longer lock a project until the service stops. If another program, such as a virus scanner on Windows, had the project's lock file open just as ShipFR let go of it, the file stayed, and every later change to the project failed with `store.locked`, "Another ShipFR process holds", however often you tried again. ShipFR now keeps trying to remove its own lock for up to a second, and its next write there removes one that is still left.
 - A second writer is no longer refused with `store.locked` because Git was slow to answer the first. Every write asks Git which branch the project's checkout is on, and it did so while it held the project's lock, for up to 5 s a question, where another writer waits about 2 s. Git is now asked before the lock, and a branch switch in between is still caught before anything is written ([ADR 0008](docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md#2026-12-25-git-is-asked-before-the-project-lock-ship-401)).
 
 ## 0.13.0-beta.2 (2026-12-25)

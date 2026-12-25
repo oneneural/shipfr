@@ -120,18 +120,22 @@ The user's agent profiles ([ADR 0014](../../../docs/adr/0014-agent-profiles-exec
 - **The lock:** `config.lock` beside the registry, created with O_EXCL and holding the owner's pid, host, start time, a random token and the [computer it was written on](#whose-lock-it-is).
   A lock whose process is certainly gone is removed; any other is waited for (about 2 seconds), then `store.locked`, which is retryable.
   The lock polls and isn't first come, first served, so a writer that takes it again as soon as it lets go can keep another waiting for several of its writes: each time the lock changes hands (another token) the wait starts again, up to 10 times the timeout in all (about 20 seconds), so two agents posting checkpoints at once both get through, on a slow disk too.
-  Only the token's owner removes the lock.
-  Removing a lock is a single unlink on every system, never retried, and the holder is read again before each try: a retry could remove the lock another process had just made in place of a stale one.
+  Only the token's owner removes a live lock.
+  Removing a stale lock is a single unlink on every system, never retried, and the holder is read again before each try: a retry could remove the lock another process had just made in place of a stale one.
   A stale lock that can't be removed (on Windows, another program holding it open) is waited for as a live one, then `store.locked` says its holder no longer runs.
   On Windows a lock another process is deleting stays until its last handle closes, and creating it meanwhile gives `EPERM`, `EACCES` or `EBUSY`: that is waited for as a live holder too, then `store.locked`, never `io.failure` (two agents taking turns meet it). Elsewhere those errors are a real refusal, `io.failure`.
   Two processes that find the same stale lock at the same moment can still race in the moment between one's read and its unlink; one-shot CLI runs make that rare, and the service becomes the single writer.
+- **Letting go of the lock** (`releaseOwn`): the owner reads its token again, then unlinks the file. A read or an unlink refused with any error but "not there" is tried again with growing waits for up to 1 second (`HELD_FILE_BOUND_MS`), on every system.
+  On Windows that is mostly another program with the file open; anywhere, a lock left with a process that still runs keeps every other writer out. The owner may retry, since nobody breaks a live process's lock.
+  Still refused, the process remembers the token of the lock it left at that path, and its own next write there removes it, one write at a time. Until then another process gets `store.locked`; once the process ends, the lock is stale as any other.
+  The write's own result or error is never changed by this, and a release that isn't refused waits for nothing.
 - **Under the lock** the registry is read again, core decides (add, move, keep or refuse), and a change is written to a temporary file beside it, fsynced, renamed over `config.json`, and the folder fsynced.
   A crash leaves the old file or the new one, and at most a hidden `.config.json.<pid>.<random>.tmp`, safe to delete.
   The registry and the descriptor are not in the [write journal](#the-write-journal), which covers issue files only: both writes are already all or nothing, and rare.
 - **A file another program holds (Windows).** Windows refuses a rename, link or unlink while another program (an editor, a sync tool, a virus scanner) has the file open without delete sharing, with EPERM, EACCES or EBUSY.
   On Windows only, every such call a write makes (`nodeFileOps`, a restore's last rename) is tried again with growing waits (10 ms doubling, at most 250 ms a wait) for up to 1 second (`HELD_FILE_BOUND_MS`, [ADR 0036](../../../docs/adr/0036-windows-support-release-channels-and-publishing.md#a-held-file-ship-197-call-8)).
   Still refused, the write is `io.failure` with a hint to close the file in the other program or check its permissions (Windows gives the same errors for a read-only file); the temporary file is removed, so the old file is as it was, and no idempotency receipt is kept.
-  A lock's removal and a best-effort cleanup whose failure is swallowed (`FileOps.once`) are tried once, so they never wait out the bound under a lock.
+  A stale lock's removal and a best-effort cleanup whose failure is swallowed (`FileOps.once`) are tried once, so they never wait out the bound under a lock.
   Elsewhere each call is tried once.
 - **A new descriptor** (`project add --init`, `project create`) is created the way an issue file is ([below](#creating-an-issue-file)): hard-linked to `project.md` from a temporary file in `.shipfr/`, then replaced by an identical copy.
   The link fails if a file appeared in the meantime, so an existing descriptor is never overwritten.
@@ -142,7 +146,7 @@ The user's agent profiles ([ADR 0014](../../../docs/adr/0014-agent-profiles-exec
 
 - **`locks/<project-uid>.lock`** in the data folder, one per project, so nothing appears in the project or in `git status` (ADR 0001). `locks/` is created, mode 0700, by the first write; reads never create it.
 - Each write to a project's files holds its lock while core reads the files, decides and the store writes.
-  The lock file works like `config.lock`: O_EXCL, the owner's pid, host, token and [computer](#whose-lock-it-is), a holder certainly gone broken, any other waited for about 2 seconds (again for each new holder, about 20 seconds in all), then `store.locked` (retryable, exit 6).
+  The lock file works like `config.lock`: O_EXCL, the owner's pid, host, token and [computer](#whose-lock-it-is), a holder certainly gone broken, any other waited for about 2 seconds (again for each new holder, about 20 seconds in all), then `store.locked` (retryable, exit 6), and let go of the same way.
 - **No process runs under it.** A write asks Git for the checkout's branch before it takes the lock, since Git may take seconds to answer and another writer gives a holder 2 ([ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md#2026-12-25-git-is-asked-before-the-project-lock-ship-401), [asking Git](#asking-git)). What an edit does while it holds the lock, in order, and why it must be there:
 
   | Under the lock | Why there |
