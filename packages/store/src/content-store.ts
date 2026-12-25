@@ -87,7 +87,7 @@ import { createDocumentReader, type OpenForRead, stampOf } from "./documents.ts"
 import { type FileOps, nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
 import { createMachinePaths } from "./machine-paths.ts";
-import { createParseCache } from "./parse-cache.ts";
+import { createParseCache, EXECUTION_CACHE_BYTES, executionMemory } from "./parse-cache.ts";
 
 /**
  * The most a recovery reads of a file it compares (a temporary file, one placed by an interrupted write): the highest
@@ -102,7 +102,10 @@ export interface ContentStoreOptions {
 	readonly fileOps?: FileOps;
 	/** How a document is opened for reading; tests pass a recording one. */
 	readonly openDocument?: OpenForRead;
-	/** The most bytes of issue files whose parses are kept for reuse (16 MiB by default); tests pass a small one. */
+	/**
+	 * The most bytes of issue files whose parses are kept for reuse (16 MiB by default), and the most memory the kept
+	 * execution files' take (32 MiB by default); tests pass a small one for both.
+	 */
 	readonly parseCacheBytes?: number;
 	/** `limits.document_bytes` (ADR 0033), what every project file is read and written up to; none: its default. */
 	readonly limits?: LimitsSource;
@@ -141,6 +144,11 @@ export function createFileContentStore({
 		regularFileUpTo(path, RECOVERY_MAX_BYTES);
 	// Each read of an issue file reads its bytes; their parse is reused while they are the same (SHIP-148.1).
 	const issueParses = createParseCache(parseCacheBytes);
+	// An execution file's the same (SHIP-410.2), with room of its own, so a list of either never pushes out the other's.
+	const executionParses = createParseCache(
+		parseCacheBytes ?? EXECUTION_CACHE_BYTES,
+		executionMemory,
+	);
 	/** Creates a new file in one of `.shipfr/`'s folders without ever replacing one (an issue or an execution). */
 	/**
 	 * Replaces a whole file (the descriptor, an import config file) with the bytes given in one atomic write, only if it
@@ -748,7 +756,8 @@ export function createFileContentStore({
 			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
 				return Promise.resolve({ kind: "unreadable", message: "it is not an execution file name" });
 			}
-			return readRegular(join(executionsPath(root), name));
+			const path = join(executionsPath(root), name);
+			return readRegular(path, (bytes) => executionParses.parse(path, bytes));
 		},
 
 		async readExecutionTexts(root): Promise<ExecutionTextsRead> {

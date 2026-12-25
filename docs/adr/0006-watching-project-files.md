@@ -328,3 +328,22 @@ The store keeps each issue file's parse and core the view it checked of it ([abo
 - The idle service's heap is 16 MB lower on the fixture (78.4 to 62.5 MB), 4 MB from the copy and 12 MB from the view, with no read slower ([performance](../performance.md#memory)).
 - An edit is unaffected: it works from the bytes its own read gave, never from a kept parse's text.
 - A new check that depends on the workflow's states, beyond the status, has to change `servesStates` too. A test compares each reused view with a fresh check.
+
+## 2026-12-26: An execution file's parse and view are kept too (SHIP-410.2)
+
+### Context
+
+Home, the agents page and the inbox list executions, and each list parsed and checked every execution file of the project again. On a project of 750 of them that was most of the call, and Home asks it of every project at once.
+
+### Decision
+
+- **The store keeps an execution file's parse** as it does an issue file's, with the same rule: every read reads the bytes, and a parse is reused only when they have the revision it was made from.
+- **A cache of its own,** so a list of executions never pushes out the issues' parses, nor the other way round.
+- **It counts memory, not file bytes.** An execution is many small entries: its parse and its view take 3 to 5 times its file (measured on 1,020 files), where an issue's take 1.5 times. `executionMemory` puts each at 8 kB and twice its bytes, a little over what was measured, and the cache holds 32 MiB of that.
+- **Core keeps the view it checked** of a kept parse (`viewExecution`), frozen, in a `WeakMap`: it goes when the parse goes.
+
+### Consequences
+
+- An edit outside ShipFR is seen by the next read, whatever its size and times, as for issues.
+- The service holds up to 32 MiB more on a workspace with some 1,800 executions or more, and nothing more on one without any.
+- A check of an execution that depends on more than its file can't go in `viewExecution`, whose answer is reused.
