@@ -16,7 +16,7 @@ The benchmark is `pnpm bench`. It is not part of `pnpm check`: it takes minutes,
 | `shipfr doctor`, every project, without `--links` | 3 s of CPU | The CPU time (user and system) of its own process, read by the process at its exit, from the fixture's home with the service running; the same in a fork of the first project, whose `project/fork` check reads every record |
 | The web app's first load | 900 kB of JavaScript, minified | The entry chunk and every chunk it imports statically; the build fails past it |
 
-Budgets for a long project's list and board in the browser are [proposed](#proposed-budgets), not agreed yet.
+Budgets for a long project's list and board, and for [Home](#home-and-the-first-page), in the browser are [proposed](#proposed-budgets), not agreed yet.
 
 Correctness and the user's bytes come first: no budget is met by skipping a check, a revision or a write's journal.
 
@@ -36,8 +36,9 @@ Everything comes from a seed (148 by default; `--seed`), with fixed timestamps, 
 ```bash
 pnpm build && pnpm build:web
 pnpm release:pack     # optional: stages the bundle a person installs, which the benchmark then measures
-pnpm bench            # node apps/shipfr/scripts/bench.ts [--runs 50] [--cli-runs 20] [--after-start-runs 3] [--long-list-runs 15] [--port 4500] [--json] [--keep]
+pnpm bench            # node apps/shipfr/scripts/bench.ts [--runs 50] [--cli-runs 20] [--after-start-runs 3] [--long-list-runs 15] [--home-runs 15] [--port 4500] [--json] [--keep]
 node apps/shipfr/scripts/bench-long-list.ts   # the long lists alone [--runs 15] [--layout list|board] [--port 4500] [--bin <bin.js>] [--json]
+node apps/shipfr/scripts/bench-home.ts        # Home alone [--runs 15] [--start-runs 5] [--port 4500] [--bin <bin.js>] [--json] [--mbps <n> --latency <ms>] [--network]
 ```
 
 It writes the fixture, then, with its own service on `--port` (or the next free port):
@@ -50,6 +51,10 @@ It writes the fixture, then, with its own service on `--port` (or the next free 
 6. **Just after a start:** starts the service `--after-start-runs` times and, from the moment each writes its record, sends `GET /v1/service` every 5 ms and `listIssues` (the first page) every 100 ms for 3 s without waiting for the answers, while the watcher's first looks and checks run; each wait is from the request to its whole answer.
 7. **Doctor:** `shipfr doctor --json` over every project, `--cli-runs` times after a warm-up, `shipfr doctor --links` three times for reading (no budget), and `shipfr doctor` `--cli-runs` times in a fork of the first project (copied, then `project add --fork`), each the CPU time its own process reports at exit (`process.cpuUsage()`, loaded with `--import`). A run that finds a problem (exit 5) counts like one that doesn't.
 8. **Long lists:** a project of 800 issues, 720 of them Done, and the same project with its 80 open issues alone, added only now so the other measures are of the fixture. In Chrome (1440 by 900), `--long-list-runs` times each after a warm-up, the two projects in turn, on the list and the board: loading the page, opening an issue in the pane, applying a milestone filter from its menu and clearing it. *Shown* is from the click (or the navigation's start) to the first frame painted with the result; *busy* is the main thread's work until the page is still, so work put off until after that frame counts too.
+9. **Home:** five projects of the size people have, two of them of 800 issues, 720 Done, with 270 and 750 executions and with requests, beside the same five with their open issues alone, the open files byte for byte the same.
+   Each is a home and a service of its own, and they take turns. In Chrome, `--home-runs` times each after a warm-up, and 5 times as the first page after the service starts: Home, until its three counts and rows show, and a project of ten issues, which shows what every page pays.
+   *Asks the service* is when the first call leaves, *has every answer* when the last one the page needs arrives, and the size is what the answers weigh on the wire.
+   `--mbps` and `--latency` slow Chrome's network, and `--network` opens the pages at this machine's own network address, as another machine would.
 
 It prints a Markdown report with the binary, CPU, memory, OS, Node, the load average before and after, and the fixture's digest; `--json` prints the samples instead.
 It measures the release bundle `pnpm release:pack` staged (`apps/shipfr/release/package/dist/bin.js`) when there is one, else the tsc build, which starts slower; `--bin` names another.
@@ -281,6 +286,54 @@ What still grows with the Done issues:
 - **The filter,** by about 40 ms: most of it is the browser and React taking some 630 rows out of the page. Drawing the filter's result in steps didn't make it sooner.
 - **Opening an issue,** by 12 ms on the list and 23 ms on the board.
 
+### Home and the first page
+
+Home reads every project, so it slowed with each issue finished anywhere, and every other page paid part of it: the sidebar's inbox count read every issue of every project before the page's own reads got their turn.
+Measured 2026-12-26 on the same machine (load 0.1 to 1.7), the release bundles of main at 2e51b834 and of this change, one after the other: the time shown, p50 / p95, 15 runs warm and 5 after a start.
+
+| Shown | Before | After | After, open ones alone |
+| --- | ---: | ---: | ---: |
+| Home | 408 / 436 ms | 225 / 239 ms | 183 / 202 ms |
+| Home, the first page after a start | 480 / 486 ms | 283 / 287 ms | 216 / 232 ms |
+| A project of ten issues | 221 / 231 ms | 184 / 198 ms | 180 / 188 ms |
+| The same, the first page after a start | 258 / 270 ms | 218 / 227 ms | 201 / 209 ms |
+
+Home's answers went from 1,533 to 249 kB. In the same runs, on the full fixture of 10,000 issues, a long project's list went from 418 to 275 ms and its board from 430 to 286 ms, by the inbox count alone.
+
+What changed:
+
+- **Home asks one read a project** (`projectHome`), of the open work and the last changes, where it asked three and got every Done issue ([how it works](../apps/web/docs/structure.md#home)).
+- **The inbox count reads the requests' own issues,** not all of them.
+- **An execution file is parsed and checked once** while its bytes are the same, as an issue file is ([ADR 0006](adr/0006-watching-project-files.md#2026-12-26-an-execution-files-parse-and-view-are-kept-too-ship-4102)).
+
+**What still grows with the Done issues:** Home, by about 40 ms (67 ms just after a start), more than the runs vary.
+About 30 ms of it is the service, which still reads every issue file to know which are open, and compares them with each other. An index of what is open could save it, but a read answers from the files, never from the index.
+
+**Opening a project from Home.** Home no longer has the project's list, so the list is read when its link is hovered or focused. From the click on an issue of a project of 800 to its list and the issue shown, 15 runs, p50 / p95:
+
+| The pointer was over the link | Before | After |
+| --- | ---: | ---: |
+| Not before the click, as with a finger | 68 / 72 ms | 120 / 132 ms |
+| 100 ms before it | 70 / 74 ms | 68 / 78 ms |
+| 250 ms before it | 67 / 79 ms | 70 / 77 ms |
+
+#### Over the network
+
+With the network setting on, another machine's answers are compressed ([how](../packages/service/docs/http-api.md#on-the-local-network)). Chrome with its network slowed, 7 runs each, p50, before and after everything above:
+
+| Shown, over the network | Home, before | After | A project of ten issues, before | After |
+| --- | ---: | ---: | ---: | ---: |
+| 50 Mbit/s, 5 ms away | 665 ms | 282 ms | 390 ms | 250 ms |
+| 10 Mbit/s, 40 ms away | 3,080 ms | 1,171 ms | 1,263 ms | 714 ms |
+
+Home's answers are 57 kB on the wire, from 1,531.
+Over loopback nothing is compressed: it would only cost time.
+
+#### Memory with executions
+
+The fixture above has no executions, so its memory shows none of their cache: 310 MB idle and 474 MB at the peak before, 294 and 373 MB after, both within the budgets (one run each, and such runs differ by tens of MB).
+The kept executions of Home's two long projects, 1,020 files of 4.2 MB, take 13.6 MB of heap with their views. The cache counts 16 MB for them, a little over, and holds 32 MiB at most.
+
 #### Proposed budgets
 
 A proposal of 2026-12-26 for the maintainers to agree: nothing fails on them, and the benchmark doesn't judge them. For the project of 800 issues on this machine, p95 of the time shown, on the list and the board:
@@ -292,7 +345,11 @@ A proposal of 2026-12-26 for the maintainers to agree: nothing fails on them, an
 | Apply a milestone filter | 69 ms | 100 ms |
 | Clear it | 44 ms | 100 ms |
 
-About 100 ms is where an answer still feels immediate. They haven't been measured on a Mac.
+About 100 ms is where an answer still feels immediate.
+
+And for Home over the benchmark's five projects, with every Done issue, warm: 239 ms measured at p95, 400 ms proposed.
+
+None of them has been measured on a Mac.
 
 ### What misses
 

@@ -429,6 +429,145 @@ export function writeLongProjects(
 	return { all: both[0] as FixtureProject, open: both[1] as FixtureProject };
 }
 
+/**
+ * The projects Home is timed over (SHIP-410.2): two as long as real ones after months of work, sized on two of the
+ * maintainers' own on 2026-12-26 (784 issues in 5.8 MB with 269 executions in 0.6 MB; 892 in 4.2 MB with 751 in 4.7 MB),
+ * and three small ones. An issue's body has `body` paragraphs and an execution `entries` progress entries, both from
+ * the short end far more often than the long.
+ */
+export const HOME_PROJECTS = [
+	{ key: "ONE", name: "One", issues: 800, open: 80, body: 60, executions: 270, entries: 3 },
+	{ key: "TWO", name: "Two", issues: 800, open: 80, body: 45, executions: 750, entries: 16 },
+	{ key: "TRE", name: "Three", issues: 24, open: 8, body: 8, executions: 20, entries: 3 },
+	{ key: "FOR", name: "Four", issues: 16, open: 8, body: 8, executions: 10, entries: 3 },
+	{ key: "FIV", name: "Five", issues: 10, open: 5, body: 4, executions: 0, entries: 0 },
+] as const;
+
+/**
+ * Writes `HOME_PROJECTS` under `root`, unregistered: with every issue, or with `openOnly` the open ones alone and
+ * their executions and requests. The files both have are the same bytes, so Home shows the same open work over either.
+ */
+export function writeHomeProjects(
+	root: string,
+	seed: number,
+	openOnly: boolean,
+	write: FixtureWriter = toDisk,
+): FixtureProject[] {
+	return HOME_PROJECTS.map((shape, index) => {
+		// Drawn whole and written in part, so leaving the Done issues out changes no other file.
+		const draw = new Draw(seed + index);
+		const { key, name } = shape;
+		const path = join(root, key.toLowerCase());
+		const start = EPOCH + index * 1000;
+		const projectUid = draw.uid(start);
+		const front = (lines: readonly string[]): string => ["---", ...lines, "---", "", ""].join("\n");
+		/** Up to `most`, the square of an even draw: half are under a quarter of it. */
+		const few = (most: number): number => Math.floor((draw.int(0, 1000) / 1000) ** 2 * most);
+		write(
+			join(path, ".shipfr/project.md"),
+			front([
+				"schema_version: 1",
+				`uid: "${projectUid}"`,
+				`key: "${key}"`,
+				`name: "${name}"`,
+				`created_at: "${timestamp(start)}"`,
+			]),
+		);
+		/** The issues work has started on: those with executions and requests. */
+		const worked: { id: string; uid: string; at: number; open: boolean; review: boolean }[] = [];
+		let written = 0;
+		for (let n = 1; n <= shape.issues; n++) {
+			const open = n % (shape.issues / shape.open) === 0;
+			const at = start + n * 60_000;
+			const uid = draw.uid(at);
+			const id = `${key}-${n}`;
+			const title = `${draw.pick(VERBS)} ${draw.words(draw.int(4, 9))}`;
+			const status = open ? draw.pick(["todo", "todo", "todo", "in_progress", "review"]) : "done";
+			const lines = [
+				"schema_version: 1",
+				`uid: "${uid}"`,
+				`id: "${id}"`,
+				`project_uid: "${projectUid}"`,
+				`title: "${title}"`,
+				`status: ${status}`,
+				`created_at: "${timestamp(at)}"`,
+				`priority: ${draw.pick(PRIORITIES)}`,
+				`assignee: "${draw.pick(PEOPLE)}"`,
+			];
+			const body = Array.from({ length: 1 + few(shape.body) }, () => draw.paragraph());
+			const criteria = [1, 2, 3].map((ac) => `- [${open ? " " : "x"}] AC-${ac} ${draw.sentence()}`);
+			if (status !== "todo") worked.push({ id, uid, at, open, review: status === "review" });
+			if (openOnly && !open) continue;
+			written += 1;
+			write(
+				join(path, ".shipfr/issues", `${id}-${slug(title)}.md`),
+				`${front(lines)}${body.join("\n\n")}\n\n## Acceptance criteria\n\n${criteria.join("\n")}\n`,
+			);
+		}
+		const attempts = new Map<string, number>();
+		for (let n = 0; n < shape.executions; n++) {
+			const issue = worked[Math.floor((n * worked.length) / shape.executions)];
+			if (issue === undefined) break;
+			const e = (attempts.get(issue.id) ?? 0) + 1;
+			attempts.set(issue.id, e);
+			const at = issue.at + e * 3_600_000;
+			const ended = timestamp(at + 3_000_000);
+			// Work in progress whose lease ran out needs attention on Home; the rest was submitted.
+			const outcome = issue.open && !issue.review ? "expired" : "submitted";
+			const lines = [
+				"schema_version: 1",
+				`uid: "${draw.uid(at)}"`,
+				`id: "${issue.id}-e${e}"`,
+				`project_uid: "${projectUid}"`,
+				`issue_uid: "${issue.uid}"`,
+				`actor: "${draw.pick(PEOPLE)}"`,
+				`via: "cli"`,
+				"generation: 1",
+				`started_at: "${timestamp(at)}"`,
+				`ended_at: "${ended}"`,
+				`outcome: ${outcome}`,
+			];
+			const entries = Array.from(
+				{ length: 1 + few(shape.entries) },
+				(_, i) =>
+					`## Progress ${i + 1}\n\n- At: ${timestamp(at + (i + 1) * 60_000)}\n- Phase: ${draw.pick(WORDS)}\n\n${draw.paragraph()}\n\n${draw.paragraph()}`,
+			);
+			entries.push(
+				outcome === "submitted"
+					? `## Submitted\n\n- At: ${ended}\n- Branch: feat/${issue.id.toLowerCase()}\n- To: review\n\n${draw.paragraph()}`
+					: `## Ended\n\n- At: ${ended}\n- Reason: expired`,
+			);
+			if (openOnly && !issue.open) continue;
+			write(
+				join(path, ".shipfr/executions", `${issue.id}-e${e}.md`),
+				`${front(lines)}${entries.join("\n\n")}\n`,
+			);
+		}
+		// A few questions in each long project, as in the two it is sized on: on open issues, so both show the same count.
+		const asking = shape.issues < 100 ? [] : worked.filter((issue) => issue.open).slice(0, 6);
+		for (const issue of asking) {
+			const at = issue.at + 1_800_000;
+			write(
+				join(path, ".shipfr/requests", `${issue.id}-q1.md`),
+				`${front([
+					"schema_version: 1",
+					`uid: "${draw.uid(at)}"`,
+					`id: "${issue.id}-q1"`,
+					`project_uid: "${projectUid}"`,
+					`issue_uid: "${issue.uid}"`,
+					"kind: question",
+					`title: "${capital(draw.words(5))}?"`,
+					"answer_by: person",
+					`actor: "${draw.pick(PEOPLE)}"`,
+					`via: "cli"`,
+					`created_at: "${timestamp(at)}"`,
+				])}${draw.paragraph()}\n`,
+			);
+		}
+		return { key, name, path, issues: written, docs: [] };
+	});
+}
+
 function listFiles(folder: string): string[] {
 	const out: string[] = [];
 	for (const entry of readdirSync(folder, { withFileTypes: true })) {

@@ -35,7 +35,7 @@ export interface LongListRow {
 }
 
 /** Until the main thread is quiet: under 2 ms of work in each of three looks 40 ms apart, or for 3 s at most. */
-async function still(cdp: CDPSession): Promise<number> {
+export async function still(cdp: CDPSession): Promise<number> {
 	let last = await busyMs(cdp);
 	const until = performance.now() + 3000;
 	for (let quiet = 0; quiet < 3 && performance.now() < until; ) {
@@ -48,7 +48,7 @@ async function still(cdp: CDPSession): Promise<number> {
 }
 
 /** The time the page's main thread has spent in tasks, in ms. */
-async function busyMs(cdp: CDPSession): Promise<number> {
+export async function busyMs(cdp: CDPSession): Promise<number> {
 	const { metrics } = await cdp.send("Performance.getMetrics");
 	return (metrics.find((metric) => metric.name === "TaskDuration")?.value ?? 0) * 1000;
 }
@@ -182,7 +182,7 @@ async function measureOnce(
 }
 
 /** The middle and the 95th of the samples. */
-function at(samples: readonly number[], q: number): number {
+export function at(samples: readonly number[], q: number): number {
 	const sorted = [...samples].sort((a, b) => a - b);
 	return sorted[Math.max(0, Math.ceil(q * sorted.length) - 1)] ?? Number.NaN;
 }

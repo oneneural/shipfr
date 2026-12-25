@@ -4,12 +4,12 @@
 //
 //   pnpm build && pnpm build:web
 //   pnpm bench                            # node apps/shipfr/scripts/bench.ts [--runs <n>] [--cli-runs <n>] [--port <n>]
-//                                         #   [--after-start-runs <n>] [--long-list-runs <n>] [--seed <n>] [--projects <n>] [--issues <n>]
-//                                         #   [--docs <n>] [--json] [--keep]
+//                                         #   [--after-start-runs <n>] [--long-list-runs <n>] [--home-runs <n>] [--seed <n>]
+//                                         #   [--projects <n>] [--issues <n>] [--docs <n>] [--json] [--keep]
 //
 // It writes the fixture (bench-fixture.ts) in a new temporary HOME and SHIPFR_HOME, so it never touches your data,
 // starts its own service on --port (4500 by default; a free port at or after it) and drives the installed Google Chrome
-// through playwright-core for the board (SHIPFR_BENCH_CHROME names another). Nothing reaches the network. At the end it
+// through playwright-core for the board, the long lists and Home (SHIPFR_BENCH_CHROME names another). Nothing reaches the network. At the end it
 // stops its service and removes the folder, unless --keep. The machine should be quiet: it prints the load average at
 // the start and the end, and a load above the core count makes every number worse.
 import { execFile, spawn, spawnSync } from "node:child_process";
@@ -29,6 +29,7 @@ import {
 	makeFixture,
 	writeLongProjects,
 } from "./bench-fixture.ts";
+import { type HomeRow, homeReport, measureHome } from "./bench-home.ts";
 import { type LongListRow, longListReport, measureLongLists } from "./bench-long-list.ts";
 
 const run = promisify(execFile);
@@ -40,6 +41,7 @@ const { values } = parseArgs({
 		"cli-runs": { type: "string", default: "20" },
 		"after-start-runs": { type: "string", default: "3" },
 		"long-list-runs": { type: "string", default: "15" },
+		"home-runs": { type: "string", default: "15" },
 		port: { type: "string", default: "4500" },
 		bin: { type: "string" },
 		json: { type: "boolean", default: false },
@@ -50,6 +52,9 @@ const runs = Number(values.runs);
 const cliRuns = Number(values["cli-runs"]);
 const afterStartRuns = Number(values["after-start-runs"]);
 const longListRuns = Number(values["long-list-runs"]);
+const homeRuns = Number(values["home-runs"]);
+/** The first page after a start is timed fewer times: each time starts a service. */
+const HOME_START_RUNS = 5;
 const firstPort = Number(values.port);
 
 /**
@@ -94,6 +99,7 @@ interface Row {
 const rows: Row[] = [];
 const notes: string[] = [];
 let longLists: readonly LongListRow[] = [];
+let homes: readonly HomeRow[] = [];
 
 function quantile(sorted: readonly number[], q: number): number {
 	if (sorted.length === 0) return Number.NaN;
@@ -654,6 +660,16 @@ try {
 		const long = writeLongProjects(join(fixture.home, "long"), options.seed);
 		for (const { path } of [long.all, long.open]) shipfr(["project", "add", path]);
 		longLists = await measureLongLists(browser, running().address, long, longListRuns, progress);
+		// On two services of its own, so this one stops first.
+		stopService();
+		progress("Home...");
+		homes = await measureHome(browser, {
+			bin,
+			port: firstPort,
+			runs: homeRuns,
+			startRuns: HOME_START_RUNS,
+			progress,
+		});
 	}
 } finally {
 	stopService();
@@ -685,6 +701,7 @@ if (values.json) {
 				after_start_runs: afterStartRuns,
 				rows: rows.map((row) => ({ ...row, ...stats(row.samples) })),
 				long_lists: longLists,
+				home: homes,
 				notes,
 			},
 			null,
@@ -738,6 +755,14 @@ if (values.json) {
 			`### Long lists in the browser (800 issues, 720 Done, beside its 80 open ones alone; ${longListRuns} runs, p50 / p95)`,
 			"",
 			...longListReport(longLists),
+			"",
+		);
+	}
+	if (homes.length > 0) {
+		out.push(
+			`### Home over five projects, two of 800 issues (720 Done), beside their open issues alone (${homeRuns} runs warm, ${HOME_START_RUNS} after a start, p50 / p95)`,
+			"",
+			...homeReport(homes),
 			"",
 		);
 	}
