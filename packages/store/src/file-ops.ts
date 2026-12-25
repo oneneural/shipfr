@@ -55,8 +55,8 @@ export function heldOnWindows(error: unknown, os: NodeJS.Platform): boolean {
 }
 
 /** The first wait between tries, doubled after each, up to the longest. */
-const FIRST_WAIT_MS = 10;
-const LONGEST_WAIT_MS = 250;
+export const FIRST_WAIT_MS = 10;
+export const LONGEST_WAIT_MS = 250;
 
 export interface HeldFileRetry {
 	/** How long a call keeps trying, in milliseconds; `HELD_FILE_BOUND_MS` when omitted. */

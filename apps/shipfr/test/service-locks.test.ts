@@ -1,5 +1,5 @@
 import { createHash } from "node:crypto";
-import { mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
@@ -13,6 +13,19 @@ type Machine = ReturnType<typeof machine>;
 
 const ATLAS_UID = "019b3fa1-2ce8-7000-8000-000000000001";
 const ISSUE = ".shipfr/issues/ATL-42-add-email-sign-in.md";
+
+/** The two writers of a race, and the status each one's edit sets. */
+type Side = "in-process" | "service";
+const STATUS: Readonly<Record<Side, string>> = { "in-process": "in_progress", service: "review" };
+
+/** One try of a racing edit: its exit code and how long it took. */
+interface Try {
+	readonly code: number;
+	readonly ms: number;
+}
+
+/** How often a racing edit refused with `store.locked` is sent in all: over 10 s of waiting at 2 s a try. */
+const TURNS = 6;
 
 async function run(
 	m: Machine,
@@ -76,57 +89,85 @@ describe("the service and an in-process CLI", () => {
 		expect(readFileSync(join(atlas, ISSUE), "utf8")).toContain("status: review");
 	});
 
-	it("never both write when they race the same edit: one wins, the other is a stale revision", async () => {
+	it("never both write when they race the same edit: one wins, the other is a stale revision", async ({
+		task,
+	}) => {
 		const m = machine();
 		const atlas = m.project("atlas");
 		expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
-		await startService(m);
+		const service = await startService(m);
 		const path = join(atlas, ISSUE);
+		const lock = join(m.data, "locks", `${ATLAS_UID}.lock`);
 		const original = readFileSync(path);
-		// One in-process edit before the count. On GitHub's Macs a process's first edit has held the project lock for over
-		// 3 s, longer than the 2 s another writer waits, which is then refused with `store.locked`. That is left out here,
-		// since a slow holder is no failure of the lock: this test is about two edits that both get their turn.
-		const first = await run(m, ["issue", "edit", "ATL-42", "--status", "review"], atlas, "off");
-		expect(first.code, first.stderr).toBe(0);
-		const r0 = requests(m);
-		const winners = { "in-process": 0, service: 0 };
+		const edited = (status: string): string =>
+			original.toString("utf8").replace("status: todo", `status: ${status}`);
+		const args = (status: string): string[] => [
+			...["issue", "edit", "ATL-42", "--status", status],
+			...["--expected-revision", revision(original), "--json"],
+		];
+		// Each round's tries, kept in the run's report (vitest.json, this test's meta): how long a slow machine held the lock.
+		const rounds: Record<Side, Try[]>[] = [];
+		Object.assign(task.meta, { lock_races: rounds });
 
+		/**
+		 * One side's edit, sent until it gets its turn. A writer waits 2 s for one holder, and a slow machine can hold the
+		 * lock for longer (SHIP-407), so a refusal is no failure of the lock if it is honest: retryable, naming this lock and
+		 * a process that takes it, with nothing of its own written. The same edit is then sent again, as its hint says. It
+		 * waits out its own 2 s each time, so `TURNS` outlast any slow step, but not a lock that is never let go.
+		 */
+		const turn = async (side: Side, tries: Try[]): Promise<Run> => {
+			for (;;) {
+				const began = Date.now();
+				const ran = await run(
+					m,
+					args(STATUS[side]),
+					atlas,
+					side === "in-process" ? "off" : undefined,
+				);
+				tries.push({ code: ran.code, ms: Date.now() - began });
+				if (ran.code !== 6 || tries.length === TURNS) return ran;
+				const { error } = JSON.parse(ran.stdout);
+				expect(error, ran.stdout).toMatchObject({
+					code: "store.locked",
+					retryable: true,
+					details: { path: lock },
+				});
+				// No pid: the lock was being made or removed when it was last read.
+				expect([undefined, process.pid, service.pid]).toContain(error.details.pid);
+				expect(readFileSync(path, "utf8")).not.toBe(edited(STATUS[side]));
+			}
+		};
+
+		const r0 = requests(m);
 		for (let round = 0; round < 10; round += 1) {
 			writeFileSync(path, original);
-			const expected = revision(original);
-			const edit = (status: string) => [
-				"issue",
-				"edit",
-				"ATL-42",
-				"--status",
-				status,
-				"--expected-revision",
-				expected,
-				"--json",
-			];
+			const tries: Record<Side, Try[]> = { "in-process": [], service: [] };
+			rounds.push(tries);
 			const [local, remote] = await Promise.all([
-				run(m, edit("in_progress"), atlas, "off"),
-				run(m, edit("review"), atlas),
+				turn("in-process", tries["in-process"]),
+				turn("service", tries.service),
 			]);
 			const codes = [local.code, remote.code].sort();
-			// A refusal's code and message, and the service's log, say why on a runner no one can look at afterwards.
-			const log = join(m.data, "service", "service.log");
-			const said = codes.join() === "0,4" ? "" : readFileSync(log, "utf8");
-			expect(
-				codes,
-				`round ${round}\nin-process: ${local.stdout}\nservice: ${remote.stdout}\nlog: ${said}`,
-			).toStrictEqual([0, 4]);
+			// A refusal's code and message, each try, the lock and the service's log say why on a runner no one can look at.
+			const said = (file: string): string =>
+				existsSync(file) ? readFileSync(file, "utf8") : "none";
+			const why = () =>
+				[
+					`round ${round}: ${JSON.stringify(tries)}`,
+					`in-process: ${local.stdout}`,
+					`service: ${remote.stdout}`,
+					`lock now: ${said(lock)}`,
+					`log: ${said(join(m.data, "service", "service.log"))}`,
+				].join("\n");
+			expect(codes, codes.join() === "0,4" ? "" : why()).toStrictEqual([0, 4]);
 			const loser = local.code === 0 ? remote : local;
 			expect(JSON.parse(loser.stdout).error.code).toBe("conflict.stale_revision");
-			const status = local.code === 0 ? "in_progress" : "review";
-			winners[local.code === 0 ? "in-process" : "service"] += 1;
 			// The file is exactly the winner's edit of the original: only the status line changed.
-			expect(readFileSync(path, "utf8")).toBe(
-				original.toString("utf8").replace("status: todo", `status: ${status}`),
-			);
+			const winner: Side = local.code === 0 ? "in-process" : "service";
+			expect(readFileSync(path, "utf8")).toBe(edited(STATUS[winner]));
 		}
-		// Ten edits went through the service and ten ran in-process (the status call that read r0 counts too).
-		expect(requests(m) - r0).toBe(11);
-		expect(winners["in-process"] + winners.service).toBe(10);
+		// Every try of the service's side went through it, and none of the other's (the status call that read r0 counts too).
+		const sent = rounds.reduce((all, { service: tries }) => all + tries.length, 0);
+		expect(requests(m) - r0).toBe(sent + 1);
 	});
 });
