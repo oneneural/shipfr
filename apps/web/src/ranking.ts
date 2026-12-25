@@ -74,6 +74,8 @@ interface Order<L, R extends Ranked> {
 	 * made them. An edit of the row in between only makes the move's revision stale, and it goes again.
 	 */
 	readonly queue: string;
+	/** What the rows are, for a conflict's link in the status bar; issues when left out. */
+	readonly record?: "milestone";
 	readonly rows: (list: L) => readonly R[];
 	readonly withRows: (list: L, rows: R[]) => L;
 	/** The row as the service has it now, after a stale revision; rejects when it can't be read. */
@@ -124,6 +126,7 @@ export function useMilestoneRanking(projectUid: string): Ranking<MilestoneSummar
 			(): Order<MilestoneList, MilestoneSummary> => ({
 				queryKey: milestonesQuery(projectUid).queryKey,
 				queue: "#milestone-order",
+				record: "milestone",
 				rows: (list) => list.milestones,
 				withRows: (list, milestones) => ({ ...list, milestones }),
 				read: async (queryClient, ref) => {
@@ -217,7 +220,7 @@ function useOrder<L, R extends Ranked>(projectUid: string, order: Order<L, R>): 
 			pending.current.push(entry);
 			setList((rows) => applyMove(rows, ref, place));
 			setNotice(null);
-			const save = beginSave(projectUid, label);
+			const save = beginSave(projectUid, label, order.record);
 
 			const answered = (): void => {
 				pending.current = pending.current.filter((each) => each !== entry);

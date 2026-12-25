@@ -4,8 +4,8 @@ import { statusCategory, viewStates } from "./statuses.ts";
 import type { ViewParams } from "./view.ts";
 
 /**
- * A project's goals, status and recent progress on its Overview (SHIP-299.5), from reads the web already makes: the
- * project's milestones and its issue list. Plain data, so the rules are tested without a page.
+ * A project's status and recent progress on its Overview (SHIP-299.5), from a read the web already makes: its issue
+ * list. Its goals are `byWork`'s open milestones (`milestones.ts`). Plain data, so the rules are tested without a page.
  */
 
 /** How many rows each part of Recent progress shows; the rest are counted. */

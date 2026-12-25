@@ -295,6 +295,14 @@ describe.skipIf(browser === null)("the milestones page as the order of work (SHI
 		expect(cli()).toBe("m-5,m-1,m-2,m-3,m-4,m-6,m-7");
 		await page.click('[data-order-notice] button[aria-label="Dismiss"]');
 		await shows(page, `document.querySelector("[data-order-notice]") === null`);
+		// The status bar keeps the conflict, and leads to the milestone, not to an issue of that name.
+		await page.click("[data-conflicts]");
+		await page.waitForSelector("[data-conflict-open]");
+		expect(
+			await js<string>(page, `document.querySelector("[data-conflict-open]").getAttribute("href")`),
+		).toBe("/projects/ATL/milestones/m-5");
+		await page.click("[data-conflict-dismiss]");
+		await shows(page, `document.querySelector("[data-conflicts]") === null`);
 
 		// Refused by the service: the milestone it would go after is gone.
 		const folder = join(atlas, ".shipfr", "milestones");

@@ -289,21 +289,28 @@ function ConflictItem({
 	projectRef: string;
 	onOpen: () => void;
 }): ReactElement {
+	const open = {
+		onClick: onOpen,
+		"data-conflict-open": "",
+		className:
+			"shrink-0 rounded-sm px-1.5 py-0.5 font-medium text-foreground underline-offset-4 outline-none hover:underline focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid",
+		children: `Open ${conflict.issue}`,
+	};
 	return (
 		<li data-conflict-item={conflict.issue} className="flex items-start gap-2">
 			<p className="min-w-0 flex-1 text-muted-foreground">
 				{conflict.message}
 				{conflict.field === null ? null : " Keep yours or take theirs on the issue."}
 			</p>
-			<Link
-				to="/projects/$ref/issues/$issue"
-				params={{ ref, issue: conflict.issue }}
-				onClick={onOpen}
-				data-conflict-open=""
-				className="shrink-0 rounded-sm px-1.5 py-0.5 font-medium text-foreground underline-offset-4 outline-none hover:underline focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid"
-			>
-				Open {conflict.issue}
-			</Link>
+			{conflict.record === "milestone" ? (
+				<Link
+					to="/projects/$ref/milestones/$milestone"
+					params={{ ref, milestone: conflict.issue }}
+					{...open}
+				/>
+			) : (
+				<Link to="/projects/$ref/issues/$issue" params={{ ref, issue: conflict.issue }} {...open} />
+			)}
 			<button
 				type="button"
 				data-conflict-dismiss=""
