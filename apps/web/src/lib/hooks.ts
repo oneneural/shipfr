@@ -1,4 +1,4 @@
-import { type RefObject, useEffect, useState } from "react";
+import { type RefObject, useCallback, useEffect, useLayoutEffect, useRef, useState } from "react";
 
 /** The time now, updated every `everyMs`, so relative times ("18 m") move on while the page is open. */
 export function useNow(everyMs: number): number {
@@ -38,4 +38,18 @@ export function useWidth(ref: RefObject<HTMLElement | null>): number {
 		return () => observer.disconnect();
 	}, [ref]);
 	return width;
+}
+
+/**
+ * One function for the component's whole life that calls the latest `handler`, so a memoised row given it renders again
+ * only when the row itself changes. For event handlers: never call it while rendering.
+ */
+export function useStable<A extends readonly unknown[], R>(
+	handler: (...args: A) => R,
+): (...args: A) => R {
+	const latest = useRef(handler);
+	useLayoutEffect(() => {
+		latest.current = handler;
+	});
+	return useCallback((...args: A) => latest.current(...args), []);
 }

@@ -30,6 +30,7 @@ Without Chrome they are skipped with the reason, except in CI, where they fail; 
 They cover:
 
 - the issue list with the pane, the full issue page, the theme and scrolling;
+- a list and a board of 800 issues: find in page, a screen reader's tree, keys, picking, drag, undo, the scroll and a link far down (`web-long-list`);
 - a claim's owner shown live;
 - a software-preset project's states, filter, blocks and criteria;
 - filtering and sorting, with reordering off under a sort (`web-filter-sort`);

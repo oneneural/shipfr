@@ -12,13 +12,13 @@ import { bin, droppedMs, liveChange, liveMs, type Machine } from "./service-harn
 // against the built binary and web build; a Chrome elsewhere can be named with SHIPFR_TEST_CHROME. In CI (`CI` set)
 // a missing Chrome fails the run; on a machine without Chrome the suites are skipped with the reason.
 
-async function launch(): Promise<Browser | string> {
+async function launch(args: string[] = []): Promise<Browser | string> {
 	const path = process.env.SHIPFR_TEST_CHROME;
 	try {
 		return await chromium.launch(
 			path === undefined
-				? { channel: "chrome", headless: true }
-				: { executablePath: path, headless: true },
+				? { channel: "chrome", headless: true, args }
+				: { executablePath: path, headless: true, args },
 		);
 	} catch (error) {
 		const reason = `Chrome could not start: ${(error as Error).message.split("\n")[0]}`;
@@ -36,6 +36,16 @@ export const browser: Browser | null = typeof chrome === "string" ? null : chrom
 afterAll(async () => {
 	await browser?.close();
 });
+
+/**
+ * A Chrome of its own with its accessibility on in full, as it is while a screen reader runs; the caller closes it. The
+ * lighter tree the DevTools protocol turns on leaves out what `content-visibility` skips, which a screen reader gets.
+ */
+export async function screenReaderBrowser(): Promise<Browser> {
+	const started = await launch(["--force-renderer-accessibility"]);
+	if (typeof started === "string") throw new Error(started);
+	return started;
+}
 
 /**
  * Opens issues in the pane beside the list rather than as a full page (the `shipfr_issue_view` switch, SHIP-11.8),

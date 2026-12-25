@@ -332,6 +332,103 @@ function writeProject(
 	return { key, name, path, issues, docs: docPaths };
 }
 
+/** A project as long as a real one after months of work (SHIP-410.1): most of its issues Done. */
+export const LONG = { issues: 800, open: 80, milestones: 8 } as const;
+/** The milestone the benchmark filters by: about a fifth of the project's issues, open and Done. */
+export const LONG_MILESTONE = { id: "m-1", title: "Milestone 1", share: 0.2 } as const;
+
+/**
+ * Writes the same project twice under `root`, unregistered: `all` with every issue, and `open` with the open ones alone
+ * (the same bytes but for the project's name, key and UID), so a page can be timed with and without its Done issues.
+ */
+export function writeLongProjects(
+	root: string,
+	seed: number,
+	write: FixtureWriter = toDisk,
+): { readonly all: FixtureProject; readonly open: FixtureProject } {
+	const both = [
+		{ key: "LNG", name: "Long", openOnly: false },
+		{ key: "OPN", name: "Open only", openOnly: true },
+	].map(({ key, name, openOnly }) => {
+		// Each starts from the same seed, so the open issues are the same in both.
+		const draw = new Draw(seed);
+		const path = join(root, key.toLowerCase());
+		const projectUid = new Draw(seed + (openOnly ? 2 : 1)).uid(EPOCH);
+		write(
+			join(path, ".shipfr/project.md"),
+			[
+				"---",
+				"schema_version: 1",
+				`uid: "${projectUid}"`,
+				`key: "${key}"`,
+				`name: "${name}"`,
+				`created_at: "${timestamp(EPOCH)}"`,
+				"---",
+				"",
+			].join("\n"),
+		);
+		const milestones = Array.from({ length: LONG.milestones }, (_, n) => {
+			const uid = draw.uid(EPOCH + n);
+			write(
+				join(path, ".shipfr/milestones", `m-${n + 1}-milestone-${n + 1}.md`),
+				[
+					"---",
+					"schema_version: 1",
+					`uid: "${uid}"`,
+					`id: "m-${n + 1}"`,
+					`project_uid: "${projectUid}"`,
+					`title: "Milestone ${n + 1}"`,
+					"status: open",
+					`created_at: "${timestamp(EPOCH + n)}"`,
+					"---",
+					"",
+				].join("\n"),
+			);
+			return uid;
+		});
+		let written = 0;
+		for (let n = 1; n <= LONG.issues; n++) {
+			// Every tenth issue is open, so the open ones are spread over the IDs as the Done ones are.
+			const open = n % (LONG.issues / LONG.open) === 0;
+			const created = EPOCH + n * 60_000;
+			const uid = draw.uid(created);
+			const title = `${draw.pick(VERBS)} ${draw.words(draw.int(4, 9))}`;
+			const status = open ? draw.pick(["todo", "todo", "todo", "in_progress", "review"]) : "done";
+			const milestone = draw.chance(LONG_MILESTONE.share)
+				? milestones[0]
+				: milestones[draw.int(1, LONG.milestones - 1)];
+			const labels = draw.some(LABELS, draw.int(0, 3));
+			const lines = [
+				"---",
+				"schema_version: 1",
+				`uid: "${uid}"`,
+				`id: "${key}-${n}"`,
+				`project_uid: "${projectUid}"`,
+				`title: "${title}"`,
+				`status: ${status}`,
+				`created_at: "${timestamp(created)}"`,
+				`priority: ${draw.pick(PRIORITIES)}`,
+				`assignee: "${draw.pick(PEOPLE)}"`,
+				`milestone_uid: "${milestone}"`,
+				...(labels.length > 0 ? ["labels:", ...labels.map((label) => `  - ${label}`)] : []),
+				"---",
+				"",
+				draw.paragraph(),
+				"",
+				"## Acceptance criteria",
+				"",
+				...[1, 2, 3].map((ac) => `- [${open ? " " : "x"}] AC-${ac} ${draw.sentence()}`),
+				"",
+			];
+			if (openOnly && !open) continue;
+			written += 1;
+			write(join(path, ".shipfr/issues", `${key}-${n}-${slug(title)}.md`), lines.join("\n"));
+		}
+		return { key, name, path, issues: written, docs: [] };
+	});
+	return { all: both[0] as FixtureProject, open: both[1] as FixtureProject };
+}
+
 function listFiles(folder: string): string[] {
 	const out: string[] = [];
 	for (const entry of readdirSync(folder, { withFileTypes: true })) {

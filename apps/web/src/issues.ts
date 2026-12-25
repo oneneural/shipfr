@@ -499,13 +499,14 @@ export function holderVia(claim: Pick<ClaimView, "via" | "agent">): string {
 	return claim.agent == null ? claim.via : `${claim.via}, agent ${claim.agent}`;
 }
 
+/** Made once: making a formatter costs far more than using it, and a list has one of these times a row (SHIP-410.1). */
+const FULL_TIME = new Intl.DateTimeFormat(undefined, { dateStyle: "medium", timeStyle: "short" });
+
 /** A time in full, for a tooltip: the local date and time. */
 export function fullTime(iso: string | null): string {
 	if (iso === null) return "";
 	const at = new Date(iso);
-	return Number.isNaN(at.getTime())
-		? ""
-		: at.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
+	return Number.isNaN(at.getTime()) ? "" : FULL_TIME.format(at);
 }
 
 /**

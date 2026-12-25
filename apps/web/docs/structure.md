@@ -33,6 +33,7 @@ Vite (Rolldown) with the React plugin, React 19, TanStack Router (routes in code
 | `src/saves.ts` | The browser's writes as the status bar shows them: how many are on their way, the last answered, the last that failed and the conflicts waiting, with each state's words ([the status bar](#the-status-bar)) |
 | `src/write-queue.ts` | Each issue's write queue: box ticks and field edits go one at a time, so each sends the revision the last left; and each project's queue of moves in the order |
 | `src/order.ts` | Pure helpers for the manual order: the move a drop or a key makes, where a drag lands, the list with a move made or put back, a move's words |
+| `src/gradual.ts` | Drawing a long list or board in steps: the rows in view first, then the rest ([long lists](#long-lists)) |
 | `src/board.ts` | Pure helpers for the board: its columns, which columns take a dragged card, where Alt and ← → move a card, where the arrows move focus, the List or Board cookie |
 | `src/moving.ts` | Moving cards between the board's columns: the optimistic status, the status edit with its revision and key, the resend after a stale revision, putting the card back and the notice ([the board](#the-board)) |
 | `src/undo.ts` | The moves this page made and can undo ([undoing a move](#undoing-a-move)): the pure history, the check before an undo, the place an undone reorder goes back to, and the words; and the store that holds it in memory |
@@ -70,7 +71,7 @@ Vite (Rolldown) with the React plugin, React 19, TanStack Router (routes in code
 | `src/recent-views.ts` | Where you were in each project ([below](#where-you-were)): the `shipfr_recent_views` value's format and limits, what a project or list recovers, and going there (`openRecovered`, `recoverOnClick`) |
 | `src/lib/cookies.ts` | Reading and writing the page's preference cookies (see Themes for why not `localStorage`) |
 | `src/lib/sealed.ts` | Sealing and opening a cookie's value with the browser key: AES-256-GCM through WebCrypto, the cookie's name as additional data |
-| `src/lib/hooks.ts` | `useNow` (a clock for relative times), `useDelayed` (skeletons only after 150 ms), `useWidth` |
+| `src/lib/hooks.ts` | `useNow` (a clock for relative times), `useDelayed` (skeletons only after 150 ms), `useWidth`, `useStable` (one function for the component's life that calls the latest handler, for memoised rows) |
 | `src/state.ts` | Pure helpers: errors as values, refused or unreachable, project names, references and labels, where a project lives in words |
 | `src/styles.css` | The design tokens for both themes (light on `:root`, dark on `:root.dark`), the overscroll rule, from [DESIGN.md](../../../DESIGN.md) |
 | `src/fonts.css` | The font faces |
@@ -187,6 +188,15 @@ The list moves an issue within its state's group, under the manual order only ([
 - **The write** (`src/moving.ts`) moves the card at once (the list's row and the issue's own read) and goes through the issue's write queue, shared with its other edits, with a new key and the revision of the issue as the service last gave it, only while the status there is the one the person saw when they moved it. A read that lands meanwhile gets the pending moves laid over it. `conflict.stale_revision` reads the issue again: with the status as the person saw it (another field changed, a note was appended) the move goes again with the new revision; with the status already the one chosen it stops; otherwise someone moved the issue since, and the move stops. A lost answer goes once more with the same key.
 - **A refused move** (a gate such as In Progress's claim on the software preset, which the browser never holds; a claim held by someone else; a status changed since; no answer) puts the card back in the column the service gives and shows why under the card: the message, each reason a gate gave, and for a gate or a held claim the CLI's override. Nothing is written. The notice stays 10 s or until dismissed, and the live region is emptied so only the notice speaks. If a filter hides the card, the notice shows above the board. A card dragged out of Done stays where it was dropped, and the same kind of notice under it says it was reopened, which review records it, and what the reopen does, as the status picker's does.
 - **Live:** another browser, the CLI and MCP see a move from its file and event like any other write; the board reads the project again on each event, as the list does.
+
+### Long lists
+
+A project keeps every Done issue, so its list and board stay fast with 700 of them (the measurements are in [performance](../../../docs/performance.md#long-lists)). Every row is in the page: drawing only the rows in view would take the others from the browser's find in page and from screen readers.
+
+- **Only what changes renders.** `IssueItem` (list) and `BoardItem` (board) are memoised, so opening an issue, moving the selection or picking a row draws that row, not all of them. Each prop is a plain value or keeps its identity: a handler goes through `useStable`, and a row gets its updated time in words, not the clock.
+- **Many new rows come in steps** (`src/gradual.ts`): when more than 60 are new at once (a load, a cleared filter), the first commit has the rows down to the bottom of the view and to the selected row, and the rest follow after each paint, in transitions a key or a click interrupts. Rows still to come keep their height free. A row that comes in a later step doesn't fade in: hundreds of fades out of view cost more than the rows.
+- **A row a key or an effect wants before it is in** (End just after a load) is selected, which draws the list down to it; `focusRow` then focuses it after that render.
+- **The list's rows out of view are skipped by the browser** (`skip-row` in `src/styles.css`, `content-visibility: auto`), so the pane narrowing the list restyles only the rows in view. Chrome's find in page and focus reach a skipped row, and so does its accessibility tree while a screen reader runs; the lighter tree the DevTools protocol turns on leaves them out. The board's cards vary in height, and a guessed height moves what is in view as cards are drawn, so they aren't skipped; nor are Blocked's rows.
 
 ### Undoing a move
 
