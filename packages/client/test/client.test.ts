@@ -301,6 +301,20 @@ describe("the service client", () => {
 		]);
 	});
 
+	it("asks for no API version on the status and the stop, so an older service answers both", async () => {
+		// A service of an earlier minor refuses a request that names a later one, and after an upgrade the new shipfr
+		// must still see the old service and stop it (SHIP-415).
+		const { fetch, sent } = fakeFetch((request) =>
+			"ShipFR-API-Version" in request.headers
+				? json({ ok: false, error: { code: "api.version_unsupported", message: "m" } }, 422)
+				: json(ok),
+		);
+		const client = createServiceClient({ address: ADDRESS, token: "tk", fetch });
+		expect(await client.status()).toStrictEqual(ok);
+		expect(await client.stop()).toStrictEqual(ok);
+		expect(sent.map((s) => s.headers.authorization)).toStrictEqual(["Bearer tk", "Bearer tk"]);
+	});
+
 	it("reports nothing listening as unavailable and never sent", async () => {
 		const refused = Object.assign(new TypeError("fetch failed"), {
 			cause: Object.assign(new Error("connect ECONNREFUSED 127.0.0.1:4321"), {
