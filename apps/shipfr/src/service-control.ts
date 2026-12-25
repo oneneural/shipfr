@@ -1,22 +1,26 @@
 import { type SpawnOptions, spawn } from "node:child_process";
-import { platform } from "node:os";
+import { homedir, platform } from "node:os";
+import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { createServiceClient, neverSent } from "@shipfr/client";
-import type {
-	ImageReader,
-	LogSink,
-	Outcome,
-	ServiceControl,
-	ServiceSet,
-	ServiceSettings,
-	ServiceStart,
-	ServiceStartInput,
-	ServiceStatus,
-	ShipfrApi,
-	ShipfrError,
-	WebOpen,
+import {
+	API_VERSION,
+	type Diagnostic,
+	type ImageReader,
+	type LogSink,
+	type Outcome,
+	type ServiceControl,
+	type ServiceSet,
+	type ServiceSettings,
+	type ServiceStart,
+	type ServiceStartInput,
+	type ServiceStatus,
+	type ServiceStop,
+	type ShipfrApi,
+	type ShipfrError,
+	type WebOpen,
 } from "@shipfr/contracts";
-import { errorText } from "@shipfr/core";
+import { errorText, sharedApiVersion } from "@shipfr/core";
 import {
 	ANY_IPV4,
 	createEventLog,
@@ -35,11 +39,13 @@ import {
 	elsewhere,
 	isProcessAlive,
 	type ServiceFiles,
+	type ServiceHandover,
 	type ServiceLock,
 	type ServiceRecord,
 	type ServiceSettingsFile,
 	staleFiles,
 } from "@shipfr/store";
+import { fitOf, type KeptOlder, olderWarning, type RunningService } from "./older-service.ts";
 
 export interface ServiceControlDeps {
 	readonly files: ServiceFiles;
@@ -68,8 +74,8 @@ export interface ServiceControlDeps {
 		readonly requestBytes?: number;
 	};
 	readonly onShutdownSignal?: (stop: () => void) => void;
-	/** The built web app the service serves. */
-	readonly web?: WebApp;
+	/** The built web app the service serves, made as it starts. */
+	readonly web?: () => Promise<WebApp>;
 	/** The OS user's name: who a signed-in browser's edits are by (SHIP-271.8). */
 	readonly user?: string;
 	/** The OS user's home: a place a page on the network is never told (ADR 0034). */
@@ -123,8 +129,25 @@ type Probe =
 /** A read-only probe's (ADR 0035): a running service whose record has no read token, which it never sends the token. */
 type NoReadToken = { readonly kind: "no_read_token"; readonly record: ServiceRecord };
 
+/** What became of an older service: replaced by this ShipFR's, or left running and why. */
+export type Replacement =
+	| { readonly replaced: true; readonly status: ServiceStatus }
+	| { readonly replaced: false; readonly kept: KeptOlder };
+
+/** The service's control, with the one step only this app's own callers take. */
+export interface LocalServiceControl extends ServiceControl {
+	/**
+	 * Replaces an older service with this ShipFR's (ADR 0004), or says why not: it is only one ShipFR started in the
+	 * background, whose release's agent sessions can follow, with no live claim. `askedBy` goes to the new service's log.
+	 */
+	replaceOlder(running: RunningService, askedBy: string): Promise<Outcome<Replacement>>;
+}
+
+/** Set for a service ShipFR starts in the background itself, so its record says so. */
+const BACKGROUND = "SHIPFR_SERVICE_BACKGROUND";
+
 /** `shipfr service start`, `status` and `stop`, and the service itself with `start --foreground`. */
-export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
+export function createServiceControl(deps: ServiceControlDeps): LocalServiceControl {
 	const { files, settings } = deps;
 	const alive = deps.alive ?? isProcessAlive;
 	const os = deps.platform ?? platform();
@@ -230,10 +253,243 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 		};
 	};
 
+	/** systemd runs this very command as a unit's process, so the service it starts is that unit's. */
+	const supervised = deps.env.SYSTEMD_EXEC_PID === String(deps.pid);
+	const mine = { version: deps.version, api_version: API_VERSION };
 	const already = (status: ServiceStatus): Outcome<ServiceStart> =>
-		success({ outcome: "already_running", status });
+		success({ outcome: "already_running", status: { ...status, shipfr: mine } });
+	const fits = (record: ServiceRecord, status: ServiceStatus): Promise<Outcome<RunningService>> =>
+		fitOf(record, deps.version, async () => success(status));
 
-	const control: ServiceControl = {
+	/** Asks the service of `record` to stop, and waits until its process has exited. */
+	const stopService = async (record: ServiceRecord): Promise<Outcome<ServiceStop>> => {
+		const client = createServiceClient({
+			address: record.address,
+			token: record.token,
+			timeoutMs: WAIT_MS,
+		});
+		const asked = await client.stop();
+		if (!asked.ok) return asked;
+		// Stopped means the process has exited: its lock released first, then the pid gone.
+		const { pid, session } = record;
+		const deadline = Date.now() + STOP_WAIT_MS;
+		while (Date.now() < deadline) {
+			const { lock } = await files.read();
+			if (lock?.session !== session && !alive(pid)) return asked;
+			await sleep(POLL_MS);
+		}
+		return failure(
+			"service.unavailable",
+			`The service (pid ${pid}) was asked to stop but is still running after ${STOP_WAIT_MS / 1000} s.`,
+			{ hint: "Run `shipfr service status` in a moment." },
+		);
+	};
+
+	/** The releases this process restarted: each once, so an older package on disk can't make it loop. */
+	const restarted = new Set<string>();
+
+	/** Why the older service stays, or null when it may be replaced. */
+	const keeps = async ({ record, api_version }: RunningService): Promise<KeptOlder | null> => {
+		if (readOnly) return { why: "read_only" };
+		if (record.api_version === undefined) return { why: "earlier_release" };
+		if (record.started?.background !== true) return { why: "not_ours" };
+		if (restarted.has(record.version)) return { why: "came_back" };
+		const claims = await createServiceClient({
+			address: record.address,
+			token: record.token,
+			apiVersion: sharedApiVersion(API_VERSION, api_version ?? API_VERSION),
+			timeoutMs: WAIT_MS,
+		}).listLiveClaims({});
+		if (!claims.ok || claims.warnings.some(({ code }) => code === "claims.unavailable")) {
+			return { why: "claims_unreadable" };
+		}
+		return claims.value.total === 0 ? null : { why: "claims", holders: claims.value.holders };
+	};
+
+	/** Waits until the service of `session` is no longer the one the record names, for as long as a stop may take. */
+	const gone = async (session: string): Promise<void> => {
+		const deadline = Date.now() + STOP_WAIT_MS;
+		while ((await files.read()).record?.session === session && Date.now() < deadline) {
+			await sleep(POLL_MS);
+		}
+	};
+
+	const replaceOlder = async (
+		running: RunningService,
+		askedBy: string,
+		input: ServiceStartInput = {},
+	): Promise<Outcome<Replacement>> => {
+		const { record } = running;
+		const kept = await keeps(running);
+		if (kept !== null) return success({ replaced: false, kept });
+		const { session, pid, version, port, started } = record;
+		// `keeps` has seen it; this tells the compiler.
+		if (started === undefined) return success({ replaced: false, kept: { why: "not_ours" } });
+		const first = await files.claimHandover({
+			schema_version: 1,
+			session,
+			pid,
+			version,
+			port,
+			started,
+			asked_by: askedBy,
+			at: new Date().toISOString(),
+		});
+		try {
+			// Another process is replacing it: this one only waits for the new service.
+			if (!first) await gone(session);
+			else if ((await files.read()).record?.session === session) await stopService(record);
+			// However the stop went, what counts is whether the old service is still the one to call.
+			if ((await files.read()).record?.session === session) {
+				return success({ replaced: false, kept: { why: "still_running" } });
+			}
+			restarted.add(version);
+			const next = await control.start({ ...input, keep_older: true });
+			if (!next.ok) return next;
+			const { record: now } = await files.read();
+			const fit = now === null ? null : await fits(now, next.value.status);
+			if (fit?.ok === true && fit.value.fit === "older") {
+				return success({ replaced: false, kept: { why: "came_back" } });
+			}
+			return success({ replaced: true, status: next.value.status });
+		} finally {
+			if (first) await files.removeHandover(session);
+		}
+	};
+
+	/**
+	 * `start` found a service running: an older one is replaced when it may be, and otherwise the answer says it is older
+	 * and how to change it, so nobody stays on it unknowingly (SHIP-417).
+	 */
+	const startOver = async (
+		record: ServiceRecord,
+		status: ServiceStatus,
+		input: ServiceStartInput,
+		askedBy: string,
+	): Promise<Outcome<ServiceStart>> => {
+		const found = await fits(record, status);
+		if (!found.ok) return found;
+		if (input.keep_older === true || found.value.fit === "same" || found.value.fit === "newer") {
+			return already(status);
+		}
+		if (found.value.fit === "incompatible") {
+			return withWarnings(already(status), [
+				{
+					code: "service.version_mismatch",
+					severity: "warning",
+					message: `The running service is shipfr ${record.version} and this shipfr is ${deps.version}, and the two can't work together. Run \`shipfr service stop\`, then \`shipfr service start\`, to change it.`,
+				},
+			]);
+		}
+		const { keep_older: _, ...rest } = input;
+		const done = await replaceOlder(found.value, askedBy, rest);
+		if (!done.ok) return done;
+		if (done.value.replaced) {
+			return success({
+				outcome: "restarted",
+				status: { ...done.value.status, shipfr: mine },
+				replaced: { version: record.version, pid: record.pid },
+			});
+		}
+		// The one running now: another process may have started the older release again meanwhile.
+		const now = await probe();
+		if (now.kind !== "running") return already(status);
+		return withWarnings(already(now.status), [
+			olderWarning(found.value, deps.version, done.value.kept),
+		]);
+	};
+
+	const startAs = (input: ServiceStartInput, askedBy: string): Promise<Outcome<ServiceStart>> =>
+		guard(async () => {
+			const saved = await settings.read();
+			const before = await settle();
+			// A service that takes over from an older one keeps that one's port and settings, whichever process starts it:
+			// nothing of this one's environment, and the port is the service's to work out from the note (SHIP-421). Read
+			// once the old one has gone, so a start that waited for it sees the note.
+			const handover = await files.readHandover();
+			const env =
+				handover === null ? deps.env : handoverEnv(deps.env, handover, files.dataFolder, os);
+			const port = portOf(input, env, saved);
+			if (!port.ok) return port;
+			if (before.kind === "no_read_token") return noRead(before.record);
+			if (before.kind === "running") {
+				return startOver(before.record, before.status, input, askedBy);
+			}
+			if (before.kind === "busy") return unresponsive(before, files);
+			if (deps.execPath === undefined || deps.entry === undefined) {
+				return failure("internal", "This shipfr can't start a background service.");
+			}
+			await files.removeStale({ unreachable: before.unreachable });
+			const log = await files.openLog();
+			let exited: number | null | undefined;
+			let child: ReturnType<typeof spawn>;
+			try {
+				child = spawn(
+					deps.execPath,
+					[
+						deps.entry,
+						"service",
+						"start",
+						"--foreground",
+						...(port.value === 0 ? [] : ["--port", String(port.value)]),
+					],
+					serviceSpawnOptions(log.fd, files.dataFolder, {
+						...env,
+						[BACKGROUND]: supervised ? "0" : "1",
+					}),
+				);
+			} finally {
+				await log.close();
+			}
+			child.once("exit", (code) => {
+				exited = code;
+			});
+			child.once("error", () => {
+				exited = null;
+			});
+			child.unref();
+			const deadline = Date.now() + WAIT_MS;
+			while (Date.now() < deadline) {
+				await sleep(POLL_MS);
+				const now = await probe();
+				// Another start won the race with a service from before the read token.
+				if (now.kind === "no_read_token") return noRead(now.record);
+				if (now.kind === "running") {
+					return success({
+						outcome: now.status.pid === child.pid ? "started" : "already_running",
+						status: { ...now.status, shipfr: mine },
+					} satisfies ServiceStart);
+				}
+				if (exited !== undefined) break;
+			}
+			const tail = await files.readLogTail(5);
+			// The service's own words for a taken port (ADR 0022), or one the system refuses (ADR 0036), rather
+			// than "exited".
+			const error =
+				exited === undefined || port.value === 0
+					? null
+					: portFailure(tail, port.value, saved.network ? ANY_IPV4 : LOOPBACK, os);
+			if (error !== null) {
+				return {
+					ok: false,
+					error: { ...error, details: { ...error.details, log: files.logPath, log_tail: tail } },
+				};
+			}
+			return failure(
+				"service.start_failed",
+				exited === undefined
+					? `The service did not answer within ${WAIT_MS / 1000} s.`
+					: `The service exited before it answered${exited === null ? "" : ` (exit ${exited})`}.`,
+				{
+					hint: `Its log is ${files.logPath}.`,
+					details: { log: files.logPath, ...(tail === "" ? {} : { log_tail: tail }) },
+				},
+			);
+		});
+
+	const control: LocalServiceControl = {
+		replaceOlder: (running, askedBy) => guard(() => replaceOlder(running, askedBy)),
+
 		async status() {
 			return guard(async () => {
 				const now = await settle();
@@ -241,88 +497,15 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 				if (now.kind === "busy") return unresponsive(now, files);
 				// The settings the next start uses, read now: a running service reports the ones it started with.
 				const saved = await settings.read();
-				if (now.kind === "running") return success({ ...now.status, settings: saved });
-				return success(notRunning(now.state, now.unreachable, saved));
+				const status =
+					now.kind === "running"
+						? { ...now.status, settings: saved }
+						: notRunning(now.state, now.unreachable, saved);
+				return success({ ...status, shipfr: mine });
 			});
 		},
 
-		async start(input) {
-			return guard(async () => {
-				const saved = await settings.read();
-				const port = portOf(input, deps.env, saved);
-				if (!port.ok) return port;
-				const before = await settle();
-				if (before.kind === "no_read_token") return noRead(before.record);
-				if (before.kind === "running") return already(before.status);
-				if (before.kind === "busy") return unresponsive(before, files);
-				if (deps.execPath === undefined || deps.entry === undefined) {
-					return failure("internal", "This shipfr can't start a background service.");
-				}
-				await files.removeStale({ unreachable: before.unreachable });
-				const log = await files.openLog();
-				let exited: number | null | undefined;
-				let child: ReturnType<typeof spawn>;
-				try {
-					child = spawn(
-						deps.execPath,
-						[
-							deps.entry,
-							"service",
-							"start",
-							"--foreground",
-							...(port.value === 0 ? [] : ["--port", String(port.value)]),
-						],
-						serviceSpawnOptions(log.fd, files.dataFolder, deps.env),
-					);
-				} finally {
-					await log.close();
-				}
-				child.once("exit", (code) => {
-					exited = code;
-				});
-				child.once("error", () => {
-					exited = null;
-				});
-				child.unref();
-				const deadline = Date.now() + WAIT_MS;
-				while (Date.now() < deadline) {
-					await sleep(POLL_MS);
-					const now = await probe();
-					// Another start won the race with a service from before the read token.
-					if (now.kind === "no_read_token") return noRead(now.record);
-					if (now.kind === "running") {
-						return success({
-							outcome: now.status.pid === child.pid ? "started" : "already_running",
-							status: now.status,
-						} satisfies ServiceStart);
-					}
-					if (exited !== undefined) break;
-				}
-				const tail = await files.readLogTail(5);
-				// The service's own words for a taken port (ADR 0022), or one the system refuses (ADR 0036), rather
-				// than "exited".
-				const error =
-					exited === undefined || port.value === 0
-						? null
-						: portFailure(tail, port.value, saved.network ? ANY_IPV4 : LOOPBACK, os);
-				if (error !== null) {
-					return {
-						ok: false,
-						error: { ...error, details: { ...error.details, log: files.logPath, log_tail: tail } },
-					};
-				}
-				return failure(
-					"service.start_failed",
-					exited === undefined
-						? `The service did not answer within ${WAIT_MS / 1000} s.`
-						: `The service exited before it answered${exited === null ? "" : ` (exit ${exited})`}.`,
-					{
-						hint: `Its log is ${files.logPath}.`,
-						details: { log: files.logPath, ...(tail === "" ? {} : { log_tail: tail }) },
-					},
-				);
-			});
-		},
+		start: (input) => startAs(input, "shipfr service start"),
 
 		async serve(input) {
 			return guard(
@@ -330,6 +513,9 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 					const saved = await settings.read();
 					const port = portOf(input, deps.env, saved);
 					if (!port.ok) return port;
+					// Only a service ShipFR starts in the background takes over: one a person or a supervisor runs is its own.
+					const background = deps.env[BACKGROUND] === "1";
+					const handover = background ? await files.readHandover() : null;
 					const idle = idleOf(deps.env);
 					if (!idle.ok) return idle;
 					const before = await settle();
@@ -339,36 +525,54 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 					await files.removeStale({ unreachable: before.unreachable });
 					const events = createEventLog();
 					const { api, images, watching, recover, close, requestBytes } = deps.serving(events);
-					const result = await runService({
-						api,
-						...(requestBytes === undefined ? {} : { requestBytes }),
-						...(images === undefined ? {} : { images }),
-						events,
-						...(watching === undefined ? {} : { watching }),
-						...(recover === undefined ? {} : { recover }),
-						files,
-						port: port.value,
-						network: saved.network,
-						settings: saved,
-						idleMs: idle.value,
-						version: deps.version,
-						pid: deps.pid,
-						platform: os,
-						log: deps.log,
-						...(deps.hold === undefined ? {} : { hold: deps.hold }),
-						...(deps.web === undefined ? {} : { web: deps.web }),
-						...(deps.user === undefined ? {} : { user: deps.user }),
-						...(deps.home === undefined ? {} : { home: deps.home }),
-						...(deps.ownerUid === undefined ? {} : { ownerUid: deps.ownerUid }),
-						// The key the web app seals its private cookies with, in the data folder (ADR 0033).
-						browserKey: createBrowserKey(
-							files.dataFolder,
-							deps.ownerUid === undefined ? {} : { ownerUid: deps.ownerUid },
-						),
-						...(deps.onShutdownSignal === undefined
-							? {}
-							: { onShutdownSignal: deps.onShutdownSignal }),
-					});
+					const web = await deps.web?.();
+					const run = (listenOn: number) =>
+						runService({
+							api,
+							...(requestBytes === undefined ? {} : { requestBytes }),
+							...(images === undefined ? {} : { images }),
+							events,
+							...(watching === undefined ? {} : { watching }),
+							...(recover === undefined ? {} : { recover }),
+							files,
+							port: listenOn,
+							network: saved.network,
+							settings: saved,
+							idleMs: idle.value,
+							version: deps.version,
+							pid: deps.pid,
+							platform: os,
+							log: deps.log,
+							...(deps.hold === undefined ? {} : { hold: deps.hold }),
+							...(web === undefined ? {} : { web }),
+							started: {
+								background,
+								idle_ms: idle.value,
+								projects_home: nonEmpty(deps.env.SHIPFR_PROJECTS_HOME),
+								home: deps.home ?? homedir(),
+							},
+							...(handover === null ? {} : { replaces: handover }),
+							...(deps.user === undefined ? {} : { user: deps.user }),
+							...(deps.home === undefined ? {} : { home: deps.home }),
+							...(deps.ownerUid === undefined ? {} : { ownerUid: deps.ownerUid }),
+							// The key the web app seals its private cookies with, in the data folder (ADR 0033).
+							browserKey: createBrowserKey(
+								files.dataFolder,
+								deps.ownerUid === undefined ? {} : { ownerUid: deps.ownerUid },
+							),
+							...(deps.onShutdownSignal === undefined
+								? {}
+								: { onShutdownSignal: deps.onShutdownSignal }),
+						});
+					// With no port of its own to keep to, a replacement tries the old service's, so an open page still finds it; one
+					// taken meanwhile only means another port.
+					const old = port.value === 0 ? (handover?.port ?? 0) : port.value;
+					let result = await run(old);
+					const refusedPort = result.kind === "failed" && result.error.details?.port === old;
+					if (refusedPort && port.value === 0 && old !== 0) result = await run(0);
+					if (result.kind === "started" && handover !== null) {
+						await files.removeHandover(handover.session);
+					}
 					if (result.kind !== "started") close?.();
 					else void result.stopped.finally(() => close?.());
 					if (result.kind === "failed") return { ok: false, error: result.error };
@@ -384,7 +588,10 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 									"Another service took the lock and then went away.",
 								);
 					}
-					return success({ outcome: "started", status: result.status } satisfies ServiceStart);
+					return success({
+						outcome: "started",
+						status: { ...result.status, shipfr: mine },
+					} satisfies ServiceStart);
 				},
 				// The foreground service's stderr is its log: a thrown failure is said as the log says an error (ADR 0033).
 				logged,
@@ -406,32 +613,13 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 						removed_stale: removed,
 					} as const);
 				}
-				const client = createServiceClient({
-					address: before.record.address,
-					token: before.record.token,
-					timeoutMs: WAIT_MS,
-				});
-				const asked = await client.stop();
-				if (!asked.ok) return asked;
-				// Stopped means the process has exited: its lock released first, then the pid gone.
-				const { pid, session } = before.record;
-				const deadline = Date.now() + STOP_WAIT_MS;
-				while (Date.now() < deadline) {
-					const { lock } = await files.read();
-					if (lock?.session !== session && !alive(pid)) return asked;
-					await sleep(POLL_MS);
-				}
-				return failure(
-					"service.unavailable",
-					`The service (pid ${before.record.pid}) was asked to stop but is still running after ${STOP_WAIT_MS / 1000} s.`,
-					{ hint: "Run `shipfr service status` in a moment." },
-				);
+				return stopService(before.record);
 			});
 		},
 
 		async open({ scope }) {
 			return guard(async () => {
-				const start = await control.start({});
+				const start = await startAs({}, "shipfr open");
 				if (!start.ok) return start;
 				const now = await probe();
 				if (now.kind === "no_read_token") return noRead(now.record);
@@ -441,7 +629,12 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 					});
 				}
 				const { record } = now;
-				if (now.status.version !== deps.version) {
+				const found = await fits(record, now.status);
+				if (!found.ok) return found;
+				// Each service serves its own app, which fits it. One from before the record said its API reads that app's files
+				// as they are now, and an upgrade may have put this version's there.
+				const { fit, api_version } = found.value;
+				if (fit === "incompatible" || (fit === "older" && record.api_version === undefined)) {
 					return failure(
 						"service.version_mismatch",
 						`The running service is shipfr ${now.status.version ?? "?"}, not ${deps.version}, so it can't open this version's app.`,
@@ -450,7 +643,11 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 				}
 				const token = tokenOf(record);
 				if (token === undefined) return noRead(record);
-				const client = createServiceClient({ address: record.address, token });
+				const client = createServiceClient({
+					address: record.address,
+					token,
+					apiVersion: sharedApiVersion(API_VERSION, api_version ?? API_VERSION),
+				});
 				const shown = await client.showProject(scope);
 				let project: WebOpen["project"] = null;
 				if (shown.ok) {
@@ -462,14 +659,15 @@ export function createServiceControl(deps: ServiceControlDeps): ServiceControl {
 				const to =
 					project === null ? "/" : `/projects/${encodeURIComponent(project.key ?? project.uid)}`;
 				// No sign-in: the board opens at its address, here and from the network (ADR 0023).
-				return success({
+				const opened: WebOpen = {
 					url: `${record.address}${to}`,
 					address: record.address,
 					network_urls: (now.status.network ?? []).map((address) => `${address}${to}`),
 					project,
-					started: start.value.outcome === "started",
+					started: start.value.outcome !== "already_running",
 					opened: false,
-				} satisfies WebOpen);
+				};
+				return withWarnings(success(opened), start.warnings);
 			});
 		},
 
@@ -637,6 +835,33 @@ function idleOf(env: Readonly<Record<string, string | undefined>>): Outcome<numb
 				"invalid_input",
 				`SHIPFR_SERVICE_IDLE_MS is ${JSON.stringify(text)}, not a number of milliseconds above 0.`,
 			);
+}
+
+/**
+ * The environment for a service that takes over from an older one: this process's, without a `SHIPFR_` variable of its
+ * own (an agent's port, home or idle time), and with what the old service's record says it was started with.
+ */
+export function handoverEnv(
+	env: Readonly<Record<string, string | undefined>>,
+	{ started }: Pick<ServiceHandover, "started">,
+	dataFolder: string,
+	os: NodeJS.Platform,
+): Record<string, string | undefined> {
+	return {
+		...Object.fromEntries(Object.entries(env).filter(([name]) => !name.startsWith("SHIPFR_"))),
+		[os === "win32" ? "USERPROFILE" : "HOME"]: started.home,
+		SHIPFR_HOME: resolve(dataFolder),
+		SHIPFR_SERVICE_IDLE_MS: String(started.idle_ms),
+		...(started.projects_home === null ? {} : { SHIPFR_PROJECTS_HOME: started.projects_home }),
+	};
+}
+
+function nonEmpty(text: string | undefined): string | null {
+	return text === undefined || text === "" ? null : text;
+}
+
+function withWarnings<T>(outcome: Outcome<T>, warnings: readonly Diagnostic[]): Outcome<T> {
+	return outcome.ok ? { ...outcome, warnings: [...outcome.warnings, ...warnings] } : outcome;
 }
 
 function success<T>(value: T): Outcome<T> {

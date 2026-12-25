@@ -18,7 +18,7 @@ export interface McpControlDeps {
 	readonly cwd: string;
 	readonly version: string;
 	/** The api a session calls: with `readOnly`, one that carries the service's read token (ADR 0035). */
-	readonly api: (readOnly: boolean) => McpApi;
+	readonly api: (readOnly: boolean, actor: string) => McpApi;
 	/** The funnel for MCP's lines to its client's stderr (ADR 0033). */
 	readonly log: LogSink;
 	/** Hands the funnel a credential this process holds (the session's claim token), so no line shows it. */
@@ -42,7 +42,7 @@ export function createMcpControl(deps: McpControlDeps): McpControl {
 				};
 			}
 			const readOnly = read_only === true;
-			const { api, ensure, serviceVersion } = deps.api(readOnly);
+			const { api, ensure, serviceVersion } = deps.api(readOnly, actor);
 			// This session's claim token: random, held in this process only, never shown to the agent (SHIP-41). A
 			// read-only session makes none (ADR 0035): the service refuses every claim it could hold.
 			const token = readOnly ? "" : randomBytes(32).toString("base64url");

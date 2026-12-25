@@ -1,7 +1,7 @@
 import { rmSync } from "node:fs";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
-import type { Outcome, ServiceControl, ServiceStart, ShipfrApi } from "@shipfr/contracts";
+import type { Outcome, ServiceStart, ShipfrApi } from "@shipfr/contracts";
 import { API_ROUTES } from "@shipfr/contracts";
 import { type RunServiceResult, runService } from "@shipfr/service";
 import { createServiceFiles, type ServiceFiles } from "@shipfr/store";
@@ -10,6 +10,7 @@ import { bindTestPort, portRefused, portUnavailable } from "../../../test/ports.
 import { tempRoot } from "../../../test/temp.ts";
 import { mcpApi } from "../src/mcp-api.ts";
 import { routedApi } from "../src/routed-api.ts";
+import type { LocalServiceControl } from "../src/service-control.ts";
 
 // SHIP-326: a request that reaches the service just as it stops for being idle. The service has accepted its
 // connection but not read the request when the stop sweeps its idle connections, so the client's `fetch` fails with
@@ -168,8 +169,14 @@ describe("a call that reaches the service as it stops for being idle", () => {
 					warnings: [],
 				} as Outcome<ServiceStart>;
 			},
-		} as unknown as ServiceControl;
-		const mcp = mcpApi({ files, version: VERSION, control, log: () => undefined });
+		} as unknown as LocalServiceControl;
+		const mcp = mcpApi({
+			files,
+			version: VERSION,
+			control,
+			askedBy: "a test",
+			log: () => undefined,
+		});
 
 		const call = mcp.api.editIssue(edit);
 		await held;

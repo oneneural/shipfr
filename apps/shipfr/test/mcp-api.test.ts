@@ -1,8 +1,15 @@
-import type { Outcome, ServiceControl, ServiceStart } from "@shipfr/contracts";
-import { API_ROUTES, SERVICE_STATUS_ROUTE } from "@shipfr/contracts";
+import type { Outcome, ServiceStart } from "@shipfr/contracts";
+import {
+	API_ROUTES,
+	API_VERSION,
+	API_VERSION_HEADER,
+	SERVICE_STATUS_ROUTE,
+} from "@shipfr/contracts";
 import type { ServiceFiles, ServiceFilesState, ServiceRecord } from "@shipfr/store";
 import { describe, expect, it } from "vitest";
 import { mcpApi } from "../src/mcp-api.ts";
+import type { KeptOlder } from "../src/older-service.ts";
+import type { LocalServiceControl, Replacement } from "../src/service-control.ts";
 
 const VERSION = "0.0.0-test";
 
@@ -30,7 +37,7 @@ const answer = (outcome: Outcome<unknown>): Response =>
  */
 function dyingService(dyingProbes: number): {
 	files: ServiceFiles;
-	control: ServiceControl;
+	control: LocalServiceControl;
 	fetch: typeof fetch;
 	sent: string[];
 } {
@@ -58,7 +65,7 @@ function dyingService(dyingProbes: number): {
 				warnings: [],
 			} as unknown as Outcome<ServiceStart>;
 		},
-	} as unknown as ServiceControl;
+	} as unknown as LocalServiceControl;
 	const fake = (async (input: string | URL | Request) => {
 		const url = String(input);
 		const port = new URL(url).port;
@@ -81,6 +88,7 @@ describe("mcpApi after a lost answer", () => {
 			files: service.files,
 			version: VERSION,
 			control: service.control,
+			askedBy: "a test",
 			log: () => undefined,
 			fetch: service.fetch,
 			settleMs: 5_000,
@@ -110,6 +118,7 @@ describe("mcpApi after a lost answer", () => {
 			files: service.files,
 			version: VERSION,
 			control: service.control,
+			askedBy: "a test",
 			log: () => undefined,
 			fetch: service.fetch,
 		});
@@ -130,6 +139,7 @@ describe("mcpApi after a lost answer", () => {
 			files: service.files,
 			version: VERSION,
 			control: service.control,
+			askedBy: "a test",
 			log: () => undefined,
 			fetch: service.fetch,
 			settleMs: 60,
@@ -177,7 +187,7 @@ describe("mcpApi and a stopping service", () => {
 					warnings: [],
 				} as unknown as Outcome<ServiceStart>;
 			},
-		} as unknown as ServiceControl;
+		} as unknown as LocalServiceControl;
 		const fetch = (async (input: string | URL | Request) => {
 			const url = new URL(String(input));
 			sent.push(`${url.port} ${url.pathname}`);
@@ -197,7 +207,14 @@ describe("mcpApi and a stopping service", () => {
 			}
 			return answer({ ok: true, value: { applied: true }, warnings: [] });
 		}) as typeof globalThis.fetch;
-		const api = mcpApi({ files, version: VERSION, control, log: () => undefined, fetch });
+		const api = mcpApi({
+			files,
+			version: VERSION,
+			control,
+			askedBy: "a test",
+			log: () => undefined,
+			fetch,
+		});
 		const outcome = await api.api.editIssue({
 			scope: { cwd: "/dev/atlas" },
 			ref: "ATL-1",
@@ -232,7 +249,8 @@ describe("mcpApi's health_check (ADR 0034)", () => {
 					starts += 1;
 					throw new Error("health_check never starts the service");
 				},
-			} as unknown as ServiceControl,
+			} as unknown as LocalServiceControl,
+			askedBy: "a test",
 			log: () => undefined,
 			local: { checkHealth: async () => report("mcp") },
 			fetch: (async (url: string | URL | Request) => {
@@ -260,9 +278,92 @@ describe("mcpApi's health_check (ADR 0034)", () => {
 		expect(starts()).toBe(0);
 	});
 
-	it("runs in this process beside a service of another version, which it can't call", async () => {
+	it("runs in this process beside a service of another version, whose own check judges its own release", async () => {
 		const { api, sent } = setup({ ...record("old", 4393), version: "0.0.1-other" });
 		expect(await api.api.checkHealth(input)).toMatchObject({ ok: true, value: { ran_in: "mcp" } });
 		expect(sent).toStrictEqual([]);
+	});
+});
+
+describe("mcpApi and an older service (SHIP-421)", () => {
+	/** An older service, whose replacement answers each of `answers` in turn, the last one again after that. */
+	function setup(answers: readonly (KeptOlder | "replaced" | "failed")[], recheckMs?: number) {
+		let current: ServiceRecord = { ...record("old", 4394), version: "0.0.0-a", api_version: "1.0" };
+		const asked: string[] = [];
+		const sent: string[] = [];
+		const bearers: (string | null)[] = [];
+		let starts = 0;
+		const state = () => ({ record: current, lock: current, lockDead: false });
+		const api = mcpApi({
+			files: { read: async () => state() } as unknown as ServiceFiles,
+			version: VERSION,
+			control: {
+				start: async () => {
+					starts += 1;
+					return { ok: true, value: { outcome: "already_running", status: {} }, warnings: [] };
+				},
+				replaceOlder: async (_old: unknown, by: string): Promise<Outcome<Replacement>> => {
+					const next = answers[Math.min(asked.length, answers.length - 1)];
+					asked.push(by);
+					await new Promise((resolve) => setImmediate(resolve));
+					if (next === undefined || next === "replaced" || next === "failed") {
+						current = { ...record("new", 4395), api_version: API_VERSION };
+						return next === "failed"
+							? { ok: false, error: { code: "service.start_failed", message: "No." } }
+							: { ok: true, value: { replaced: true, status: {} as never }, warnings: [] };
+					}
+					if (next.why === "came_back")
+						current = { ...current, session: "again", token: "token-again" };
+					return { ok: true, value: { replaced: false, kept: next }, warnings: [] };
+				},
+			} as unknown as LocalServiceControl,
+			askedBy: "shipfr mcp start (agent-1)",
+			log: () => undefined,
+			...(recheckMs === undefined ? {} : { recheckMs }),
+			fetch: (async (url: string | URL | Request, init?: RequestInit) => {
+				const version = new Headers(init?.headers).get(API_VERSION_HEADER);
+				sent.push(`${new URL(String(url)).port} ${version}`);
+				bearers.push(new Headers(init?.headers).get("authorization"));
+				return answer({ ok: true, value: null, warnings: [] });
+			}) as typeof fetch,
+		});
+		return { api: api.api, asked, sent, bearers, starts: () => starts };
+	}
+	const input = { scope: { cwd: "/dev/atlas" } };
+	const claims: KeptOlder = { why: "claims", holders: ["agent-2"] };
+
+	it("asks for the replacement once for calls made together, and sends them all to the new service", async () => {
+		const { api, asked, sent, starts } = setup(["replaced"]);
+		await Promise.all([api.listIssues(input), api.listDocs(input), api.showProject(input.scope)]);
+		expect(asked).toStrictEqual(["shipfr mcp start (agent-1)"]);
+		expect(sent).toStrictEqual(Array.from({ length: 3 }, () => `4395 ${API_VERSION}`));
+		expect(starts()).toBe(0);
+	});
+
+	it("works through one it left, at that one's API version, and looks again only after a while", async () => {
+		const { api, asked, sent } = setup([claims]);
+		for (let i = 0; i < 3; i += 1) await api.listIssues(input);
+		expect(asked).toHaveLength(1);
+		expect(sent).toStrictEqual(["4394 1.0", "4394 1.0", "4394 1.0"]);
+	});
+
+	it("replaces it once the claim that kept it has ended", async () => {
+		const { api, sent } = setup([claims, "replaced"], 0);
+		await api.listIssues(input);
+		await api.listIssues(input);
+		expect(sent).toStrictEqual(["4394 1.0", `4395 ${API_VERSION}`]);
+	});
+
+	it("calls the service that runs when the older release came back, never the one it stopped", async () => {
+		const { api, sent, bearers } = setup([{ why: "came_back" }]);
+		await api.listIssues(input);
+		expect(sent).toHaveLength(1);
+		expect(bearers).toStrictEqual(["Bearer token-again"]);
+	});
+
+	it("goes on with whatever runs when the replacement failed", async () => {
+		const { api, sent } = setup(["failed"]);
+		expect(await api.listIssues(input)).toMatchObject({ ok: true });
+		expect(sent).toStrictEqual([`4395 ${API_VERSION}`]);
 	});
 });

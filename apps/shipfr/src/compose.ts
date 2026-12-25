@@ -41,6 +41,7 @@ import {
 	createProjectWatching,
 	createTurns,
 	createWebApp,
+	loadWebApp,
 	type ProjectWatching,
 	type WatchFolders,
 } from "@shipfr/service";
@@ -94,7 +95,7 @@ import { createMcpControl } from "./mcp-control.ts";
 import { mcpDoctor } from "./mcp-doctor.ts";
 import { mcpSetup } from "./mcp-setup.ts";
 import { routedApi } from "./routed-api.ts";
-import { createServiceControl } from "./service-control.ts";
+import { createServiceControl, type LocalServiceControl } from "./service-control.ts";
 
 /** An output stream: what the CLI writes to, and the error event a real stream reports, such as a closed pipe. */
 interface AppOutput extends OutputStream {
@@ -431,7 +432,7 @@ export function main(io: AppIo): Promise<number> {
 	// Every log line goes through the funnel (ADR 0033): the service's to its log, MCP's to its client's stderr.
 	const logs = io.logs ?? createLogFunnel((text) => stderr.write(text));
 	// Read-only (ADR 0035), the control sends the read token, never the token, even to see that the service answers.
-	const makeControl = (readOnly: boolean): ServiceControl =>
+	const makeControl = (readOnly: boolean): LocalServiceControl =>
 		createServiceControl({
 			files,
 			settings: createServiceSettings(dataFolder),
@@ -442,7 +443,8 @@ export function main(io: AppIo): Promise<number> {
 			serving: createServing(io, logs.service, serviceStatus),
 			log: logs.service,
 			hold: logs.hold,
-			web: createWebApp(WEB_ROOT),
+			// An installed package's files are replaced by an upgrade while its service may go on; a checkout's are rebuilt.
+			web: async () => (INSTALL === "package" ? loadWebApp(WEB_ROOT) : createWebApp(WEB_ROOT)),
 			...(io.user === undefined ? {} : { user: io.user }),
 			home: io.home,
 			...(io.ownerUid === undefined ? {} : { ownerUid: io.ownerUid }),
@@ -462,6 +464,7 @@ export function main(io: AppIo): Promise<number> {
 	// service of another version refused. Only `shipfr doctor`'s checks run here; the exports write in this process.
 	const readOnlyApi: ShipfrApi = {
 		...serviceApi({
+			askedBy: "a read-only shipfr command",
 			files,
 			version: VERSION,
 			control: readOnlyService,
@@ -528,8 +531,9 @@ export function main(io: AppIo): Promise<number> {
 		mcp: createMcpControl({
 			cwd: io.cwd,
 			version: VERSION,
-			api: (readOnly) =>
+			api: (readOnly, actor) =>
 				mcpApi({
+					askedBy: `shipfr mcp start (${actor})`,
 					files,
 					version: VERSION,
 					control: readOnly ? readOnlyService : service,

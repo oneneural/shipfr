@@ -1,4 +1,10 @@
-import type { HealthCheck, HealthCheckName, HealthReport } from "@shipfr/contracts";
+import {
+	API_VERSION,
+	type HealthCheck,
+	type HealthCheckName,
+	type HealthReport,
+	type ServiceStatus,
+} from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { checkHealth, type HealthDeps } from "../src/health.ts";
 import type { DiagnosticsPorts, HealthPorts, MachinePaths } from "../src/ports.ts";
@@ -45,7 +51,11 @@ const POSIX: Machine = {
 };
 
 /** `checkHealth` over memory ports: `odd` and `plain` both register ATL, `plain` has a gone checkout and no issues folder it can list. */
-async function report(at: Machine, shell: FixShell | undefined): Promise<HealthReport> {
+async function report(
+	at: Machine,
+	shell: FixShell | undefined,
+	status: Partial<ServiceStatus> | null = null,
+): Promise<HealthReport> {
 	const content = new MemoryContent()
 		.descriptor(at.odd, DESCRIPTOR)
 		.descriptor(at.plain, DESCRIPTOR);
@@ -85,7 +95,8 @@ async function report(at: Machine, shell: FixShell | undefined): Promise<HealthR
 			],
 			schemas: { runtime: null, index: null, activity: null },
 		}),
-		serviceStatus: async () => null,
+		shipfr: { version: "0.13.0" },
+		serviceStatus: async () => status,
 	} as unknown as DiagnosticsPorts;
 	const deps: HealthDeps = {
 		health,
@@ -148,5 +159,37 @@ describe("doctor's fixes on macOS and Linux, written for sh", () => {
 				file: `${POSIX.data}/activity.sqlite`,
 			});
 		}
+	});
+});
+
+describe("doctor's service check beside another version (SHIP-421)", () => {
+	const beside = async (version: string, api_version: string | null) => {
+		const status = { running: true, stale: false, version, api_version, address: "http://a" };
+		const found = await report(POSIX, "sh", { ...status, owner_check: "enforced" });
+		return found.checks.find(({ name }) => name === "service");
+	};
+
+	it("is ok for a newer one, and warns of an older one and of one it can't work with", async () => {
+		expect(await beside("0.13.0", API_VERSION)).toMatchObject({
+			status: "ok",
+			message: "The service runs at http://a (version 0.13.0).",
+		});
+		expect(await beside("0.14.0", "1.9")).toMatchObject({
+			status: "ok",
+			message: "The service runs at http://a (version 0.14.0; this shipfr is 0.13.0).",
+		});
+		const fix = "Run `shipfr service stop`, then `shipfr open`.";
+		expect(await beside("0.12.0", "1.0")).toMatchObject({
+			status: "warn",
+			code: "service.version_mismatch",
+			message:
+				"The running service is version 0.12.0, older than this shipfr (0.13.0): it serves what it has until it restarts.",
+			fix,
+		});
+		expect(await beside("0.14.0", "2.0")).toMatchObject({
+			status: "warn",
+			message: expect.stringContaining("MCP calls are refused"),
+			fix,
+		});
 	});
 });

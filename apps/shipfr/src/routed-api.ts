@@ -1,10 +1,24 @@
 import { closedUnanswered, createServiceClient, neverSent } from "@shipfr/client";
-import type { Diagnostic, Outcome, ShipfrApi } from "@shipfr/contracts";
+import { API_VERSION, type Diagnostic, type Outcome, type ShipfrApi } from "@shipfr/contracts";
+import { sharedApiVersion } from "@shipfr/core";
 import { type ServiceFiles, stoppedCleanly } from "@shipfr/store";
+import {
+	fitOf,
+	lacks,
+	olderWarning,
+	type RunningService,
+	ranHereWarning,
+} from "./older-service.ts";
 
 /** Where one command's calls go: the running service (of `session`), or ShipFR in this process. */
 type Route =
-	| { readonly kind: "service"; readonly api: ShipfrApi; readonly session: string }
+	| {
+			readonly kind: "service";
+			readonly api: ShipfrApi;
+			readonly session: string;
+			/** The service, when it is older than this shipfr. */
+			readonly older?: RunningService;
+	  }
 	| { readonly kind: "in-process"; readonly warning?: Diagnostic };
 
 /**
@@ -14,6 +28,9 @@ type Route =
  * stopping, or the connection closed with no answer and the service's files show it stopped cleanly (a clean stop
  * never cuts a call it ran, SHIP-326). Any other call that was sent is never repeated in-process, since it may have
  * been applied. Both paths take the same lock files.
+ *
+ * A service of another release is used too, when it has this API major (ADR 0004, SHIP-421): a newer one as it is, an
+ * older one at its own API version, with a warning; a call the older one lacks runs in-process. No command restarts it.
  */
 export function routedApi(
 	inProcess: ShipfrApi,
@@ -36,8 +53,17 @@ export function routedApi(
 				(api[method] as (...a: Parameters<ShipfrApi[K]>) => Promise<Result>)(...args);
 			const chosen = await choose();
 			if (chosen.kind === "service") {
+				const { older } = chosen;
+				if (older !== undefined && lacks(older, method, args[0])) {
+					const here = (await run(inProcess)) as Outcome<unknown>;
+					return withWarning(here, ranHereWarning(older, version)) as Result;
+				}
 				const outcome = await run(chosen.api);
-				if (!(await neverRan(outcome as Outcome<unknown>, files, chosen.session))) return outcome;
+				if (!(await neverRan(outcome as Outcome<unknown>, files, chosen.session))) {
+					if (older === undefined) return outcome;
+					const said = olderWarning(older, version, { why: "command" });
+					return withWarning(outcome as Outcome<unknown>, said) as Result;
+				}
 				// The service went away since its record was written, or is stopping: the call never ran, so run it here.
 				route = Promise.resolve({ kind: "in-process" });
 			}
@@ -178,7 +204,18 @@ async function discover(
 	if (record === null || lock === null || lockDead || lock.session !== record.session) {
 		return { kind: "in-process" };
 	}
-	if (record.version !== version) {
+	const clientOf = (apiVersion?: string) =>
+		createServiceClient({
+			address: record.address,
+			token: record.token,
+			...(apiVersion === undefined ? {} : { apiVersion }),
+			...(transport.timeoutMs === undefined ? {} : { timeoutMs: transport.timeoutMs }),
+			...(transport.fetch === undefined ? {} : { fetch: transport.fetch }),
+		});
+	const found = await fitOf(record, version, () => clientOf().status());
+	// It went away before it said its API version.
+	if (!found.ok && (await neverRan(found, files, record.session))) return { kind: "in-process" };
+	if (!found.ok || found.value.fit === "incompatible" || found.value.api_version === null) {
 		return {
 			kind: "in-process",
 			warning: {
@@ -191,12 +228,8 @@ async function discover(
 	return {
 		kind: "service",
 		session: record.session,
-		api: createServiceClient({
-			address: record.address,
-			token: record.token,
-			...(transport.timeoutMs === undefined ? {} : { timeoutMs: transport.timeoutMs }),
-			...(transport.fetch === undefined ? {} : { fetch: transport.fetch }),
-		}),
+		api: clientOf(sharedApiVersion(API_VERSION, found.value.api_version)),
+		...(found.value.fit === "older" ? { older: found.value } : {}),
 	};
 }
 

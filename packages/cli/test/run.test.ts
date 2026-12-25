@@ -2995,7 +2995,33 @@ describe("service commands", () => {
 		const service = fakeService({ start: ok({ outcome: "already_running", status: running }) });
 		const result = await run(["service", "start"], fakeApi(ok(null)), { service });
 		expect(result.stdout).toBe(
-			"The ShipFR service is already running at http://127.0.0.1:4310 (pid 4242). Nothing changed.\n",
+			"The ShipFR service is already running at http://127.0.0.1:4310 (pid 4242), version 1.2.3. Nothing changed.\n",
+		);
+	});
+
+	it("start and status name both versions when the service is another (SHIP-417)", async () => {
+		const status = { ...running, shipfr: { version: "1.3.0", api_version: "1.2" } };
+		const service = fakeService({
+			start: ok({ outcome: "already_running", status }),
+			status: ok(status),
+		});
+		const started = await run(["service", "start"], fakeApi(ok(null)), { service });
+		expect(started.stdout).toContain("version 1.2.3 (this shipfr is 1.3.0). Nothing changed.");
+		const shown = await run(["service", "status"], fakeApi(ok(null)), { service });
+		expect(shown.stdout).toContain("Version      1.2.3 (this shipfr is 1.3.0)\n");
+	});
+
+	it("start names what it replaced", async () => {
+		const service = fakeService({
+			start: ok({
+				outcome: "restarted",
+				status: running,
+				replaced: { version: "1.2.2", pid: 4141 },
+			}),
+		});
+		const result = await run(["service", "start"], fakeApi(ok(null)), { service });
+		expect(result.stdout).toBe(
+			"Restarted the ShipFR service at http://127.0.0.1:4310 (pid 4242): version 1.2.3 replaced 1.2.2.\n",
 		);
 	});
 

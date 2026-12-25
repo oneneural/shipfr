@@ -765,15 +765,18 @@ describe("one service for every agent (AC4)", () => {
 			expect(await servicePid(m)).not.toBe(first);
 		}));
 
-	it("refuses to use a service of another version, writing nothing", async () => {
+	it("refuses to use a service of another API major, writing nothing", async () => {
 		const { m, project } = await running();
-		const agent = await connect(m, project);
-		data(await call(agent, "project_show"));
-		await servicePid(m);
 		const files = serviceFiles(m);
 		const original = readFileSync(files.record, "utf8");
-		writeFileSync(files.record, original.replace(`"version":"${VERSION}"`, '"version":"0.0.1"'));
-		expect(readFileSync(files.record, "utf8")).toContain('"version":"0.0.1"');
+		writeFileSync(
+			files.record,
+			original
+				.replace(`"version":"${VERSION}"`, '"version":"0.0.1"')
+				.replace(/"api_version":"[^"]*"/, '"api_version":"0.9"'),
+		);
+		expect(readFileSync(files.record, "utf8")).toContain('"api_version":"0.9"');
+		const agent = await connect(m, project);
 		const before = snapshot(project);
 		const refused = await call(agent, "issue_edit", {
 			ref: "ATL-42",

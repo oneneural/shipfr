@@ -1,5 +1,5 @@
 import type { Outcome, ShipfrApi } from "@shipfr/contracts";
-import { API_ROUTES } from "@shipfr/contracts";
+import { API_ROUTES, API_VERSION_HEADER, SERVICE_STATUS_ROUTE } from "@shipfr/contracts";
 import type { ServiceFiles, ServiceFilesState, ServiceRecord } from "@shipfr/store";
 import { describe, expect, it } from "vitest";
 import { routedApi } from "../src/routed-api.ts";
@@ -111,32 +111,49 @@ describe("the CLI's call cut off with no answer", () => {
 	});
 });
 
-describe("a call an older service doesn't have", () => {
-	it("collectDiagnostics runs in-process, with a warning, when the running service is another version", async () => {
-		// A service from before diagnostics has no /v1/collectDiagnostics; another version is never asked anything.
-		const older = { ...old, version: "0.11.0" };
-		const state = {
-			record: older,
-			lock: older,
-			lockDead: false,
-			lockBroken: false,
-			lockStarting: false,
-		};
-		const fetch = (async () => {
-			throw new Error("an older service is never asked");
-		}) as typeof globalThis.fetch;
+describe("a service of another release", () => {
+	const beside = async (
+		record: Partial<ServiceRecord>,
+		call: (api: ShipfrApi) => Promise<unknown>,
+		status: object = {},
+	) => {
+		const running = { ...old, ...record };
+		const state = { record: running, lock: running, lockDead: false };
+		const sent: string[] = [];
 		const ran: string[] = [];
-		const outcome = await routedApi(
-			inProcess(ran),
-			{ read: async () => state } as unknown as ServiceFiles,
-			VERSION,
-			{ fetch },
-		).collectDiagnostics();
-		expect(outcome).toMatchObject({
-			ok: true,
+		const fetch = (async (url: string, init?: RequestInit) => {
+			const path = new URL(url).pathname;
+			sent.push(`${path} ${new Headers(init?.headers).get(API_VERSION_HEADER)}`);
+			const value = path === SERVICE_STATUS_ROUTE ? status : "service";
+			return new Response(JSON.stringify({ ok: true, value, warnings: [] }));
+		}) as typeof globalThis.fetch;
+		const service = { read: async () => state } as unknown as ServiceFiles;
+		const outcome = await call(routedApi(inProcess(ran), service, VERSION, { fetch }));
+		return { outcome, sent, ran };
+	};
+	const warned = [expect.objectContaining({ code: "service.version_mismatch" })];
+
+	it("runs in-process, with a warning, what the older one lacks", async () => {
+		const found = await beside({ version: "0.0.0-a", api_version: "1.0" }, (api) =>
+			api.rankMilestone({} as never),
+		);
+		expect(found.outcome).toMatchObject({ value: "rankMilestone in-process", warnings: warned });
+		expect([found.sent, found.ran]).toStrictEqual([[], ["rankMilestone"]]);
+	});
+
+	it("asks one whose record doesn't say its API, and never calls one that has none", async () => {
+		const call = (api: ShipfrApi) => api.collectDiagnostics();
+		const some = await beside({ version: "0.0.0-a" }, call, { api_version: "1.1" });
+		expect(some.outcome).toMatchObject({ value: "service", warnings: warned });
+		expect(some.sent).toStrictEqual([
+			`${SERVICE_STATUS_ROUTE} null`,
+			`${API_ROUTES.collectDiagnostics} 1.1`,
+		]);
+		const none = await beside({ version: "0.0.0-a" }, call);
+		expect(none.outcome).toMatchObject({
 			value: "collectDiagnostics in-process",
-			warnings: [expect.objectContaining({ code: "service.version_mismatch" })],
+			warnings: warned,
 		});
-		expect(ran).toStrictEqual(["collectDiagnostics"]);
+		expect(none.sent).toStrictEqual([`${SERVICE_STATUS_ROUTE} null`]);
 	});
 });

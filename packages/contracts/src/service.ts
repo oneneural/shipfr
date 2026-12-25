@@ -44,6 +44,8 @@ export interface ServiceStatus {
 	 * service's owner check can tell the page is the owner's. False on a service with no owner check.
 	 */
 	readonly local?: boolean;
+	/** Only from `shipfr`'s own commands: the version and API of the `shipfr` that asked, beside the service's. */
+	readonly shipfr?: { readonly version: string; readonly api_version: string };
 }
 
 /** Whether a running service checks that each connection from this machine is its owner's (ADR 0033). */
@@ -72,11 +74,14 @@ export interface ServiceSet {
 	readonly restart_needed: boolean;
 }
 
-export type ServiceStartOutcome = "started" | "already_running";
+/** `restarted`: an older service ran, and this ShipFR's replaced it (ADR 0004). */
+export type ServiceStartOutcome = "started" | "already_running" | "restarted";
 
 export interface ServiceStart {
 	readonly outcome: ServiceStartOutcome;
 	readonly status: ServiceStatus;
+	/** The service it replaced; only with `restarted`. */
+	readonly replaced?: { readonly version: string; readonly pid: number };
 }
 
 export type ServiceStopOutcome = "stopped" | "not_running";
@@ -93,11 +98,16 @@ export interface ServiceStop {
 export interface ServiceStartInput {
 	/** The port to listen on for this start: else `SHIPFR_SERVICE_PORT`, else the port setting, else one the OS picks. */
 	readonly port?: number;
+	/** Leave an older service running, where `start` restarts it if it may: for a caller that only needs one to run. */
+	readonly keep_older?: boolean;
 }
 
 /** Starting, inspecting and stopping the one local service. The `shipfr` app implements it; the CLI calls it. */
 export interface ServiceControl {
-	/** Starts the service in the background and waits until it answers, or reports the one that runs. */
+	/**
+	 * Starts the service in the background and waits until it answers, or reports the one that runs. It restarts an
+	 * older one that ShipFR started in the background when no claim is live (ADR 0004), unless `keep_older`.
+	 */
 	start(input: ServiceStartInput): Promise<Outcome<ServiceStart>>;
 	/**
 	 * Runs the service in this process. Resolves once it answers (or with the one already running); the process
