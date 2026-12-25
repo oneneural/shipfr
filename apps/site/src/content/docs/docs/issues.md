@@ -98,6 +98,7 @@ shipfr milestone rank m-2 --before m-1
 ```
 
 It takes `--top`, `--bottom`, `--before <ref>`, `--after <ref>` and `--clear`, like `issue rank`, and writes only that milestone's rank. `milestone list` and your agents follow the order. A milestone you never ranked sorts at its number, and a done one keeps its place.
+In the web app, [drag milestones into order](/docs/web-app/#order-your-milestones).
 
 ## Epics
 

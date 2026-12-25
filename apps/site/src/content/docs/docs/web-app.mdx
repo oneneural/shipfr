@@ -44,6 +44,19 @@ The web app works the same on macOS, Linux and, from version `0.13.0-beta.2`, Wi
 It follows your system's light or dark theme, or the one you pick, and updates live.
 How it works: [ADR 0007](https://github.com/oneneural/shipfr/blob/main/docs/adr/0007-the-web-app-packaging-and-sign-in.md), [ADR 0023](https://github.com/oneneural/shipfr/blob/main/docs/adr/0023-the-board-opens-without-signing-in.md) and [apps/web](https://github.com/oneneural/shipfr/blob/main/apps/web/README.md).
 
+### Order your milestones
+
+<Screenshot name="milestones" alt="The milestones page: three open milestones numbered in the order of work, the first marked Current, and a done one below" />
+
+The Milestones view (G then M) shows what you are working on now, what comes next and what is done:
+
+- **Open milestones come first,** numbered by their place, whatever their IDs. The first is marked **Current**.
+- **To move one,** drag it, press ⌥ ↑ or ⌥ ↓ (Alt on Windows and Linux; add ⇧ for the top or bottom), or pick a move from the `…` menu on its row, which works on a phone too.
+- **Done milestones** sit below, in a section that starts closed when there are more than five.
+- **The same order shows everywhere:** the issue filter, the milestone choices for picked issues and the project's overview. `shipfr milestone list` and your agents follow it too, with done ones left in their place.
+
+A move shows at once, in every open browser. If ShipFR can't make it, the list goes back and says why.
+
 ## Keyboard
 
 - ⌘K (Ctrl+K) opens the command palette.
