@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Envelope, WebOpen } from "@shipfr/contracts";
 import type { Browser, Page, Route } from "playwright-core";
 import { describe, expect, it } from "vitest";
+import { axeViolations } from "../../../test/axe.ts";
 import { machine } from "./harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows } from "./web-harness.ts";
@@ -13,7 +14,9 @@ import { browser, js, shows } from "./web-harness.ts";
 // file runs with the rest of the suite.
 
 /** Atlas with a docs mount (a path with a space and a folder), and Studio with one issue. */
-async function openBoard(): Promise<{ m: Machine; atlas: string; studio: string; page: Page }> {
+async function openBoard(
+	colorScheme: "light" | "dark" = "light",
+): Promise<{ m: Machine; atlas: string; studio: string; page: Page }> {
 	const m = machine();
 	const atlas = m.project("atlas");
 	mkdirSync(join(atlas, "docs", "guides"), { recursive: true });
@@ -38,7 +41,10 @@ async function openBoard(): Promise<{ m: Machine; atlas: string; studio: string;
 		shipfr(["open", "--no-browser", "--json"], atlas, m).stdout,
 	) as Envelope<WebOpen>;
 	if (!open.ok) throw new Error(JSON.stringify(open.error));
-	const context = await (browser as Browser).newContext({ viewport: { width: 1440, height: 900 } });
+	const context = await (browser as Browser).newContext({
+		viewport: { width: 1440, height: 900 },
+		colorScheme,
+	});
 	const page = await context.newPage();
 	await page.goto(open.data.url);
 	await page.waitForSelector('[data-issue="ATL-42"]');
@@ -80,7 +86,46 @@ function visits(page: Page): string[] {
 	return seen;
 }
 
+/** Fails with axe's own words, the rule and the elements, when the page has a serious or critical violation. */
+async function accessible(page: Page, where: string): Promise<void> {
+	const found = await axeViolations(page);
+	const lines = found.map((v) => `${v.impact} ${v.rule} (${v.help}):\n  ${v.targets.join("\n  ")}`);
+	expect.soft(lines, where).toStrictEqual([]);
+}
+
 describe.skipIf(browser === null)("search in a browser (SHIP-13.6)", () => {
+	it.each(["light", "dark"] as const)(
+		"has no serious or critical axe violations, and keeps the scope picker's visible text in its name, in %s (SHIP-334)",
+		async (colorScheme) => {
+			const { page } = await openBoard(colorScheme);
+			const { origin } = new URL(page.url());
+			await page.goto(`${origin}/search?project=STU`);
+			await page.waitForSelector("#search-input");
+			await shows(
+				page,
+				`document.documentElement.classList.contains("dark") === ${colorScheme === "dark"}`,
+			);
+			await accessible(page, "nothing typed");
+
+			await page.goto(`${origin}/search?q=session&project=ATL`);
+			await shows(page, `document.querySelectorAll("[data-hit]").length === 3`);
+			await accessible(page, "results");
+
+			await page.goto(`${origin}/search?q=porcupine`);
+			await shows(
+				page,
+				`document.querySelector('p[role="status"]')?.textContent.includes("No matches for")`,
+			);
+			await accessible(page, "no matches, all projects");
+
+			// Chrome's own name for the picker, as a screen reader says it: what it is for, then the words on it.
+			const allProjects = page.getByRole("button", { name: "Search In All projects", exact: true });
+			await allProjects.click();
+			await page.waitForSelector('[role="menuitemradio"]');
+			await accessible(page, "scope menu");
+		},
+	);
+
 	it("opens with / or the sidebar in the current scope, and groups results by kind with the project and a snippet", async () => {
 		const { page } = await openBoard();
 		expect(await indexState(page)).toBe("Index not built");
@@ -151,7 +196,7 @@ describe.skipIf(browser === null)("search in a browser (SHIP-13.6)", () => {
 		await shows(page, `document.activeElement?.id === "search-input"`);
 
 		// The scope menu widens it to every project.
-		await page.click('[aria-label="Search in Studio"]');
+		await page.getByRole("button", { name: "Search In Studio", exact: true }).click();
 		await page.click('[role="menuitemradio"]:has-text("All projects")');
 		await shows(page, `location.search === ""`);
 		await page.type("#search-input", "sign");

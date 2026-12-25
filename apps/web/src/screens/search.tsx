@@ -581,7 +581,11 @@ function HitRow({
 	);
 }
 
-/** Where to search: one project, or all of them. */
+/**
+ * Where to search: one project, or all of them. The picker's name is its own words after a hidden "Search", "Search In
+ * Atlas", so it says what it is for and speech control finds it by what it shows (WCAG 2.5.3); the space between its
+ * spans keeps them two words where layout isn't read (axe).
+ */
 function ScopeMenu({
 	projects,
 	scope,
@@ -593,11 +597,9 @@ function ScopeMenu({
 }): ReactElement {
 	return (
 		<Menu>
-			<MenuTrigger
-				aria-label={`Search in ${scope === null ? "all projects" : projectName(scope)}`}
-				className="ml-auto flex h-7 items-center gap-1.5 rounded-sm border border-input bg-background px-2.5 text-sm outline-none transition-colors duration-100 hover:bg-muted focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-2 data-popup-open:bg-muted"
-			>
-				<span className="text-muted-foreground">In</span>
+			<MenuTrigger className="ml-auto flex h-7 items-center gap-1.5 rounded-sm border border-input bg-background px-2.5 text-sm outline-none transition-colors duration-100 hover:bg-muted focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-2 data-popup-open:bg-muted">
+				<span className="sr-only">Search </span>
+				<span className="text-muted-foreground">In</span>{" "}
 				<span className="font-medium">{scope === null ? "All projects" : projectName(scope)}</span>
 				<ChevronDown
 					className="size-4 text-muted-foreground"
