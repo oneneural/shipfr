@@ -51,11 +51,26 @@ export function serviceSet(set: ServiceSet, ctx: HumanContext): string {
 	return `${changed}: ${settingsText(set.settings)}.\n${restart}`;
 }
 
-export function serviceStart({ outcome, status }: ServiceStart, ctx: HumanContext): string {
+export function serviceStart(
+	{ outcome, status, replaced }: ServiceStart,
+	ctx: HumanContext,
+): string {
 	const where = `${status.address ?? "?"} (pid ${status.pid ?? "?"})`;
-	return outcome === "started"
-		? `${ctx.style.ok("Started")} the ShipFR service at ${where}.\nCommands now go through it; \`shipfr service stop\` stops it.\n`
-		: `The ShipFR service is already running at ${where}. Nothing changed.\n`;
+	if (outcome === "started") {
+		return `${ctx.style.ok("Started")} the ShipFR service at ${where}.\nCommands now go through it; \`shipfr service stop\` stops it.\n`;
+	}
+	if (outcome === "restarted") {
+		return `${ctx.style.ok("Restarted")} the ShipFR service at ${where}: version ${status.version ?? "?"} replaced ${replaced?.version ?? "?"}.\n`;
+	}
+	return `The ShipFR service is already running at ${where}, version ${versions(status)}. Nothing changed.\n`;
+}
+
+/** `0.13.0`, or `0.13.0 (this shipfr is 0.14.0)` where the two differ (SHIP-417). */
+function versions({ version, shipfr }: ServiceStatus): string {
+	const running = version ?? "-";
+	return shipfr === undefined || shipfr.version === version
+		? running
+		: `${running} (this shipfr is ${shipfr.version})`;
 }
 
 export function serviceStatus(status: ServiceStatus, ctx: HumanContext): string {
@@ -89,7 +104,7 @@ export function serviceStatus(status: ServiceStatus, ctx: HumanContext): string 
 						] as [string, string],
 					]),
 			["PID", String(status.pid ?? "-")],
-			["Version", status.version ?? "-"],
+			["Version", versions(status)],
 			// The HTTP API it serves (ADR 0035); a service from before then doesn't say.
 			...(status.api_version === null ? [] : [["API", status.api_version] as [string, string]]),
 			[

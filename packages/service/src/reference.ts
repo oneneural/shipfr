@@ -505,6 +505,10 @@ function build(): JsonObject {
 						message: { type: "string" },
 						hint: { type: "string", description: "The next step." },
 						details: { type: "object", description: "Machine-readable facts about the failure." },
+						category: {
+							...ref("schemas/ErrorCategory"),
+							description: "The code's category, for a program that doesn't know the code.",
+						},
 					},
 				},
 				ErrorCode: {

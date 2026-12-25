@@ -33,7 +33,7 @@ pnpm exec vitest run --project web                 # the pure parts and the Mark
 pnpm --filter @shipfr/web typecheck
 ```
 
-The service reads the built files on each request, so it needs no restart. The browser tests are `apps/shipfr/test/web-*.test.ts`: they drive the installed Google Chrome against the built app, so run `pnpm build && pnpm build:web` first.
+In a checkout the service reads the built files on each request, so it needs no restart; an installed one holds them from its start, so an upgrade under it changes nothing it serves. The browser tests are `apps/shipfr/test/web-*.test.ts`: they drive the installed Google Chrome against the built app, so run `pnpm build && pnpm build:web` first.
 A change to how the app looks follows [DESIGN.md](../../DESIGN.md) and updates it.
 
 ## Links

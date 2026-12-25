@@ -481,6 +481,38 @@ describe("bare shipfr", () => {
 	});
 });
 
+describe("a failure whose code is from a newer service", () => {
+	it("exits by its category, never 0, and says it in the envelope", async () => {
+		for (const [category, code] of [
+			["conflict", 4],
+			["schema_unsupported", 5],
+			["later_category", 1],
+			[undefined, 1],
+		] as const) {
+			const failed = {
+				ok: false,
+				error: {
+					code: "later.code",
+					message: "M",
+					...(category === undefined ? {} : { category }),
+				},
+			} as unknown as Outcome<never>;
+			const result = await run(
+				["project", "list", "--json"],
+				fakeApi({ listProjects: failed }).api,
+			);
+			expect(result.code).toBe(code);
+			expect(JSON.parse(result.stdout).error).toMatchObject({
+				code: "later.code",
+				category: code === 1 ? "internal" : category,
+			});
+			expect((await run(["project", "list"], fakeApi({ listProjects: failed }).api)).code).toBe(
+				code,
+			);
+		}
+	});
+});
+
 describe("a noun without its verb", () => {
 	it("prints the noun's help on stdout and exits 2", async () => {
 		const result = await run(["issue"]);

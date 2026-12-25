@@ -44,6 +44,8 @@ export interface ServiceStatus {
 	 * service's owner check can tell the page is the owner's. False on a service with no owner check.
 	 */
 	readonly local?: boolean;
+	/** Only from `shipfr`'s own commands: the version and API of the `shipfr` that asked, beside the service's. */
+	readonly shipfr?: { readonly version: string; readonly api_version: string };
 }
 
 /** Whether a running service checks that each connection from this machine is its owner's (ADR 0033). */
@@ -72,11 +74,14 @@ export interface ServiceSet {
 	readonly restart_needed: boolean;
 }
 
-export type ServiceStartOutcome = "started" | "already_running";
+/** `restarted`: an older service ran, and this ShipFR's replaced it (ADR 0004). */
+export type ServiceStartOutcome = "started" | "already_running" | "restarted";
 
 export interface ServiceStart {
 	readonly outcome: ServiceStartOutcome;
 	readonly status: ServiceStatus;
+	/** The service it replaced; only with `restarted`. */
+	readonly replaced?: { readonly version: string; readonly pid: number };
 }
 
 export type ServiceStopOutcome = "stopped" | "not_running";
@@ -93,11 +98,16 @@ export interface ServiceStop {
 export interface ServiceStartInput {
 	/** The port to listen on for this start: else `SHIPFR_SERVICE_PORT`, else the port setting, else one the OS picks. */
 	readonly port?: number;
+	/** Leave an older service running, where `start` restarts it if it may: for a caller that only needs one to run. */
+	readonly keep_older?: boolean;
 }
 
 /** Starting, inspecting and stopping the one local service. The `shipfr` app implements it; the CLI calls it. */
 export interface ServiceControl {
-	/** Starts the service in the background and waits until it answers, or reports the one that runs. */
+	/**
+	 * Starts the service in the background and waits until it answers, or reports the one that runs. It restarts an
+	 * older one that ShipFR started in the background when no claim is live (ADR 0004), unless `keep_older`.
+	 */
 	start(input: ServiceStartInput): Promise<Outcome<ServiceStart>>;
 	/**
 	 * Runs the service in this process. Resolves once it answers (or with the one already running); the process
@@ -624,6 +634,55 @@ export const API_VERSION = "1.3";
  * is refused with `api.version_unsupported` before the route runs. Without it nothing is checked.
  */
 export const API_VERSION_HEADER = "ShipFR-API-Version";
+
+/** What a minor of the API added to one method: the method itself, or keys and values of its input. */
+export interface ApiAddition {
+	/** The minor the method came with; none for one of 1.0. */
+	readonly method?: number;
+	/**
+	 * The minor each later input came with: a key by its dotted path, a list's items under the list's own (`items.ref`),
+	 * and a value a key newly takes as `<path>=<value>`.
+	 */
+	readonly inputs?: Readonly<Record<string, number>>;
+}
+
+/**
+ * What each API minor added since 1.0 (ADR 0035): a client that finds an older service looks here before it sends a call,
+ * so what that service lacks is told as such, not as a mistake in the input. A test holds it to the released references.
+ */
+export const API_SINCE: Readonly<Partial<Record<keyof ShipfrApi, ApiAddition>>> = {
+	rankMilestone: { method: 1 },
+	projectHome: { method: 2 },
+};
+
+/** The lowest API minor that takes this call: its method's, or a later key's or value's that the input sends. */
+export function apiMinorFor(
+	method: keyof ShipfrApi,
+	input: unknown,
+	since: Readonly<Partial<Record<keyof ShipfrApi, ApiAddition>>> = API_SINCE,
+): number {
+	const added = since[method];
+	const inputs = added?.inputs;
+	let minor = added?.method ?? 0;
+	if (inputs === undefined) return minor;
+	const need = (path: string): void => {
+		if (Object.hasOwn(inputs, path)) minor = Math.max(minor, inputs[path] ?? 0);
+	};
+	const visit = (value: unknown, at: string): void => {
+		if (typeof value === "string") need(`${at}=${value}`);
+		else if (Array.isArray(value)) for (const item of value) visit(item, at);
+		else if (typeof value === "object" && value !== null) {
+			for (const [key, child] of Object.entries(value)) {
+				if (child === undefined) continue;
+				const path = at === "" ? key : `${at}.${key}`;
+				need(path);
+				visit(child, path);
+			}
+		}
+	};
+	visit(input, "");
+	return minor;
+}
 
 /**
  * `GET ?project=<ref>&src=<address>[&document=<path>]`: an image's bytes, by `showImage`'s rules (SHIP-305.3); a

@@ -51,3 +51,25 @@ Coding agents are ShipFR's other users (decision-5). Doc-3 asks for the official
 - **Since SHIP-12.5 (2026-12-02):** three more tools, `issue_claim`, `issue_renew` and `issue_release`. Each server process claims with its own random token, which no tool takes or returns; `mcp start --actor` names who it claims as, and `via` records the client's name. Claim, renew and release are resent once after a lost answer, since a repeat by the same holder changes nothing more. The server releases its claims when its connection closes cleanly ([ADR 0009](0009-claims-are-leases-in-the-runtime-store.md)).
 - **Since SHIP-12.6 (2026-12-02):** `issue_edit` sends the session's holder with every call, so only the session holding a claim changes that issue's status; the tool description and the server instructions tell agents to stop and claim again on `conflict.claim_lost` ([ADR 0009](0009-claims-are-leases-in-the-runtime-store.md#since-ship-126-the-fence-and-the-claim-epoch)). Still nine tools: resetting claims is a person's, with the CLI.
 - No docs, search, resources or prompts yet (SHIP-13). macOS and Linux only; Windows is untested. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#the-support-claim-ship-197) claims Windows from 0.13.0-beta.2.
+
+## 2026-12-26: A service of another version (SHIP-421)
+
+An upgrade must not cut off agents that are at work. This replaces the "Another version" rule above, and the reason one alternative was rejected.
+
+- **Versions fit by API major, not by exact release** ([ADR 0035](0035-read-only-agents-and-a-versioned-http-api.md#2026-12-26-clients-agree-by-api-version-and-a-migration-only-adds-ship-421)).
+  MCP and the CLI use a newer service as it is, with no warning. They use an older one at its own API version and say it is older: MCP on a session's first answer, the CLI on each command.
+  Only another API major, or a service from before API versions, is still `service.version_mismatch`; the CLI then runs in-process with a warning, as before.
+- **A call the older service lacks is never sent.** MCP answers `service.version_mismatch` with `details.reason: "older_service"`; the CLI runs that one command in-process, with a warning.
+- **An older service is replaced when that cuts nobody off.** MCP, `shipfr open` and `shipfr service start` ask it to stop and start this version's. Any other command only warns. All of these must hold:
+  - **ShipFR started it in the background.** One run with `service start --foreground`, or by a supervisor such as systemd, is whoever's runs it. So is one a systemd unit starts with plain `service start` (`SYSTEMD_EXEC_PID` names that very process), and one whose record doesn't say.
+  - **Its record says its API version.** Sessions of a release from before this section refuse any other release's service, so its service is left for a person to restart.
+  - **No claim is live** in any registered project. Claims that can't be read count as live. A claim taken between the look and the stop survives, since claims are on disk.
+  - **The connection isn't read-only,** since its token can't stop a service.
+  - **This process hasn't replaced that version before.** If the package on disk is the older one, the process then works with what runs.
+- **The new service keeps the old one's settings.** Its port, idle time, projects home and user home come from the settings and the old service's record, never from the agent that asked. If that port was taken meanwhile and no port is set, it takes another.
+- **It is written down.** The new service's log says which version it replaced, its pid, and what asked for it.
+- **Why the rejected alternative is now chosen.** "Stop an old-version service and start this one" was rejected because other agents' older servers then hit the mismatch. From the first release with this section they accept a newer service, so a replacement cuts off none of them, and it only ever goes to a newer version, so replacements end.
+- **Not covered:** a session of 0.13.0-beta.4 or earlier refuses a newer service by its own code. After an upgrade, restart those sessions.
+  An open page of the web app says ShipFR stopped, as after any stop, until it is reloaded; its address stays the same where the port does.
+
+Alternatives: replace a service of an earlier release too (rejected: it cuts off that release's sessions that hold no claim); let every command replace it (rejected: `issue list` shouldn't restart a service); never replace, only warn (rejected: people stay on the old version without knowing).

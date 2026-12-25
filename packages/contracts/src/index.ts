@@ -330,9 +330,11 @@ export {
 	type ShowEpicInput,
 } from "./epic.ts";
 export {
+	categoryOf,
 	ERROR_CATEGORY,
 	type ErrorCategory,
 	type ErrorCode,
+	isCategory,
 	isRetryable,
 	type ShipfrError,
 } from "./errors.ts";
@@ -1018,13 +1020,16 @@ export {
 	API_ACCESS_WRITE_WHEN,
 	API_GUARD,
 	API_ROUTES,
+	API_SINCE,
 	API_VERSION,
 	API_VERSION_HEADER,
 	type ApiAccess,
+	type ApiAddition,
 	type ApiGuard,
 	type ApiGuardClass,
 	type ApiGuardMode,
 	type ApiGuardWhen,
+	apiMinorFor,
 	type BrowserKeyInvalidReason,
 	type GuardedMethod,
 	HTTP_STATUS,

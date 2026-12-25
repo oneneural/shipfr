@@ -1811,6 +1811,20 @@ describe("results are the --json envelopes", () => {
 		expect(envelope.meta).toStrictEqual({ warnings: [warning] });
 	});
 
+	it("names the category of a code from a newer service", async () => {
+		const client = await connect(
+			fakeApi({
+				showIssue: {
+					ok: false,
+					error: { code: "later.code", message: "M", category: "conflict" },
+				} as unknown as Outcome<never>,
+			}),
+		);
+		const { envelope, isError } = await call(client, "issue_show", { ref: "ATL-1" });
+		expect(isError).toBe(true);
+		expect(envelope.error).toMatchObject({ code: "later.code", category: "conflict", hint: null });
+	});
+
 	it("answers a failed outcome with its code, category, hint, retryable and details, as an error", async () => {
 		const client = await connect(
 			fakeApi({

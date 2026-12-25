@@ -561,7 +561,7 @@ Every step an agent takes is attributable to a named agent profile ([ADR 0014](.
 - **Every tool stays listed.** Each call carries the service's read token instead of its token, so the service refuses every write before it runs: the result is the envelope with `error.code: "access.read_only"` and `isError: true`, and nothing is written or published. The reads answer as usual, `issue_next` without `claim` and `control_list` without `runner` among them; with either it is a write.
 - **`server_info` says `access: "read"`**, and the instructions end with one more line: this session is read-only, so read, then tell the person what to change.
 - **No claim token:** the session makes none, since every claim is refused, and an answer given in the client's form (`issue_ask`) is a write too.
-- **Another version's service, or one without a read token** (from before it), is `service.version_mismatch`: the session never sends the full token instead.
+- **A service without a read token** (from before it), or of another API major, is `service.version_mismatch`: the session never sends the full token instead. An older service is used, and never replaced: the first answer asks you to have a person restart it.
 - **Not a sandbox:** it stops ShipFR's own connections. An agent that runs a shell as you can still edit the Markdown files, read the full token from `service/service.json` or call the service as the board's page does ([what read-only does not stop](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#what-read-only-does-not-stop)). `SHIPFR_READ_ONLY` and `--read-only` guard an agent's mistakes, not an agent that sets them itself, or rewrites its own entry with `mcp setup`. Use the client's own sandbox for that.
 
 ## The service
@@ -574,7 +574,10 @@ One that was sent and lost its answer (a reset, a 30 s timeout) may have been ap
 `issue_claim` (with or without `start`), `issue_renew` and `issue_release` are sent once more the same way: a repeat by the same holder changes nothing more.
 Before that one resend the server waits, for up to 5 s, until the service that lost the answer answers its status again or is gone: a service killed mid-call looks alive for a moment, and a resend sent to it then would be lost too.
 A keyed call lost twice is `service.unavailable` too.
-A running service of another version is `service.version_mismatch` and nothing is written; `shipfr service stop` fixes it.
+A newer service is used as it is.
+An older one is replaced when ShipFR started it in the background and no claim is live ([the rule](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-26-a-service-of-another-version-ship-421)). Otherwise it is used, and the session's first answer has a `service.version_mismatch` warning that says why it stays and what to do.
+A call the older service lacks is the error `service.version_mismatch` (`details`: `needs`, `supported`, `reason: "older_service"`), and nothing is sent.
+A service of another API major is `service.version_mismatch` for every call; `shipfr service stop` fixes it.
 A [read-only](#read-only) session sends the read token on every call, its status checks included, and never the token.
 
 ## Protocol versions

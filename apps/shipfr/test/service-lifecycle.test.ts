@@ -74,7 +74,7 @@ describe("shipfr service start, status and stop", () => {
 		});
 		const secondText = shipfr(["service", "start"], atlas, m);
 		expect(secondText.stdout).toBe(
-			`The ShipFR service is already running at http://127.0.0.1:${port} (pid ${pid}). Nothing changed.\n`,
+			`The ShipFR service is already running at http://127.0.0.1:${port} (pid ${pid}), version ${VERSION}. Nothing changed.\n`,
 		);
 
 		const status = JSON.parse(shipfr(["service", "status", "--json"], atlas, m).stdout);
@@ -435,7 +435,7 @@ describe("a service that went away", () => {
 		expect(shipfr(["issue", "list"], atlas, m)).toStrictEqual(expected);
 	});
 
-	it("a service from another version: commands run in-process with a warning", async () => {
+	it("a service of another API major: commands run in-process with a warning", async () => {
 		const m = machine();
 		const atlas = m.project("atlas");
 		shipfr(["project", "add"], atlas, m);
@@ -443,7 +443,9 @@ describe("a service that went away", () => {
 		const files = serviceFiles(m);
 		writeFileSync(
 			files.record,
-			readFileSync(files.record, "utf8").replace(`"version":"${VERSION}"`, '"version":"0.0.1-old"'),
+			readFileSync(files.record, "utf8")
+				.replace(`"version":"${VERSION}"`, '"version":"0.0.1-old"')
+				.replace(/"api_version":"[^"]*"/, '"api_version":"0.9"'),
 		);
 		const text = shipfr(["issue", "list"], atlas, m);
 		expect(text.code).toBe(0);

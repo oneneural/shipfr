@@ -24,6 +24,7 @@
 		"check": "pnpm build && pnpm build:web && pnpm build:site && pnpm typecheck && pnpm lint && pnpm test",
 		"release:pack": "pnpm build && pnpm build:web && node apps/shipfr/scripts/pack.ts",
 		"release:smoke": "node apps/shipfr/scripts/smoke.ts",
+		"release:upgrade": "node apps/shipfr/scripts/upgrade.ts",
 		"docs:images": "node apps/shipfr/scripts/screenshots.ts",
 		"docs:schemas": "pnpm build && node packages/contracts/scripts/format-schemas.ts",
 		"bench": "node apps/shipfr/scripts/bench.ts",

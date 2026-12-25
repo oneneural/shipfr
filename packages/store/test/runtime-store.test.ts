@@ -70,6 +70,117 @@ async function failureOf(work: Promise<unknown>): Promise<PortFailure> {
 	throw new Error("expected a PortFailure");
 }
 
+/** Every table and column of schema 7, the last before the rule below; add a released schema's new ones, change none. */
+const RELEASED: Readonly<Record<string, readonly string[]>> = {
+	claim_clock: ["id", "high_water"],
+	claim_epochs: ["project_uid", "epoch", "rotated_at", "reason", "rotated_by"],
+	claim_holders: ["project_uid", "issue_uid", "holder", "generation"],
+	claims: [
+		"project_uid",
+		"issue_uid",
+		"generation",
+		"state",
+		"actor",
+		"via",
+		"holder",
+		"lease_ms",
+		"claimed_at",
+		"renewed_at",
+		"expires_at",
+		"ended_at",
+		"ended_by",
+		"epoch",
+		"agent",
+		"session",
+	],
+	executions: [
+		"uid",
+		"project_uid",
+		"issue_uid",
+		"id",
+		"file",
+		"generation",
+		"agent",
+		"session",
+		"started_at",
+		"last_seen_at",
+		"ended_at",
+		"outcome",
+		"worktree_path",
+		"common_dir",
+	],
+	receipts: [
+		"key",
+		"operation",
+		"project_uid",
+		"fingerprint",
+		"state",
+		"receipt",
+		"created_at",
+		"completed_at",
+	],
+	runner_checkins: ["project_uid", "runner", "instance", "seen_at"],
+	writes: [
+		"id",
+		"project_uid",
+		"operation",
+		"idempotency_key",
+		"issue_uid",
+		"issue_id",
+		"file",
+		"expected_revision",
+		"new_revision",
+		"temps",
+		"planned",
+		"state",
+		"current_revision",
+		"started_at",
+		"blocked_at",
+	],
+};
+
+describe("a migration only adds (ADR 0035, SHIP-421)", () => {
+	it("keeps every released table and column, and gives each new column a default an older release can leave out", async () => {
+		const data = tempFolder();
+		await open(data).reserveKey(request("k1"));
+		const db = new DatabaseSync(join(data, RUNTIME_FILE), { readOnly: true });
+		try {
+			for (const [table, released] of Object.entries(RELEASED)) {
+				const columns = db.prepare("SELECT * FROM pragma_table_info(?)").all(table) as {
+					name: string;
+					notnull: number;
+					dflt_value: unknown;
+				}[];
+				const names = columns.map(({ name }) => name);
+				expect(released.filter((name) => !names.includes(name))).toStrictEqual([]);
+				const needed = columns.filter(({ notnull, dflt_value }) => notnull && dflt_value === null);
+				expect(
+					needed.map(({ name }) => name).filter((name) => !released.includes(name)),
+				).toStrictEqual([]);
+			}
+		} finally {
+			db.close();
+		}
+	});
+
+	it("lets a service that has the file open go on, when a newer release's command migrates it", async () => {
+		const data = tempFolder();
+		const running = open(data);
+		await running.reserveKey(request("k1"));
+		const newer = new DatabaseSync(join(data, RUNTIME_FILE));
+		newer.exec(
+			`BEGIN; ALTER TABLE receipts ADD COLUMN later TEXT; CREATE TABLE later (x); PRAGMA user_version = ${RUNTIME_SCHEMA_VERSION + 1}; COMMIT`,
+		);
+		newer.close();
+		expect((await running.reserveKey(request("k1"))).kind).toBe("pending");
+		expect(await running.reserveKey(request("k2"))).toStrictEqual({ kind: "new" });
+		// Started again, the older release refuses the file, and says what to do.
+		await expect(open(data).reserveKey(request("k3"))).rejects.toMatchObject({
+			error: { code: "store.runtime_invalid", hint: "Update ShipFR." },
+		});
+	});
+});
+
 describe("the runtime store", () => {
 	it("creates nothing until the first write, then runtime.sqlite at 0600 in a 0700 folder, with its schema", async () => {
 		const data = join(tempFolder(), "shipfr");

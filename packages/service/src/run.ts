@@ -15,7 +15,9 @@ import {
 import {
 	type BrowserKey,
 	type ServiceFiles,
+	type ServiceHandover,
 	type ServiceLock,
+	type ServiceStarted,
 	serviceLockFor,
 } from "@shipfr/store";
 import { createServiceApp } from "./app.ts";
@@ -99,6 +101,10 @@ export interface RunServiceOptions {
 	/** The largest request body, `limits.request_bytes` as the service read it when it started (ADR 0033). */
 	readonly requestBytes?: number;
 	readonly files: ServiceFiles;
+	/** How it was started, for its record: what a restart keeps, and whether ShipFR may restart it (SHIP-421). */
+	readonly started?: ServiceStarted;
+	/** The service this one replaces, for its log. */
+	readonly replaces?: Pick<ServiceHandover, "version" | "pid" | "asked_by">;
 	/** 0 lets the OS pick a free port. */
 	readonly port: number;
 	/**
@@ -360,6 +366,8 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 			token,
 			read_token: readToken,
 			version,
+			api_version: API_VERSION,
+			...(options.started === undefined ? {} : { started: options.started }),
 		});
 	} catch (error) {
 		await watching?.close().catch(() => undefined);
@@ -378,6 +386,10 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 	options.onShutdownSignal?.(() => stop("signal"));
 	armIdle();
 	log("service", `started at ${address()} (pid ${pid}, shipfr ${version})`);
+	if (options.replaces !== undefined) {
+		const { version: old, pid: gone, asked_by } = options.replaces;
+		log("service", `replaced shipfr ${old} (pid ${gone}), asked for by ${asked_by}`);
+	}
 	if (network) {
 		const reached = status(0).network ?? [];
 		log(

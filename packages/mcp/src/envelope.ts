@@ -1,9 +1,9 @@
 import {
 	type Attribution,
 	type CommandName,
+	categoryOf,
 	ENVELOPE_VERSION,
 	type Envelope,
-	ERROR_CATEGORY,
 	isRetryable,
 	type Outcome,
 	withNextStep,
@@ -38,7 +38,7 @@ export function envelopeOf<T>(
 		command,
 		error: {
 			code: error.code,
-			category: ERROR_CATEGORY[error.code],
+			category: categoryOf(error),
 			message: error.message,
 			hint: error.hint ?? null,
 			retryable: isRetryable(error.code),

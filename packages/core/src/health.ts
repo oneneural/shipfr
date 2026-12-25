@@ -17,7 +17,7 @@ import type {
 	Scope,
 	ServiceStatus,
 } from "@shipfr/contracts";
-import { REVIEWS_FOLDER } from "@shipfr/contracts";
+import { API_VERSION, REVIEWS_FOLDER } from "@shipfr/contracts";
 import { parseSource, reviewSealMessage } from "@shipfr/markdown";
 import { planContent } from "./export-archive.ts";
 import { homeProjects, locateHome } from "./home.ts";
@@ -50,6 +50,7 @@ import {
 import { DESCRIPTOR_FILE, markDuplicateKeys, viewProject } from "./project-view.ts";
 import { goneBindings } from "./repositories.ts";
 import { resolveProject } from "./scope.ts";
+import { serviceFit } from "./service-fit.ts";
 import { type FixShell, shellWord } from "./shell-words.ts";
 import { upgradeNote } from "./upgrade.ts";
 import { readWarnings } from "./worktree.ts";
@@ -754,13 +755,19 @@ async function serviceCheck(deps: HealthDeps): Promise<HealthCheck> {
 			facts,
 		);
 	}
-	if (status.version !== version) {
+	const fit = serviceFit(
+		{ version, api_version: API_VERSION },
+		{ version: status.version ?? "", api_version: status.api_version },
+	);
+	if (fit === "older" || fit === "incompatible") {
 		return check(
 			"service",
 			"service",
 			"warn",
 			"service.version_mismatch",
-			`The running service is version ${status.version} and this shipfr is ${version}, so commands run in-process and MCP calls are refused.`,
+			fit === "older"
+				? `The running service is version ${status.version}, older than this shipfr (${version}): it serves what it has until it restarts.`
+				: `The running service is version ${status.version} and this shipfr is ${version}, so commands run in-process and MCP calls are refused.`,
 			"Run `shipfr service stop`, then `shipfr open`.",
 			facts,
 		);
@@ -783,7 +790,7 @@ async function serviceCheck(deps: HealthDeps): Promise<HealthCheck> {
 		null,
 		deps.health.ranIn === "service"
 			? `This service answers at ${status.address} (version ${status.version}, owner check ${status.owner_check ?? "unknown"}).`
-			: `The service runs at ${status.address} (version ${status.version}).`,
+			: `The service runs at ${status.address} (version ${status.version}${fit === "same" ? "" : `; this shipfr is ${version}`}).`,
 		null,
 		facts,
 	);

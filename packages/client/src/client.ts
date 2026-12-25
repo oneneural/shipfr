@@ -2,6 +2,9 @@ import {
 	API_ROUTES,
 	API_VERSION,
 	API_VERSION_HEADER,
+	ERROR_CATEGORY,
+	type ErrorCategory,
+	isCategory,
 	type Outcome,
 	SERVICE_STATUS_ROUTE,
 	SERVICE_STOP_ROUTE,
@@ -27,6 +30,11 @@ export interface ServiceClientOptions {
 	 * browser routes and from its own pages (ADR 0023).
 	 */
 	readonly token?: string;
+	/**
+	 * The API version each request says it was written for (ADR 0035): this ShipFR's by default, or an older service's
+	 * own, which it then answers. The caller sends that service only what it has (`apiMinorFor`).
+	 */
+	readonly apiVersion?: string;
 	/** Defaults to the global `fetch`. */
 	readonly fetch?: typeof fetch;
 	/** How long to wait for an answer before giving up with `service.unavailable`. Default 30 s. */
@@ -91,6 +99,7 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 	// Not the bare global: a browser's `fetch` throws "Illegal invocation" when called as a method of another object.
 	const send: typeof fetch = options.fetch ?? ((input, init) => fetch(input, init));
 	const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
+	const apiVersion = options.apiVersion ?? API_VERSION;
 
 	const request = async <T>(
 		method: "GET" | "POST",
@@ -107,7 +116,7 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 					...(body === undefined ? {} : { "content-type": "application/json" }),
 					// The API version this client was written for (ADR 0035): a service that doesn't serve it refuses the request
 					// unrun (`api.version_unsupported`) rather than answer it some other way.
-					...(anyVersion ? {} : { [API_VERSION_HEADER]: API_VERSION }),
+					...(anyVersion ? {} : { [API_VERSION_HEADER]: apiVersion }),
 				},
 				credentials: "same-origin",
 				...(body === undefined ? {} : { body: JSON.stringify(body) }),
@@ -133,7 +142,7 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 				true,
 			);
 		}
-		return parsed as Outcome<T>;
+		return withCategory(parsed as Outcome<T>, response.status);
 	};
 
 	const call =
@@ -267,12 +276,38 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 				{
 					address: options.address,
 					...(options.token === undefined ? {} : { token: options.token }),
+					apiVersion,
 					fetch: send,
 				},
 				subscription,
 			),
 	};
 }
+
+/**
+ * A failure whose code this client doesn't know, from a newer service, keeps the category the service sent with it, or
+ * gets one from the HTTP status (ADR 0035), so every caller can tell what kind of failure it is.
+ */
+function withCategory<T>(outcome: Outcome<T>, status: number): Outcome<T> {
+	if (outcome.ok || Object.hasOwn(ERROR_CATEGORY, outcome.error.code)) return outcome;
+	if (isCategory(outcome.error.category)) return outcome;
+	return {
+		ok: false,
+		error: { ...outcome.error, category: STATUS_CATEGORY.get(status) ?? "internal" },
+	};
+}
+
+/** What a failure at each status is, when its code and category say nothing: the service's own refusals included. */
+const STATUS_CATEGORY: ReadonlyMap<number, ErrorCategory> = new Map([
+	[400, "invalid_argument"],
+	[401, "store_unavailable"],
+	[403, "validation_failed"],
+	[404, "not_found"],
+	[409, "conflict"],
+	[413, "invalid_argument"],
+	[422, "validation_failed"],
+	[503, "store_unavailable"],
+]);
 
 function transportFailure(address: string, error: unknown, timeoutMs: number): Outcome<never> {
 	if (isTimeout(error)) {

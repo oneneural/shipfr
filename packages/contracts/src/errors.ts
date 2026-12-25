@@ -268,6 +268,8 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	internal: "internal",
 };
 
+const CATEGORIES: ReadonlySet<unknown> = new Set<ErrorCategory>(Object.values(ERROR_CATEGORY));
+
 /** Codes where trying the same call again later can succeed without changing anything. */
 const RETRYABLE: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
 	"store.locked",
@@ -287,4 +289,23 @@ export interface ShipfrError {
 	readonly hint?: string;
 	/** Machine-readable facts, such as the candidates of an ambiguous match. */
 	readonly details?: Readonly<Record<string, unknown>>;
+	/**
+	 * The code's category, on every failure the HTTP API answers: a client older than the service reads it for a code it
+	 * doesn't know (`categoryOf`). None where the code was made in this process, which knows its category.
+	 */
+	readonly category?: ErrorCategory;
+}
+
+/**
+ * An error's category: its code's, or for a code from a newer ShipFR the one its service sent with it. `internal` when
+ * neither says, so a failure always has one, and with it an exit code that isn't 0.
+ */
+export function categoryOf(error: ShipfrError): ErrorCategory {
+	if (Object.hasOwn(ERROR_CATEGORY, error.code)) return ERROR_CATEGORY[error.code];
+	return isCategory(error.category) ? error.category : "internal";
+}
+
+/** Whether this ShipFR knows the category, as a value from the wire may be any. */
+export function isCategory(value: unknown): value is ErrorCategory {
+	return CATEGORIES.has(value);
 }

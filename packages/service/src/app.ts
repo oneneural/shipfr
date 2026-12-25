@@ -797,7 +797,13 @@ function forPage(method: Method, outcome: Outcome<unknown>): Outcome<unknown> {
 function answer(c: Context, outcome: Outcome<unknown>, status?: number): Response {
 	const code = status ?? (outcome.ok ? 200 : HTTP_STATUS[ERROR_CATEGORY[outcome.error.code]]);
 	// Every error names its next step, as the CLI and MCP give it (ADR 0034).
-	const answered = outcome.ok ? outcome : { ...outcome, error: withNextStep(outcome.error) };
+	// And its category, for a client older than the code (ADR 0035).
+	const answered = outcome.ok
+		? outcome
+		: {
+				...outcome,
+				error: { ...withNextStep(outcome.error), category: ERROR_CATEGORY[outcome.error.code] },
+			};
 	return c.json(answered, code as ContentfulStatusCode);
 }
 

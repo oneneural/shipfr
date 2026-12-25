@@ -650,3 +650,25 @@ Built as recorded: `apps/shipfr/test/mcp-real-clients.test.ts`, and the guide's 
 What tests it:
 
 - `apps/shipfr/test/mcp-real-clients.test.ts`, for each client on `PATH` (skipped when absent, as in CI): `mcp setup <client> --write` (OpenCode's entry by hand), the client's listing (Claude Code's says "Pending approval" until approved, then connected; Codex's `--json` has the entry as written; OpenCode's says connected), and `mcp doctor` with every check passing and no warning; then the same with `--read-only` (`--replace`), the doctor's `access` check included. Each run prints the client's version and platform, and warns on stderr when the guide's table names another version for an installed client; with `SHIPFR_TEST_CLIENT_VERSIONS=1`, the run that refreshes the table, that fails instead, since clients update themselves often and a full check mustn't break for it. Tests that always run check that the guide's table names exactly the test's clients, each with a version, a platform and a date, and that every client in the test's list has its tests.
+
+## 2026-12-26: Clients agree by API version, and a migration only adds (SHIP-421)
+
+ShipFR's own MCP server and CLI required the service's exact release, so each upgrade cut off every running agent, though the API kept its promises. They now rely on the promise, as other programs do.
+
+- **One rule, in core** (`serviceFit`): the same API major works together. The release says which is older, and the API's minor does between two builds of one release. The rule for each case is in [ADR 0004](0004-mcp-through-the-local-service.md#2026-12-26-a-service-of-another-version-ship-421).
+- **The client says the lower of the two API versions** in `ShipFR-API-Version`, so an older service answers it.
+- **`API_SINCE` says what each minor added:** methods, input keys and input values. A client looks there before it sends a call to an older service. A test compares the table with the released references, so an addition can't be left out.
+- **`service.json` has two more keys** and stays schema 1: `api_version`, and `started` (whether ShipFR started it in the background, and with what settings).
+- **Every failure carries its `category`.** A client that doesn't know a code goes by it, then by the HTTP status, so it never takes a failure for a success. Before this, the CLI exited 0 on such a failure.
+- **Read-only connections follow the same rule,** where they refused every other version. They never replace a service, and still refuse one whose record has no read token.
+
+**A migration of the runtime store only adds.** Two releases may now use `runtime.sqlite` at once: an older service that is still running, and a newer release's command. So a step may add a table, an index, or a column that is nullable or has a default. It may not drop, rename or retype anything, or change what a value means. A test holds the released tables and columns, and another migrates the file under an open handle.
+
+**When a migration can't only add,** its release must not run beside the older one. Do one of these, and say so in the changelog:
+
+- **Raise the API major** when the API changes with it. The two are then incompatible, and neither calls the other.
+- **Refuse to run beside the old one** when the API stays the same: have `serviceFit` judge every release before that one incompatible, and migrate only when no older service runs. A person then stops the old service first.
+
+The search index needs no such rule: it is rebuilt from the files, and a ShipFR that finds a newer one leaves it alone and searches in memory.
+
+**How it is tested.** `apps/shipfr/test/old-session.test.ts` replays what each released `mcp start` really sent, across a restart into this build. `pnpm release:upgrade` runs the last release and this one against each other before a release ([releasing](../releasing.md#1-prepare-the-pull-request)).

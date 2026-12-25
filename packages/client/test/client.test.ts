@@ -448,6 +448,55 @@ describe("the service client over a real socket", () => {
 	});
 });
 
+describe("a client of an older service", () => {
+	it("says that service's API version on its calls and its event stream", async () => {
+		const versions: (string | undefined)[] = [];
+		const fetch = (async (_url: string, init: RequestInit) => {
+			versions.push((init.headers as Record<string, string>)["ShipFR-API-Version"]);
+			return json(ok, 503);
+		}) as unknown as typeof globalThis.fetch;
+		const client = createServiceClient({ address: ADDRESS, apiVersion: "1.0", fetch });
+		await client.listProjects();
+		await client.subscribe({ onEvent: () => undefined });
+		await client.status();
+		expect(versions).toStrictEqual(["1.0", "1.0", undefined]);
+	});
+});
+
+describe("a failure whose code this client doesn't know, from a newer service", () => {
+	const failed = (more: object = {}) => ({
+		ok: false,
+		error: { code: "later.code", message: "M", ...more },
+	});
+	const answered = async (body: unknown, status: number) =>
+		createServiceClient({
+			address: ADDRESS,
+			fetch: fakeFetch(() => json(body, status)).fetch,
+		}).listProjects();
+
+	it("keeps the category the service sent", async () => {
+		const sent = failed({ category: "schema_unsupported" });
+		expect(await answered(sent, 422)).toStrictEqual(sent);
+	});
+
+	it("gets one from the HTTP status when the service sent none, or one it doesn't know either", async () => {
+		for (const [status, category] of [
+			[400, "invalid_argument"],
+			[404, "not_found"],
+			[409, "conflict"],
+			[422, "validation_failed"],
+			[503, "store_unavailable"],
+			[500, "internal"],
+			[418, "internal"],
+		] as const) {
+			expect(await answered(failed(), status)).toStrictEqual(failed({ category }));
+			expect(await answered(failed({ category: "later" }), status)).toStrictEqual(
+				failed({ category }),
+			);
+		}
+	});
+});
+
 describe("the client in the web app, with no token", () => {
 	it("calls the same origin with no Authorization header, sending the browser's cookie", async () => {
 		const credentials: RequestInit["credentials"][] = [];

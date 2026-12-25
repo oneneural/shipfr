@@ -1,15 +1,36 @@
 import { setTimeout as delay } from "node:timers/promises";
 import { answerLost, createServiceClient, neverSent } from "@shipfr/client";
-import type { LogSink, Outcome, ServiceControl, ShipfrApi, ShipfrError } from "@shipfr/contracts";
+import {
+	API_VERSION,
+	type LogSink,
+	type Outcome,
+	type ShipfrApi,
+	type ShipfrError,
+} from "@shipfr/contracts";
+import { sharedApiVersion } from "@shipfr/core";
 import type { ServiceFiles, ServiceRecord } from "@shipfr/store";
+import {
+	fitOf,
+	type KeptOlder,
+	lacks,
+	lacksCall,
+	olderWarning,
+	type RunningService,
+} from "./older-service.ts";
 import { neverRan } from "./routed-api.ts";
-import { noReadToken, READ_ONLY_RESTART_HINT } from "./service-control.ts";
+import {
+	type LocalServiceControl,
+	noReadToken,
+	READ_ONLY_RESTART_HINT,
+} from "./service-control.ts";
 
 export interface McpApiDeps {
 	readonly files: ServiceFiles;
 	readonly version: string;
-	/** Starts the service in the background when none runs (`shipfr service start`). */
-	readonly control: ServiceControl;
+	/** Starts the service in the background when none runs, and replaces an older one when it may (ADR 0004). */
+	readonly control: LocalServiceControl;
+	/** Who asks, for the log of a service that replaces an older one. */
+	readonly askedBy: string;
 	/** One line for stderr, through the funnel, such as the service this MCP server started. */
 	readonly log: LogSink;
 	/** Hands the funnel the service token each call reads, so no line shows it (ADR 0033). */
@@ -28,17 +49,21 @@ export interface McpApiDeps {
 	readonly readOnly?: boolean;
 	/** Tests only: how requests reach the service, to lose an answer. */
 	readonly fetch?: typeof fetch;
+	/** Tests only: how long before an older service that was left running is looked at again (default 30 s). */
+	readonly recheckMs?: number;
 	/** Tests only: how long a lost answer waits for its service to answer again or be gone (default 5 s). */
 	readonly settleMs?: number;
 }
 
 /** How often a lost answer looks again at the service that lost it. */
 const SETTLE_POLL_MS = 25;
+/** How often a session looks again whether an older service may be replaced now, such as once a claim has ended. */
+const RECHECK_MS = 30_000;
 
 export interface McpApi {
 	/** `ShipfrApi` that always goes through the local service, never in-process. */
 	readonly api: ShipfrApi;
-	/** Makes sure a service of this version runs, starting one when none does. */
+	/** Makes sure a service this ShipFR can use runs: starts one when none does, and replaces an older one if it may. */
 	ensure(): Promise<Outcome<null>>;
 	/** The version of the running service, from its record; null when none runs. Starts nothing. */
 	serviceVersion(): Promise<string | null>;
@@ -102,13 +127,17 @@ export function mcpApi(deps: McpApiDeps): McpApi {
  * (the repeat gets the first result); anything else is reported and never sent again. Before that one resend it waits
  * until the service that lost the answer answers again or is gone: a service killed mid-call looks alive for a moment,
  * and a resend sent to it then is lost too.
+ *
+ * The service may be of another release (ADR 0035, SHIP-421). A newer one of this API major is used as it is. An older
+ * one is replaced when that cuts nobody off, else used at its own API version: the first answer says it is older, and a
+ * call it lacks is refused here, unsent. Another major is refused as `service.version_mismatch`.
  */
 export function serviceApi(deps: McpApiDeps): McpApi {
 	let starting: Promise<Outcome<null>> | undefined;
 
 	const start = (): Promise<Outcome<null>> => {
 		starting ??= (async (): Promise<Outcome<null>> => {
-			const started = await deps.control.start({});
+			const started = await deps.control.start({ keep_older: true });
 			if (!started.ok) return started;
 			const { status } = started.value;
 			if (started.value.outcome === "started") {
@@ -121,30 +150,104 @@ export function serviceApi(deps: McpApiDeps): McpApi {
 		return starting;
 	};
 
+	/** How the running service fits, asked once per service: a record from before SHIP-421 doesn't say its API. */
+	let known: RunningService | undefined;
+	const fit = async (record: ServiceRecord, token: string): Promise<Outcome<RunningService>> => {
+		if (known?.record.session === record.session) {
+			return { ok: true, value: known, warnings: [] };
+		}
+		const found = await fitOf(record, deps.version, () => clientOf(record, token).status());
+		if (found.ok) known = found.value;
+		return found;
+	};
+
+	/** Why an older service was left running, and when that was last looked at. */
+	let left: { readonly session: string; readonly at: number; readonly kept: KeptOlder } | undefined;
+	let replacing: Promise<KeptOlder | null> | undefined;
+	/** Replaces the older service, once for every call that waits: null when it is gone, else why it stays. */
+	const replaceOlder = (older: RunningService): Promise<KeptOlder | null> => {
+		const { session, version } = older.record;
+		if (left?.session === session && Date.now() - left.at < (deps.recheckMs ?? RECHECK_MS)) {
+			return Promise.resolve(left.kept);
+		}
+		replacing ??= (async (): Promise<KeptOlder | null> => {
+			const done = await deps.control.replaceOlder(older, deps.askedBy);
+			if (!done.ok) {
+				deps.log("mcp", `could not replace the older ShipFR service: ${done.error.message}`);
+				// Stopped, and the next one didn't start: the call starts it, or says why it can't.
+				return null;
+			}
+			if (done.value.replaced) {
+				const { address, pid } = done.value.status;
+				deps.log(
+					"mcp",
+					`replaced the ShipFR service ${version} with ${deps.version} at ${address} (pid ${pid}).`,
+				);
+				return null;
+			}
+			left = { session, at: Date.now(), kept: done.value.kept };
+			return done.value.kept;
+		})().finally(() => {
+			replacing = undefined;
+		});
+		return replacing;
+	};
+
+	const clientOf = (record: ServiceRecord, token: string, apiVersion?: string) =>
+		createServiceClient({
+			address: record.address,
+			token,
+			...(apiVersion === undefined ? {} : { apiVersion }),
+			...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
+		});
+
+	/** The running service a call goes to; `kept` says why an older one still runs, null when it isn't older. */
+	interface Found {
+		readonly api: ShipfrApi;
+		readonly session: string;
+		readonly service: RunningService;
+		readonly kept: KeptOlder | null;
+	}
+
 	/** The client for the running service and its session, starting it when none runs. */
-	const client = async (): Promise<Outcome<{ api: ShipfrApi; session: string }>> => {
-		for (let attempt = 0; attempt < 2; attempt += 1) {
+	const client = async (): Promise<Outcome<Found>> => {
+		// A start, and the replacement of an older service it may find, then the look that finds the new one.
+		for (let attempt = 0; attempt < 3; attempt += 1) {
 			const { record, lock, lockDead } = await deps.files.read();
 			if (record !== null && lock !== null && !lockDead && lock.session === record.session) {
-				if (record.version !== deps.version) {
-					return mismatch(record.version, deps.version, deps.readOnly === true);
-				}
 				const token = tokenOf(record, deps);
 				if (token === undefined) return noReadToken(record.version, deps.version);
+				const found = await fit(record, token);
+				if (!found.ok) {
+					if (attempt === 2 || !(await neverRan(found, deps.files, record.session))) return found;
+					// It went away before it said its API version.
+					if (stopping(found)) await awaitGone(record.session);
+					const started = await start();
+					if (!started.ok) return started;
+					continue;
+				}
+				const service = found.value;
+				if (service.fit === "incompatible" || service.api_version === null) {
+					return mismatch(record.version, deps.version, deps.readOnly === true);
+				}
+				const kept = service.fit === "older" ? await replaceOlder(service) : null;
+				if (service.fit === "older") {
+					// Replaced, or another service of the older release took its place: that one is the one to call.
+					const now = (await deps.files.read()).record?.session;
+					if (kept === null || now !== record.session) continue;
+				}
 				return {
 					ok: true,
 					value: {
 						session: record.session,
-						api: createServiceClient({
-							address: record.address,
-							token,
-							...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
-						}),
+						service,
+						kept,
+						api: clientOf(record, token, sharedApiVersion(API_VERSION, service.api_version)),
 					},
 					warnings: [],
 				};
 			}
-			if (attempt === 1) break;
+			if (attempt === 2) break;
 			const started = await start();
 			if (!started.ok) return started;
 		}
@@ -167,11 +270,7 @@ export function serviceApi(deps: McpApiDeps): McpApi {
 			if (record === null || lock === null || lockDead || lock.session !== record.session) return;
 			const token = tokenOf(record, deps);
 			if (token === undefined) return;
-			const status = await createServiceClient({
-				address: record.address,
-				token,
-				...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
-			}).status();
+			const status = await clientOf(record, token).status();
 			if (status.ok || Date.now() >= deadline) return;
 			await delay(SETTLE_POLL_MS);
 		}
@@ -188,6 +287,9 @@ export function serviceApi(deps: McpApiDeps): McpApi {
 		}
 	};
 
+	/** The older service this session was last told about. */
+	let told: string | undefined;
+
 	const through =
 		<K extends keyof ShipfrApi>(method: K) =>
 		async (...args: Parameters<ShipfrApi[K]>): Promise<Awaited<ReturnType<ShipfrApi[K]>>> => {
@@ -202,7 +304,10 @@ export function serviceApi(deps: McpApiDeps): McpApi {
 			for (;;) {
 				const found = await client();
 				if (!found.ok) return found as Result;
-				const { api, session } = found.value;
+				const { api, session, service, kept } = found.value;
+				if (kept !== null && lacks(service, method, args[0])) {
+					return lacksCall(service, deps.version, method, args[0], kept) as Result;
+				}
 				const outcome = await run(api);
 				if (unsentRetries > 0 && (await neverRan(outcome, deps.files, session))) {
 					unsentRetries -= 1;
@@ -214,7 +319,13 @@ export function serviceApi(deps: McpApiDeps): McpApi {
 					await settleAfterLoss();
 					continue;
 				}
-				return outcome;
+				// Said once for each older service this session meets, on the first answer that can carry it.
+				if (kept === null || !outcome.ok || told === session) return outcome;
+				told = session;
+				return {
+					...outcome,
+					warnings: [...outcome.warnings, olderWarning(service, deps.version, kept)],
+				};
 			}
 		};
 

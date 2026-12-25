@@ -338,6 +338,10 @@
       },
       "ShipfrError": {
         "properties": {
+          "category": {
+            "$ref": "#/components/schemas/ErrorCategory",
+            "description": "The code's category, for a program that doesn't know the code."
+          },
           "code": {
             "$ref": "#/components/schemas/ErrorCode"
           },

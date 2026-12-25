@@ -17,6 +17,7 @@ pnpm test             # every test (after a build)
 pnpm format           # fix formatting and import order
 pnpm release:pack     # pack the installable tarball
 pnpm release:smoke    # install that tarball in a temporary prefix and run it end to end, offline
+pnpm release:upgrade <last .tgz>   # run the last release and the packed one against each other (docs/releasing.md); not part of check
 pnpm docs:images      # make the docs' screenshots again (docs/assets/README.md says when)
 pnpm docs:schemas     # write the file format's JSON Schemas, docs/format/schemas/, after changing one in contracts
 pnpm bench            # measure the performance budgets on the 19.7 fixture (docs/performance.md); not part of check

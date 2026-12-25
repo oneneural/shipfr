@@ -123,7 +123,7 @@ describe("the read-only CLI (AC-5)", () => {
 			expect(snapshot(project)).toStrictEqual(before);
 		}));
 
-	it("refuses a service of another version, and one without a read token, with service.version_mismatch", async () => {
+	it("refuses a service of another API major, and one without a read token, with service.version_mismatch", async () => {
 		const { m, project } = await running();
 		const files = serviceFiles(m);
 		const original = readFileSync(files.record, "utf8");
@@ -131,7 +131,9 @@ describe("the read-only CLI (AC-5)", () => {
 		try {
 			writeFileSync(
 				files.record,
-				original.replace(`"version":"${VERSION}"`, '"version":"0.0.1-old"'),
+				original
+					.replace(`"version":"${VERSION}"`, '"version":"0.0.1-old"')
+					.replace(/"api_version":"[^"]*"/, '"api_version":"0.9"'),
 			);
 			for (const args of [["issue", "list"], WRITES[0] ?? []]) {
 				const run = shipfr([...args, "--json"], project, m, ENV);

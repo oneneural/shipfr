@@ -35,6 +35,39 @@ export interface ServiceLock {
 	readonly started_at: string;
 }
 
+/** How a running service was started, kept in its record so a restart can start the next one alike (SHIP-421). */
+export interface ServiceStarted {
+	/**
+	 * True only for one ShipFR started in the background itself. One run in a terminal or by a supervisor, such as
+	 * systemd, is whoever's runs it, and ShipFR never restarts it.
+	 */
+	readonly background: boolean;
+	/** Its idle timeout, from `SHIPFR_SERVICE_IDLE_MS` or the default. */
+	readonly idle_ms: number;
+	/** The `SHIPFR_PROJECTS_HOME` it was started with; null for none. */
+	readonly projects_home: string | null;
+	/** The user's home it was started with, which `~/ShipFR` is in: an agent's own may be a sandbox's. */
+	readonly home: string;
+}
+
+/**
+ * `service/replacing.json` (SHIP-421): one ShipFR is replacing an older service with a newer one. Made with O_EXCL before
+ * the old one is asked to stop, so one process at a time does it, and read by whichever process starts the next service,
+ * which then keeps the old one's port and settings and logs who asked. Removed once that service runs.
+ */
+export interface ServiceHandover {
+	readonly schema_version: 1;
+	/** The replaced service's session, pid, release and port. */
+	readonly session: string;
+	readonly pid: number;
+	readonly version: string;
+	readonly port: number;
+	readonly started: ServiceStarted;
+	/** What asked for it, for the log: `shipfr open`, or an agent's `shipfr mcp start` and its actor. */
+	readonly asked_by: string;
+	readonly at: string;
+}
+
 /** `service/service.json`: how a client finds and reaches the running service. Mode 0600: it holds the tokens. */
 export interface ServiceRecord extends ServiceLock {
 	readonly schema_version: 1;
@@ -50,6 +83,13 @@ export interface ServiceRecord extends ServiceLock {
 	readonly read_token?: string;
 	/** The shipfr version the service runs. */
 	readonly version: string;
+	/**
+	 * The HTTP API version it serves (SHIP-421). Absent from an older service's record: agent sessions of its release
+	 * refuse any other release's service, so ShipFR never replaces it by itself.
+	 */
+	readonly api_version?: string;
+	/** How it was started; absent when it doesn't say, which counts as not ShipFR's own to restart. */
+	readonly started?: ServiceStarted;
 }
 
 export interface ServiceFilesState {
@@ -115,11 +155,23 @@ export interface ServiceFiles {
 	 * process's network; another computer's service never answers at 127.0.0.1 here. Returns whether anything went.
 	 */
 	removeStale(options: { readonly unreachable: boolean }): Promise<boolean>;
+	/**
+	 * Makes the note that this process replaces a service. False when another process's note is there and under
+	 * `HANDOVER_MS` old, so that one is doing it.
+	 */
+	claimHandover(handover: ServiceHandover): Promise<boolean>;
+	/** The note of a replacement going on, or null for none, one that can't be read or one older than `HANDOVER_MS`. */
+	readHandover(): Promise<ServiceHandover | null>;
+	/** Removes the note, only if it is about this session's service. */
+	removeHandover(session: string): Promise<void>;
 	/** Opens the log for a new service, replacing the last one's, mode 0600. */
 	openLog(): Promise<FileHandle>;
 	/** The log's last lines, or "" when there is none. */
 	readLogTail(lines: number): Promise<string>;
 }
+
+/** How long a replacement may take: longer than a stop waits for calls in flight (60 s) and a start for its answer. */
+export const HANDOVER_MS = 120_000;
 
 /** How long an unreadable lock file may exist before it counts as left by a crash. */
 const BROKEN_LOCK_MS = 5000;
@@ -150,6 +202,7 @@ export function createServiceFiles(
 	const recordPath = join(folder, "service.json");
 	const lockPath = join(folder, "service.lock");
 	const logPath = join(folder, "service.log");
+	const handoverPath = join(folder, "replacing.json");
 
 	const look = async (me: LockMachine | null): Promise<ExaminedServiceFiles> => {
 		const recordText = await readText(recordPath);
@@ -260,6 +313,27 @@ export function createServiceFiles(
 			return removed;
 		},
 
+		async claimHandover(handover) {
+			await ensureFolder(dataFolder, folder);
+			for (let attempt = 0; attempt < 2; attempt += 1) {
+				if (await tryCreate(ops, handoverPath, handover, os, heldBoundMs)) return true;
+				if (!(await olderThan(handoverPath, HANDOVER_MS))) return false;
+				// Left by a process that died while it replaced a service.
+				await unlink(handoverPath).catch(() => undefined);
+			}
+			return false;
+		},
+
+		async readHandover() {
+			const handover = parseHandover(await readText(handoverPath));
+			return handover === null || (await olderThan(handoverPath, HANDOVER_MS)) ? null : handover;
+		},
+
+		async removeHandover(session) {
+			if (parseHandover(await readText(handoverPath))?.session !== session) return;
+			await unlink(handoverPath).catch(() => undefined);
+		},
+
 		async openLog() {
 			await ensureFolder(dataFolder, folder);
 			try {
@@ -358,7 +432,7 @@ async function ensureFolder(dataFolder: string, folder: string): Promise<void> {
 async function tryCreate(
 	ops: FileOps,
 	path: string,
-	lock: ServiceLock & { readonly machine?: LockMachine },
+	content: object,
 	os: NodeJS.Platform,
 	boundMs: number,
 ): Promise<boolean> {
@@ -378,7 +452,7 @@ async function tryCreate(
 		}
 	}
 	try {
-		await handle.writeFile(new TextEncoder().encode(`${JSON.stringify(lock)}\n`));
+		await handle.writeFile(new TextEncoder().encode(`${JSON.stringify(content)}\n`));
 		await handle.sync();
 	} finally {
 		await handle.close();
@@ -394,9 +468,9 @@ async function readText(path: string): Promise<string | null> {
 	}
 }
 
-async function olderThan(path: string): Promise<boolean> {
+async function olderThan(path: string, ms: number = BROKEN_LOCK_MS): Promise<boolean> {
 	try {
-		return Date.now() - (await stat(path)).mtimeMs > BROKEN_LOCK_MS;
+		return Date.now() - (await stat(path)).mtimeMs > ms;
 	} catch {
 		return false;
 	}
@@ -484,7 +558,41 @@ function parseRecord(text: string | null): ServiceRecord | null {
 		token: v.token,
 		...(typeof v.read_token === "string" ? { read_token: v.read_token } : {}),
 		version: v.version,
+		...(typeof v.api_version === "string" ? { api_version: v.api_version } : {}),
+		...startedOf(v.started),
 	};
+}
+
+/** How the service was started, as `{ started }`, or nothing when that isn't told whole. */
+function startedOf(value: unknown): { readonly started?: ServiceStarted } {
+	if (typeof value !== "object" || value === null) return {};
+	const { background, idle_ms, projects_home, home } = value as Partial<
+		Record<keyof ServiceStarted, unknown>
+	>;
+	if (typeof background !== "boolean" || typeof idle_ms !== "number") return {};
+	if (typeof projects_home !== "string" && projects_home !== null) return {};
+	if (typeof home !== "string") return {};
+	return { started: { background, idle_ms, projects_home, home } };
+}
+
+function parseHandover(text: string | null): ServiceHandover | null {
+	const v = parseJson(text);
+	const { started } = startedOf(v?.started);
+	if (
+		v === null ||
+		started === undefined ||
+		v.schema_version !== 1 ||
+		typeof v.session !== "string" ||
+		typeof v.pid !== "number" ||
+		typeof v.version !== "string" ||
+		typeof v.port !== "number" ||
+		typeof v.asked_by !== "string" ||
+		typeof v.at !== "string"
+	) {
+		return null;
+	}
+	const { session, pid, version, port, asked_by, at } = v;
+	return { schema_version: 1, session, pid, version, port, started, asked_by, at };
 }
 
 /** The lock a service on this host, in this process, takes. */

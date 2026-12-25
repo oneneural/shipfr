@@ -121,14 +121,14 @@ export async function mcpDoctor(
 	}
 
 	// service: running, or started now, at this ShipFR's version (read-only, a control that sends the read token).
-	const service = await deps.service.start({});
+	const service = await deps.service.start({ keep_older: true });
 	ran.push(
 		service.ok
 			? {
 					check: check(
 						"service",
 						"ok",
-						`The ShipFR service ${service.value.outcome === "started" ? "was started" : "runs"} at ${service.value.status.address} (version ${service.value.status.version}).`,
+						`The ShipFR service ${service.value.outcome === "started" ? "was started" : "runs"} at ${service.value.status.address} (version ${service.value.status.version}${service.value.status.version === deps.version ? "" : `; this shipfr is ${deps.version}`}).`,
 						null,
 						{
 							outcome: service.value.outcome,

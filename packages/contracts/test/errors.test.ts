@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
 	API_ROUTES,
+	categoryOf,
 	ERROR_CATEGORY,
 	type ErrorCode,
 	HTTP_STATUS,
@@ -29,6 +30,29 @@ describe("error codes", () => {
 			"store.locked",
 			"service.unavailable",
 		]);
+	});
+});
+
+describe("a code from a newer ShipFR", () => {
+	const unknown = (category?: string) =>
+		({
+			code: "later.code",
+			message: "M",
+			...(category === undefined ? {} : { category }),
+		}) as never;
+
+	it("has the category sent with it, or internal, and never one inherited or made up", () => {
+		expect(categoryOf(unknown("conflict"))).toBe("conflict");
+		for (const category of [undefined, "later_category", "constructor"]) {
+			expect(categoryOf(unknown(category))).toBe("internal");
+		}
+		expect(categoryOf({ code: "constructor", message: "M" } as never)).toBe("internal");
+	});
+
+	it("never changes the category of a code this ShipFR knows", () => {
+		expect(categoryOf({ code: "store.locked", message: "M", category: "conflict" })).toBe(
+			ERROR_CATEGORY["store.locked"],
+		);
 	});
 });
 
