@@ -73,6 +73,12 @@ typography:
     fontWeight: 400
     lineHeight: 20px
     fontFeature: '"tnum" 1'
+  mono-meta:
+    fontFamily: Geist Mono
+    fontSize: 12px
+    fontWeight: 450
+    lineHeight: 16px
+    fontFeature: '"tnum" 1'
   kbd:
     fontFamily: Geist Mono
     fontSize: 11px
@@ -89,8 +95,9 @@ spacing:
   lg: 16px
   xl: 24px
   row: 36px
-  row-compact: 32px
+  row-work: 40px
   control: 28px
+  control-default: 32px
   hit-target: 24px
   sidebar: 240px
   sidebar-rail: 56px
@@ -139,7 +146,7 @@ components:
     textColor: "{colors.light.on-surface}"
     typography: "{typography.body}"
     height: "{spacing.row}"
-    padding: 12px
+    padding: 16px
   issue-row-hover:
     backgroundColor: "{colors.light.muted}"
   issue-row-dark:
@@ -147,12 +154,12 @@ components:
     textColor: "{colors.dark.on-surface}"
     typography: "{typography.body}"
     height: "{spacing.row}"
-    padding: 12px
+    padding: 16px
   issue-row-dark-hover:
     backgroundColor: "{colors.dark.muted}"
   issue-id:
     textColor: "{colors.light.on-surface-muted}"
-    typography: "{typography.mono}"
+    typography: "{typography.mono-meta}"
   menu:
     backgroundColor: "{colors.light.surface}"
     textColor: "{colors.light.on-surface}"
@@ -247,9 +254,9 @@ One accent and near-grey neutrals with a faint green tint taken from the brand c
 - **The accent is rare:** the primary action, the focus ring, the selection and the highlight bar. Never a background for large areas.
 - **The highlight** marks the item the arrows reach in a menu, a picker, the command palette or search's results: the `muted` fill and a 2 px `primary` bar at its start (`--highlight`, the `item-highlight` utility). The fill alone is 1.1:1 on `surface`; the bar is 6.8:1 in light and 14.4:1 in dark, so the state meets 3:1 (WCAG 1.4.11).
 - **The current item** in an order (the first open milestone) has a filled icon in `primary`, a heavier title and an outlined `Current` badge (1 px `primary` border at 60%, the `sm` radius, the label in `foreground`), never the colour alone.
-- **Status colours** always come with an icon and a label: To Do is an empty circle in muted text; In Progress a half-filled circle in amber (`status.in-progress`); Review a circle with a dot in violet (`status.review`); Done a filled circle with a check in green (`status.done`). Blocked is a flag, not a status: a small red badge on the status icon.
+- **Status colours** always come with an icon and a label: Backlog is a dashed circle and To Do an empty one, both in muted text; In Progress a half-filled circle in amber (`status.in-progress`); Review a circle with a dot in violet (`status.review`); Done a filled circle with a check in green (`status.done`); Canceled a circle with a slash in muted text. Blocked is a flag, not a status: a small red badge on the status icon.
 - Code highlighting and GitHub-style callouts have their own token sets in `styles.css` (`--code-*`, `--callout-*`), tuned per theme. The source editor colours Markdown with the `--code-*` tokens, and its conflict view marks lines with `--diff-theirs` and `--diff-mine`, translucent tints of `destructive` and green under `foreground` text. The issue page's Plan review uses the same tints for what changed since the approval: removed lines `--diff-theirs`, added lines `--diff-mine`, in Geist Mono at 12 px.
-- Every text and icon pair meets WCAG 2.2 AA in both themes: 4.5:1 for text, 3:1 for icons and borders that carry meaning. On-primary text is 6.9:1 in light and 14.4:1 in dark. The status colours are darker in light than in dark, so each is at least 4.5:1 on `muted` in both, as text or icon (`apps/web/test/contrast.test.ts` checks the text tokens on every surface, and the highlight bar at 3:1 on `surface`, `muted` and `background`).
+- Every text and icon pair meets WCAG 2.2 AA in both themes: 4.5:1 for text, 3:1 for icons and borders that carry meaning. On-primary text is 6.8:1 in light and 14.4:1 in dark. The status colours are darker in light than in dark, so each is at least 4.5:1 on `muted` in both, as text or icon (`apps/web/test/contrast.test.ts` checks the text tokens on every surface, and the highlight bar at 3:1 on `surface`, `muted` and `background`).
 
 ## Typography
 
@@ -261,8 +268,9 @@ The app is dense: 13 px is the base, as in most professional tools.
 | `body` | Rows, inputs, menus, body text | 13 / 20 | 450 |
 | `page-heading` | Page headings | 15 / 22 | 600 |
 | `issue-title` | An issue's title on its page | 20 / 28 | 600 |
-| `document` | Rendered documents, at most 72 characters wide | 15 / 26 | 400 |
-| `mono` | Issue IDs, paths, branches, code | 13 / 20 | 400 |
+| `document` | Rendered documents, at most 72 characters wide; their first two heading levels are 24 / 32 and 18 / 28 at 600 | 15 / 26 | 400 |
+| `mono` | Paths, branches, code | 13 / 20 | 400 |
+| `mono-meta` | Issue IDs and times in rows | 12 / 16 | 450 |
 
 Inter sets the UI (and the wordmark); Geist Mono sets IDs (`ATL-12`), file paths, branches and code. Use tabular numbers for IDs, counts and dates. Both fonts are under the SIL Open Font License.
 
@@ -270,12 +278,12 @@ Inter sets the UI (and the wordmark); Geist Mono sets IDs (`ATL-12`), file paths
 
 The app shell is a sidebar, a main view and a status bar.
 
-- **Sidebar** (240 px): search, the project list with the current project highlighted, each project's views, and Settings, the shortcuts and the theme menu at its foot. It collapses to a 56 px icon rail by hand (`[`, or the button at its foot), remembered in the browser like the theme; below 768 px it is always the rail.
+- **Sidebar** (240 px): the project switcher, search, the workspace's views (Home, Inbox, My work, Agents, Activity), the project list with the current project highlighted and its views under it, and Settings, Help, the theme menu and the collapse button at its foot. It collapses to a 56 px icon rail by hand (`[`, or the button at its foot), remembered in the browser like the theme; below 768 px it is always the rail.
 - **Main view:** a header with the breadcrumb, the list or board switch, filters and display options, then the issue list, the board, the document tree or a page.
 - **Opening an issue shows it as a full page** over the list, which keeps its place: Esc, the breadcrumb or the browser's Back return with the issue selected and the scroll where it was. The page's properties rail stays pinned while the body scrolls; under 840 px the properties sit above the body.
 - **The detail panel** beside the list is the alternative view: it opens at 44% of the main view, can be dragged or moved 16 px with the arrow keys on its edge, and keeps the list at least 480 px and itself at least 360 px. Under 840 px it covers the whole list, which stays mounted under it; Esc returns.
 - **The status bar** is the home of "is everything OK?": local mode, active agents, index state and save state, and an amber notice when the browser's private preferences can only be kept for the page.
-- **Spacing** is a 4 px grid (Tailwind's scale only). Rows are 36 px (32 px compact); toolbar controls are 28 px; hit targets are at least 24 × 24 px even when the icon is 14 px.
+- **Spacing** is a 4 px grid (Tailwind's scale only). Rows are 36 px in the issue list and 40 px on Home, My work and Milestones; toolbar controls are 28 px, and default buttons, fields and menu items 32 px; hit targets are at least 24 × 24 px even when the icon is 14 px.
 
 ### Smaller windows
 
@@ -292,9 +300,9 @@ What each surface shows without a click:
 
 | Surface | Always visible |
 | --- | --- |
-| Issue row | Status icon, ID, title, priority icon, up to two labels then `+n`, assignee or claiming agent with a live dot, linked-doc indicator, updated time (`now`, `18 m`, `3 h`, `2 d`, then a date; the full time on hover) |
+| Issue row | Status icon, ID, title, priority icon, up to two labels then `+n`, assignee, the claiming agent's name beside the title, why it is blocked, criteria progress, linked-doc indicator, updated time (`now`, `18 m`, `3 h`, `2 d`, then a date; the full time on hover) |
 | Issue page | Title; objective and acceptance criteria as a checklist near the top; the properties rail (status, criteria progress, the plan's revision and review state, priority, assignee, claim owner and last heartbeat, milestone, labels, dependencies and blockers, linked docs, branch); the Git links, each with its proof (a pull request merged only as told, a branch never), adding, marking merged and removing in place; then activity |
-| Board card | ID, title, priority, claim owner, blocked flag (the column is the status) |
+| Board card | Status icon, ID, priority, title (two lines at most), why it is blocked, claim owner, criteria progress, labels, assignee |
 | Document page | The file's path, revision, Edit (or Read-only and why), what links to it (Linked from: documents, then issues), its lifecycle at the top of its properties (type, status, owner, superseded by, whether it is archived and since when, and the review with "changed since" marked by an amber warning icon); while editing, the save state and a conflict banner when needed |
 | Agents view | Each agent with a live claim: what it works on, its last heartbeat as `12 s ago`, Waiting for you with the question, its phase and latest word, the claim's end; then recent handoffs and submits |
 
@@ -315,7 +323,8 @@ Motion is subtle, fast and purposeful: it shows where something came from and wh
 | Element | Animation | Token |
 | --- | --- | --- |
 | Hover and press on rows and buttons | Background and colour fade | `hover` |
-| Menus, popovers, tooltips | Fade, 4 px slide and 0.98 to 1 scale from the trigger | `popover-in`, `popover-out` |
+| Menus, popovers | Fade, 4 px slide and 0.98 to 1 scale from the trigger | `popover-in`, `popover-out` |
+| Tooltips | Fade and 0.98 to 1 scale from the trigger | `popover-in`, `popover-out` |
 | Command palette, dialogs | Fade and 0.98 to 1 scale | `dialog-in`, `dialog-out` |
 | Detail panel, sheets | Slide from the edge with a fade | `panel` |
 | Status change | None: the status icon and label change in place | |
@@ -351,7 +360,7 @@ Use the shared components in `apps/web/src/components/ui/`; change a component t
 - **Table of contents:** a long document's rail shows "On this page", its headings nested by level (12 px a level) on a 1 px line, each a link to its section. The current section has a 2 px `primary` bar over the line and its text in `foreground` at medium weight; the rest are `muted-foreground`. Choosing one scrolls there at once, with no smooth scroll, and the URL names the section.
 - **Menus and popovers:** `menu`, `surface` background, `md` radius, the popover shadow. The item the arrows or pointer reach shows the highlight: the `muted` fill and a 2 px `primary` bar at its start, inset 6 px top and bottom, like the table of contents' current section. The same marks the palette's and search's active result.
 - **Row actions:** a quiet `…` icon button at a table row's end (the projects page), 28 px, `muted-foreground` until hovered, in the selected row's tab order. Its menu holds the row's actions; a refusal shows under the row in `destructive`, with the hint in `muted-foreground` and a dismiss button, never a modal.
-- **Dialogs and the command palette:** `dialog`, `lg` radius. Create opens a compact dialog with the title focused and `⌘ Enter` to save.
+- **Dialogs and the command palette:** `dialog`, `lg` radius. A form dialog is 480 px wide, 14% down the window, over a 20% black backdrop; an alert dialog is 448 px unless its entry here says otherwise, centred, over 30%. Creating an issue needs no dialog: `C` opens a row at the top of the list or board, with the title focused, and `Enter` creates it.
 - **Images in a body** fit the text column at their aspect ratio, with a 1 px `border` and the `sm` radius, shown as drawn in both themes; one that isn't shown is a muted chip (`ImageOff` icon, alt text, the reason, the path in Geist Mono).
 - **Diagrams in a body** (Mermaid) fit the text column, centred in a box with a 1 px `border`, the `sm` radius and the `background` fill, drawn in the theme's own tokens (nodes on `muted`, text in `foreground`, lines in `muted-foreground`, Inter at 14 px, no shadows) and drawn again when the theme switches. A quiet Source button (top right, on hover and focus, like a code block's Copy) shows the text as a code block. While it draws, a one-line `muted` placeholder; one that can't be drawn says so in the warning callout colour, with the parser's message in Geist Mono and the source.
 - **The source editor:** a document's Markdown in Geist Mono at 13 px on `background`, line numbers in `muted-foreground` behind a 1 px `border`, wrapped lines, the selection a `primary` tint, and Markdown in the `--code-*` colours (headings bold in the title colour, the frontmatter block and quotes in the comment colour). Its bar: the path, an unsaved dot in `primary` with "Unsaved changes", the save state (failures in `destructive`), a Write and Preview switch, a quiet Cancel and the one primary button, Save, with its `⌘S` chip in the button's own `primary-foreground` (faded, it falls below 4.5:1). A change on disk is a `muted` banner under the bar that keeps the user's text; a refused save shows theirs beside it, lines marked − and + with the diff tints, never a modal.
@@ -362,13 +371,13 @@ Use the shared components in `apps/web/src/components/ui/`; change a component t
 - **Ship and roll back:** a release's two moves ask first, in a dialog (32 rem) that says what will and won't change. Ship lists what ships, then the open issues that stop it under an amber warning with a radio choice (leave them out, or move them to another planned release from a native select), the canceled ones it leaves out, and an optional Geist Mono commit field; its button is the one primary. Roll back needs a one-line reason; its button is outline with `destructive` text, since a filled `destructive` button falls below 4.5:1 in dark. A refusal shows in the dialog in `destructive`, nothing written; after a ship, a `muted` box under the header says what happened to each open issue.
 - **Evidence:** a criterion's current record is one line (the outcome in `status.done` or `destructive`, then `foreground` and `muted-foreground` facts). When the record's commit differs from the head the issue's branch was linked at, or its merge commit, a 12 px `muted-foreground` line under it says so ("Made at 4f1e2ab; branch atl-44 was linked at 9d81b07"), without claiming which came first. It is information, not a warning: no icon, no warning colour, and the record still stands.
 - **Waiting for you:** an agent that waits on a person shows an outlined badge (1 px `status.in-progress` border at 60%, the `sm` radius, a warning sign in `status.in-progress`, the label in `foreground`), then its question in `foreground`. One that has said nothing for ten minutes says "No word for 14 m" in `status.in-progress` text, and its live dot goes static grey.
-- **Empty states:** one component, `EmptyState` (`apps/web/src/components/empty-state.tsx`). On a screen with nothing else: a 20 px semibold title, one `muted-foreground` sentence and the step beneath, left-aligned in a 520 px column 12% down the view. In a section: a 14 px medium title (or none, under the section's heading), the sentence and the step. The step is one primary button with its `kbd` when the web can take it, a quiet outline button for a second step, an underlined `foreground` link to go elsewhere, or a command card (`CopyCommand`) when only the terminal can. No illustration.
+- **Empty states:** one component, `EmptyState` (`apps/web/src/components/empty-state.tsx`). On a screen with nothing else: a 20 px semibold title, one `muted-foreground` sentence and the step beneath, left-aligned in a 520 px column 12% down the view. In a section: a 13 px medium title (or none, under the section's heading), the sentence and the step. The step is one primary button with its `kbd` when the web can take it, a quiet outline button for a second step, an underlined `foreground` link to go elsewhere, or a command card (`CopyCommand`) when only the terminal can. No illustration.
 - **A refusal's next step:** one component, `Hint` (`apps/web/src/components/hint.tsx`): the service's words in `muted-foreground` under the `destructive` message, each backticked span as inline code (Geist Mono on `muted` in `foreground`, as a body's inline code), and a `shipfr` command that runs as it is (all its arguments, no placeholder, no shell syntax) with a 20 px ghost copy button after it, named just "Copy", its check fading after 1 s as a command card's does. The message's own code spans read the same, and the status bar's save failure shows its code without buttons. Never a raw backtick.
 - **Settings:** one screen, a 224 px list of its sections (Workspace, then each project) beside an 880 px column. Each section has a semibold 13 px heading over a hairline, with a `muted-foreground` line on what it holds; its rows put the name (and a 12 px `muted-foreground` line on what it does) in a 180 px column and the value beside it, paths and IDs in Geist Mono. A setting the web can't change shows its command under the value as an inline command: Geist Mono 12 px on `muted`, `sm` radius, then a quiet copy button. A choice of a few (the theme, how issues open) is a segmented control of native radios, the checked one on `muted`. A health finding is a row: its status icon (`status.done` check, `status.in-progress` warning, `destructive` cross), the message, then "Fix:" and the fix.
 - **Choices in a form:** a choice of two that changes what is written (attach or fork) is a pair of bordered rows (`sm` radius), each a radio with a medium title and a `muted-foreground` line on what it does; the checked one takes the `ring` border and a `muted` tint.
 - **Keyboard chips:** `kbd`, Geist Mono 11 px on `background` with a 1 px `border`, shown in menus, tooltips and the palette so users learn shortcuts by using the app.
 - **Editing:** edit in place (click or the property's shortcut, pick from a filtered menu); no modal forms for single fields. Every change saves at once and shows its state ("Saving…", then a check that fades after 1 s). A stale write never overwrites another change: show a conflict banner and keep the user's text. A board drag is a workflow move; if it is refused, the card returns and the reason shows inline.
-- **Feedback:** nothing for waits under 150 ms; skeleton rows in the real layout above that, never a spinner in content. Offline or a stopped service turns the status bar amber with the reason.
+- **Feedback:** nothing for waits under 150 ms; skeleton rows in the real layout above that, never a spinner in content. While the connection is lost and retried, the status bar turns amber with the reason; when the service has stopped or can't be reached, a page in place of the app says so, with the command that starts it.
 - **Keyboard:** `⌘ K` palette, `/` search, `C` create, `J`/`K` or arrows to move, `Enter`/`Esc` to open and go back, `X` to select, `S`/`P`/`A` to set status, priority and assignee, `⌘ Z` and `⌘ ⇧ Z` to undo a move and redo it, `G` then a letter to go to a view, `E` to edit a document (then `⌘ S` saves and `Esc` leaves), `⌘ ⇧ P` to switch project, `[` to collapse the sidebar, `?` for all shortcuts. The map is `SHORTCUTS` in `apps/web/src/commands.ts`. Single letters never fire while typing or with a menu open, and none takes a browser or OS shortcut.
 
 ## Accessibility
