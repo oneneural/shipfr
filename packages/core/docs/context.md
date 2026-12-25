@@ -60,3 +60,14 @@ The output and its fields are in [the CLI's output reference](../../cli/docs/out
 Nothing in the pack depends on time beyond the claim's liveness, on the session, or on a path outside the project other than the bound checkouts this machine's registry records (as it holds `runtime.sqlite`'s claims), never on the folder the call came from:
 the same files, claims, caller and arguments give the same bytes. The Git links' proof is the one exception to "files only": what local Git answers in the bound checkouts and the project folder, never the caller's folder.
 `packages/core/test/context.test.ts` checks the ADR's two examples byte for byte, the cut and omission rules, and that a run writes nothing; `apps/shipfr/test/context.test.ts` checks the same bytes in-process, through the service and over MCP.
+
+## A pack to share
+
+`share` asks for a pack that may leave this machine ([ADR 0015](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#2026-12-26-a-pack-to-share-ship-419)). The service sets it for a page's call, `here` on loopback and `network` off it; no other caller can.
+
+- Every part is masked (`redactValue`, [secrets](secrets.md)) before `renderContextPack` fills the budget, and so are the answer and its warnings.
+- A bound repository's `local_path` is `""`, shown as `bound on this machine`.
+- With `network`, `AGENTS.md` is left out as `not_shared`.
+- The answer has `shared`, with the masked title.
+
+`packages/core/test/context-share.test.ts` plants a secret in every part, cuts a private key at many budgets, and checks that a pack with nothing to mask is the plain one.

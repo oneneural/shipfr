@@ -40,5 +40,6 @@ A change to how the app looks follows [DESIGN.md](../../DESIGN.md) and updates i
 
 - [docs/structure.md](docs/structure.md): how it is built, every file and every screen.
 - [docs/markdown.md](docs/markdown.md): how issue bodies and documents are rendered, safely.
+- [docs/prompts.md](docs/prompts.md): the prompt an issue opens another tool with, and each tool's limit.
 - [docs/testing.md](docs/testing.md): what the unit and browser tests cover.
 - [DESIGN.md](../../DESIGN.md) and [ADR 0007](../../docs/adr/0007-the-web-app-packaging-and-sign-in.md): the design system, and how the app is packaged.

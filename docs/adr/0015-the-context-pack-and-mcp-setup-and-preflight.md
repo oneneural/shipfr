@@ -890,3 +890,13 @@ The pack gains a "Git links" section, shown after Repositories and filled after 
 - **Another agent than `--agent`** warns `mcp.client_entry_differs`: the handshake ran under an agent the client doesn't start. An entry that names none passes, as call 9 recommends for a shared `.mcp.json`.
 - **Which entry:** of two with one name, the one Claude Code uses: its local scope, then `.mcp.json`, then its user scope. The doctor read `.mcp.json` first.
 - **Never shown:** the entry's `env`, which can hold a secret.
+
+## 2026-12-26: A pack to share (SHIP-419)
+
+A page may read the pack ([ADR 0020](0020-browser-writes.md#2026-12-26-the-browser-reads-an-issues-context-pack-ship-419)), to put it in a prompt that leaves the machine. Core builds that pack with `share`, which the service sets for a page and nothing else can: it is in neither the HTTP API, the CLI nor MCP.
+
+- **Masked first:** every text is masked by [ADR 0033](0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md)'s detector and against ShipFR's live credentials before the budget is filled. After the cut, half a private key would no longer look like one.
+- **No path of this machine:** a bound repository reads `bound on this machine`, and its `local_path` is `""`.
+- **`share: "network"`** (a page off loopback) leaves `AGENTS.md` out as `not_shared`, a new reason and `instructions` state. A project without the file says `absent`, as before.
+- **`shared: { title }`** in the answer says it is such a pack, and gives the issue's title masked.
+- **Without `share`** the pack is the same, byte for byte.

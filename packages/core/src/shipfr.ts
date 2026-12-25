@@ -638,6 +638,7 @@ function buildShipfr(ports: Ports): Shipfr {
 								seals: ports.seals,
 								check: { git: reader.git },
 								registry: ports.registry,
+								credentials: ports.credentials?.live() ?? [],
 							},
 							project,
 							ask,

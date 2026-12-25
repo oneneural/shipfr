@@ -1,6 +1,6 @@
 import type { LogCode } from "@shipfr/contracts";
 import { PortFailure } from "./ports.ts";
-import { findSecrets } from "./secrets.ts";
+import { redactSecrets } from "./secrets.ts";
 
 /** The most characters (code points) of a message a log line keeps; past it, `…` (ADR 0033). */
 export const LOG_MESSAGE_MAX = 500;
@@ -37,27 +37,7 @@ export function logLine(code: LogCode, message: string, options: LogLineOptions 
 /** `text` masked, escaped and bounded as a log line's message is. */
 export function safeLogText(text: string, credentials: readonly string[] = []): string {
 	const read = text.length > LOG_INPUT_MAX ? text.slice(0, LOG_INPUT_MAX) : text;
-	return bounded(escapeControls(redact(read, credentials)));
-}
-
-/**
- * Each secret replaced by `[redacted:<pattern>]`. A private key block with no END line is masked to the end: what
- * follows its header is the key.
- */
-function redact(text: string, credentials: readonly string[]): string {
-	const matches = findSecrets(text, credentials);
-	if (matches.length === 0) return text;
-	let out = "";
-	let at = 0;
-	for (const { pattern, start, end } of matches) {
-		out += `${text.slice(at, start)}[redacted:${pattern}]`;
-		at = end;
-		if (pattern === "private_key" && !text.slice(start, end).includes("-----END ")) {
-			at = text.length;
-			break;
-		}
-	}
-	return out + text.slice(at);
+	return bounded(escapeControls(redactSecrets(read, credentials)));
 }
 
 /** Whether a UTF-16 unit is a control (C0, DEL, C1) or line-separator character, which a log line escapes. */

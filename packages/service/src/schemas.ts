@@ -347,7 +347,8 @@ const holder = z
 	.readonly();
 
 // Bounds and the format are core's to check, so every client gets the same answer for a wrong one.
-const issueContext = exact<IssueContextInput>()(
+// `share` isn't an input: the service sets it for a page's call (SHIP-419), and a token call has no use for it.
+const issueContext = exact<Omit<IssueContextInput, "share">>()(
 	z.strictObject({
 		scope: scope.readonly(),
 		ref: text,

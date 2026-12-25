@@ -44,14 +44,14 @@ export interface ContextTextPart {
 
 /**
  * The project's instructions file (SHIP-314.2): none in the project root, one ShipFR didn't read (over the size limit,
- * or not UTF-8), or its text with its source.
+ * or not UTF-8) or doesn't share with a page on another machine, or its text with its source.
  */
 export type ContextInstructionsPart =
 	| { readonly kind: "absent"; readonly path: string }
 	| {
 			readonly kind: "refused";
 			readonly path: string;
-			readonly reason: "too_large" | "unreadable";
+			readonly reason: "too_large" | "unreadable" | "not_shared";
 			readonly detail: string | null;
 	  }
 	| { readonly kind: "read"; readonly source: ContextSource; readonly part: ContextTextPart };
@@ -699,6 +699,8 @@ function instructionsLine(given: ContextInstructionsPart, filled: Filled): strin
 			return `${path}, left out: larger than ShipFR reads`;
 		case "unreadable":
 			return `${path}, left out: unreadable`;
+		case "not_shared":
+			return `${path}, left out: shown only on the machine ShipFR runs on`;
 		default:
 			return `${path}, left out to fit the budget`;
 	}
@@ -1077,10 +1079,16 @@ function repositoriesBlock({
 		`- Source: \`${source.path}\` (${source.uid ?? "no UID"}, ${source.revision ?? "no revision"})`,
 		...rows.map(
 			(row) =>
-				`- ${row.key}: ${row.remote ?? "no remote"}, ${row.path_base ?? "whole repository"}, ${row.local_path === null ? "not bound on this machine" : `bound here at ${row.local_path}`}`,
+				`- ${row.key}: ${row.remote ?? "no remote"}, ${row.path_base ?? "whole repository"}, ${boundText(row.local_path)}`,
 		),
 	];
 	return `${lines.join("\n")}\n`;
+}
+
+/** Where a repository is on this machine; a pack to share says only that it is bound (`""`). */
+function boundText(path: string | null): string {
+	if (path === null) return "not bound on this machine";
+	return path === "" ? "bound on this machine" : `bound here at ${path}`;
 }
 
 const GIT_LINKS_HEADING = "## Git links\n";

@@ -585,7 +585,7 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 				);
 			}
 			const input = browser
-				? asBrowser(method, parsed.data, options.user)
+				? asBrowser(method, parsed.data, options.user, offLoopback(c))
 				: isElicited(via)
 					? asElicited(parsed.data, options.user)
 					: parsed.data;
@@ -988,7 +988,12 @@ const IMAGE_HEADERS: Readonly<Record<string, string>> = {
  * and the epoch's record say who it was (SHIP-271.8, ADR 0020, SHIP-301). A page holds no claim and has no override (ADR 0020), so a `holder` or `override` it sends
  * is dropped.
  */
-function asBrowser(method: Method, input: unknown, user: string | undefined): unknown {
+function asBrowser(
+	method: Method,
+	input: unknown,
+	user: string | undefined,
+	network: boolean,
+): unknown {
 	if (typeof input !== "object" || input === null) return input;
 	if (
 		method === "createIssue" ||
@@ -1013,6 +1018,13 @@ function asBrowser(method: Method, input: unknown, user: string | undefined): un
 	) {
 		const { actor: _actor, ...rest } = input as { readonly actor?: string };
 		return user === undefined ? rest : { ...rest, actor: user };
+	}
+	if (method === "issueContext") {
+		// A page's pack is for another tool's prompt (SHIP-419): always the one to share, its secrets masked and no path
+		// of this machine in it, and never as a claim's holder, which a page isn't. A page off loopback isn't given the
+		// project's instructions file, which no other call gives it.
+		const { holder: _holder, ...rest } = input as { readonly holder?: unknown };
+		return { ...rest, share: network ? "network" : "here" };
 	}
 	if (method === "reviewPlan") {
 		// A page's review is the local user's, from the web (ADR 0026): never a name or a surface the page sent.

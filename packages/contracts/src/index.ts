@@ -166,6 +166,7 @@ export {
 	type ContextSourceKind,
 	type IssueContext,
 	type IssueContextInput,
+	type SharedIssueContext,
 } from "./context.ts";
 export {
 	type AckControlInput,

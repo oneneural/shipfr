@@ -28,7 +28,7 @@ import { failure, success } from "./outcome.ts";
 import type { ClaimReader, Clock, ContentReader, DiagnosticsPorts, SearchIndex } from "./ports.ts";
 import { PortFailure } from "./ports.ts";
 import { DESCRIPTOR_FILE } from "./project-view.ts";
-import { findSecrets } from "./secrets.ts";
+import { findSecrets, redactSecrets } from "./secrets.ts";
 
 // `collectDiagnostics` (ADR 0033, SHIP-346.6): one bundle of this machine's facts, for a person to read before sharing.
 // It is built only from what may be shown: versions, settings, file modes, counts, codes and the service log's lines
@@ -87,7 +87,7 @@ export async function collectDiagnostics(
 	};
 	// Every string and key, the log's lines included: secrets masked as the funnel masks them, and counted before a
 	// path can hide a mask with the rest of its text.
-	const masked = cleaned(unredacted, (text) => safeText(text, credentials)) as Omit<
+	const masked = cleaned(unredacted, (text) => redactSecrets(text, credentials)) as Omit<
 		DiagnosticsBundle,
 		"redactions"
 	>;
@@ -326,21 +326,6 @@ export function againThroughFunnel(line: string, credentials: readonly string[])
 		}
 	}
 	return safeLogText(line, credentials);
-}
-
-/** A text with every secret masked as a log line masks it (`[redacted:<pattern>]`), its length unbounded. */
-function safeText(text: string, credentials: readonly string[]): string {
-	const matches = findSecrets(text, credentials);
-	if (matches.length === 0) return text;
-	let out = "";
-	let at = 0;
-	for (const { pattern, start, end } of matches) {
-		out += `${text.slice(at, start)}[redacted:${pattern}]`;
-		at = end;
-		// What follows a private key's header without its END line is the key.
-		if (pattern === "private_key" && !text.slice(start, end).includes("-----END ")) return out;
-	}
-	return out + text.slice(at);
 }
 
 /** The most of one string a bundle holds, in UTF-16 code units; past it, `…`. */

@@ -4,6 +4,8 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## Unreleased
 
+- The HTTP API is 1.3: a page of the web app may read an issue's context pack, with the secrets ShipFR recognizes masked, no path of your machine, and `AGENTS.md` only on the machine ShipFR runs on. Nothing of 1.2 changed for a program ([versions](packages/service/docs/http-api.md#versions)).
+
 ## 0.13.0-beta.4 (2026-12-26)
 
 - A long project's issues open fast in the web app, however many are Done. On a project of 800 issues, 720 of them Done, the list shows in about 0.25 s (it took 0.6 s), an issue opens beside it in about 0.05 s (0.3 s), and a milestone filter applies in about 0.06 s (0.13 s) and clears in about 0.04 s (0.3 s); the board gains about as much. Nothing is hidden: the issues in view show first and the rest follow within about 0.3 s, for your browser's find in page and screen readers too. The checkbox of a row scrolled under the list's heading no longer shows through it ([performance](docs/performance.md#long-lists)).

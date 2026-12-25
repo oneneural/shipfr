@@ -13,6 +13,7 @@ How core keeps a secret out of project files and search ([ADR 0033](../../../doc
 - **Linear:** a key's `END` is found with `indexOf`, never by backtracking, so a text of many `BEGIN` lines costs about one pass (a test holds 1 MiB of them to 5 times a plain pass).
 - **No guessing:** no entropy rule, so hashes, UUIDs and commit IDs never match, nor a placeholder such as `ghp_<token>`.
 - `maskSecrets(text, credentials?)` replaces every match by `•` repeated to its length, keeping line breaks, so places in the text stay true.
+- `redactSecrets(text, credentials)` replaces every match by `[redacted:<pattern>]`, and a key's `BEGIN` line with no `END` after it to the end of the text. Log lines, diagnostics and [a context pack to share](context.md#a-pack-to-share) use it; `redactValue` does it to every string of a value.
 
 ## Log lines
 

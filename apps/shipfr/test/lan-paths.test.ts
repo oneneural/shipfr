@@ -5,6 +5,7 @@ import {
 	API_ACCESS,
 	API_ROUTES,
 	EVENTS_ROUTE,
+	type IssueContext,
 	type Outcome,
 	type ProjectArchiveResult,
 	type ProjectList,
@@ -216,6 +217,7 @@ const INPUTS: Partial<Record<keyof ShipfrApi, unknown>> = {
 	showProject: { cwd: "/", project: "ATL" },
 	listIssues: { scope },
 	showIssue: { scope, ref: "ATL-42" },
+	issueContext: { scope, ref: "ATL-42" },
 	readyIssues: { scope },
 	projectHome: { scope },
 	listComments: { scope, ref: "ATL-42" },
@@ -306,6 +308,32 @@ async function framesUntil(response: Response, done: (text: string) => boolean):
 	await reader.cancel();
 	return text;
 }
+
+describe("a page's context pack (ADR 0020, SHIP-419)", () => {
+	it("has AGENTS.md on this machine only, names it as left out on the network, and holds no path on either", async () => {
+		const m = machine();
+		await workspace(m);
+		writeFileSync(join(m.home, "dev", "atlas", "AGENTS.md"), "# Atlas\n\nWrite tests first.\n");
+		const { page } = service(m);
+		const pack = async (from: "lan" | "loopback"): Promise<IssueContext> => {
+			const answer = await page(from, API_ROUTES.issueContext, { scope, ref: "ATL-42" });
+			const outcome = (await answer.json()) as Outcome<IssueContext>;
+			if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
+			return outcome.value;
+		};
+		const loopback = await pack("loopback");
+		expect(loopback.instructions).toStrictEqual({ path: "AGENTS.md", state: "whole" });
+		expect(loopback.markdown).toContain("Write tests first.");
+		const lan = await pack("lan");
+		expect(lan.instructions).toStrictEqual({ path: "AGENTS.md", state: "not_shared" });
+		expect(lan.markdown).not.toContain("Write tests first.");
+		expect(lan.markdown).toContain("- AGENTS.md (project instructions): not_shared\n");
+		for (const { markdown } of [loopback, lan]) {
+			expect(markdown).toContain("## Repositories\n");
+			expect(markdown).not.toContain(m.root);
+		}
+	});
+});
 
 describe("a page on the network is told no place on the ShipFR machine (AC-1, AC-2)", () => {
 	it("answers every read a page may call with no path, and loopback as before", async () => {
