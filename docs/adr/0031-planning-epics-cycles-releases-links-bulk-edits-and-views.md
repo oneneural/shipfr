@@ -608,3 +608,10 @@ The first part of this record is built: cross-project `blocked_by`, as [ADR 0013
 ## 2026-12-09: Removing a view, and replacing a body, need the revision (ADR 0035)
 
 `removeView` (`view remove`) deletes a whole file, so it now needs `expected_revision`, where it was checked only when given ([ADR 0035](0035-read-only-agents-and-a-versioned-http-api.md#a-guard-on-every-write-ship-194-call-9)). So do `editEpic`, `editCycle`, `editRelease` and `editView` with `body`, and `editRelease` with `regenerate_notes`, which replace a whole body. Without it the call is `invalid_input`, `details.reason: "revision_required"`, and the hint names `shipfr <noun> show <ref>`. The web already sends the revision it showed wherever it makes one of these; an edit of other fields keeps its optional revision.
+
+## 2026-12-25: A bulk edit waits for a locked project once (SHIP-342)
+
+Each item takes its project's lock by itself, so 10 items of a project whose lock another process held took 21 s, about 2 s each. Once an item fails `store.locked`, its project's later items now fail with that same error without trying the lock: the same bulk takes 2.8 s.
+
+- **No contract change.** Those items are `failed` with the error the first one got (code, message and details), not `not_reached`, which says that the bulk stopped. The other projects still apply, and a resend with the key applies what failed, none twice.
+- **A lock let go of while the bulk still runs** doesn't bring the project back: its later items have failed, and the resend applies them.
