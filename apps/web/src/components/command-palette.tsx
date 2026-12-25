@@ -109,6 +109,7 @@ import { chooseIssueView, opensAnIssue, useIssueView } from "../issue-view.ts";
 import { findIssue, isFileRef } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { sendLink } from "../linking.ts";
+import { inWorkOrder } from "../milestones.ts";
 import {
 	choiceSections,
 	type PaletteItem,
@@ -532,7 +533,7 @@ export function CommandPalette({
 				[],
 			),
 			labels: suggestions(data.issues, "labels", [], []),
-			milestones: (pickedMilestones.data?.milestones ?? []).flatMap((each) =>
+			milestones: inWorkOrder(pickedMilestones.data?.milestones ?? []).flatMap((each) =>
 				each.id === null || each.uid === null
 					? []
 					: [{ uid: each.uid, id: each.id, title: each.title }],

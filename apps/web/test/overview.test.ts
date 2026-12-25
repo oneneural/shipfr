@@ -1,14 +1,13 @@
 import {
 	type ClaimView,
 	type IssueListItem,
-	type MilestoneSummary,
 	SIMPLE_WORKFLOW,
 	SOFTWARE_WORKFLOW,
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
-import { openGoals, recentProgress, statusCounts, statusLinks } from "../src/overview.ts";
+import { recentProgress, statusCounts, statusLinks } from "../src/overview.ts";
 
-// SHIP-299.5: a project's goals, status and recent progress on its Overview.
+// SHIP-299.5: a project's status and recent progress on its Overview.
 
 const NOW = Date.parse("2026-12-05T12:00:00.000Z");
 const SIMPLE = SIMPLE_WORKFLOW.states;
@@ -54,42 +53,6 @@ function issue(n: number, fields: Partial<IssueListItem> = {}): IssueListItem {
 		...fields,
 	};
 }
-
-function milestone(n: number, fields: Partial<MilestoneSummary> = {}): MilestoneSummary {
-	return {
-		uid: `mu-${n}`,
-		id: `m-${n}`,
-		title: `Milestone ${n}`,
-		status: "open",
-		due: null,
-		rank: null,
-		file: `.shipfr/milestones/m-${n}.md`,
-		state: "ok",
-		valid: true,
-		diagnostics: [],
-		revision: "sha256:00",
-		updated_at: "2026-12-05T09:00:00.000Z",
-		progress: { done: 0, open: 0, total: 0, canceled: 0, by_status: [] },
-		...fields,
-	};
-}
-
-describe("openGoals", () => {
-	it("keeps the milestones not marked done, in the list's order, and a file whose status can't be read", () => {
-		const goals = openGoals([
-			milestone(1, { status: "done" }),
-			milestone(2, { due: "2026-12-20" }),
-			milestone(3, { status: null, state: "invalid", valid: false }),
-			milestone(4),
-		]);
-		expect(goals.map((each) => each.id)).toStrictEqual(["m-2", "m-3", "m-4"]);
-	});
-
-	it("is empty when every milestone is done, or there is none", () => {
-		expect(openGoals([milestone(1, { status: "done" })])).toStrictEqual([]);
-		expect(openGoals([])).toStrictEqual([]);
-	});
-});
 
 describe("statusCounts", () => {
 	it("counts every workflow state in its order, zero included, then blocked and live claims", () => {

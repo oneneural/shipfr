@@ -84,7 +84,7 @@ function json(
 	return envelope.data ?? {};
 }
 
-/** The demo project: Atlas, a trip planner, with issues in every state, a milestone, criteria, a blocker, claims and docs. */
+/** The demo project: Atlas, a trip planner, with issues in every state, milestones, criteria, a blocker, claims and docs. */
 function seed(): void {
 	mkdirSync(join(atlas, "docs"), { recursive: true });
 	mkdirSync(shims, { recursive: true });
@@ -127,6 +127,18 @@ function seed(): void {
 		json(["issue", "create", "--title", title as string, ...flags]);
 	for (const id of ["ATL-1", "ATL-2", "ATL-5", "ATL-9"])
 		json(["issue", "edit", id, "--milestone", "m-1"]);
+	// The order of work isn't the order of the numbers: m-3 comes before m-2.
+	json(["milestone", "create", "--title", "Calendar import", "--due", "2027-04-30"]);
+	json(["milestone", "create", "--title", "Offline maps", "--due", "2027-03-12"]);
+	json(["milestone", "create", "--title", "First prototype", "--status", "done"]);
+	json(["milestone", "rank", "m-3", "--before", "m-2"]);
+	for (const [id, milestone] of [
+		["ATL-3", "m-3"],
+		["ATL-6", "m-3"],
+		["ATL-4", "m-2"],
+		["ATL-12", "m-4"],
+	] as const)
+		json(["issue", "edit", id, "--milestone", milestone]);
 
 	// A whole body replaces only the text read (ADR 0035): the revision issue show gives.
 	const read = (json(["issue", "show", "ATL-2"]).issue as { revision: string }).revision;
@@ -261,6 +273,19 @@ const APP_SHOTS: readonly AppShot[] = [
 				.first()
 				.click();
 			await page.getByText("Share a trip by link").first().waitFor();
+		},
+		bar: true,
+	},
+	{
+		name: "milestones",
+		viewport: { width: 1280, height: 860 },
+		cookies: {},
+		open: async (page) => {
+			await page
+				.getByRole("link", { name: /^Milestones/ })
+				.first()
+				.click();
+			await page.getByText("Offline maps").first().waitFor();
 		},
 		bar: true,
 	},

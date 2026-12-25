@@ -33,3 +33,36 @@ export function doneWithOpen(
 export function milestoneRef(milestone: Pick<MilestoneSummary, "id" | "uid">): string | null {
 	return milestone.id ?? milestone.uid;
 }
+
+/** A project's milestones as the app lists them: the ones to work, in order, then the ones done. */
+export interface MilestonesByWork<M> {
+	/** Not marked done, in the project's order. A file whose status can't be read is here, so it never hides. */
+	readonly open: readonly M[];
+	/** Marked done, in the project's order. */
+	readonly done: readonly M[];
+	/** The one being worked: the first in the order whose status is open; null when none is. */
+	readonly current: M | null;
+}
+
+/**
+ * The one rule for how the app lists milestones (SHIP-347.2). `milestones` come in the project's order, as the service
+ * gives them (ADR 0018), with done ones where they were worked; a list of what to work next puts those last.
+ */
+export function byWork<M extends Pick<MilestoneSummary, "status">>(
+	milestones: readonly M[],
+): MilestonesByWork<M> {
+	const open = milestones.filter((milestone) => milestone.status !== "done");
+	return {
+		open,
+		done: milestones.filter((milestone) => milestone.status === "done"),
+		current: open.find((milestone) => milestone.status === "open") ?? null,
+	};
+}
+
+/** The milestones a picker or a filter offers, in that order: open ones, then done ones. */
+export function inWorkOrder<M extends Pick<MilestoneSummary, "status">>(
+	milestones: readonly M[],
+): readonly M[] {
+	const { open, done } = byWork(milestones);
+	return [...open, ...done];
+}
