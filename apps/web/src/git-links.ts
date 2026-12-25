@@ -38,7 +38,7 @@ export function linkRepository(link: GitLinkView): string | null {
 	return link.repository ?? link.remote;
 }
 
-/** Who recorded it: `ship-cl (claude-1) via mcp`; `unknown` when the file doesn't say. */
+/** Who recorded it: `agent-1 (claude-1) via mcp`; `unknown` when the file doesn't say. */
 export function linkAuthor(link: Pick<GitLinkView, "actor" | "agent" | "via">): string {
 	const agent = link.agent === null || link.agent === link.actor ? "" : ` (${link.agent})`;
 	const via = link.via === null ? "" : ` via ${link.via}`;

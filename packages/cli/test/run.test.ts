@@ -3918,7 +3918,10 @@ describe("shipfr issue claim, renew, release and revoke", () => {
 		expect((calls[2]?.[1] ?? {}) as Record<string, unknown>).not.toHaveProperty("holder");
 		const none = await run(["issue", "claim", "ATL-42"], api, { env: { SHIPFR_ACTOR: "" } });
 		expect(none.code).toBe(2);
-		expect(none.stderr).toContain("--actor");
+		expect(none.stderr).toContain("such as --actor agent-1.");
+		const ask = await run(["issue", "ask", "ATL-42", "Which font?"], api);
+		expect(ask.code).toBe(2);
+		expect(ask.stderr).toContain("such as --actor agent-1.");
 	});
 
 	it.each(["30", "30m", "90 minutes", "2h", "24h"])("reads --for %s as minutes", async (given) => {

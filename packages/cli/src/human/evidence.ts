@@ -183,7 +183,7 @@ function commitText(commit: string, check: EvidenceCommitCheck | null): string {
 	return check === null || check.same ? commit : `${commit} (${check.text})`;
 }
 
-/** Who recorded it, with the agent profile and surface: "dana (ship-cl, mcp claude-code)". */
+/** Who recorded it, with the agent profile and surface: "dana (agent-1, mcp claude-code)". */
 function byText(record: Pick<EvidenceView, "actor" | "agent" | "via">): string {
 	const how = [record.agent, record.via].filter((part): part is string => part !== null);
 	return `${record.actor ?? "unknown"}${how.length === 0 ? "" : ` (${how.join(", ")})`}`;

@@ -95,7 +95,11 @@ describe("the delegate key (ADR 0029)", () => {
 			expect(
 				error(await t.api.editIssue({ scope, ref: "ATL-1", delegate: bad })),
 				bad,
-			).toMatchObject({ code: "invalid_input", details: { field: "delegate" } });
+			).toMatchObject({
+				code: "invalid_input",
+				message: expect.stringMatching(/, such as agent-1\.$/),
+				details: { field: "delegate" },
+			});
 		}
 		expect(t.text(ONE)).toBe(original);
 		expect(
@@ -111,6 +115,9 @@ describe("the delegate key (ADR 0029)", () => {
 			"validation.bad_value",
 			"delegate",
 		]);
+		expect(listed.issues[0]?.diagnostics.find((d) => d.key === "delegate")?.message).toContain(
+			"digits and hyphens (agent-1)",
+		);
 	});
 
 	it("filters the list by delegate, any case, and names the filter", async () => {

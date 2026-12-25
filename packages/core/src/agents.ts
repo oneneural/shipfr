@@ -100,7 +100,7 @@ function agentName(given: unknown): Outcome<string> {
 	if (typeof given !== "string" || !AGENT_NAME.test(given)) {
 		return failure(
 			"invalid_input",
-			`${JSON.stringify(given)} is not an agent profile name: use 1 to ${AGENT_LIMITS.name} characters, a lowercase letter, then lowercase letters, digits and -, such as ship-cl.`,
+			`${JSON.stringify(given)} is not an agent profile name: use 1 to ${AGENT_LIMITS.name} characters, a lowercase letter, then lowercase letters, digits and -, such as agent-1.`,
 			{ details: { field: "name", value: given ?? null } },
 		);
 	}

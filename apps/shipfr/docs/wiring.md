@@ -210,7 +210,7 @@ A version already there with the same bytes is a success, so a rerun is safe ([h
 
 ### `scripts/private-refs.ts`
 
-Not a release script: `pnpm lint` runs it. It fails on a private reference in any Markdown or MDX file Git tracks or would add (test fixtures aside), printing `file:line:column  rule  match`. The rules are shapes, so the file names nothing private: a maintainer's agent names, home paths and folders, the organisation's other repositories, email addresses, tracker IDs and process roles (the last two allowed in the ADRs, whose README explains them). Product examples such as `m-1`, `decision-1` and `/Users/dana` are allowlisted there.
+Not a release script: `pnpm lint` runs it. It fails on a private reference in any Markdown or MDX file Git tracks or would add (test fixtures aside), and on an agent name of ours in any file under `packages/*/src` or `apps/*/src`, printing `file:line:column  rule  match`. The rules are shapes, so the file names nothing private: a maintainer's agent names, home paths and folders, the organisation's other repositories, email addresses, tracker IDs and process roles (the last two allowed in the ADRs, whose README explains them). Product examples such as `m-1`, `decision-1` and `/Users/dana` are allowlisted there.
 
 ### `scripts/own-keys.ts`
 
