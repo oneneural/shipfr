@@ -14,6 +14,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - An error or warning can no longer colour or move your terminal through text it repeats. A path, title or other program's message with control characters in it, such as `shipfr project check $'p/a\e[31mX'`, painted the rest of the line; those characters now print as `\u001b` and the like, as reports already did. `--json` is unchanged.
 - `shipfr mcp doctor --client` fails when the client's own entry names an agent profile that doesn't exist, in its `--agent` or as `SHIPFR_AGENT` in its `env`, and says how to fix it. It passed, and `mcp start` then refused the entry. When Claude Code has an entry of one name in more than one scope, the doctor now checks the one Claude Code uses, and with `--agent` it warns when the entry names another agent.
 - A screen reader and voice control name the search page's scope picker by the words on it: "Search", then "In All projects" or "In" and the project. The two words on it ran together where a tool read the page's text, so its name didn't match them.
+- The web app's tab icon is the ShipFR mark with no background, as on shipfr.dev. It was the mark on a dark square.
 
 ## 0.13.0-beta.2 (2026-12-25)
 
