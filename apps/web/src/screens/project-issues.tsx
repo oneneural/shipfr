@@ -484,6 +484,7 @@ export function ProjectIssues({
 		redo: redoText,
 		run: runUndo,
 		report: undoReport,
+		link: undoLink,
 		dismiss: dismissUndo,
 	} = useUndoing(project.uid, states, moveStatus, moveIssue);
 	/** The last move in words, for screen readers (SHIP-289.3). */
@@ -611,18 +612,22 @@ export function ProjectIssues({
 	 * to the issue too, as after a move; a button or the palette keeps its own.
 	 */
 	const undoMove = useCallback(
-		(direction: Direction, focus: boolean): void =>
-			runUndo(direction, (row) => {
-				const key = issueRef(row);
-				setSelected(key);
-				if (!focus) {
-					rows.current.get(key)?.scrollIntoView({ block: "nearest" });
-					return;
-				}
-				focusRow(key);
-				refocus.current = key;
-				keepFocus.current = key;
-			}),
+		(direction: Direction, focus: boolean, turn?: number): void =>
+			runUndo(
+				direction,
+				(row) => {
+					const key = issueRef(row);
+					setSelected(key);
+					if (!focus) {
+						rows.current.get(key)?.scrollIntoView({ block: "nearest" });
+						return;
+					}
+					focusRow(key);
+					refocus.current = key;
+					keepFocus.current = key;
+				},
+				turn,
+			),
 		[runUndo, focusRow],
 	);
 	// The report goes to the live region in the words the page shows, and an old move's words never outlive it.
@@ -1227,7 +1232,8 @@ export function ProjectIssues({
 							{undoReport === null ? null : (
 								<UndoNotice
 									report={undoReport}
-									onRun={(direction) => undoMove(direction, false)}
+									link={undoLink}
+									onRun={(direction, turn) => undoMove(direction, false, turn)}
 									onDismiss={dismissUndo}
 								/>
 							)}
@@ -1575,15 +1581,18 @@ function UndoButtons({
 
 /**
  * What an undo or redo did (SHIP-240), where a bulk edit says what it did: the live region says the same words, so
- * this has no role of its own. It goes by itself, unless it has more to read or holds focus.
+ * this has no role of its own. It goes by itself, unless it has more to read or holds focus. Its link takes the moves it
+ * is about the other way, and shows only while it can; focus the link held then goes to Dismiss.
  */
 function UndoNotice({
 	report,
+	link,
 	onRun,
 	onDismiss,
 }: {
 	report: UndoReport;
-	onRun: (direction: Direction) => void;
+	link: Direction | null;
+	onRun: (direction: Direction, turn: number) => void;
 	onDismiss: () => void;
 }): ReactElement {
 	const box = useRef<HTMLDivElement>(null);
@@ -1595,7 +1604,15 @@ function UndoNotice({
 		}, BULK_DONE_MS);
 		return () => clearInterval(timer);
 	}, [stays, onDismiss]);
-	const back: Direction = report.direction === "undo" ? "redo" : "undo";
+	const { turn } = report;
+	const dismiss = useRef<HTMLButtonElement>(null);
+	const linkFocused = useRef(false);
+	useEffect(() => {
+		// A focused link that goes sends no blur.
+		if (link !== null || !linkFocused.current) return;
+		linkFocused.current = false;
+		dismiss.current?.focus();
+	}, [link]);
 	const Icon = report.failed ? AlertTriangle : UNDO_ICON[report.direction];
 	return (
 		<div
@@ -1621,15 +1638,24 @@ function UndoNotice({
 					</ul>
 				)}
 			</div>
+			{link === null || turn === null ? null : (
+				<button
+					type="button"
+					data-undo-notice-run={link}
+					onClick={() => onRun(link, turn)}
+					onFocus={() => {
+						linkFocused.current = true;
+					}}
+					onBlur={() => {
+						linkFocused.current = false;
+					}}
+					className="rounded-sm underline underline-offset-4 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+				>
+					{link === "redo" ? "Redo" : "Undo"}
+				</button>
+			)}
 			<button
-				type="button"
-				data-undo-notice-run={back}
-				onClick={() => onRun(back)}
-				className="rounded-sm underline underline-offset-4 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
-			>
-				{back === "redo" ? "Redo" : "Undo"}
-			</button>
-			<button
+				ref={dismiss}
 				type="button"
 				onClick={onDismiss}
 				aria-label="Dismiss"

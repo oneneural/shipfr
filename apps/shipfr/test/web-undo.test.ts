@@ -288,6 +288,71 @@ describe.skipIf(browser === null)("undoing a move on the board (SHIP-240)", () =
 		expect(errors()).toStrictEqual([]);
 	});
 
+	it("offers a notice's link only for the moves it is about, never for an older undone one", async () => {
+		const { run, open, errors, show } = await openAtlas();
+		const page = await open();
+		const link = `document.querySelector("[data-undo-notice-run]")?.dataset.undoNoticeRun ?? null`;
+		const inProgress = async (): Promise<void> => {
+			await page.keyboard.press("s");
+			await page.waitForSelector("[data-palette-input]");
+			await page.keyboard.type("In Progress");
+			await page.keyboard.press("Enter");
+		};
+		for (const ref of ["ATL-44", "ATL-45"]) {
+			await page.focus(`[data-issue="${ref}"]`);
+			await page.keyboard.press("x");
+		}
+		await inProgress();
+		await shows(page, `${named("undo")} === "Undo moving 2 issues to In Progress"`);
+		await page.keyboard.press("Escape");
+		await page.focus('[data-issue="ATL-43"]');
+		await inProgress();
+		await shows(page, `${named("undo")} === "Undo moving ATL-43 to In Progress"`);
+		await page.keyboard.press("Control+z");
+		await says(page, "Undid ATL-43's move to In Progress. It's back in To Do.");
+		expect(await js(page, link)).toBe("redo");
+
+		// Someone else moves both of the bulk change's issues: its undo moves nothing, so its notice offers nothing.
+		for (const ref of ["ATL-44", "ATL-45"]) run(["issue", "move", ref, "--to", "todo"], "bob");
+		await column(page, "todo", "ATL-42,ATL-43,ATL-44,ATL-45");
+		await page.click('[data-undo="undo"]');
+		await says(page, "Couldn't undo moving 2 issues to In Progress.");
+		expect(await js(page, link)).toBeNull();
+		// ATL-43's undone move is still the header's to redo, by its name.
+		expect(await js(page, named("redo"))).toBe("Redo moving ATL-43 to In Progress");
+		expect(show("ATL-43").status).toBe("todo");
+		await page.click('[data-undo="redo"]');
+		await says(page, "Moved ATL-43 to In Progress again.");
+		expect(await js(page, link)).toBe("undo");
+
+		// The link takes its own move back, and keeps focus as the way forward again.
+		await page.focus("[data-undo-notice-run]");
+		await page.keyboard.press("Enter");
+		await says(page, "Undid ATL-43's move to In Progress. It's back in To Do.");
+		await shows(page, `document.activeElement?.dataset.undoNoticeRun === "redo"`);
+		expect(show("ATL-43").status).toBe("todo");
+
+		// The same the other way: a bulk change undone, moved by someone else, then redone from the notice.
+		for (const ref of ["ATL-44", "ATL-45"]) {
+			await page.focus(`[data-issue="${ref}"]`);
+			await page.keyboard.press("x");
+		}
+		await inProgress();
+		await shows(page, `${named("undo")} === "Undo moving 2 issues to In Progress"`);
+		await page.keyboard.press("Escape");
+		await page.click('[data-undo="undo"]');
+		await says(page, "Undid moving 2 issues to In Progress. They're back where they were.");
+		await page.focus("[data-undo-notice-run]");
+		for (const ref of ["ATL-44", "ATL-45"]) run(["issue", "move", ref, "--to", "review"], "bob");
+		await column(page, "review", "ATL-9,ATL-44,ATL-45");
+		await page.keyboard.press("Enter");
+		await says(page, "Couldn't redo moving 2 issues to In Progress.");
+		expect(await js(page, link)).toBeNull();
+		// The link is gone, so focus is on the notice's Dismiss, not lost.
+		await shows(page, `document.activeElement?.getAttribute("aria-label") === "Dismiss"`);
+		expect(errors()).toStrictEqual([]);
+	});
+
 	it("never writes over another page's move: it says who moved the issue, or what changed, and writes nothing", async () => {
 		const { run, open, errors, show, cli } = await openAtlas();
 		const first = await open();

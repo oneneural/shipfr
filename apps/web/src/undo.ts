@@ -110,11 +110,14 @@ export const history = {
 		const rest = from.filter((each) => each !== entry);
 		return [direction === "undo" ? { ...now, done: rest } : { ...now, undone: rest }, entry];
 	},
-	/** Puts an entry on top of what can be undone (`undo`) or redone (`redo`). */
+	/** Puts an entry back among what can be undone (`undo`), in its turn, or on top of what can be redone (`redo`). */
 	put: (now: MoveHistory, onto: Direction, entry: MoveEntry): MoveHistory => {
 		if (entry.steps.length === 0) return now;
 		return onto === "undo"
-			? { ...now, done: [...now.done, entry].slice(-UNDO_STEPS) }
+			? {
+					...now,
+					done: [...now.done, entry].sort((a, b) => a.turn - b.turn).slice(-UNDO_STEPS),
+				}
 			: { ...now, undone: [...now.undone, entry] };
 	},
 	/** An issue that is no longer where the page's moves left it: none of them can be taken back or made again. */
@@ -253,6 +256,18 @@ export interface UndoReport {
 	readonly details: readonly string[];
 	/** Some issue stayed where it was. */
 	readonly failed: boolean;
+	/** The move it is about (its entry's `turn`), for the notice to take the other way; null when nothing moved. */
+	readonly turn: number | null;
+}
+
+/**
+ * What the report's notice offers: the other direction, while the move the report is about is what that direction
+ * takes next. Null when nothing moved, or when another move is next: the link never acts on a move it doesn't name.
+ */
+export function reportLink(report: UndoReport, now: MoveHistory): Direction | null {
+	const back: Direction = report.direction === "undo" ? "redo" : "undo";
+	const next = (back === "undo" ? now.done : now.undone).at(-1);
+	return report.turn !== null && next?.turn === report.turn ? back : null;
 }
 
 /** An issue of a run that stayed where it was. */
@@ -283,7 +298,7 @@ export function undoReport(
 	const left = landed.map(leftText).filter((text): text is string => text !== null);
 	const details = [...left, ...stayed.map((each) => [each.message, ...each.reasons].join(" "))];
 	const failed = stayed.length > 0;
-	const base = { direction, details, failed };
+	const base = { direction, details, failed, turn: landed.length === 0 ? null : entry.turn };
 	const only = entry.steps.length === 1 ? landed[0] : undefined;
 	if (only !== undefined) {
 		const home = inWords(only.from.status, states);
@@ -408,22 +423,24 @@ export function movesOnTheirWay(): boolean {
 /**
  * What an undo or redo asked for now goes on: `take` waits for every move on its way and takes the entry out of the
  * history, or answers null when there is none. An undo asked for while moves are on their way is the last made one's:
- * if the service refuses that move, the undo does nothing, never an older move's.
+ * if the service refuses that move, the undo does nothing, never an older move's. With `turn`, it is that move's and no
+ * other's: a report's link names one.
  */
 export function askMove(
 	projectUid: string,
 	direction: Direction,
+	turn?: number,
 ): { readonly take: () => Promise<MoveEntry | null> } {
 	const sending = [...inFlight];
 	const own =
-		direction === "undo"
+		direction === "undo" && turn === undefined
 			? sending.findLast((each) => each.projectUid === projectUid && !each.taken)
 			: undefined;
 	if (own !== undefined) own.taken = true;
 	return {
 		take: async () => {
 			await Promise.all(sending.map((each) => each.answered));
-			return takeMove(projectUid, direction, own?.turn);
+			return takeMove(projectUid, direction, turn ?? own?.turn);
 		},
 	};
 }

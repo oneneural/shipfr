@@ -18,6 +18,7 @@ import {
 	moveText,
 	placeBack,
 	type Reversal,
+	reportLink,
 	reversed,
 	type Stayed,
 	type UndoReport,
@@ -35,10 +36,17 @@ export interface Undoing {
 	readonly redo: string | null;
 	/**
 	 * Takes the last move back, or makes the last undone one again, once the moves on their way are answered.
-	 * `started` hears which issue it is about to move, when it is one, before the page shows it.
+	 * `started` hears which issue it is about to move, when it is one, before the page shows it. With `turn`, it is
+	 * that move and no other.
 	 */
-	readonly run: (direction: Direction, started?: (row: IssueListItem) => void) => void;
+	readonly run: (
+		direction: Direction,
+		started?: (row: IssueListItem) => void,
+		turn?: number,
+	) => void;
 	readonly report: UndoReport | null;
+	/** What the report's notice offers to do with the moves it is about, or null (`reportLink`). */
+	readonly link: Direction | null;
 	readonly dismiss: () => void;
 }
 
@@ -77,6 +85,11 @@ export function useUndoing(
 	}, [projectUid, moves.made]);
 	const latest = useRef({ states, moveStatus, moveRank });
 	latest.current = { states, moveStatus, moveRank };
+
+	// While a run has its moves out of the history the link stays as it was, so it keeps the focus it was pressed with.
+	const running = useRef(false);
+	const link = useRef<Direction | null>(null);
+	if (!running.current) link.current = report === null ? null : reportLink(report, moves);
 
 	/** Moves one issue from where `step` left it to where it goes. */
 	const go = useCallback(
@@ -117,12 +130,13 @@ export function useUndoing(
 	);
 
 	const run = useCallback(
-		(direction: Direction, started?: (row: IssueListItem) => void): void => {
+		(direction: Direction, started?: (row: IssueListItem) => void, turn?: number): void => {
 			const before = queue;
 			queue = (async () => {
 				// Asked now, while it is known which move on its way this is for; taken in turn.
-				const asked = askMove(projectUid, direction);
+				const asked = askMove(projectUid, direction, turn);
 				await before.catch(() => undefined);
+				running.current = true;
 				const entry = await asked.take();
 				if (entry === null) return;
 				const made = movesMade();
@@ -166,13 +180,17 @@ export function useUndoing(
 					const kept = history.put(now, direction, { ...entry, steps: unsent });
 					if (direction === "redo") return history.put(kept, "undo", { ...entry, steps: next });
 					// A move made meanwhile is the last one: nothing is redone over it.
-					return kept.made === made ? history.put(kept, "redo", { ...entry, steps: next }) : kept;
+					const newer = kept.made !== made || kept.done.some((each) => each.turn > entry.turn);
+					return newer ? kept : history.put(kept, "redo", { ...entry, steps: next });
 				});
+				running.current = false;
 				// One issue's refusal is said where a move's is: under its card, or above the list.
 				setReport(
 					said ? null : undoReport(direction, entry, landed, stayed, exact, latest.current.states),
 				);
-			})();
+			})().finally(() => {
+				running.current = false;
+			});
 		},
 		[queryClient, projectUid, go],
 	);
@@ -188,6 +206,7 @@ export function useUndoing(
 		redo: next("redo"),
 		run,
 		report,
+		link: link.current,
 		dismiss,
 	};
 }

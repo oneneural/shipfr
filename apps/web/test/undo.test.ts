@@ -17,6 +17,7 @@ import {
 	NO_MOVES,
 	placeBack,
 	reopens,
+	reportLink,
 	reversed,
 	takeMove,
 	UNDO_STEPS,
@@ -158,6 +159,20 @@ describe("the page's moves", () => {
 		for (const each of asked) taken.push((await each.take())?.steps[0]?.issue);
 		expect(taken).toStrictEqual(["B", "A"]);
 		expect(takeMove("p", "undo")?.steps[0]?.issue).toBe("C");
+	});
+
+	it("gives a report's link its own move, whatever was made or is on its way since", async () => {
+		beginMove("p").landed([status("A", "todo", "review")]);
+		const own = takeMove("p", "undo") as MoveEntry;
+		changeMoves("p", (now) => history.put(now, "undo", own));
+		const later = beginMove("p");
+		const asked = askMove("p", "undo", own.turn);
+		later.landed([status("B", "todo", "review")]);
+		expect((await asked.take())?.steps[0]?.issue).toBe("A");
+		expect(await askMove("p", "undo", own.turn).take()).toBeNull();
+		// Put back, it keeps its place under the newer one.
+		changeMoves("p", (now) => history.put(now, "undo", own));
+		expect(takeMove("p", "undo")?.steps[0]?.issue).toBe("B");
 	});
 
 	it("never gives or changes another project's moves", () => {
@@ -319,6 +334,36 @@ describe("what an undo says", () => {
 		expect(report("undo", status("ATL-41", "todo", "done")).details).toStrictEqual([]);
 	});
 
+	it("offers the other way only for the moves it is about, in both directions", () => {
+		const older = entry(status("C", "todo", "done"));
+		const both = entry(status("A", "todo", "done"), status("B", "todo", "done"));
+		const why = {
+			message: "dana moved B to Review since, so the undo didn't move it.",
+			reasons: [],
+		};
+		const now = (done: MoveEntry[], undone: MoveEntry[]) => ({ ...NO_MOVES, done, undone });
+		for (const [direction, back] of [
+			["undo", "redo"],
+			["redo", "undo"],
+		] as const) {
+			const next = (entries: MoveEntry[]) =>
+				direction === "undo" ? now([], entries) : now(entries, []);
+			const all = undoReport(direction, both, both.steps, [], true, states);
+			expect(reportLink(all, next([older, both]))).toBe(back);
+			// Some landed: the link takes those back, which are what the history holds of the move.
+			const some = undoReport(direction, both, both.steps.slice(0, 1), [why], true, states);
+			expect(reportLink(some, next([older, { ...both, steps: both.steps.slice(0, 1) }]))).toBe(
+				back,
+			);
+			// None did, or another move is next, or nothing is: no link.
+			const none = undoReport(direction, both, [], [why, why], true, states);
+			expect(reportLink(none, next([older]))).toBeNull();
+			expect(reportLink(none, next([both]))).toBeNull();
+			expect(reportLink(all, next([older]))).toBeNull();
+			expect(reportLink(all, next([]))).toBeNull();
+		}
+	});
+
 	it("counts several issues, and lists each that stayed with why", () => {
 		const a = status("A", "todo", "done");
 		const b = status("B", "review", "done");
@@ -328,6 +373,7 @@ describe("what an undo says", () => {
 			message: "Undid moving 2 issues to Done. They're back where they were.",
 			details: [],
 			failed: false,
+			turn: both.turn,
 		});
 		const why = {
 			message: "dana moved B to To Do since, so the undo didn't move it.",
@@ -338,6 +384,7 @@ describe("what an undo says", () => {
 			message: "Undid moving 1 of 2 issues to Done. It's back where it was.",
 			details: [why.message],
 			failed: true,
+			turn: both.turn,
 		});
 		expect(undoReport("undo", both, [], [why, why], true, states).message).toBe(
 			"Couldn't undo moving 2 issues to Done.",
