@@ -21,6 +21,7 @@ import type { SourceRead } from "./ports.ts";
 import { isRank } from "./rank.ts";
 import { suspectedInSource } from "./secret-writes.ts";
 import { validateIssue } from "./validate-issue.ts";
+import { isStateSlug } from "./values.ts";
 
 export const ISSUES_FOLDER = ".shipfr/issues";
 
@@ -49,7 +50,7 @@ export interface IssueFile {
 	readonly duplicate?: LinkEntry | null;
 }
 
-/** A frozen parse's views, each for the file name and workflow states it was checked with. */
+/** A frozen parse's views, each for the file name and the project it was checked with, and the workflow states. */
 interface KeptViews {
 	readonly revision: string;
 	readonly views: {
@@ -62,14 +63,14 @@ interface KeptViews {
 	}[];
 }
 
-/** At most this many views of one parse are kept: one per workflow it was checked against, most recent last. */
+/** At most this many views of one parse are kept, most recent last: most have one, whatever asked (`servesStates`). */
 const VIEWS_PER_PARSE = 4;
 
 /**
  * The views of parses that can't change. A content reader may give back the same frozen parse while a file's bytes
  * are the same (the store does); a view depends only on that parse, the file name, the project's uid, the states and
- * the time the file was changed, so it is checked once per revision and reused. A view is kept only as long as its
- * parse is.
+ * the time the file was changed, so it is checked once per revision and reused, by the reads that know the workflow
+ * and those that don't (the watcher, the search index, backlinks) alike. A view is kept only as long as its parse is.
  */
 const kept = new WeakMap<object, KeptViews>();
 
@@ -105,7 +106,7 @@ export function viewIssue(
 		(entry) =>
 			entry.name === name &&
 			entry.home === home &&
-			sameStates(entry.states, wanted) &&
+			servesStates(entry, wanted) &&
 			entry.credentials === joined,
 	)?.view;
 	if (view === undefined) {
@@ -124,6 +125,20 @@ export function viewIssue(
 		...view,
 		detail: Object.freeze({ ...view.detail, updated_at: read.modifiedAt }),
 	});
+}
+
+/**
+ * Whether a kept view is also the view for the `wanted` states (SHIP-148.6). The states only decide whether `status` is
+ * accepted, so a view that has its status, which `wanted` accepts too, is the same view; keeping a second one would
+ * hold every issue twice. One without its status serves only the states it was checked with.
+ */
+function servesStates(
+	{ states, view }: { readonly states: readonly string[] | null; readonly view: IssueFile },
+	wanted: readonly string[] | null,
+): boolean {
+	const { status } = view.detail;
+	if (status === null) return sameStates(states, wanted);
+	return wanted === null ? isStateSlug(status) : wanted.includes(status);
 }
 
 function sameStates(a: readonly string[] | null, b: readonly string[] | null): boolean {

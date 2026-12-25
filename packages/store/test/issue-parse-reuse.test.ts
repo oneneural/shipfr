@@ -9,7 +9,10 @@ import {
 	writeFileSync,
 } from "node:fs";
 import { join } from "node:path";
+import { setFlagsFromString } from "node:v8";
+import { runInNewContext } from "node:vm";
 import type { SourceRead } from "@shipfr/core";
+import { parseSource } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
 import { createFileContentStore } from "../src/index.ts";
 import { createParseCache } from "../src/parse-cache.ts";
@@ -197,9 +200,9 @@ describe("reusing an issue file's parse", () => {
 	});
 });
 
-describe("the parse cache's bound", () => {
-	const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
+const bytes = (text: string): Uint8Array => new TextEncoder().encode(text);
 
+describe("the parse cache's bound", () => {
 	it("never holds more bytes than its bound, or a file larger than it", () => {
 		const one = bytes(issue("One"));
 		const cache = createParseCache(one.length * 10);
@@ -216,5 +219,65 @@ describe("the parse cache's bound", () => {
 		const longer = bytes(issue("A much longer title"));
 		cache.parse("/p/1.md", longer);
 		expect(cache.size()).toStrictEqual({ entries: 1, bytes: longer.length });
+	});
+});
+
+// SHIP-148.6: V8 makes a slice of a string share the whole string's memory, so one kept field cut from a file's text
+// keeps the whole text. Here each file has a long comment no field holds, so what the kept parses hold shows it.
+describe("the memory a kept parse holds", () => {
+	const FILES = 40;
+	const COMMENT = 256 * 1024;
+	const long = "a value long enough that V8 slices it rather than copying it";
+
+	const heapUsed = (): number => {
+		setFlagsFromString("--expose-gc");
+		const gc = runInNewContext("gc") as () => void;
+		gc();
+		gc();
+		return process.memoryUsage().heapUsed;
+	};
+
+	const file = (n: number, front: string, body: string): Uint8Array =>
+		new TextEncoder().encode(`---\n# ${String(n).padEnd(COMMENT, "x")}\n${front}\n---\n${body}`);
+
+	it.each([
+		["the body", `id: ATL-1`, `\n${long}\n`],
+		["a plain value", `title: ${long}`, ""],
+		["a quoted value", `title: "${long}"`, ""],
+		["a value inside a list of mappings", `related:\n  - issue_uid: ${long}`, ""],
+		["a block value", `title: |\n  ${long}\n  ${long}`, ""],
+		["a key", `${long.replaceAll(" ", "_")}: 1`, ""],
+		["a malformed file's diagnostics", `${long.replaceAll(" ", "_")}: 1\n`.repeat(2).trimEnd(), ""],
+	])("is not its file's whole text: %s", (_name, front, body) => {
+		const cache = createParseCache(FILES * COMMENT * 2);
+		cache.parse("/p/warm-up.md", file(0, front, body));
+		const before = heapUsed();
+		for (let n = 0; n < FILES; n++) cache.parse(`/p/${n}.md`, file(n, front, body));
+		const held = heapUsed() - before;
+		expect(cache.size().entries).toBe(FILES + 1);
+		// Kept whole, the texts are 10 MB.
+		expect(held).toBeLessThan((FILES * COMMENT) / 5);
+	});
+
+	it("gives the same parse as the file's own, whatever its values", () => {
+		const text = [
+			"---",
+			"schema_version: 1",
+			'title: "Ünïcode, 日本語 and \\uD83D\\uDE00"',
+			"numbers: [1, -0.0, 1.5, .nan, .inf]",
+			"nothing: null",
+			"flag: true",
+			"nested: { a: [{ b: c }], __proto__: x }",
+			"shared: &s [one, two]",
+			"again: *s",
+			"---",
+			"",
+			"Bödy.\r\n",
+		].join("\n");
+		for (const each of [text, text.replace("flag: true", "flag: [")]) {
+			const source = createParseCache().parse("/p/1.md", bytes(each));
+			expect(source).toStrictEqual(parseSource(bytes(each)));
+			expect(Object.isFrozen(source)).toBe(true);
+		}
 	});
 });

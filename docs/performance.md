@@ -186,7 +186,7 @@ A heap snapshot of the idle service on the full fixture (2026-12-07, the release
 - The live heap, about 64 MB: about 16 MB of parsed issues and their views (10,000 issues, kept so a read checks only what changed, [Issue reads](#issue-reads)); 11.5 MB of issue file texts, which those parses keep alive because each field is a slice of its file's text; 8.6 MB of the bundle's own source, which V8 held in two bytes a character because the bundle had non-ASCII characters (one byte [since](#the-bundles-source)); 10 MB of compiled code; the rest Node's own.
 - The other 110 MB of the settled RSS is outside the V8 heap: Node and V8 themselves, native memory such as SQLite's, and 60 MB of mapped files (the Node binary and its libraries).
 
-Nothing is over the budget. One saving left is a task of its own: issue parses that don't keep their file's text (up to 11 MB here, growing with the issues).
+Nothing is over the budget. Since that snapshot the bundle's source takes less, and so do the issues, below.
 
 #### The bundle's source
 
@@ -211,6 +211,24 @@ PSS counts a page several processes share in parts, so it depends on what else r
 Every process start pays about 1 ms for it.
 In paired runs of `shipfr --version` (2026-12-25, load 1.2 to 1.5) the ASCII bundle took 0.9 to 1.4 ms longer with the compile cache, about 107 ms in all, and 1.6 ms longer without it, about 159 ms.
 Dropping JSDoc alone saves 1.2 ms, and the escapes alone, the source still in two bytes, change nothing measurable: the one-byte source is what costs, more than the smaller file gives back.
+
+#### The issues' parses and views
+
+Until 2026-12-25 each kept parse held its file's whole text, and core kept two checked views of every issue: one for the lists, which know the workflow, and one for the watcher, the search index and backlinks, which don't.
+Now a kept parse has its own strings, and one view serves both ([ADR 0006](adr/0006-watching-project-files.md#2026-12-25-a-kept-parse-has-its-own-strings-and-one-view-ship-1486)).
+Measured that day on the same machine, release bundles of main before and after this change, neither ASCII yet, their services side by side on the full fixture, with a third that had the parses' change alone: five rounds, load 1.8 to 2.8, medians in MB of 2^20 bytes.
+The idle figure in the [results](#results) is from before this change.
+
+| Idle, after a cold start, the board and the first searches | Before | After |
+| --- | ---: | ---: |
+| RSS / PSS, where `pnpm bench` measures idle (3 s after the first searches) | 342 / 291 MB | 310 / 261 MB |
+| RSS / PSS, 20 s after that | 332 / 283 MB | 302 / 251 MB |
+| RSS / PSS, after a full garbage collection | 212 / 163 MB | 187 / 137 MB |
+| `heapUsed` after it | 78.4 MB | 62.5 MB |
+
+- Of the 16 MB less heap, 4 MB is the text: 9.0 MB of the fixture's 11.9 MB of issue text is bodies, which are kept anyway. The other 12 MB is the second view.
+- No read got slower: at the service, issue show, the lists, a document with its backlinks, edit and create are the same within noise, and so are the first searches after a start. The first list of 1,000 issues after a start went from 72 to 46 ms, since it uses the view the watcher made.
+- What holds the heap now: about 37 MB is the 10,000 issues' parses (23 MB, 9 MB of it their bodies) and views (14 MB). About 12 MB is compiled code, and the rest what Node and the libraries set up. `heapUsed` leaves out the bundle's own source.
 
 ### Doctor
 

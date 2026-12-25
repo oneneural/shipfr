@@ -694,6 +694,7 @@ None of these ever runs `log` or `fetch`, or reaches a remote.
   A missing `issues/` folder lists as empty.
   Every read reads the file's bytes again. The content store keeps the parse of each issue file it read and gives it again only when the bytes just read have the same revision, so an edit outside ShipFR is always parsed, whatever its size, times or inode.
   Kept parses are frozen, and bounded by the bytes of their files (16 MiB, `parse-cache.ts`), least recently used going first: the 19.7 fixture's 10,000 issues are about 11.6 MB.
+  Each is a copy with its own strings, so it doesn't keep its file's whole text in memory.
 - **Documents**: a mount's path is resolved to its real path and must stay inside the project root's.
   A walk lists folders in name order (names in NFC), enters each real folder once (so a link cycle ends), and follows a symbolic link only while its target stays inside the mount; a link to a file outside is reported, never read.
   Only regular files count; a pipe is never opened.
