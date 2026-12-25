@@ -28,7 +28,7 @@ import type {
 } from "./ports.ts";
 import { DESCRIPTOR_FILE, entryOf, viewProject } from "./project-view.ts";
 import { type FileOwner, upgradeErrors } from "./upgrade-rules.ts";
-import { decorate, gateWrite } from "./worktree.ts";
+import { decorate, gateWrite, withWriteLock } from "./worktree.ts";
 import { archivedError, unavailableError } from "./writable.ts";
 
 // `shipfr project upgrade` (ADR 0032, "Format upgrades", calls 8 and 9): each file's `schema_version` is read, the steps
@@ -141,10 +141,7 @@ export async function upgradeProject(
 		]);
 	}
 	const planRevision = ask.planRevision as string;
-	return ports.locks.withProjectLock(project.uid, async () => {
-		// A paused project writes nothing and settles no journal entry (ADR 0008).
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		// Read again under the lock: another writer may have changed the descriptor since it was resolved.
 		const current = await viewProject(ports.content, entryOf(project));
 		const again = checkUpgradable(current);

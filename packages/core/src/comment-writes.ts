@@ -30,7 +30,7 @@ import type {
 import { entryOf, viewProject } from "./project-view.ts";
 import { wholeSeconds } from "./time.ts";
 import { isSingleLine } from "./values.ts";
-import { decorate, gateWrite } from "./worktree.ts";
+import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 
 interface CommentPorts {
@@ -80,10 +80,7 @@ export async function addComment(
 					// The author is not compared: a resend after a reconnect may come from a new session.
 					input: { ref: input.ref, body: input.body, idempotency_key: key.value },
 				};
-	return ports.locks.withProjectLock(project.uid, async () => {
-		// A paused project writes nothing and settles no journal entry (ADR 0008).
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		return decorate(
 			await journaledWrite<CommentAdd>(ports, project, "comment.add", keyed, async (session) => {
 				// Read again under the lock: another writer may have changed the project since it was resolved.

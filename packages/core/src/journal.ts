@@ -51,7 +51,7 @@ import { createdRelease } from "./release-views.ts";
 import { isToTell, settleRename } from "./rename-plan.ts";
 import { checkWrittenText, policyOf, type SecretPolicy } from "./secret-writes.ts";
 import { createdView } from "./view-reads.ts";
-import { gateWrite } from "./worktree.ts";
+import { withGate } from "./worktree.ts";
 
 interface JournalPorts {
 	readonly content: ContentStore;
@@ -98,15 +98,10 @@ export interface WriteSession {
 }
 
 /**
- * Runs a dry run of a write (SHIP-300.6), outside the project lock (`unlocked`), with a session that writes nothing:
+ * Runs a dry run of a write (SHIP-300.6), outside the project lock (`withWriteLock`), with a session that writes nothing:
  * interrupted writes are neither settled nor dropped (the blocked ones are read, so the dry run refuses what the write
  * would), no key is taken, and an attempt to begin a write throws, so a dry run that reached the writer fails loudly.
  */
-/** `withProjectLock`'s shape for a dry run, which takes no lock. */
-export function unlocked<T>(_projectUid: string, work: () => Promise<T>): Promise<T> {
-	return work();
-}
-
 export async function dryRunWrite<T>(
 	ports: Pick<JournalPorts, "runtime">,
 	project: ProjectDetail,
@@ -370,9 +365,9 @@ export async function settleOnStart(ports: Ports): Promise<readonly StartSettle[
 				continue;
 			}
 			results.push(
-				await ports.locks.withProjectLock(uid, async (): Promise<StartSettle> => {
+				await withGate(ports, project, async (check): Promise<StartSettle> => {
 					// A paused project writes nothing and settles nothing (ADR 0008).
-					const gate = await gateWrite(ports, project);
+					const gate = await check();
 					if (!gate.ok) return { ...skipped(gate.error.message), project: shown };
 					const { settled, blocked, warnings, toTell } = await settleInterrupted(ports, project);
 					// The service's log is where these are told when it settles them as it starts. One that can't be

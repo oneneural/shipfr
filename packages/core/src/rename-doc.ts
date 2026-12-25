@@ -22,7 +22,7 @@ import {
 	type RenameEntryPlan,
 	reportRename,
 } from "./rename-plan.ts";
-import { decorate, gateWrite } from "./worktree.ts";
+import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectReadable, checkProjectWritable } from "./writable.ts";
 import { type DocWritePorts, invalid } from "./write-docs.ts";
 
@@ -75,9 +75,7 @@ export async function renameDoc(
 		});
 	}
 
-	return ports.locks.withProjectLock(project.uid, async () => {
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		const written = await journaledWrite<DocRenameResult>(
 			ports,
 			project,

@@ -137,7 +137,7 @@ import { upgradeNote, upgradeProject } from "./upgrade.ts";
 import { showWorkflow, useWorkflow, validateWorkflow } from "./use-workflow.ts";
 import { listViews, showView } from "./view-reads.ts";
 import { editView, removeView, saveView } from "./view-writes.ts";
-import { decorate, gateWrite, readWarnings } from "./worktree.ts";
+import { decorate, gateWrite, readWarnings, withGate, withWriteLock } from "./worktree.ts";
 import { archivedError, checkProjectReadable } from "./writable.ts";
 import { createDoc, updateDoc } from "./write-docs.ts";
 
@@ -427,8 +427,8 @@ function buildShipfr(ports: Ports): Shipfr {
 					case "release":
 					case "revoke":
 						return inProject(scope, "read", (project) =>
-							ports.locks.withProjectLock(project.uid, async () => {
-								const gate = await gateWrite(ports, project);
+							withGate(ports, project, async (check) => {
+								const gate = await check();
 								// A control is answered in the ended attempt's file, which a paused project doesn't write: the release
 								// is refused rather than dropping the fact, and works without --control (ADR 0008, ADR 0030).
 								if (!gate.ok && request.control !== undefined) {
@@ -457,9 +457,7 @@ function buildShipfr(ports: Ports): Shipfr {
 						return inProject(scope, "write", async (project) => {
 							const prepared = await prepareStart(request, scope.cwd, start);
 							if (!prepared.ok) return prepared;
-							return ports.locks.withProjectLock(project.uid, async () => {
-								const gate = await gateWrite(ports, project);
-								if (!gate.ok) return gate;
+							return withWriteLock(ports, project, async (gate) => {
 								const opening = openingOf(project, prepared.value);
 								if (!opening.ok) return opening;
 								return decorate(
@@ -668,9 +666,7 @@ function buildShipfr(ports: Ports): Shipfr {
 								retry_of: _retry,
 								...rest
 							} = ask;
-							return ports.locks.withProjectLock(project.uid, async () => {
-								const gate = await gateWrite(ports, project);
-								if (!gate.ok) return gate;
+							return withWriteLock(ports, project, async (gate) => {
 								const opening = openingOf(project, prepared.value);
 								if (!opening.ok) return opening;
 								return decorate(
@@ -1101,9 +1097,7 @@ function buildShipfr(ports: Ports): Shipfr {
 						true,
 					);
 					if (!prepared.ok) return prepared;
-					return ports.locks.withProjectLock(project.uid, async () => {
-						const gate = await gateWrite(ports, project);
-						if (!gate.ok) return gate;
+					return withWriteLock(ports, project, async (gate) => {
 						const opening = openingOf(project, prepared.value);
 						if (!opening.ok) return opening;
 						return decorate(
@@ -1177,9 +1171,7 @@ function buildShipfr(ports: Ports): Shipfr {
 		resumeExecution: ({ scope, ...input }) =>
 			guard(() =>
 				inProject(scope, "write", (project) =>
-					ports.locks.withProjectLock(project.uid, async () => {
-						const gate = await gateWrite(ports, project);
-						if (!gate.ok) return gate;
+					withWriteLock(ports, project, async (gate) => {
 						return noticed(
 							project,
 							input.holder,
@@ -1194,9 +1186,7 @@ function buildShipfr(ports: Ports): Shipfr {
 				inProject(scope, "write", async (project) => {
 					const place = await placeOf(input, scope.cwd, "checkout");
 					if (!place.ok) return place;
-					return ports.locks.withProjectLock(project.uid, async () => {
-						const gate = await gateWrite(ports, project);
-						if (!gate.ok) return gate;
+					return withWriteLock(ports, project, async (gate) => {
 						return noticed(
 							project,
 							input.holder,
@@ -1214,9 +1204,7 @@ function buildShipfr(ports: Ports): Shipfr {
 				inProject(scope, "write", async (project) => {
 					const place = await placeOf(input, scope.cwd, "checkout");
 					if (!place.ok) return place;
-					return ports.locks.withProjectLock(project.uid, async () => {
-						const gate = await gateWrite(ports, project);
-						if (!gate.ok) return gate;
+					return withWriteLock(ports, project, async (gate) => {
 						return noticed(
 							project,
 							input.holder,
@@ -1239,9 +1227,7 @@ function buildShipfr(ports: Ports): Shipfr {
 							? success({ kind: "none", warnings: [] })
 							: await placeOf({ folder }, scope.cwd, "always");
 					if (!place.ok) return place;
-					return ports.locks.withProjectLock(project.uid, async () => {
-						const gate = await gateWrite(ports, project);
-						if (!gate.ok) return gate;
+					return withWriteLock(ports, project, async (gate) => {
 						return decorate(
 							await submitIssue(ports, project, input, place.value),
 							gate.value,
@@ -1669,6 +1655,7 @@ function onceEach(git: GitReader): GitReader {
 			}
 			return read;
 		},
+		headMark: (folder) => git.headMark(folder),
 		origin: (folder) => git.origin(folder),
 		checkout: (folder, base) => git.checkout(folder, base),
 		commit: (folder, commit) => git.commit(folder, commit),

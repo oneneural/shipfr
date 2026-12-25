@@ -36,7 +36,7 @@ import {
 	resolveWorkflow,
 	viewWorkflow,
 } from "./workflow.ts";
-import { decorate, gateWrite } from "./worktree.ts";
+import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectWritable, unavailableError } from "./writable.ts";
 
 interface UsePorts {
@@ -142,9 +142,7 @@ export async function useWorkflow(
 					input: { ...submitted, idempotency_key: key.value },
 				};
 
-	return ports.locks.withProjectLock(project.uid, async () => {
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		const written = await journaledWrite<WorkflowUse>(
 			ports,
 			project,

@@ -14,7 +14,7 @@ import { interrupted, isDocumentWrite, journaledWrite } from "./journal.ts";
 import { limitsOf } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
 import { entryOf, viewProject } from "./project-view.ts";
-import { decorate, gateWrite } from "./worktree.ts";
+import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 import { answer, type DocWritePorts, invalid, readOnly, stale, tooLarge } from "./write-docs.ts";
 
@@ -82,9 +82,7 @@ export async function appendDoc(
 				};
 	const wanted = expected.value ?? "";
 
-	return ports.locks.withProjectLock(project.uid, async () => {
-		const gate = await gateWrite(ports, project);
-		if (!gate.ok) return gate;
+	return withWriteLock(ports, project, async (gate) => {
 		const written = await journaledWrite<DocAppendResult>(
 			ports,
 			project,

@@ -21,6 +21,7 @@ The index of core's rules: what each does, the file in `src/` that holds it, and
   The outcome's `worktree` names the work tree it ran in.
   Reads of a project whose registered checkout is off its recorded home branch carry `project.branch_switched` (`project.git_unavailable` when Git can't tell);
   `createIssue` and `editIssue` check it under the project lock before the write journal, and `claimIssue` and `renewClaim` before their transaction, failing with `conflict.branch_switched` or `store.git_unavailable`; release and revoke are never refused.
+  Every gated write goes through `withWriteLock` (or `withGate`, for one that goes on when refused), which asks Git before the lock and compares HEAD's mark (`GitReader.headMark`) under it: the same mark keeps Git's answer, another one asks again, and without one Git is asked under the lock ([ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md#2026-12-25-git-is-asked-before-the-project-lock-ship-401)).
   The first such call on an entry with no record records the branch checked out (registry lock inside the project lock), with `project.home_branch_recorded`; on a detached HEAD it is refused instead.
   Reads never record it.
 - **Registering**: the root is the nearest folder at or above the path that holds `.shipfr/project.md`, like Git.

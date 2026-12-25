@@ -72,7 +72,6 @@ import {
 	isMilestoneWrite,
 	isReleaseWrite,
 	journaledWrite,
-	unlocked,
 	type WriteSession,
 } from "./journal.ts";
 import { loadMilestones, resolveMilestone } from "./milestones.ts";
@@ -131,7 +130,7 @@ import { planSectionWrite } from "./sections.ts";
 import { planTaskItem } from "./task-items.ts";
 import { wholeSeconds } from "./time.ts";
 import { checkWorkflowValid, readWorkflow, statesOf } from "./workflow.ts";
-import { decorate, gateWrite } from "./worktree.ts";
+import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 
 /** A full revision, or `sha256:` and at least the first 12 hex digits of one, as `issue show` prints it. */
@@ -365,12 +364,10 @@ async function editOne(
 				};
 
 	// A dry run reads as `issue show` does, without the lock (whose file it would create); the write checks again.
-	return (dryRun ? unlocked : ports.locks.withProjectLock.bind(ports.locks))(
-		project.uid,
-		async () => {
-			// A paused project writes nothing and settles no journal entry (ADR 0008).
-			const gate = await gateWrite(ports, project, undefined, dryRun);
-			if (!gate.ok) return gate;
+	return withWriteLock(
+		ports,
+		project,
+		async (gate) => {
 			const write = (
 				run: (session: WriteSession) => Promise<Outcome<IssueEdit>>,
 			): Promise<Outcome<IssueEdit>> =>
@@ -1071,6 +1068,7 @@ async function editOne(
 			});
 			return decorate(written, gate.value, undefined);
 		},
+		dryRun,
 	);
 }
 
