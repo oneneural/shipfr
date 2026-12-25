@@ -47,6 +47,16 @@
 					"key": "options"
 				}
 			]
+		},
+		".shipfr/requests/atl-1-q5.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "identity.file_name_mismatch",
+					"severity": "warning",
+					"key": "id"
+				}
+			]
 		}
 	}
 }

@@ -14,6 +14,12 @@ Wording, examples and new corpus cases that pin what the spec already says get n
 
 ## Entries
 
+### 2026-12-25: every record's file name is compared with its ID in any case
+
+- **First read by:** the first ShipFR release after 0.13.0-beta.2.
+- **What:** a rule made stricter. A review, evidence, request, control or execution file named for another ID in another case, such as `atl-1-r9.md` with `id: "ATL-1-r1"`, is `identity.file_name_mismatch`, a warning, as a comment's or Git link's was already ([records](records.md#what-they-share)).
+- **An older reader** gives such a file no diagnostic. The file is valid either way.
+
 ### 2026-12-25: a milestone keeps its place in a manual order
 
 - **First read by:** the first ShipFR release after 0.13.0-beta.2.

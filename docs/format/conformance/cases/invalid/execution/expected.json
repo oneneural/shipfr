@@ -40,6 +40,16 @@
 				}
 			]
 		},
+		".shipfr/executions/atl-1-e5.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "identity.file_name_mismatch",
+					"severity": "warning",
+					"key": "id"
+				}
+			]
+		},
 		".shipfr/issues/ATL-1-plan-a-weekend-trip.md": {
 			"valid": true,
 			"diagnostics": []

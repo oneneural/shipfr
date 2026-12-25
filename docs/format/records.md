@@ -9,7 +9,9 @@ The issue file is never written for them, so a record can't make an edit of the 
 
 - **Identity:** `uid`, `id` and `project_uid`, as the [identity](identity.md) page gives them. The ID is the issue's ID and a suffix (`ATL-42-c1`), and a control's is its execution's (`ATL-42-e1-c1`).
   Two execution files with the same `uid` are `identity.duplicate_uid`, an error; with the same `id`, `identity.duplicate_id`, a warning. The other kinds here are not compared.
-- **File names:** `<id>.md`. A name that is an ID of the kind but not the file's `id` is `identity.file_name_mismatch`, a warning, on `id`. A comment's or Git link's name is read as an ID in any case and compared ignoring case, so `atl-1-c9.md` with `id: "ATL-1-c1"` gets the warning. Every other kind's name is an ID only in the ID's own case, so `atl-1-r9.md` is no review ID and gets nothing (a reader still finds it as ATL-1's review, by its name in any case). A name that is no ID of the kind gets no diagnostic, but a resolution's and an acknowledgement's: theirs must be exactly `<id>.md`.
+- **File names:** `<id>.md`. One rule for every kind: a name that is an ID of the kind, in any case, but not the file's `id`, ignoring case, is `identity.file_name_mismatch`, a warning, on `id`.
+  So `atl-1-r9.md` with `id: "ATL-1-r1"` gets the warning, and `atl-1-r1.md` doesn't. A name that is no ID of the kind gets nothing.
+  Only a resolution's and an acknowledgement's names are stricter: they must be exactly `<id>.md`.
 - **The issue:** `issue_uid` is the UID of an issue of the project. A reader finds an issue's records by the ID in their names and keeps those whose `issue_uid` is the issue's.
 - **The author:** every record names who made it.
 

@@ -47,6 +47,7 @@ import type {
 	ExecutionsRead,
 	SourceRead,
 } from "./ports.ts";
+import { recordNameCheck } from "./record-names.ts";
 import { suspectedInSource } from "./secret-writes.ts";
 import {
 	extensions,
@@ -64,6 +65,7 @@ import {
  * (ADR 0014): `ATL-44-e1`, `SHIP-282.5-e1`.
  */
 const EXECUTION_ID = new RegExp(`^(${ISSUE_ID_SOURCE})-e([1-9][0-9]*)$`);
+const executionNameProblems = recordNameCheck(EXECUTION_ID);
 /** The same, as a person types it: any case, leading zeros allowed. */
 const EXECUTION_ID_ANY_CASE =
 	/^([A-Za-z][A-Za-z0-9]{1,9}-[0-9]+(?:\.[0-9]+)*)-[eE]0*([1-9][0-9]*)$/;
@@ -303,14 +305,7 @@ export function viewExecution(
 		});
 	}
 	const id = value<string>("id");
-	if (id !== null && executionNameId(name) !== null && executionNameId(name) !== id) {
-		diagnostics.push({
-			code: "identity.file_name_mismatch",
-			severity: "warning",
-			message: `The file is named ${name}, but its \`id\` is ${id}.`,
-			...at("id"),
-		});
-	}
+	diagnostics.push(...executionNameProblems(name, id, at));
 	const body = readExecutionBody(source.body);
 	diagnostics.push(...entryDiagnostics(body, source, ended));
 	const ran = readRunner(source.data.runner, at("runner"));

@@ -34,6 +34,7 @@ import { unreadableDiagnostic } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
 import type { ClaimReader, ContentReader, RunnerCheckin, SourceRead } from "./ports.ts";
 import { isFinished } from "./prerequisites.ts";
+import { recordNameCheck } from "./record-names.ts";
 import { characters, isPersonVia, sameAsker } from "./requests.ts";
 import {
 	extensions,
@@ -50,6 +51,7 @@ import {
 
 /** A control's ID as ShipFR writes it: its execution's ID, `-c` and a number: `ATL-44-e1-c1`. */
 const CONTROL_ID = new RegExp(`^(${ISSUE_ID_SOURCE})-e([1-9][0-9]*)-c([1-9][0-9]*)$`);
+const controlNameProblems = recordNameCheck(CONTROL_ID);
 
 /** The suffix of an acknowledgement's ID, after its control's. */
 const ACK_SUFFIX = "-ack";
@@ -304,15 +306,7 @@ export function viewControlFile(
 		validation.brokenKeys.has(key) ? null : ((source.data[key] as T | undefined) ?? null);
 	checkProject(value<string>("project_uid"), owner, diagnostics, at);
 	const id = value<string>("id");
-	const named = controlNameId(name);
-	if (id !== null && named !== null && named !== id) {
-		diagnostics.push({
-			code: "identity.file_name_mismatch",
-			severity: "warning",
-			message: `The file is named ${name}, but its \`id\` is ${id}.`,
-			...at("id"),
-		});
-	}
+	diagnostics.push(...controlNameProblems(name, id, at));
 	const ordered = sortDiagnostics(diagnostics);
 	return {
 		name,

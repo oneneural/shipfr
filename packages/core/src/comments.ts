@@ -20,6 +20,7 @@ import { ISSUE_ID_SOURCE } from "./issue-ids.ts";
 import { unreadableDiagnostic } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
 import type { ContentReader, SourceRead } from "./ports.ts";
+import { recordNameCheck } from "./record-names.ts";
 import { suspectedInSource } from "./secret-writes.ts";
 import { extensions, singleLine, timestamp, uid, type ValueCheck } from "./values.ts";
 
@@ -28,6 +29,7 @@ import { extensions, singleLine, timestamp, uid, type ValueCheck } from "./value
  * `ATL-44-c1`, `SHIP-300.4-c2`.
  */
 const COMMENT_ID = new RegExp(`^(${ISSUE_ID_SOURCE})-c([1-9][0-9]*)$`);
+const commentNameProblems = recordNameCheck(COMMENT_ID);
 
 /** A comment ID in any case, as a file name may give it: comments are found by name ignoring case. */
 const COMMENT_ID_ANY_CASE = new RegExp(COMMENT_ID.source, "i");
@@ -151,16 +153,7 @@ export function viewComment(
 		});
 	}
 	const id = value<string>("id");
-	// The name's ID compared ignoring case, as the file was found (ADR 0037 C9).
-	const named = commentNameId(name);
-	if (id !== null && named !== null && named.toLowerCase() !== id.toLowerCase()) {
-		diagnostics.push({
-			code: "identity.file_name_mismatch",
-			severity: "warning",
-			message: `The file is named ${name}, but its \`id\` is ${id}.`,
-			...at("id"),
-		});
-	}
+	diagnostics.push(...commentNameProblems(name, id, at));
 	// A secret written outside ShipFR (ADR 0033): warned where it is, never shown.
 	diagnostics.push(...suspectedInSource(file, source));
 	const ordered = sortDiagnostics(diagnostics);
