@@ -7,6 +7,7 @@ import { docQuery, NO_FOLDER, service } from "../api.ts";
 import { headingQuery } from "../doc-editing.ts";
 import { newKey } from "../edits.ts";
 import { beginProjectSave } from "../saves.ts";
+import { typedIn, useUnsaved } from "../unsaved.ts";
 import type { BodyHeadingAt } from "./markdown.tsx";
 import { Button } from "./ui/button.tsx";
 import { Kbd } from "./ui/kbd.tsx";
@@ -15,8 +16,8 @@ import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "./ui/popo
 const mac = (): boolean => /Mac|iPhone|iPad/.test(navigator.platform);
 /**
  * "Append here" on a document's heading (ADR 0027): a popover with a text field that appends at the end of the
- * heading's section, after a blank line, with the revision the page shows. The text stays until it lands; a refusal
- * (the file changed, a heading in the text) says why in the popover.
+ * heading's section, after a blank line, with the revision the page shows. The text stays until it lands or Cancel
+ * drops it; a refusal (the file changed, a heading in the text) says why in the popover.
  */
 export function AppendHere({
 	projectUid,
@@ -43,6 +44,7 @@ export function AppendHere({
 	const field = useId();
 	const area = useRef<HTMLTextAreaElement>(null);
 	const shownHeading = heading.text === "" ? "this heading" : `“${heading.text}”`;
+	useUnsaved(typedIn(`Append to ${shownHeading}`, text));
 
 	const append = async (): Promise<void> => {
 		if (saving || text.trim() === "") return;
@@ -134,7 +136,14 @@ export function AppendHere({
 					</p>
 				)}
 				<div className="flex items-center justify-end gap-2">
-					<Button variant="ghost" size="sm" onClick={() => setOpen(false)}>
+					<Button
+						variant="ghost"
+						size="sm"
+						onClick={() => {
+							setText("");
+							setOpen(false);
+						}}
+					>
 						Cancel
 					</Button>
 					<Button

@@ -71,5 +71,7 @@ An upgrade must not cut off agents that are at work. This replaces the "Another 
 - **Why the rejected alternative is now chosen.** "Stop an old-version service and start this one" was rejected because other agents' older servers then hit the mismatch. From the first release with this section they accept a newer service, so a replacement cuts off none of them, and it only ever goes to a newer version, so replacements end.
 - **Not covered:** a session of 0.13.0-beta.4 or earlier refuses a newer service by its own code. After an upgrade, restart those sessions.
   An open page of the web app says ShipFR stopped, as after any stop, until it is reloaded; its address stays the same where the port does.
+- **2026-12-26: an open page goes on (SHIP-517).** It keeps what was typed in it and goes on with the newer service at the same address, once that gives the browser key the page was opened with ([ADR 0033](0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md)).
+  It still doesn't keep an old service alive: the page waits for the service, never the other way round ([the web app](../../apps/web/docs/structure.md#when-the-service-goes-away)).
 
 Alternatives: replace a service of an earlier release too (rejected: it cuts off that release's sessions that hold no claim); let every command replace it (rejected: `issue list` shouldn't restart a service); never replace, only warn (rejected: people stay on the old version without knowing).

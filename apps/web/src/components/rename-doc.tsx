@@ -7,6 +7,7 @@ import { docLinksQuery, docQuery, NO_FOLDER, service } from "../api.ts";
 import { docHref } from "../docs.ts";
 import type { Said } from "../next-step.ts";
 import { beginProjectSave } from "../saves.ts";
+import { typedIn, useUnsaved } from "../unsaved.ts";
 import { CodedText, Hint } from "./hint.tsx";
 import {
 	AlertDialog,
@@ -52,6 +53,7 @@ export function RenameDocDialog({
 	const field = useId();
 	const input = useRef<HTMLInputElement>(null);
 	const scope = { cwd: NO_FOLDER, project: projectUid };
+	const settle = useUnsaved(open && to !== path ? typedIn(`Rename ${path}`, to) : null);
 
 	const reset = (): void => {
 		setTo(path);
@@ -88,6 +90,7 @@ export function RenameDocDialog({
 		const outcome = await service.renameDoc(ask);
 		if (outcome.ok) {
 			save.saved();
+			settle();
 			onOpenChange(false);
 			// The new page first, so the old one never asks for a path that is gone; then the rest reads afresh.
 			await navigate({ href: docHref(projectRef, shown.to) });

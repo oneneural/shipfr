@@ -15,6 +15,7 @@ import {
 } from "../projects.ts";
 import { addFolder } from "../shortcuts.ts";
 import { projectRef } from "../state.ts";
+import { everywhere, fieldsText, typedIn, useUnsaved } from "../unsaved.ts";
 import { CopyCommand } from "./copy-command.tsx";
 import { CodedText, Hint } from "./hint.tsx";
 import { Button } from "./ui/button.tsx";
@@ -118,6 +119,8 @@ function AddFolderForm({ onDone }: { onDone: () => void }): ReactElement {
 	const [name, setName] = useState("");
 
 	const problem = addPathProblem(path);
+	const typed = typedIn("Add a folder", fieldsText({ Folder: path, "Fork's name": name }));
+	const settle = useUnsaved(typed === null ? null : { ...typed, staysAt: everywhere });
 
 	const send = async (answer: CopyAnswer | null): Promise<void> => {
 		setSending(true);
@@ -125,6 +128,7 @@ function AddFolderForm({ onDone }: { onDone: () => void }): ReactElement {
 		const outcome = await service.addProject(addInput(path, answer));
 		setSending(false);
 		if (outcome.ok) {
+			settle();
 			await queryClient.invalidateQueries({ queryKey: ["projects"] });
 			await router.navigate({
 				to: "/projects/$ref",

@@ -26,6 +26,7 @@ import { fullTime, relativeTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { beginProjectSave } from "../saves.ts";
 import { controlForm } from "../shortcuts.ts";
+import { typedIn, useAnyUnsaved, useUnsaved } from "../unsaved.ts";
 import { EXECUTION_STATE_LABEL } from "./agent-parts.tsx";
 import { Button } from "./ui/button.tsx";
 
@@ -342,12 +343,14 @@ function ControlDialog({
 		if (kind !== null) setShown(kind);
 	}, [kind]);
 	const which = kind ?? shown;
+	const unsaved = useAnyUnsaved();
 	return (
 		<Dialog.Root
 			open={kind !== null}
 			onOpenChange={(next) => {
 				if (!next) onClose();
 			}}
+			disablePointerDismissal={unsaved}
 		>
 			<Dialog.Portal>
 				<Dialog.Backdrop className="fixed inset-0 z-50 bg-black/20 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
@@ -403,6 +406,7 @@ function ControlForm({
 	const { execution } = show;
 	const runner = execution.runner?.name ?? "its runner";
 	const issue = execution.issue.id ?? "the issue";
+	useUnsaved(typedIn(`Reason to ${kind} ${execution.id}`, reason));
 
 	const submit = async (event: FormEvent): Promise<void> => {
 		event.preventDefault();
