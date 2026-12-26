@@ -4,6 +4,16 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## Unreleased
 
+## 0.13.0-beta.7 (2026-12-27)
+
+**At this upgrade,** if you have 0.13.0-beta.5 or 0.13.0-beta.6, your agents keep working. Run `npm install -g @oneneural/shipfr`, and leave them and your open pages as they are:
+
+- An agent session that is open goes on with its claim, with the older service and then with the newer one.
+- The next agent session replaces the older service once no agent holds a claim. To have the new web app at once, run `shipfr service stop`, then `shipfr service start`: the claims stay. If a program such as systemd runs your service, restart it there instead.
+- An open page of the web app keeps what you typed and can still save it. Reload it once it says that ShipFR was updated: until then it may not open the document editor or draw a diagram.
+
+If you have 0.13.0-beta.4 or earlier, stop the service and restart your agents once, as [the upgrade steps](https://shipfr.dev/docs/install/#upgrade-or-remove-it) say. A restarted agent can claim its issue again when the old claim's lease ends, or at once after you run `shipfr issue revoke <issue>`.
+
 **Check your import from Backlog.md before you delete the old folder,** if you imported with 0.13.0-beta.6 or earlier and the folder has a `completed/` with files in it. Those finished tasks were left out, and `--verify` didn't say so.
 
 1. Run `shipfr import backlog-md <folder> --verify`. It now names each task that is missing.
@@ -14,15 +24,17 @@ A ShipFR service still running from before the update can stay: these commands d
 
 If you deleted the folder already, get it back from Git or a backup first: ShipFR has no copy of those tasks ([how](https://shipfr.dev/docs/importing/#if-you-imported-with-0130-beta6-or-earlier)).
 
-- Fixed: `shipfr import backlog-md` brings in the finished tasks that Backlog.md moved to `completed/`, each with its own status, dates and links.
-- Fixed: the dry run, the import and `--verify` name every file and folder the Backlog.md import doesn't read, such as `archive/docs/`. `--verify` finds a difference (exit 5) while one of them holds Markdown, a `README.md` of yours included, so it no longer says that nothing was lost when something was left out.
-- An import from Backlog.md is refused when one task ID is in both `tasks/` and `completed/`. It names both files, so you can correct one and import again.
+**The new document editor was tried in Chrome on Linux only.** Nobody has tried it yet on a Mac, in Safari, in Firefox or with a screen reader. If something is wrong there, or anywhere else, tell us with `shipfr feedback`, which opens the report form in your browser.
+
 - Write documents without the Markdown marks in the way: Edit now shows headings, lists, checklists, links, code and images as they read, and only the mark your cursor touches shows. The file stays your own Markdown, and only what you type changes. Enter starts a paragraph, Shift+Enter a line, and Tab moves a list item ([docs in the web app](https://shipfr.dev/docs/docs-and-decisions/#docs-in-the-web-app)).
 - Find in a document you edit (⌘F, or Ctrl+F) reaches all of it, not only the part on screen, and `:12` goes to line 12.
-- Fixed: in a document you edit, ⌘↵ (Ctrl+Enter) no longer deletes the selected text when the first selected line is blank.
 - An issue looks the same wherever the web app lists it: one row on Issues, Home, My work, Overview, search and a milestone's, epic's, cycle's and release's page. In a narrow window, or beside a wide issue pane, the row folds onto two lines, so you can read its title; before, titles were cut to a few letters or gone.
 - The web app shows where you are: a green bar marks the selected row and the current page in the sidebar. Text fields have a border you can see, and an issue with no assignee leaves the cell empty.
 - Every page of the web app has one header line in place of two, and a project's page starts with the project's name.
+- An import from Backlog.md is refused when one task ID is in both `tasks/` and `completed/`. It names both files, so you can correct one and import again.
+- Fixed: `shipfr import backlog-md` brings in the finished tasks that Backlog.md moved to `completed/`, each with its own status, dates and links.
+- Fixed: the dry run, the import and `--verify` name every file and folder the Backlog.md import doesn't read, such as `archive/docs/`. `--verify` finds a difference (exit 5) while one of them holds Markdown, a `README.md` of yours included, so it no longer says that nothing was lost when something was left out.
+- Fixed: in a document you edit, ⌘↵ (Ctrl+Enter) no longer deletes the selected text when the first selected line is blank.
 
 ## 0.13.0-beta.6 (2026-12-26)
 
