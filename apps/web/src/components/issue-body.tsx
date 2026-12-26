@@ -764,7 +764,7 @@ function SubIssues({
 								>
 									{child.title ?? "Untitled"}
 								</span>
-								<span className="text-muted-foreground text-xs">
+								<span className="text-muted-foreground text-xs @max-[559px]:col-start-3 @max-[559px]:row-start-2">
 									{child.status === null ? "No status" : statusLabel(child.status, states)}
 								</span>
 							</Link>
