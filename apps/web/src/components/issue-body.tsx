@@ -750,13 +750,15 @@ function SubIssues({
 								to="/projects/$ref/issues/$issue"
 								search
 								params={{ ref: project, issue: child.id }}
-								className="grid min-h-9 grid-cols-[14px_minmax(0,1fr)_auto] items-center gap-x-2 rounded-sm py-1.5 text-sm outline-none transition-colors duration-100 ease-out hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid @min-[560px]:grid-cols-[14px_68px_minmax(0,1fr)_auto] @min-[560px]:py-0"
+								className="grid min-h-9 grid-cols-[14px_auto_minmax(0,1fr)] items-center gap-x-2 rounded-sm py-1.5 text-sm outline-none transition-colors duration-100 ease-out hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid @min-[560px]:grid-cols-[14px_68px_minmax(0,1fr)_auto] @min-[560px]:py-0"
 							>
 								<StatusIcon status={child.status} />
-								<span className="truncate font-mono text-muted-foreground text-xs">{child.id}</span>
+								<span className="truncate font-mono text-muted-foreground text-xs @max-[559px]:col-start-2 @max-[559px]:row-start-2">
+									{child.id}
+								</span>
 								<span
 									className={cn(
-										"min-w-0 truncate @max-[559px]:order-last @max-[559px]:col-span-2 @max-[559px]:col-start-2",
+										"min-w-0 truncate @max-[559px]:col-span-2 @max-[559px]:col-start-2 @max-[559px]:row-start-1",
 										child.title === null && "text-muted-foreground",
 									)}
 								>
