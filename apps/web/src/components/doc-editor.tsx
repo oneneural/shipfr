@@ -4,7 +4,6 @@ import { useQueryClient } from "@tanstack/react-query";
 import { Copy, FileText } from "lucide-react";
 import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
 import { docQuery, NO_FOLDER, service } from "../api.ts";
-import type { CodeEditor } from "../code-editor.ts";
 import { whenKnown } from "../connection.ts";
 import {
 	type DocVersion,
@@ -16,12 +15,15 @@ import {
 	previewText,
 	versionOf,
 } from "../doc-editing.ts";
+import type { MarkdownEditor } from "../editor/markdown-editor.ts";
 import { newKey } from "../edits.ts";
 import type { ImageSource } from "../images.ts";
+import { useIssueRefs } from "../issue-refs.ts";
 import { cn } from "../lib/cn.ts";
 import { beginProjectSave } from "../saves.ts";
 import { useUnsaved } from "../unsaved.ts";
-import { type DocLinks, type IssueRefs, Markdown } from "./markdown.tsx";
+import { useEditorLookups, useSettled } from "./editor-lookups.ts";
+import { type DocLinks, Markdown } from "./markdown.tsx";
 import { AlertDialog } from "./ui/alert-dialog.tsx";
 import { Button } from "./ui/button.tsx";
 import { Kbd } from "./ui/kbd.tsx";
@@ -42,10 +44,10 @@ const READ_ONLY_CODES = new Set([
 ]);
 
 /**
- * A document's source in an editor (SHIP-305.5, ADR 0020): its frontmatter and body as they are on disk, saved
- * through `updateDoc` with the revision it was opened at. A change on disk never replaces unsaved text (AC-5); a save
- * refused because the file changed shows theirs beside the person's text, to keep one or the other. Mod+S saves,
- * Escape leaves, and leaving with unsaved text asks first.
+ * A document in the Markdown editor (SHIP-305.5, SHIP-224.1, ADR 0020 and 0038): its frontmatter and body as they are
+ * on disk, saved through `updateDoc` with the revision it was opened at. A change on disk never replaces unsaved text
+ * (AC-5); a save refused because the file changed shows theirs beside the person's text, to keep one or the other.
+ * Mod+S saves, Mod+F finds, Escape leaves, and leaving with unsaved text asks first.
  */
 export function DocEditor({
 	projectUid,
@@ -53,7 +55,6 @@ export function DocEditor({
 	removed,
 	onClose,
 	docLinks,
-	issueRefs,
 	images,
 }: {
 	projectUid: string;
@@ -62,7 +63,6 @@ export function DocEditor({
 	removed: boolean;
 	onClose: () => void;
 	docLinks: DocLinks;
-	issueRefs: IssueRefs | undefined;
 	images: ImageSource;
 }): ReactElement {
 	const queryClient = useQueryClient();
@@ -80,8 +80,13 @@ export function DocEditor({
 	const [asking, setAsking] = useState(false);
 	const [loadFailed, setLoadFailed] = useState(false);
 	const host = useRef<HTMLDivElement>(null);
-	const editor = useRef<CodeEditor | null>(null);
+	const editor = useRef<MarkdownEditor | null>(null);
 	const dirty = isDirty(draft);
+	// The IDs and links in the text as it is written, not only as it was opened.
+	const issueRefs = useIssueRefs(useSettled(draft.text, 300), projectUid);
+	const lookups = useEditorLookups(issueRefs, images);
+	const lookupsNow = useRef(lookups);
+	lookupsNow.current = lookups;
 
 	// A read of the document (a live event refetches it) is offered, never put over unsaved text (AC-5).
 	const read = shown.document;
@@ -192,17 +197,21 @@ export function DocEditor({
 	// The editor loads on demand: CodeMirror is its own chunk, fetched the first time a document is edited.
 	useEffect(() => {
 		let cancelled = false;
-		let mounted: CodeEditor | null = null;
-		const loading = whenKnown().then(() => import("../code-editor.ts"));
+		let mounted: MarkdownEditor | null = null;
+		const loading = whenKnown().then(() => import("../editor/markdown-editor.ts"));
 		loading.then(
-			({ mountCodeEditor }) => {
+			({ mountMarkdownEditor }) => {
 				if (cancelled || host.current === null) return;
-				mounted = mountCodeEditor(host.current, {
+				mounted = mountMarkdownEditor(host.current, {
 					text: current.current.text,
 					label: `Source of ${path}`,
+					lookups: lookupsNow.current,
 					onChange: (text) => update((each) => draftStep.edit(each, text)),
-					onSave: () => void saveRef.current(),
-					onLeave: () => leaveRef.current(),
+					keys: [
+						{ key: "Mod-s", run: () => void saveRef.current() },
+						{ key: "Escape", run: () => leaveRef.current() },
+					],
+					attributes: { "data-doc-editor": "" },
 				});
 				editor.current = mounted;
 				mounted.focus();
@@ -223,14 +232,31 @@ export function DocEditor({
 		editor.current?.setText(draft.text);
 	}, [draft.text]);
 
-	// Mod+S and Escape anywhere on the page while editing: the editor takes them itself when it has focus, and a dialog
-	// that is open takes Escape.
+	useEffect(() => {
+		editor.current?.setLookups(lookups);
+	}, [lookups]);
+
+	// Mod+S, Mod+F and Escape anywhere on the page while editing: the editor takes them itself when it has focus, and a
+	// dialog that is open takes Escape. Find is the browser's own where the editor isn't shown alone.
+	const writing = useRef(true);
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent): void => {
 			if (event.defaultPrevented || event.isComposing) return;
 			if ((event.metaKey || event.ctrlKey) && !event.altKey && event.key.toLowerCase() === "s") {
 				event.preventDefault();
 				void saveRef.current();
+				return;
+			}
+			if (
+				(event.metaKey || event.ctrlKey) &&
+				!event.altKey &&
+				!event.shiftKey &&
+				event.key.toLowerCase() === "f" &&
+				writing.current &&
+				document.querySelector(OPEN_LAYER) === null
+			) {
+				event.preventDefault();
+				editor.current?.find();
 				return;
 			}
 			if (event.key === "Escape" && document.querySelector(OPEN_LAYER) === null) {
@@ -248,6 +274,7 @@ export function DocEditor({
 	const theirs = draft.theirs;
 	const conflict = draft.phase.kind === "conflict";
 	const showCompare = theirs !== null && (conflict || comparing);
+	writing.current = !preview && !showCompare;
 	const keepMine = (): void => {
 		update(draftStep.keepMine);
 		setComparing(false);

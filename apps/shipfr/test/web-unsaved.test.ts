@@ -2,13 +2,13 @@ import { readFileSync, writeFileSync } from "node:fs";
 import type { ServiceStart, ServiceStop } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { spawns } from "../../../test/timeouts.ts";
+import { editorText } from "./editor-harness.ts";
 import { alive, shipfr, startService, track } from "./service-harness.ts";
 import {
 	answerField,
 	asksOn,
 	data,
 	docState,
-	editorText,
 	GUIDE,
 	kept,
 	notice,

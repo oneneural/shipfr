@@ -4,6 +4,7 @@ import type { Envelope, WebOpen } from "@shipfr/contracts";
 import type { Browser, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { witness } from "../../../test/file-events.ts";
+import { editorText } from "./editor-harness.ts";
 import { machine } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows, showsFileChange } from "./web-harness.ts";
@@ -14,7 +15,6 @@ import { browser, js, shows, showsFileChange } from "./web-harness.ts";
 // Each change is made outside ShipFR and reaches the page through a file event, so this file runs in the
 // shipfr-watch project (vitest.config.ts), with the live budget of web-harness `showsFileChange`.
 
-const editorText = `Array.from(document.querySelectorAll("[data-doc-editor] .cm-line")).map((line) => line.textContent).join("\\n")`;
 const saveState = `document.querySelector("[data-doc-save-state]")?.dataset.docSaveState`;
 
 async function edit(page: Page, url: string, typed: string): Promise<void> {
@@ -72,7 +72,7 @@ describe.skipIf(browser === null)(
 					{ wroteAt, name: "guide.md", system },
 					`document.querySelector("[data-doc-changed-on-disk]") !== null`,
 				);
-				expect(await js(page, editorText), theme).toBe(`${before}${mine}\n`);
+				expect(await js(page, editorText), theme).toBe(`${before}${mine}\n\n`);
 
 				// Saving anyway is refused: nothing is written, and theirs shows beside mine.
 				await page.focus("[data-doc-editor]");
@@ -91,13 +91,17 @@ describe.skipIf(browser === null)(
 						page,
 						`Array.from(document.querySelectorAll('[data-doc-theirs] [data-diff="mine"]')).map((line) => line.textContent.trim())`,
 					),
-				).toStrictEqual([`+Yours only: ${mine}`]);
+				).toStrictEqual([
+					`+Yours only: ${mine}`,
+					// The blank line Enter writes, drawn with a zero-width space.
+					"+Yours only: \u200b",
+				]);
 
 				if (theme === "light") {
 					// Keep mine: written over theirs, exactly as typed.
 					await page.click("[data-doc-compare] [data-doc-keep-mine]");
 					await shows(page, `${saveState} === "saved"`);
-					expect(readFileSync(file, "utf8")).toBe(`${before}${mine}\n`);
+					expect(readFileSync(file, "utf8")).toBe(`${before}${mine}\n\n`);
 				} else {
 					// Take theirs: mine is dropped, and the editor holds the file as it is.
 					await page.click("[data-doc-compare] [data-doc-take-theirs]");

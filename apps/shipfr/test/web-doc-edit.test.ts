@@ -3,6 +3,7 @@ import { join } from "node:path";
 import type { Envelope, WebOpen } from "@shipfr/contracts";
 import type { Browser, Page } from "playwright-core";
 import { describe, expect, it } from "vitest";
+import { editorText } from "./editor-harness.ts";
 import { machine } from "./harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows } from "./web-harness.ts";
@@ -15,7 +16,6 @@ import { browser, js, shows } from "./web-harness.ts";
 
 const GUIDE = "﻿---\r\ntitle: Guide\r\n---\r\n# Guide\r\n\r\nOne.\r\n";
 
-const editorText = `Array.from(document.querySelectorAll("[data-doc-editor] .cm-line")).map((line) => line.textContent).join("\\n")`;
 const saveState = `document.querySelector("[data-doc-save-state]")?.dataset.docSaveState`;
 const noLayer = `document.querySelector('[role="dialog"], [role="alertdialog"], [data-quick-create]') === null`;
 
@@ -90,9 +90,10 @@ describe.skipIf(browser === null)("editing a document's source in the browser (S
 			await page.keyboard.press("ControlOrMeta+End");
 			const line = theme === "light" ? "Two, typed c?jk." : "Three, in the dark.";
 			await page.keyboard.type(line);
+			// Enter starts a paragraph: a blank line in the file.
 			await page.keyboard.press("Enter");
 			expect(await js(page, noLayer), theme).toBe(true);
-			expect(await js(page, editorText)).toBe(`${shown}${line}\n`);
+			expect(await js(page, editorText)).toBe(`${shown}${line}\n\n`);
 			expect(await js(page, `document.querySelector("[data-doc-unsaved]") !== null`)).toBe(true);
 
 			// Escape with unsaved text asks first; Keep editing keeps it.
@@ -100,7 +101,7 @@ describe.skipIf(browser === null)("editing a document's source in the browser (S
 			await page.waitForSelector("[data-unsaved-leave]");
 			await page.click("[data-unsaved-stay]");
 			await shows(page, `document.querySelector("[data-unsaved-leave]") === null`);
-			expect(await js(page, editorText)).toBe(`${shown}${line}\n`);
+			expect(await js(page, editorText)).toBe(`${shown}${line}\n\n`);
 
 			// So does a link out of the page: the tree's other document.
 			await page.click('[data-doc="docs/other.md"]');
@@ -113,7 +114,7 @@ describe.skipIf(browser === null)("editing a document's source in the browser (S
 			await page.focus("[data-doc-editor]");
 			await page.keyboard.press("ControlOrMeta+s");
 			await shows(page, `${saveState} === "saved"`);
-			expected = `${expected}${line}\r\n`;
+			expected = `${expected}${line}\r\n\r\n`;
 			expect(readFileSync(guide, "utf8"), theme).toBe(expected);
 			expect(await js(page, `document.querySelector("[data-doc-unsaved]") === null`)).toBe(true);
 
