@@ -1,8 +1,5 @@
 import {
 	type ArchiveExport,
-	BACKUP_NAME_MAX_BYTES,
-	BACKUP_NAME_MAX_DEPTH,
-	BACKUP_SEGMENT_MAX_BYTES,
 	EXPORT_FILE_ROLES,
 	EXPORT_LEFT_OUT,
 	EXPORT_MANIFEST_NAME,
@@ -18,6 +15,7 @@ import {
 	type ProjectDetail,
 } from "@shipfr/contracts";
 import { parseSource, readLinks, revisionOf } from "@shipfr/markdown";
+import { backupNameProblem } from "./backup-names.ts";
 import { collectDocuments, resolveMounts } from "./docs.ts";
 import { exclusionsOf } from "./exclusions.ts";
 import { isImageName } from "./images.ts";
@@ -209,9 +207,9 @@ export function countsOf(
 
 /**
  * Pass 1 of a content part (ADR 0025): every file listed, read and hashed, and the manifest made. For a backup
- * (ADR 0032), `backup` keeps the Markdown files' bytes for its link audit and skips a file whose name in the zip is
- * longer than a restore reads (`name_too_long`), so no backup is made that can't restore. A file gone while it read is
- * `export.changed`.
+ * (ADR 0032), `backup` keeps the Markdown files' bytes for its link audit and skips a file or a mounted folder whose
+ * name a restore refuses (`backupNameProblem`: `name_too_long`, `name_not_restorable`), so no backup is made that can't
+ * restore. A file gone while it read is `export.changed`.
  */
 export async function planContent(
 	content: ContentReader,
@@ -223,17 +221,23 @@ export async function planContent(
 	const root = rootName(project.path);
 	const survey = await surveyFiles(content, reader, project, { hash: true, keep: backup });
 	if (survey.gone.length > 0) return changedError(project, survey.gone);
-	const tooLong = (file: Planned): boolean => backup && !restorable(`${root}/${file.path}`);
-	const files = survey.files
-		.filter((file) => !tooLong(file))
-		.sort((a, b) => compare(a.path, b.path));
-	const skipped = [
-		...survey.skipped,
-		...survey.files
-			.filter(tooLong)
-			.map((file) => ({ path: file.path, reason: "name_too_long" as const })),
-	].sort((a, b) => compare(a.path, b.path));
-	const folders = foldersOf(files, survey.mountFolders);
+	const files: Planned[] = [];
+	const unnameable: ExportSkipped[] = [];
+	for (const file of survey.files) {
+		const skip = backup ? nameSkip(root, file.path) : null;
+		if (skip === null) files.push(file);
+		else unnameable.push(skip);
+	}
+	files.sort((a, b) => compare(a.path, b.path));
+	const mountFolders: string[] = [];
+	for (const folder of survey.mountFolders) {
+		const skip = backup ? nameSkip(root, folder) : null;
+		if (skip === null) mountFolders.push(folder);
+		// A folder that held files is named by them.
+		else if (!unnameable.some((file) => file.path.startsWith(`${folder}/`))) unnameable.push(skip);
+	}
+	const skipped = [...survey.skipped, ...unnameable].sort((a, b) => compare(a.path, b.path));
+	const folders = foldersOf(files, mountFolders);
 	const manifest: ExportManifest = {
 		shipfr_export: EXPORT_MANIFEST_VERSION,
 		format: "archive",
@@ -266,6 +270,15 @@ export async function planContent(
 		manifestBytes: encoder.encode(`${JSON.stringify(manifest, null, 2)}\n`),
 		newest,
 	});
+}
+
+/** The skip of the file or folder at `path` whose name a restore would refuse; null when it wouldn't. */
+function nameSkip(root: string, path: string): ExportSkipped | null {
+	const named = backupNameProblem(root, path);
+	if (named === null) return null;
+	return named.problem === "name_too_long"
+		? { path, reason: "name_too_long" }
+		: { path, reason: "name_not_restorable", problem: named.problem };
 }
 
 /**
@@ -758,7 +771,6 @@ export function existsError<T = ArchiveExport>(
 	);
 }
 
-/** The project root folder's name, the archive's top folder: its last segment, in NFC. */
 /**
  * An address naming a place on this machine rather than in the project (`/etc/x.png`, `\\server\x.png`, `C:/x.png`):
  * `resolveAddress` refuses its form, and for an image it is a link out of the project, as one above the root is.
@@ -767,17 +779,8 @@ export function isAbsoluteAddress(address: string): boolean {
 	return /^\s*([/\\]|[A-Za-z]:[/\\])/.test(address);
 }
 
-/** Whether a restore reads an entry of this name: within `BACKUP_NAME_MAX_BYTES`, the depth and the segment caps. */
-function restorable(name: string): boolean {
-	const segments = name.split("/");
-	return (
-		encoder.encode(name).length <= BACKUP_NAME_MAX_BYTES &&
-		segments.length <= BACKUP_NAME_MAX_DEPTH &&
-		segments.every((segment) => encoder.encode(segment).length <= BACKUP_SEGMENT_MAX_BYTES)
-	);
-}
-
-function rootName(path: string): string {
+/** The project root folder's name, the archive's top folder: its last segment, in NFC. */
+export function rootName(path: string): string {
 	const segments = path.split(/[\\/]+/).filter((segment) => segment !== "");
 	return (segments.at(-1) ?? "project").normalize("NFC");
 }

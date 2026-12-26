@@ -192,6 +192,9 @@ shipfr backup list
 - Without `--output` it writes into the data folder's `backups/`, as `ATL-20261208T101500Z.zip`.
 - `backup list` lists the backups in `backups/`, newest first.
 
+A file whose name can't be restored is left out and listed under Skipped with why: a backslash, a control character or a byte order mark in it, a folder named like `git~1`, or a name that is too long. Rename it to have it backed up.
+A project folder with such a name, as `p:atlas`, is refused before anything is written: rename it and run `shipfr project relocate` in it.
+
 A backup file is readable only by you (0600) and holds the review key unless `--no-review-key`: keep it as you keep the data folder.
 It never replaces a file, and a project file that changes while it runs stops it with `export.changed`.
 MCP's `backup_create` and `backup_list` and the HTTP API write only into `backups/`.
@@ -211,6 +214,8 @@ shipfr backup trust ATL-20261208T101500Z.zip
 - Without options it restores into a new folder of your home, such as `~/ShipFR/atlas`; `--into <folder>` picks another.
 - `--verify`, any time later, checks whether anything the source had is lost here. It writes nothing.
 - `backup trust`, later and at a terminal, trusts the backup's key for the approvals it carried.
+
+A backup made by 0.13.0-beta.4 or earlier can hold a name a restore refuses. If the project is still there, make a new backup. If it isn't, unpack the zip with an unzip program and run `shipfr project add` in the project's folder: its files come back, but not its claims, agents or review key.
 
 Each answers the restore report: the identity of every record, the files, the links, the attachments, the approvals, the runtime state restored and left out, the work to pick up and the index.
 A link that resolved on the source and won't here is listed with why (another project not registered here, a repository not bound here, a file the backup doesn't hold); one already broken on the source is listed apart, never as a loss.

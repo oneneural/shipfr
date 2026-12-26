@@ -438,6 +438,7 @@ export {
 export {
 	type ArchiveExport,
 	type ArchiveExporter,
+	type BackupNameProblem,
 	EXPORT_FILE_MAX_BYTES,
 	EXPORT_FILE_ROLES,
 	EXPORT_LEFT_OUT,

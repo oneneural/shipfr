@@ -1,5 +1,6 @@
 import type {
 	ArchiveExport,
+	BackupNameProblem,
 	BundleExport,
 	BundleRecordKind,
 	ExportFileRole,
@@ -105,10 +106,31 @@ const SKIP_REASON: Readonly<Record<ExportSkipReason, string>> = {
 	too_large: "larger than the size limit",
 	unreadable: "can't be read",
 	name_too_long: "its name is too long to restore",
+	name_not_restorable: "its name can't be restored",
 };
 
+/** What a restore refuses in a name (SHIP-493), after "its name can't be restored: ". */
+const NAME_PROBLEM: Readonly<Record<BackupNameProblem, string>> = {
+	name_too_long: "it is too long",
+	backslash: "it has a backslash",
+	absolute: "it is an absolute path",
+	control_character: "it has a control character",
+	byte_order_mark: "it has a byte order mark (U+FEFF)",
+	dot_segment: 'it has a "." or ".." folder',
+	empty_segment: "it has an empty folder name",
+	git_folder: "it is in a folder that can be read as Git's",
+};
+
+/** The files left out, each with why, a line each; a name's control and invisible characters are escaped. */
+export function skippedLines(files: readonly ExportSkipped[]): string[] {
+	return columns(files.map((file) => [`  ${plain(file.path)}`, exportSkipText(file)]));
+}
+
 /** Why a file was left out; one over a limit names it and its value (ADR 0033): `larger than asset_bytes (1,024 bytes)`. */
-export function exportSkipText(file: ExportSkipped): string {
+function exportSkipText(file: ExportSkipped): string {
+	if (file.reason === "name_not_restorable" && file.problem !== undefined) {
+		return `${SKIP_REASON[file.reason]}: ${NAME_PROBLEM[file.problem]}`;
+	}
 	if (file.reason !== "too_large" || file.limit === undefined || file.max === undefined) {
 		return SKIP_REASON[file.reason];
 	}
@@ -143,7 +165,7 @@ export function archiveExport(result: ArchiveExport, ctx: HumanContext): string 
 	];
 	if (result.skipped.length > 0) {
 		lines.push("", `Skipped (${result.skipped.length})`);
-		lines.push(...columns(result.skipped.map((s) => [`  ${s.path}`, exportSkipText(s)])));
+		lines.push(...skippedLines(result.skipped));
 	}
 	lines.push(
 		"",

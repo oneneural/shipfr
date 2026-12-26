@@ -1,15 +1,8 @@
 import { constants } from "node:fs";
 import { open } from "node:fs/promises";
 import { crc32, inflateRawSync } from "node:zlib";
-import {
-	BACKUP_NAME_MAX_BYTES,
-	BACKUP_NAME_MAX_DEPTH,
-	BACKUP_SEGMENT_MAX_BYTES,
-	EXPORT_FILE_MAX_BYTES,
-	EXPORT_MAX_BYTES,
-	LIMIT_SPECS,
-} from "@shipfr/contracts";
-import { PortFailure } from "@shipfr/core";
+import { EXPORT_FILE_MAX_BYTES, EXPORT_MAX_BYTES, LIMIT_SPECS } from "@shipfr/contracts";
+import { entryNameProblem, nameTooLong, PortFailure, UNRESTORABLE_BACKUP_HINT } from "@shipfr/core";
 import { ioFailure } from "./io-failure.ts";
 
 /**
@@ -235,12 +228,22 @@ type Refuse = (
 	extra?: Readonly<Record<string, unknown>>,
 ) => PortFailure;
 
+/** What a backup made before `backup create` asked the same rule can hold: its refusal says how to get the rest. */
+const MADE_BEFORE: ReadonlySet<string> = new Set([
+	"backslash",
+	"absolute",
+	"control_character",
+	"byte_order_mark",
+]);
+
 function refuser(name: string): Refuse {
 	return (reason, path, problem, what, extra) =>
 		new PortFailure({
 			code: "restore.invalid_backup",
 			message: `The archive ${escapeText(name)} can't be read safely: it ${what}.`,
-			hint: "Nothing was written. Check where the file came from, or make it again with ShipFR.",
+			hint: MADE_BEFORE.has(problem)
+				? UNRESTORABLE_BACKUP_HINT
+				: "Nothing was written. Check where the file came from, or make it again with ShipFR.",
 			details: { reason, path, problem, ...extra },
 		});
 }
@@ -348,18 +351,8 @@ function centralRecord(
 		refuse(reason, path, problem, `has the entry ${quote(path)}, which ${what}`);
 	// Before any work on the name's folders, so that work stays linear in the directory's size. The caps are contracts',
 	// which a backup applies when it is made (ADR 0032), so a backup ShipFR makes never fails here.
-	const segments = (path.endsWith("/") ? path.slice(0, -1) : path).split("/");
-	if (
-		Buffer.byteLength(path) > BACKUP_NAME_MAX_BYTES ||
-		segments.length > BACKUP_NAME_MAX_DEPTH ||
-		segments.some((segment) => Buffer.byteLength(segment) > BACKUP_SEGMENT_MAX_BYTES)
-	) {
-		throw fail(
-			"unsafe_entry",
-			"name_too_long",
-			`is longer than a name ShipFR restores (${BACKUP_NAME_MAX_BYTES} bytes, ${BACKUP_NAME_MAX_DEPTH} levels, ${BACKUP_SEGMENT_MAX_BYTES} bytes a level)`,
-		);
-	}
+	const long = nameTooLong(path);
+	if (long !== null) throw fail("unsafe_entry", long.problem, long.why);
 
 	if (
 		compressedSize === 0xffff_ffff ||
@@ -520,18 +513,8 @@ function checkNames(
 		const segments = key.split("/");
 		const fail = (problem: string, what: string): PortFailure =>
 			refuse("unsafe_entry", path, problem, `has the entry ${quote(path)}, which ${what}`);
-		if (path.includes("\\")) throw fail("backslash", "has a backslash");
-		if (path.startsWith("/") || /^[A-Za-z]:/.test(path))
-			throw fail("absolute", "is an absolute path");
-		// biome-ignore lint/suspicious/noControlCharactersInRegex: control characters are what this refuses.
-		if (/[\u0000-\u001f\u007f-\u009f]/.test(path))
-			throw fail("control_character", "has a control character");
-		if (path.includes("\ufeff")) throw fail("byte_order_mark", "has a byte order mark (U+FEFF)");
-		if (segments.some((segment) => segment === "." || segment === "..")) {
-			throw fail("dot_segment", 'has a "." or ".." segment');
-		}
-		if (segments.some((segment) => segment === ""))
-			throw fail("empty_segment", "has an empty segment");
+		const named = entryNameProblem(path);
+		if (named !== null) throw fail(named.problem, named.why);
 		const top = topOf(key);
 		if (entry.kind === "file" && segments.length === 1)
 			throw fail("outside_top", "is outside every top folder");

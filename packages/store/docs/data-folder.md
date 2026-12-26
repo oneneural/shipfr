@@ -820,6 +820,7 @@ It reads the zip subset the writer makes, and what `zip` and Python's `zipfile` 
   It gives each entry's `path`, `kind`, declared `size`, `method`, `crc32` and `modifiedAt`: the extended timestamp (0x5455) when there is one, else the DOS time read as UTC, as the writer writes it.
   Names are UTF-8 by flag bit 11 (a leading U+FEFF kept, so it is refused, never dropped), ASCII, or the Info-ZIP Unicode path field (0x7075) when its CRC matches the stored name.
 - **Names are capped** before any work on their folders: 1,024 bytes, 64 levels and 255 bytes a level (`name_too_long`).
+  These caps and every other rule for one name are core's (`entryNameProblem`, `backup-names.ts`), which `backup create` asks before it writes one, so a backup never holds a name the reader refuses.
   Duplicates, an entry inside a file and colliding names are then found between neighbours of two sorts of the names (each with `/` as NUL, so a name is followed by every name inside it), so opening costs two keys per entry and a sort, whatever the names' depth.
 - **Refusals** are `restore.invalid_backup` with `details.reason` (ADR 0032's), `details.path` (the entry, or the archive) and `details.problem`:
 
@@ -832,6 +833,7 @@ It reads the zip subset the writer makes, and what `zip` and Python's `zipfile` 
   | `name_collision` | `case` or `normalization`, with `details.paths`: two names, entries or the folders they imply, equal after NFC or case folding (upper then lower case, which folds final sigma; it may count `ß` and `ss` as one, never miss a pair a volume folds) |
 
   A message quotes a name in JSON quotes, cut at 200 characters, and escapes as `\uXXXX` in it and in the archive's own path every C0 and C1 control, DEL, bidi mark and invisible mark (U+00AD, U+200B to U+200F, U+2060 to U+2069, U+FEFF); `details.path` holds the name as stored.
+  For a name an earlier ShipFR could put in a backup (`backslash`, `absolute`, `control_character`, `byte_order_mark`), the hint says how to get the rest: a new backup, or unpacking it and `shipfr project add`.
   With `collisions: "list"` the reader lists colliding names on `collisions` instead of refusing them, so a restore can judge them against its target's volume (step 4).
 - **`read(entry, limit)`** reads one entry's compressed range and nothing else, inflates it with `inflateRawSync` whose `maxOutputLength` is the entry's declared size, so a bomb stops there, and checks the length and CRC-32.
   `limit` is the caller's cap (a manifest's size, the highest `limits.image_bytes`, 32 for `review.key`), never above the highest `limits.asset_bytes`; an entry declaring more is refused before its data is read, and a `limit` that isn't a safe non-negative integer is a `TypeError`.

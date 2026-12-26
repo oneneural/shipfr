@@ -476,3 +476,10 @@ All accepted as recommended (A), for the reasons below.
 ## 2026-12-09: Windows' names are refused when a file is made (ADR 0036)
 
 A backup refuses a `.git` segment in any form a volume may read (Windows' trailing dots or spaces, a short name such as `GIT~1`), control characters, names that collide under case folding and over-long names, but not Windows' device names. [ADR 0036](0036-windows-support-release-channels-and-publishing.md#names-windows-refuses-ship-197) adds the full Windows set (reserved device names, trailing dots and spaces, `<>:"|?*`): ShipFR refuses them when it makes a file or folder, on every system, so a project restores on Windows. "Windows is untested" holds until [ADR 0036](0036-windows-support-release-channels-and-publishing.md#names-windows-refuses-ship-197)'s support claim is made, which it was for 0.13.0-beta.2 ([the support claim](0036-windows-support-release-channels-and-publishing.md#the-support-claim-ship-197)).
+
+## 2026-12-26: One rule for names (SHIP-493)
+
+- **A backup holds no name its own restore refuses.** `backup create` asked only the caps, so one file with a backslash, a control character, a byte order mark or a folder such as `git~1` made a backup that reported success and that no restore read. The rule is now one function in core (`backup-names.ts`), asked by the zip reader, the backup's check and `backup create`.
+- **Such a file is skipped** as `name_not_restorable`, with `problem`, and the rest backs up. A restore doesn't read the reasons, so a ShipFR before this one restores the backup too.
+- **A project folder named like a drive** (`p:atlas`) is refused before anything is written. Putting another name in the zip was the alternative: the project would come back under a name nobody gave it.
+- **The reader stays as strict.** An earlier backup with such a name is still refused, and the hint says how to get the project out of it. Reading it anyway would loosen the checks that keep a hostile zip out.
