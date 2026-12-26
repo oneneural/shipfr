@@ -658,6 +658,7 @@ ShipFR's own MCP server and CLI required the service's exact release, so each up
 - **One rule, in core** (`serviceFit`): the same API major works together. The release says which is older, and the API's minor does between two builds of one release. The rule for each case is in [ADR 0004](0004-mcp-through-the-local-service.md#2026-12-26-a-service-of-another-version-ship-421).
 - **The client says the lower of the two API versions** in `ShipFR-API-Version`, so an older service answers it.
 - **`API_SINCE` says what each minor added:** methods, input keys and input values. A client looks there before it sends a call to an older service. A test compares the table with the released references, so an addition can't be left out.
+- **It also says when an older answer would mislead** (`answer`, SHIP-582): the method and its input are the same, but a service before that minor gives a wrong result. No older service gets such a call, whatever the input. The references can't show this, so whoever fixes such a method adds it by hand.
 - **`service.json` has two more keys** and stays schema 1: `api_version`, and `started` (whether ShipFR started it in the background, and with what settings).
 - **Every failure carries its `category`.** A client that doesn't know a code goes by it, then by the HTTP status, so it never takes a failure for a success. Before this, the CLI exited 0 on such a failure.
 - **Read-only connections follow the same rule,** where they refused every other version. They never replace a service, and still refuse one whose record has no read token.

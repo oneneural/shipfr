@@ -8,6 +8,7 @@ import {
 	rmSync,
 	writeFileSync,
 } from "node:fs";
+import { createServer } from "node:http";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
@@ -17,9 +18,10 @@ import type {
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
+import { bindTestPort } from "../../../test/ports.ts";
 import { diedAt } from "./crash-point.ts";
 import { failed, machine, type Run, snapshot, success } from "./harness.ts";
-import { startService } from "./service-harness.ts";
+import { serviceFiles, startService } from "./service-harness.ts";
 
 // SHIP-582: a project imported before `completed/` was read. `--completed` brings in the finished tasks that import left
 // out, and only those: no file that was there is written, and a task somebody removed since never comes back.
@@ -475,6 +477,103 @@ describe("shipfr import backlog-md --completed", () => {
 			await m.run(["issue", "list", "--project", "SHOP", "--json"]),
 		);
 		expect(list.data.total).toBe(7);
+	});
+});
+
+/**
+ * What 0.13.0-beta.6's service answered to the check of a project whose `completed/` it had left out, recorded from the
+ * released package on 2026-12-27 (the project, the source and the kinds with no record cut).
+ */
+const BETA_6_CHECK = {
+	ok: true,
+	value: {
+		mode: "verify",
+		levels: ["bundle", "source"],
+		counts: [{ kind: "task", compared: 1, differing: 0 }],
+		differences: [],
+		equal: true,
+	},
+	warnings: [],
+};
+
+/** Runs `use` while the machine's service is one of 0.13.0-beta.6: `asked` has the path of each call it got. */
+async function besideBeta6(m: M, use: (asked: readonly string[]) => Promise<void>): Promise<void> {
+	await startService(m);
+	const asked: string[] = [];
+	const server = createServer((request, response) => {
+		asked.push(request.url ?? "");
+		request.resume();
+		response.setHeader("content-type", "application/json");
+		response.end(JSON.stringify(BETA_6_CHECK));
+	});
+	const port = await bindTestPort(
+		(at) =>
+			new Promise<number | undefined>((resolve) => {
+				server.once("error", () => resolve(undefined));
+				server.listen(at, "127.0.0.1", () => {
+					const bound = server.address();
+					resolve(typeof bound === "object" && bound !== null ? bound.port : at);
+				});
+			}),
+	);
+	const { record } = serviceFiles(m);
+	const ours = readFileSync(record, "utf8");
+	const older = { version: "0.13.0-beta.6", api_version: "1.3" };
+	const address = `http://127.0.0.1:${port}`;
+	writeFileSync(record, JSON.stringify({ ...JSON.parse(ours), ...older, address, port }));
+	try {
+		await use(asked);
+	} finally {
+		// The real service is there again for the end of the test to stop.
+		writeFileSync(record, ours);
+		server.closeAllConnections();
+		await new Promise((resolve) => server.close(resolve));
+	}
+}
+
+describe("an import from Backlog.md while a service from before the fix still runs", () => {
+	const ranHere = expect.objectContaining({
+		code: "service.version_mismatch",
+		message: expect.stringContaining("so it ran in-process"),
+	});
+
+	it("checks the project itself, and never repeats that service's answer that nothing is missing", async () => {
+		const { m } = await importedBefore();
+		const alone = await check(m);
+		expect(alone.run.code).toBe(5);
+		await besideBeta6(m, async (asked) => {
+			const beside = await check(m);
+			expect(beside.run.code).toBe(5);
+			expect(beside.report).toStrictEqual(alone.report);
+			expect(asked).toStrictEqual([]);
+			// The stand-in is what other commands reach.
+			await m.run(["issue", "list", "--project", "SHOP"]);
+			expect(asked).toStrictEqual(["/v1/listIssues"]);
+		});
+	});
+
+	it("lists and imports the finished tasks of a first import, and finds them there", async () => {
+		const m = machine();
+		expect((await m.run(["project", "create", "SHOP", "--name", "Shop"])).code).toBe(0);
+		for (const [path, text] of Object.entries({ "config.yml": CONFIG, ...OPEN, ...FINISHED })) {
+			mkdirSync(join(m.home, "backlog", path, ".."), { recursive: true });
+			writeFileSync(join(m.home, "backlog", path), text);
+		}
+		await besideBeta6(m, async (asked) => {
+			const planned = success<BacklogImportReport>(await m.run([...IMPORT, "--dry-run", "--json"]));
+			const from = planned.data.files.map((file) => file.source);
+			expect(from).toEqual(expect.arrayContaining(Object.keys(FINISHED)));
+			expect(planned.meta.warnings).toContainEqual(ranHere);
+			const revision = planned.data.source.revision;
+			const applied = success<BacklogImportApplied>(
+				await m.run([...IMPORT, "--apply", "--source-revision", revision, "--json"]),
+			);
+			expect(applied.meta.warnings).toContainEqual(ranHere);
+			expect(files(join(m.home, "ShipFR", "shop"))).toHaveLength(7);
+			const { run, report } = await check(m);
+			expect([run.code, report.equal]).toStrictEqual([0, true]);
+			expect(asked).toStrictEqual([]);
+		});
 	});
 });
 

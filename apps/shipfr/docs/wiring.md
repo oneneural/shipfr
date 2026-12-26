@@ -74,7 +74,7 @@ It runs in-process instead when:
 - nothing listens at its address (the request was never sent);
 - the service refused the call because it is stopping (`details.reason: "stopping"`: it never ran);
 - the connection closed with no answer and the service's files show it stopped cleanly (`closedUnanswered` and `stoppedCleanly`): a clean stop never cuts a call it ran ([HTTP API](../../../packages/service/docs/http-api.md#lifecycle));
-- the service has another API major, or is older and lacks this call, with a `service.version_mismatch` warning.
+- the service has another API major, or is older and lacks this call or would answer it wrongly (`API_SINCE`), with a `service.version_mismatch` warning.
 
 A newer service is used as it is, and an older one at its own API version, with a warning ([`older-service.ts`](#srcolder-servicets)). No command replaces it.
 

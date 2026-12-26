@@ -51,6 +51,7 @@ shipfr import backlog-md backlog --completed --dry-run
 ```
 
 - `--verify` names each task that is missing.
+- A ShipFR service still running from before the update can stay: these commands don't go through it.
 - `--completed --dry-run` lists the tasks it would add and prints the command that adds them. No existing file is changed, so your later edits stay.
 - A task keeps its number, or takes the next free one if an issue you made since has it.
 - An existing issue that waits for a finished task, or is its subtask, isn't edited. The dry run prints the command that makes each link.

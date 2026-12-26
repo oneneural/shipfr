@@ -418,7 +418,7 @@ The aliases `doc edit` and `import backlog`, and `mcp start`, which MCP clients 
 ## Through the service
 
 While a service runs, every other command goes through it and prints exactly what it prints in-process; when it can't be reached before a request is sent, the command runs in-process.
-A newer service is used as it is. An older one is used too, with a `service.version_mismatch` warning, and a command it lacks runs in-process; no command but `open` and `service start` replaces it ([the rule](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-26-a-service-of-another-version-ship-421)).
+A newer service is used as it is. An older one is used too, with a `service.version_mismatch` warning, and a command it lacks or would answer wrongly runs in-process; no command but `open` and `service start` replaces it ([the rule](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-26-a-service-of-another-version-ship-421)).
 A service of another API major is not used: the command runs in-process with the same warning.
 `SHIPFR_SERVICE_IDLE_MS` sets the service's idle exit (default 30 minutes).
 

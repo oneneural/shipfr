@@ -635,10 +635,15 @@ export const API_VERSION = "1.4";
  */
 export const API_VERSION_HEADER = "ShipFR-API-Version";
 
-/** What a minor of the API added to one method: the method itself, or keys and values of its input. */
+/** What a minor of the API added to one method: the method itself, a right answer, or keys and values of its input. */
 export interface ApiAddition {
 	/** The minor the method came with; none for one of 1.0. */
 	readonly method?: number;
+	/**
+	 * The minor from which the method's answer is right for the same input, when an older service's would mislead: a
+	 * client then sends it no call of this method at all, whatever the input. The reference can't show this.
+	 */
+	readonly answer?: number;
 	/**
 	 * The minor each later input came with: a key by its dotted path, a list's items under the list's own (`items.ref`),
 	 * and a value a key newly takes as `<path>=<value>`.
@@ -653,10 +658,11 @@ export interface ApiAddition {
 export const API_SINCE: Readonly<Partial<Record<keyof ShipfrApi, ApiAddition>>> = {
 	rankMilestone: { method: 1 },
 	projectHome: { method: 2 },
-	importBacklog: { inputs: { completed: 4 } },
+	// Before 1.4 the dry run, the import and the check all left out Backlog.md's finished tasks and didn't say so (SHIP-582).
+	importBacklog: { answer: 4, inputs: { completed: 4 } },
 };
 
-/** The lowest API minor that takes this call: its method's, or a later key's or value's that the input sends. */
+/** The lowest API minor for this call: its method's, its answer's, or a later key's or value's that the input sends. */
 export function apiMinorFor(
 	method: keyof ShipfrApi,
 	input: unknown,
@@ -664,7 +670,7 @@ export function apiMinorFor(
 ): number {
 	const added = since[method];
 	const inputs = added?.inputs;
-	let minor = added?.method ?? 0;
+	let minor = Math.max(added?.method ?? 0, added?.answer ?? 0);
 	if (inputs === undefined) return minor;
 	const need = (path: string): void => {
 		if (Object.hasOwn(inputs, path)) minor = Math.max(minor, inputs[path] ?? 0);

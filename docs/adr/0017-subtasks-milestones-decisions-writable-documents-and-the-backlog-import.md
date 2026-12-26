@@ -918,4 +918,5 @@ The import runs once, so a project imported before `completed/` was read had no 
 - **An added task keeps its number,** or takes the next free one when an issue has it.
 - **An ID in `completed/` and in another folder** is named with both files and not brought in. Both records would have one UID (call 2), so the check doesn't take the other's issue for it.
 - **A killed run is finished by the same command,** and leaves the same files and times as one that wasn't killed.
+- **An older service that still runs isn't asked.** It would leave the tasks out and find nothing missing. So the dry run, the import and the check all need a service of API 1.4, and the CLI runs them itself beside an older one ([ADR 0035](0035-read-only-agents-and-a-versioned-http-api.md#2026-12-26-clients-agree-by-api-version-and-a-migration-only-adds-ship-421)).
 - **A limit:** the project doesn't record this run, so a task added this way and removed later is listed again. The dry run says so when some of the tasks are there already.

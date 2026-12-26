@@ -10,6 +10,8 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 2. Run `shipfr import backlog-md <folder> --completed --dry-run`, then the command it prints. That adds only those tasks, and your later edits stay.
 3. Run the commands it prints for the links from your existing issues to those tasks.
 
+A ShipFR service still running from before the update can stay: these commands don't go through it.
+
 If you deleted the folder already, get it back from Git or a backup first: ShipFR has no copy of those tasks ([how](https://shipfr.dev/docs/importing/#if-you-imported-with-0130-beta6-or-earlier)).
 
 - Fixed: `shipfr import backlog-md` brings in the finished tasks that Backlog.md moved to `completed/`, each with its own status, dates and links.

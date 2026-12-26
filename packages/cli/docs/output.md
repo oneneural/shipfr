@@ -2058,7 +2058,7 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
   The CLI reads the token from the service's own record, so this means another program's request or a record replaced by hand.
 - `service.version_mismatch` (`store_unavailable`): MCP, or the [read-only](#read-only) CLI: the running service has another API major, is older and lacks this call (`details.reason: "older_service"`), or, read-only, has no read token (`"no_read_token"`), so the call was not sent and nothing was written.
   The hint says what changes it: usually `shipfr service stop`, and the next call starts this version.
-  For other CLI commands it is a warning, as it is on an answer from an older service: a command that service lacks, or any with another API major, runs in-process.
+  For other CLI commands it is a warning, as it is on an answer from an older service: a command that service lacks or would answer wrongly (`import backlog-md` before API 1.4), or any with another API major, runs in-process.
 - `service.start_failed` (`io_failure`): `service start`: the service couldn't start (its port is taken, the data folder can't be written); `details.log_tail` has the log's last lines.
   A taken port has `details.reason: "port_in_use"`, `port` and `host`: the service never moves to another port.
   A port the system refuses (EACCES) has `details.reason: "port_reserved"`, `port` and `host`: on Windows the message names its excluded port ranges and the hint how to list them, elsewhere ports below 1024.
