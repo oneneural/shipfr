@@ -263,7 +263,7 @@ export function registerBulk(cli: Runner, issue: Command): void {
 						"issue bulk changes many issues, so without a terminal to confirm at it needs --yes (or --dry-run to only show them). Nothing was written.",
 					);
 				}
-				io.stdout.write(human.issueBulk(preview, cli.ctx));
+				io.stdout.write(human.issueBulk(human.readable(preview), cli.ctx));
 				io.stdout.write(
 					`Apply to ${apply.length === 1 ? "1 issue" : `${apply.length} issues`}? [y/N] `,
 				);

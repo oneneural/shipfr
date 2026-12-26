@@ -70,7 +70,7 @@ export function registerPrune(cli: Runner, program: Command): void {
 						"prune removes project files, so without a terminal to confirm at it needs --yes (or --dry-run to only list them). Nothing was removed.",
 					);
 				}
-				io.stdout.write(human.prune(listed.value, cli.ctx));
+				io.stdout.write(human.prune(human.readable(listed.value), cli.ctx));
 				io.stdout.write(
 					`Remove ${files.length === 1 ? "this file" : `these ${files.length} files`}? [y/N] `,
 				);
