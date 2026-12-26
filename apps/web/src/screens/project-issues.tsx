@@ -1571,7 +1571,12 @@ function UndoButtons({
 		{ direction: "redo", name: "Redo", what: redo },
 	] as const;
 	return (
-		<fieldset aria-label="Undo and redo" data-undo-buttons="" className="flex items-center">
+		<fieldset
+			aria-label="Undo and redo"
+			data-undo-buttons=""
+			// First where the header's controls scroll sideways, so they are in view without scrolling to them.
+			className="flex items-center @max-[500px]/header:order-first"
+		>
 			{buttons.map(({ direction, name, what }) => {
 				const Icon = UNDO_ICON[direction];
 				const label = what === null ? `Nothing to ${direction}` : `${name} ${what}`;
