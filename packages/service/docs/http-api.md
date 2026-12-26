@@ -108,7 +108,7 @@ Every failure's `error.hint` names the next step: core's hint, or the code's own
 
 ### What 403 refuses
 
-- A connection from this machine (loopback, or with the network setting on, one of its own addresses) whose other end belongs to another OS user, or whose owner can't be found, token or not, on every route and page (`reason: "owner"`, [below](#the-owner-check)).
+- A connection from this machine, whatever address of it the connection comes from, whose other end belongs to another OS user, or whose owner can't be found, token or not, on every route and page (`reason: "owner"`, [below](#the-owner-check)).
 - A `Host` other than `127.0.0.1:<port>` or `localhost:<port>`, or with the network setting on, one of this machine's IPv4 addresses on the port (`reason: "host"`).
 - An `Origin` other than `http://127.0.0.1:<port>` or `http://localhost:<port>` (on a network address: other than `http://<that address>:<port>`), a request without the token whose `Sec-Fetch-Site` isn't `same-origin`, or a POST without the token that has no `Origin` or no JSON `Content-Type` (`reason: "origin"`).
 - With the network setting on, a peer that is neither this machine nor on a private network, whatever the `Host` (`reason: "peer"`), and a request for 127.0.0.1 or localhost from a peer that isn't loopback (`reason: "host"`).
@@ -265,12 +265,15 @@ A browser's `addProject`, `mountDocs` and `unmountDocs` reach the user's folders
 ### The owner check
 
 Only the OS user the service runs as (the owner) reaches it from this machine ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#only-the-owner-reaches-the-service-ship-61-calls-2-3)).
-Before any route runs, each new connection from loopback (127/8, `::1`, `::ffff:127.x`) or, with the network setting on, from one of this machine's own addresses is looked up once (`owner.ts`), and the answer is kept with the socket, so a kept-alive connection pays once:
+Before any route runs, each new connection from this machine is looked up once (`owner.ts`), and the answer is kept with the socket, so a kept-alive connection pays once.
+
+With the network setting off that is every connection, whatever address it comes from: a program may call 127.0.0.1 from any address of its machine.
+With it on, it is one from loopback (127/8, `::1`, `::ffff:127.x`), from an address `machineAddresses()` lists, or from one the system says is this machine's (`isOwnAddress`), such as an address of an interface that is down:
 
 | Platform | How |
 | --- | --- |
-| Linux | The row of `/proc/net/tcp` (an IPv4 peer) or `/proc/net/tcp6` (`::1`, a mapped peer, or an IPv4 client on an IPv6 socket) whose local address is the peer's and whose remote address is the service's; its `uid` column is compared with the owner's. A TIME_WAIT row is skipped. |
-| macOS | `lsof -nP -a -u <owner uid> -iTCP@<peer>:<port> -F n`, with a 2 s limit: the owner's socket whose local end is the peer's (an IPv6 socket's mapped `[::ffff:a.b.c.d]` form too). lsof shows only the owner's own processes, so another user's socket isn't found. |
+| Linux | The row of `/proc/net/tcp` (an IPv4 peer) or `/proc/net/tcp6` (`::1`, a mapped peer, or an IPv4 client on an IPv6 socket) whose local address is the peer's and whose remote address is the service's; its `uid` column is compared with the owner's. A row of UID 0 with inode 0 is a closed socket no process holds, whatever its state: it is skipped, never taken for root's. When root runs the service, a row of root's must be there at a second look too. |
+| macOS | `lsof -nP -a -u <owner uid> -iTCP@<peer>:<port> -F n`, with a 2 s limit: the owner's socket whose local end is the peer's and whose remote end is the service's (an IPv6 socket's mapped `[::ffff:a.b.c.d]` form too). lsof shows only the owner's own processes, so another user's socket isn't found. |
 | Windows | `netstat -ano -p TCP` (or `TCPv6` for an IPv6 peer): the row whose local end is the peer's and whose remote end is the service's gives the peer's PID; only addresses, ports and the PID are read (the state column is in the system's language), and a PID of 0 is skipped. Then `tasklist /fi "PID eq <pid>" /fi "USERNAME eq <domain>\<user>" /fo csv /nh`, which lists the process only if the owner runs it. Both share one 2 s limit, and both run by full path from `%SystemRoot%\System32`, never from the `PATH`, in the user's temporary folder ([ADR 0036](../../../docs/adr/0036-windows-support-release-channels-and-publishing.md#2026-12-11-the-owner-check-on-windows-as-built-ship-3646)). |
 
 - **Refused:** `403 service.refused`, `details.reason: "owner"`, message `This ShipFR belongs to another user on this machine.`, hint `Run your own: shipfr service start.`, before the token is judged.
@@ -278,6 +281,8 @@ Before any route runs, each new connection from loopback (127/8, `::1`, `::ffff:
 - **The ends a connection opened with:** `runService` keeps each connection's addresses and ports from the server's `connection` event (`createConnectionEnds`), and both the peer and owner checks read those. A peer that resets its connection right after sending a request leaves a socket that no longer knows its peer; it is still judged by the ends it opened with, and a request whose peer can't be told at all is checked, and so refused. A connection reset before the service accepts it has no peer to keep on any system (the system has already forgotten it, which macOS's order of events can bring about on its own), so it is refused that way.
 - **The owner** comes from `apps/shipfr/src/bin.ts`: its UID as `ownerUid`; on Windows `runService` asks for its account as it starts (`windowsAccount`: the domain from `whoami`, the user's name from the OS), or a caller passes `ownerAccount` (`RunServiceOptions`, `ServiceAppOptions`); a test passes its own `ownerCheck`. `GET /v1/service` says `owner_check: "enforced"` when it is checked.
 - **Its cost:** on Linux, one read of the table and a string search per connection, under 2 ms of CPU with 5,000 sockets (`test/owner.test.ts` measures it against a plain read). On Windows, two process starts per new connection, about 100 to 150 ms on a CI runner; a browser keeps its connections alive.
+- **This machine's addresses:** `isOwnAddress` binds a UDP socket to the peer's address, which the system allows only for its own, and sends nothing. Where Linux lets a program bind any address (`net.ipv4.ip_nonlocal_bind`), it also connects the socket to the service's address, which Linux refuses from a foreign one. Any other error counts as this machine, so the connection goes to the owner check. It is asked once per connection, and never for loopback or a listed address.
+- **Wait for the answer:** a program that sends its request and closes at once may be refused, the owner's too: once it has closed, the system may no longer say whose it was. Every ShipFR client waits.
 - **A peer on another machine** of the private network keeps [the network rules](#on-the-local-network): there is no socket of this machine to look up.
 
 ## The web app

@@ -51,14 +51,24 @@ const HEAD4 =
 const HEAD6 =
 	"  sl  local_address                         remote_address                        st tx_queue rx_queue tr tm->when retrnsmt   uid  timeout inode\n";
 
-/** One row of /proc/net/tcp or tcp6, as the kernel prints it. */
-function row(sl: number, local: string, remote: string, state: string, uid: number): string {
-	return `${String(sl).padStart(4)}: ${local} ${remote} ${state} 00000000:00000000 00:00000000 00000000 ${String(uid).padStart(5)}        0 ${20000 + sl} 1 0000000000000000 20 4 30 10 -1\n`;
+/** One row of /proc/net/tcp or tcp6, as the kernel prints it; an inode of 0 is a socket no process holds. */
+function row(
+	sl: number,
+	local: string,
+	remote: string,
+	state: string,
+	uid: number,
+	inode = 20000 + sl,
+): string {
+	return `${String(sl).padStart(4)}: ${local} ${remote} ${state} 00000000:00000000 00:00000000 00000000 ${String(uid).padStart(5)}        0 ${inode} 1 0000000000000000 20 4 30 10 -1\n`;
 }
 
 const LISTEN = "0A";
 const ESTABLISHED = "01";
+const FIN_WAIT1 = "04";
+const FIN_WAIT2 = "05";
 const TIME_WAIT = "06";
+const CLOSING = "0B";
 const V4 = "0100007F"; // 127.0.0.1 on a little-endian machine
 const V6 = "00000000000000000000000001000000"; // ::1
 const MAPPED = "0000000000000000FFFF00000100007F"; // ::ffff:127.0.0.1
@@ -163,7 +173,7 @@ describe("the owner check on Linux, from /proc/net/tcp and tcp6", () => {
 	});
 
 	it("skips a TIME_WAIT row of an earlier connection on the same ports, which the kernel gives UID 0", async () => {
-		const earlier = row(3, `${V4}:C822`, `${V4}:10E1`, TIME_WAIT, 0);
+		const earlier = row(3, `${V4}:C822`, `${V4}:10E1`, TIME_WAIT, 0, 0);
 		expect(await check({ tcp: table(V4, OWNER, earlier), tcp6: HEAD6 })(conn4)).toStrictEqual({
 			kind: "owner",
 		});
@@ -171,6 +181,44 @@ describe("the owner check on Linux, from /proc/net/tcp and tcp6", () => {
 			kind: "failed",
 			cause: "no socket row for the connection",
 		});
+	});
+
+	it("never takes a closed caller's row for root's, whatever its state, when root runs the service", async () => {
+		const root = (tcp: string, tcp6 = HEAD6) =>
+			procOwnerCheck(0, { read: reader({ tcp, tcp6 }), littleEndian: true });
+		for (const state of [ESTABLISHED, FIN_WAIT1, FIN_WAIT2, CLOSING, TIME_WAIT]) {
+			const closed = row(3, `${V4}:C822`, `${V4}:10E1`, state, 0, 0);
+			const closed6 = row(3, `${MAPPED}:C822`, `${MAPPED}:10E1`, state, 0, 0);
+			for (const check of [root(HEAD4 + closed), root(HEAD4, HEAD6 + closed6)]) {
+				expect(await check(conn4)).toStrictEqual({
+					kind: "failed",
+					cause: "no socket row for the connection",
+				});
+			}
+			// Beside it, the row a process holds answers.
+			expect(await root(table(V4, 0, closed))(conn4)).toStrictEqual({ kind: "owner" });
+			expect(await root(table(V4, OTHER, closed))(conn4)).toStrictEqual({ kind: "other" });
+		}
+	});
+
+	it("looks twice before it takes a row for root's: a caller closing as it is read shows UID 0 and its old inode", async () => {
+		const torn = HEAD4 + row(3, `${V4}:C822`, `${V4}:10E1`, FIN_WAIT2, 0);
+		const after = HEAD4 + row(3, `${V4}:C822`, `${V4}:10E1`, FIN_WAIT2, 0, 0);
+		const reads = [torn, after];
+		const root = procOwnerCheck(0, {
+			read: async (name) => (name === "tcp" ? (reads.shift() ?? HEAD4) : HEAD6),
+			littleEndian: true,
+		});
+		expect(await root(conn4)).toStrictEqual({
+			kind: "failed",
+			cause: "no socket row for the connection",
+		});
+	});
+
+	it("takes the user the kernel still names for a closed caller with data left to send", async () => {
+		const closed = (uid: number) => HEAD4 + row(3, `${V4}:C822`, `${V4}:10E1`, FIN_WAIT1, uid, 0);
+		expect(await check({ tcp: closed(OWNER) })(conn4)).toStrictEqual({ kind: "owner" });
+		expect(await check({ tcp: closed(OTHER) })(conn4)).toStrictEqual({ kind: "other" });
 	});
 
 	it("reads the words of an address in the machine's byte order", async () => {
@@ -371,18 +419,22 @@ describe("the owner check on macOS, from lsof", () => {
 		});
 	});
 
-	it("matches the local end of a socket only", () => {
-		expect(lsofHolds(both, "127.0.0.1:51234")).toBe(true);
-		expect(lsofHolds(serviceOnly, "127.0.0.1:51234")).toBe(false);
-		expect(lsofHolds("n127.0.0.1:512345->127.0.0.1:4321\n", "127.0.0.1:51234")).toBe(false);
+	it("matches the connection's own socket only, by both its ends", () => {
+		const holds = (stdout: string) => lsofHolds(stdout, "127.0.0.1:51234", "127.0.0.1:4321");
+		expect(holds(both)).toBe(true);
+		expect(holds(serviceOnly)).toBe(false);
+		expect(holds("n127.0.0.1:512345->127.0.0.1:4321\n")).toBe(false);
+		// Other sockets of the owner's on the same port: a listener, and a connection to somewhere else.
+		expect(holds("n127.0.0.1:51234\n")).toBe(false);
+		expect(holds("n127.0.0.1:51234->127.0.0.1:43210\n")).toBe(false);
 	});
 
 	it("reads an IPv6 socket connected to an IPv4 address, which lsof prints mapped", async () => {
 		// Recorded form: a client's IPv6 socket to 127.0.0.1, and the service's own socket.
 		const mapped =
 			"p7003\nf25\nn[::ffff:127.0.0.1]:51234->[::ffff:127.0.0.1]:4321\np6420\nf31\nn127.0.0.1:4321->127.0.0.1:51234\n";
-		expect(lsofHolds(mapped, "127.0.0.1:51234")).toBe(true);
-		expect(lsofHolds(mapped, "127.0.0.1:51235")).toBe(false);
+		expect(lsofHolds(mapped, "127.0.0.1:51234", "127.0.0.1:4321")).toBe(true);
+		expect(lsofHolds(mapped, "127.0.0.1:51235", "127.0.0.1:4321")).toBe(false);
 		expect(await lsofOwnerCheck(501, { run: ran(mapped) })(conn4)).toStrictEqual({ kind: "owner" });
 		const peerMapped = {
 			...conn4,
@@ -673,6 +725,7 @@ describe("the service refuses another user on this machine (ADR 0033)", () => {
 		answer: (connection: OwnerConnection) => OwnerAnswer,
 		network = false,
 		connections?: ConnectionEnds,
+		own: readonly string[] = [],
 	) {
 		const api = Object.fromEntries(
 			Object.keys(API_ROUTES).map((name) => [
@@ -695,7 +748,9 @@ describe("the service refuses another user on this machine (ADR 0033)", () => {
 			user: "dana",
 			ownerCheck,
 			log: logLines(lines).log,
-			...(network ? { network: { addresses: () => [HERE] } } : {}),
+			...(network
+				? { network: { addresses: () => [HERE], isOwn: async (peer) => own.includes(peer) } }
+				: {}),
 			...(connections === undefined ? {} : { connections }),
 		});
 		const socket = (peer = "127.0.0.1"): OwnerConnection => ({
@@ -836,6 +891,34 @@ describe("the service refuses another user on this machine (ADR 0033)", () => {
 		// Another machine on the private network: no socket of this machine to look up, so ADR 0022's rules alone.
 		expect((await send("/v1/service", socket("192.168.1.30"), lan)).status).toBe(200);
 		expect(asked).toHaveLength(2);
+	});
+
+	it("with the network on, checks an address of this machine's that its interfaces don't list", async () => {
+		// Docker's bridge with no container running, which the interfaces leave out.
+		const { send, socket, asked } = setup(() => ({ kind: "other" }), true, undefined, [
+			"172.17.0.1",
+		]);
+		const lan = { host: `${HERE}:${PORT}` };
+		for (const peer of ["172.17.0.1", "::ffff:172.17.0.1"]) {
+			expect(await refusal(await send("/v1/service", socket(peer), lan))).toMatchObject({
+				status: 403,
+				reason: "owner",
+			});
+		}
+		expect(asked).toHaveLength(2);
+		expect((await send("/v1/service", socket("172.17.0.2"), lan)).status).toBe(200);
+		expect(asked).toHaveLength(2);
+	});
+
+	it("with the network off, checks every connection, whatever address it comes from", async () => {
+		const { send, socket, asked } = setup(() => ({ kind: "other" }));
+		for (const peer of [HERE, "172.17.0.1", `::ffff:${HERE}`, "8.8.8.8", "fe80::1"]) {
+			expect(await refusal(await send("/v1/service", socket(peer)))).toMatchObject({
+				status: 403,
+				reason: "owner",
+			});
+		}
+		expect(asked).toHaveLength(5);
 	});
 
 	it("refuses a request whose socket no longer knows its peer (reset before the request was read)", async () => {
