@@ -118,6 +118,8 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
 	{ id: "issue.status", title: "Change status", group: "issue", keys: [[["S"]]] },
 	{ id: "issue.priority", title: "Change priority", group: "issue", keys: [[["P"]]] },
 	{ id: "issue.assignee", title: "Change assignee", group: "issue", keys: [[["A"]]] },
+	// Its choice is on the Settings screen; without one, or when there is something to choose first, the menu opens.
+	{ id: "issue.open-default", title: "Open in your default tool", group: "issue", keys: [[["O"]]] },
 	{
 		id: "list.down",
 		title: "Next issue",
@@ -468,6 +470,8 @@ export interface CommandContext {
 	readonly issue: IssueInFocus | null;
 	readonly theme: Theme;
 	readonly issueView: IssueView;
+	/** Whether the person chose a default tool (SHIP-420); left out, no. */
+	readonly defaultTool?: boolean;
 	/** Whether the project in view has a cycle (ADR 0031): Go to Cycles is offered only then. */
 	readonly hasCycles?: boolean;
 	/** Whether the project in view has a release (ADR 0031): Go to Releases is offered only then. */
@@ -516,6 +520,8 @@ export interface CommandActions {
 	readonly control: (issue: IssueInFocus, kind: "cancel" | "retry") => void;
 	/** Opens the Open in menu for the issue in focus (SHIP-418), beside its own button. */
 	readonly openIn: (issue: IssueInFocus) => void;
+	/** Opens the issue in focus in the person's default tool, as O does (SHIP-420). */
+	readonly openDefault: (issue: IssueInFocus) => void;
 	/** Opens the new-project dialog (SHIP-299.3, ADR 0020's `createProject`). */
 	readonly createProject: () => void;
 	/** Collapses the sidebar to its rail or opens it again, and keeps the choice (SHIP-299.6). */
@@ -1327,12 +1333,26 @@ export const COMMANDS: readonly Command[] = [
 			"copy prompt",
 		],
 		icon: symbol("open-in"),
-		// Its key comes with the default tool (SHIP-420).
+		// O is the default tool's, below.
 		shortcut: null,
 		// Reading is enough: nothing is written. An issue with no ID has nothing a prompt could name it by.
 		when: (context) => !picking(context) && (context.issue?.id ?? null) !== null,
 		run: (context, actions) => {
 			if (context.issue !== null) actions.openIn(context.issue);
+		},
+	},
+	{
+		id: "issue.open-default",
+		title: "Open in your default tool",
+		group: "issue",
+		keywords: ["tool", "agent", "default"],
+		icon: symbol("open-in"),
+		shortcut: shortcutOf("issue.open-default"),
+		// Without a default it would only be the menu again.
+		when: (context) =>
+			context.defaultTool === true && !picking(context) && (context.issue?.id ?? null) !== null,
+		run: (context, actions) => {
+			if (context.issue !== null) actions.openDefault(context.issue);
 		},
 	},
 	{

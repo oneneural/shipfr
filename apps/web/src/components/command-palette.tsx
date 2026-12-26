@@ -113,6 +113,7 @@ import { findIssue, isFileRef } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { sendLink } from "../linking.ts";
 import { inWorkOrder } from "../milestones.ts";
+import { useTools } from "../open-tools.ts";
 import {
 	choiceSections,
 	type PaletteItem,
@@ -140,7 +141,7 @@ import { isArchived, projectName, projectRef } from "../state.ts";
 import { StatesContext, viewStates } from "../statuses.ts";
 import { chooseTheme, useTheme } from "../theme.ts";
 import { useMoveHistory, useUndoRunner } from "../undo.ts";
-import { openInAnchor } from "./open-in-button.tsx";
+import { openInAnchor, openInDefault } from "./open-in-button.tsx";
 import { PriorityIcon } from "./priority-icon.tsx";
 import { projectViewOf } from "./sidebar.tsx";
 import { StatusIcon } from "./status-icon.tsx";
@@ -341,6 +342,7 @@ export function CommandPalette({
 		run?.();
 	}, [open]);
 
+	const defaultTool = useTools().preferred !== null;
 	// The issue in focus, as its project's list reads it.
 	const focusedList = useQuery({
 		...issuesQuery(focused?.projectUid ?? ""),
@@ -593,6 +595,7 @@ export function CommandPalette({
 			issue,
 			theme,
 			issueView,
+			defaultTool,
 			hasCycles,
 			hasReleases,
 			views,
@@ -608,6 +611,7 @@ export function CommandPalette({
 			issue,
 			theme,
 			issueView,
+			defaultTool,
 			hasCycles,
 			hasReleases,
 			views,
@@ -725,6 +729,10 @@ export function CommandPalette({
 				const anchor = openInAnchor(target.ref);
 				if (project === undefined || anchor === null) return;
 				openIn.set({ project: projectRef(project), issue: target.ref, anchor });
+			},
+			openDefault: (target) => {
+				const project = projects.find((each) => each.uid === target.projectUid);
+				if (project !== undefined) openInDefault(projectRef(project), target.ref);
 			},
 			toggleSidebar,
 			bulkEdit: (target, change, what) =>

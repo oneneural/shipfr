@@ -274,17 +274,23 @@ export const promptQuery = (
 	issueRef: string,
 	target: keyof typeof PROMPT_TARGETS,
 	place: PromptPlace,
+	/** The person's own, for a tool with ShipFR's MCP (SHIP-420); null for ShipFR's. */
+	wording: string | null,
 ) =>
 	queryOptions({
-		queryKey: ["project", projectUid, "open-in-prompt", issueRef, target],
+		queryKey: ["project", projectUid, "open-in-prompt", issueRef, target, wording],
 		queryFn: (): Promise<IssuePrompt> =>
 			unwrap(
-				issuePrompt(PROMPT_TARGETS[target], place, (budget_bytes) =>
-					service.issueContext({
-						scope: { cwd: NO_FOLDER, project: projectUid },
-						ref: issueRef,
-						budget_bytes,
-					}),
+				issuePrompt(
+					PROMPT_TARGETS[target],
+					place,
+					(budget_bytes) =>
+						service.issueContext({
+							scope: { cwd: NO_FOLDER, project: projectUid },
+							ref: issueRef,
+							budget_bytes,
+						}),
+					wording,
 				),
 			),
 		staleTime: 0,

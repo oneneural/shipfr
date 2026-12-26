@@ -33,9 +33,11 @@ import { SETTINGS_HREF } from "../commands.ts";
 import { InlineCommand } from "../components/copy-command.tsx";
 import { EmptyState } from "../components/empty-state.tsx";
 import { MachinePath } from "../components/machine-path.tsx";
+import { OpenInSection } from "../components/open-in-settings.tsx";
 import { Problems } from "../components/problems.tsx";
 import { ArchiveStatus, IDLE, useArchive } from "../components/project-actions.tsx";
 import { Mounts, Repositories } from "../components/project-setup.tsx";
+import { Row, Rows, Section } from "../components/settings-section.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
 import { chooseIssueView, type IssueView, useIssueView } from "../issue-view.ts";
@@ -93,7 +95,10 @@ export function SettingsView({ projectRef: ref }: { projectRef: string | null })
 			<ViewHeader trail={["Settings", title]} title="Settings" />
 			<div className="@container/settings flex min-h-0 flex-1">
 				<SectionList projects={projects} current={ref === null ? null : (project?.uid ?? ref)} />
-				<div className="@container/content min-h-0 min-w-0 flex-1 overflow-y-auto">
+				<div
+					data-settings-pane=""
+					className="@container/content min-h-0 min-w-0 flex-1 overflow-y-auto"
+				>
 					<div className="mx-auto flex max-w-[880px] flex-col gap-8 px-8 pt-6 pb-12 @max-[560px]/content:px-4">
 						{ref === null ? (
 							<WorkspaceSettings />
@@ -182,78 +187,6 @@ function SectionLink({
 	);
 }
 
-/** A section with its heading, as the overview's: a hairline under the title, then its rows. */
-function Section({
-	id,
-	title,
-	description,
-	action,
-	children,
-}: {
-	id: string;
-	title: string;
-	description?: ReactNode;
-	/** A control at the heading's end. */
-	action?: ReactNode;
-	children: ReactNode;
-}): ReactElement {
-	const heading = `settings-${id}`;
-	return (
-		<section aria-labelledby={heading} data-settings-section={id} className="flex flex-col gap-3">
-			<div className="flex items-end gap-3 border-b pb-2">
-				<div className="flex min-w-0 flex-1 flex-col gap-0.5">
-					<h2 id={heading} className="font-semibold text-sm">
-						{title}
-					</h2>
-					{description === undefined ? null : (
-						<p className="text-muted-foreground text-xs">{description}</p>
-					)}
-				</div>
-				{action}
-			</div>
-			{children}
-		</section>
-	);
-}
-
-/** Rows of a section: a name on the left, its value and how to change it on the right. */
-function Rows({ children }: { children: ReactNode }): ReactElement {
-	return <dl className="flex flex-col">{children}</dl>;
-}
-
-function Row({
-	label,
-	help,
-	data,
-	command,
-	children,
-}: {
-	label: ReactNode;
-	help?: string;
-	data?: string;
-	/** The command that changes it, when the web can't. */
-	command?: string | undefined;
-	children: ReactNode;
-}): ReactElement {
-	return (
-		<div
-			data-setting={data}
-			className="grid grid-cols-[180px_minmax(0,1fr)] gap-x-6 gap-y-1 border-b border-border/60 py-2.5 text-sm last:border-b-0 @max-[560px]/content:grid-cols-1"
-		>
-			<dt className="flex min-w-0 flex-col gap-0.5">
-				<span className="text-muted-foreground">{label}</span>
-				{help === undefined ? null : (
-					<span className="text-muted-foreground/90 text-xs">{help}</span>
-				)}
-			</dt>
-			<dd className="flex min-w-0 flex-col items-start gap-1.5">
-				<div className="min-w-0 max-w-full break-words">{children}</div>
-				{command === undefined ? null : <InlineCommand command={command} />}
-			</dd>
-		</div>
-	);
-}
-
 /** A path or an ID: Geist Mono, broken anywhere. */
 function Mono({ children }: { children: ReactNode }): ReactElement {
 	return <span className="break-all font-mono text-[13px]">{children}</span>;
@@ -321,6 +254,7 @@ function WorkspaceSettings(): ReactElement {
 			<SettingsSections />
 			<AgentsSection />
 			<BrowserSection />
+			<OpenInSection />
 		</>
 	);
 }

@@ -1,136 +1,30 @@
-import { execFileSync } from "node:child_process";
-import { existsSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
-import { networkInterfaces } from "node:os";
+import { existsSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
-import type { Browser, BrowserContext, Page } from "playwright-core";
-import { describe, expect, it, onTestFinished } from "vitest";
-import { axeViolations } from "../../../test/axe.ts";
+import { describe, expect, it } from "vitest";
 import { spawns } from "../../../test/timeouts.ts";
-import { machine, NO_GIT_MAINTENANCE } from "./harness.ts";
-import { shipfr, startService } from "./service-harness.ts";
-import { browser, js, PANE_COOKIE, shows } from "./web-harness.ts";
+import { machine } from "./harness.ts";
+import {
+	accessible,
+	git,
+	here,
+	inHome,
+	link,
+	MENU,
+	open,
+	openMenu,
+	parameters,
+	repository,
+	run,
+	TITLE,
+	text,
+	tool,
+} from "./open-in-harness.ts";
+import { startService } from "./service-harness.ts";
+import { browser, js, shows } from "./web-harness.ts";
 
 // SHIP-418: an issue's Open in menu in a real browser (web-harness.ts), over real repositories and work trees. The
 // folder it names is where the issue's code is on this machine, every tool's link holds that folder and the prompt, and
 // a page on another machine gets no path. The tools themselves are tried by hand on a Mac (docs/open-in.md).
-
-/** This machine's network address, for a page that isn't on loopback; none on a machine with loopback only. */
-const here = Object.values(networkInterfaces())
-	.flat()
-	.find((address) => address?.family === "IPv4" && !address.internal)?.address;
-
-type M = ReturnType<typeof machine>;
-
-function run(m: M, cwd: string, ...args: string[]): string {
-	const out = shipfr(args, cwd, m, { SHIPFR_ACTOR: "agent-1" });
-	expect(out.code, `${args.join(" ")}: ${out.stdout}${out.stderr}`).toBe(0);
-	return out.stdout;
-}
-
-function git(m: M, cwd: string, ...args: string[]): void {
-	const config = ["-c", "user.name=t", "-c", "user.email=t@example.com", ...NO_GIT_MAINTENANCE];
-	execFileSync("git", [...config, ...args], {
-		cwd,
-		env: { ...process.env, HOME: m.home, GIT_CONFIG_NOSYSTEM: "1" },
-		stdio: "ignore",
-	});
-}
-
-/** A repository with one commit and an `origin` on GitHub, which nothing ever asks. */
-function repository(m: M, name: string, remote: string): string {
-	const root = join(m.home, "dev", name);
-	mkdirSync(root, { recursive: true });
-	git(m, root, "init", "-q", "-b", "main");
-	writeFileSync(join(root, "readme.md"), `# ${name}\n`);
-	git(m, root, "add", "-A");
-	git(m, root, "commit", "-qm", "start");
-	git(m, root, "remote", "add", "origin", `https://github.com/${remote}.git`);
-	return realpathSync(root);
-}
-
-const TITLE = `Fix "sign in" & #1 @docs`;
-
-/** A project whose records are in the ShipFR home, with one issue. */
-function inHome(m: M): string {
-	run(m, m.home, "project", "create", "NAV", "--name", "Navigator");
-	const records = join(m.home, "ShipFR", "navigator");
-	run(m, records, "issue", "create", "--title", TITLE);
-	return realpathSync(records);
-}
-
-interface Opened {
-	readonly page: Page;
-	readonly context: BrowserContext;
-	readonly errors: string[];
-}
-
-async function open(
-	path: string,
-	{
-		origin,
-		scheme = "light",
-		width = 1280,
-		pane = false,
-	}: { origin: string; scheme?: "light" | "dark"; width?: number; pane?: boolean },
-): Promise<Opened> {
-	const context = await (browser as Browser).newContext({
-		viewport: { width, height: 900 },
-		colorScheme: scheme,
-	});
-	onTestFinished(() => context.close());
-	if (pane) await context.addCookies([PANE_COOKIE]);
-	if (origin.startsWith("http://127.")) {
-		await context.grantPermissions(["clipboard-read", "clipboard-write"], { origin });
-	}
-	const page = await context.newPage();
-	const errors: string[] = [];
-	page.on("pageerror", (error) => errors.push(error.message));
-	page.on("console", (line) => {
-		if (line.type() === "error") errors.push(line.text());
-	});
-	// What a click on a tool's link asks of the browser, kept instead of asked: no tool is here to open.
-	await page.addInitScript(
-		`globalThis.asked = []; document.addEventListener("click", (event) => {
-			const link = event.target.closest?.("a[href]");
-			if (link === null || link === undefined || /^https?:/.test(link.href)) return;
-			event.preventDefault();
-			globalThis.asked.push(link.getAttribute("href"));
-		});`,
-	);
-	await page.goto(`${origin}${path}`);
-	return { page, context, errors };
-}
-
-const MENU = "[data-open-in-menu]";
-const text = (page: Page, selector: string): Promise<string | null> =>
-	js(page, `document.querySelector(${JSON.stringify(selector)})?.textContent ?? null`);
-const tool = (name: string): string => `${MENU} [data-open-in-tool="${name}"]`;
-const link = (page: Page, name: string): Promise<string | null> =>
-	js(page, `document.querySelector(${JSON.stringify(tool(name))})?.getAttribute("href") ?? null`);
-
-/** Opens the issue's menu from its own bar and waits until its folder is read. */
-async function openMenu(page: Page): Promise<void> {
-	await page.click("[data-open-issue] [data-open-in]");
-	await page.waitForSelector(tool("copy"));
-}
-
-async function accessible(page: Page, where: string): Promise<void> {
-	const found = await axeViolations(page);
-	expect(
-		found.map((v) => `${v.impact} ${v.rule} (${v.help}):\n  ${v.targets.join("\n  ")}`),
-		where,
-	).toStrictEqual([]);
-}
-
-/** A link's parameters, decoded. */
-function parameters(href: string | null): Record<string, string> {
-	return Object.fromEntries(
-		(href ?? "")
-			.slice((href ?? "").indexOf("?") + 1)
-			.split("&")
-			.map((pair) => pair.split("=").map(decodeURIComponent) as [string, string]),
-	);
-}
 
 describe.skipIf(browser === null)("Open in, on this machine (SHIP-418)", () => {
 	it(

@@ -306,7 +306,7 @@ A **transcript reference** is a link in an execution entry (`links`) or an evide
 | `shipfr-diagnostics-<time>.json` | where the person runs it | 0600 | SHIP-346.6 |
 | `index.sqlite` schema 12 | the data folder | as today | SHIP-346.4 |
 | `activity.sqlite` schema 6 | the data folder | as today | SHIP-346.4 (`allow_secret`); its prune kinds SHIP-346.8 |
-| `shipfr_me_sealed`, `shipfr_recent_views_sealed`, `shipfr_open_in_sealed` | the browser's cookies | | SHIP-346.3, SHIP-418 |
+| `shipfr_me_sealed`, `shipfr_recent_views_sealed`, `shipfr_open_in_sealed`, `shipfr_prompt_sealed` | the browser's cookies | | SHIP-346.3, SHIP-418, SHIP-420 |
 
 | Route, command or tool | Reach |
 | --- | --- |
@@ -540,3 +540,11 @@ Call 2-A's "Windows serves as today until slice 5" ends. Windows gets the owner 
 ## 2026-12-26: A third sealed preference (SHIP-418)
 
 `shipfr_open_in_sealed` keeps, for each project, which of its folders a coding tool opens in, by the project's UID and the repository's key ([ADR 0020](0020-browser-writes.md#2026-12-26-the-folder-an-issue-opens-in-ship-418)). A key can be a client's or an unannounced product's name, so it is sealed as the other two are, at most 2,800 bytes before sealing. It holds no path. It is new, so there is no plain cookie to move.
+
+## 2026-12-26: A fourth sealed preference (SHIP-420)
+
+`shipfr_prompt_sealed` keeps a person's own wording of the prompt an issue opens a tool with ([prompts](../../apps/web/docs/prompts.md#the-persons-own-wording)), which can name a client or a project.
+
+- **At most 1,500 bytes,** where the other three take 2,800. The browser sends all of them with every request, and Node refuses more than 16 KiB of headers with a 431. With all four at their most and the plain ones, a request of Chrome 158 takes about 14,300 bytes. The other 2,000 are for the cookies of other programs on the host; a fourth of 2,800 bytes would leave about 300.
+- **Only the names and the recent views are ever read from a plain cookie,** once, since they had one before this ADR. Any program on the host can set a plain cookie, so one named `shipfr_prompt` or `shipfr_open_in` is cleared unread: it would write what an agent is told.
+- **`shipfr_tools` is plain:** the tools the menu hides and the default, ShipFR's own fixed words.

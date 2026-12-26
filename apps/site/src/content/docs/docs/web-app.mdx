@@ -65,6 +65,16 @@ The menu shows the full path of the folder before you open anything:
 - **ShipFR doesn't know where the code is:** the menu gives you the command that tells it, `shipfr project bind`. It never opens a guessed folder.
 - **You opened the board from another machine:** the menu shows no path. It offers Claude Code by GitHub repository, and the prompt to copy.
 
+**O opens the issue in your default tool** at once, from an issue, a row or a card, once you choose one in the settings. It opens only a folder it is sure of, and says which. When you have a folder to pick, or there is no default yet, O opens the menu. Cowork still shows its notice first, and Codex and Cursor their two steps.
+
+**Choose tools and prompt…,** at the end of the menu, opens [the settings](#settings) where you make it yours:
+
+- **Tools:** untick the ones you don't use, and they leave the menu. The prompt can always be copied.
+- **Default tool:** the one O opens.
+- **Prompt:** your own words for the tools that read the issue through ShipFR. `{id}`, `{title}` and `{link}` stand for the issue's own, and a preview shows what the tool gets. ShipFR says what the agent loses when you take out one of its lines, such as the one that stops it in the wrong folder. Reset brings ShipFR's prompt back. Claude Cowork and the copy with the issue's text always keep ShipFR's prompt.
+
+These are kept in your browser, not in your project, and your prompt is [sealed](#a-shared-machine) from other programs. It can take 1,500 bytes, about 1,500 plain letters. On a page opened from another machine over `http://`, your prompt lasts only until you close or reload the page.
+
 If nothing opens, the tool may not be installed or its links may be off: copy the prompt from the notice and paste it there.
 
 ### Order your milestones
@@ -85,6 +95,7 @@ A move shows at once, in every open browser. If ShipFR can't make it, the list g
 - ⌘K (Ctrl+K) opens the command palette.
 - `?` lists every shortcut.
 - `C` creates an issue.
+- `O` opens the issue in [your default tool](#open-an-issue-in-your-coding-tool).
 - ⌘Z (Ctrl+Z) undoes the last move, and ⌘⇧Z (Ctrl+Shift+Z) redoes it. In a text field they undo your typing, as always.
 - G then a letter goes to a view, and G then `,` to settings.
 
@@ -92,7 +103,7 @@ A move shows at once, in every open browser. If ShipFR can't make it, the list g
 
 `/settings` shows how this machine's ShipFR is set up, and `/settings/projects/<key>` each project's:
 
-- **Workspace:** health, the problems `shipfr doctor --all` finds, failures first, each with its fix to copy (Check again reads it again); the service's address, port, network setting and owner check; the data folder and your ShipFR home; the size limits and what is kept; your agent profiles; and this browser's theme and how issues open, which you change here.
+- **Workspace:** health, the problems `shipfr doctor --all` finds, failures first, each with its fix to copy (Check again reads it again); the service's address, port, network setting and owner check; the data folder and your ShipFR home; the size limits and what is kept; your agent profiles; this browser's theme and how issues open; and the tools, default and prompt of [Open in](#open-an-issue-in-your-coding-tool). You change those of your browser here.
 - **A project:** its name, key, UID and description; its folder, home branch, attached checkouts and the project it was forked from; its workflow's states; its doc mounts, with Mount a folder and Unmount; its repositories and this machine's bindings; and Archive.
 - **Everything else is read-only,** with the command that changes it and a copy button, such as `shipfr settings set limits.document_bytes 2MiB` or `shipfr service set --network`. No page changes a limit: only you do, from a terminal.
 - **Live:** a value set with `shipfr settings set`, a mount, a relocate or a checkout shows on an open screen without a reload.
@@ -191,7 +202,7 @@ On a machine other people log in to, each person runs their own service, with th
 - **Another user is refused.** On Linux, macOS and Windows, every connection from this machine (`127.0.0.1`, or with the network setting on, this machine's own address) is checked for the user at its other end; another user's is refused with `This ShipFR belongs to another user on this machine.`, even holding your token. They can't read the token either: `service.json` is readable only by you.
 - **If the check can't tell** (it can't read `/proc/net/tcp` on Linux, `lsof` is missing or too slow on macOS, or `netstat` or `tasklist` fails or takes over 2 s on Windows), the connection is refused too, and `service.log` says why once.
 - **On Windows, a browser you run as administrator** may be refused, since the service, run without elevation, may not see who runs it. Open the board in a browser you run as yourself.
-- **Your browser's preferences stay private.** Every server on `127.0.0.1` receives the browser's cookies, another user's too, so the names you go by and where you were in each project are sealed with a key only your service gives your page (`browser.key` in your data folder). If that file is damaged, the status bar says `Preferences kept for this page only`; remove it and reload, and a new one is made (you pick your names again).
+- **Your browser's preferences stay private.** Every server on `127.0.0.1` receives the browser's cookies, another user's too, so the names you go by, where you were in each project, the folder you picked for it and your own prompt are sealed with a key only your service gives your page (`browser.key` in your data folder). If that file is damaged, the status bar says `Preferences kept for this page only`; remove it and reload, and a new one is made (you pick your names again, and write your prompt again).
 - **One browser, one ShipFR.** Opening a ShipFR that uses another data folder (another `SHIPFR_HOME`) in the same browser clears your main one's recent lists and names: that ShipFR can't open them, so it reads them as absent and clears them.
 - **`shipfr service status` says so:** `Owner check  enforced`. A check that can't run refuses the connection rather than letting it in; on Windows it asks `netstat` and `tasklist`, which takes a little longer on each new connection.
 

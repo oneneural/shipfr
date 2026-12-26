@@ -3,7 +3,7 @@ import { mkdtempSync, rmSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
-import { mcpPrompt, quotedTitle } from "../src/issue-prompt.ts";
+import { mcpPrompt, PROMPT_TARGETS, quotedTitle } from "../src/issue-prompt.ts";
 import {
 	folderCommand,
 	folderUri,
@@ -117,6 +117,40 @@ describe("a tool's link", () => {
 			}
 		},
 	);
+
+	it.each(LINK_TOOLS)("%s: no wording of the person's changes them either (SHIP-420)", (tool) => {
+		const [scheme, ...names] = PARAMETERS[tool];
+		for (const wording of HOSTILE) {
+			for (const title of HOSTILE) {
+				const link = "http://127.0.0.1:4310/projects/ATL/issues/ATL-42";
+				const said = mcpPrompt(
+					{ ref: "ATL-42", title, link },
+					`${wording} {title} ${wording} {link}`,
+				);
+				const url = new URL(href(toolLink(tool, "/home/dana/dev", said)));
+				expect([url.protocol, url.hash, [...url.searchParams.keys()]]).toEqual([scheme, "", names]);
+				expect(url.searchParams.get(names[1] ?? "")).toBe(said);
+			}
+		}
+	});
+
+	it("is refused for a prompt over the tool's limit, by name, and never cut (SHIP-420)", () => {
+		const at = "/home/dana/dev";
+		const most: Readonly<Record<LinkTool, number>> = {
+			"claude-code": 5_000,
+			"claude-desktop": 13_000,
+			"claude-cowork": 13_000,
+			codex: 7_000,
+			vscode: 7_000,
+		};
+		for (const tool of LINK_TOOLS) {
+			expect(toolLink(tool, at, "x".repeat(most[tool]))).toMatchObject({ ok: true });
+			expect(toolLink(tool, at, "x".repeat(most[tool] + 1))).toEqual({
+				ok: false,
+				reason: `The prompt is too long for a link to ${PROMPT_TARGETS[tool].name}.`,
+			});
+		}
+	});
 
 	it("refuses a folder a tool can't take, with the reason", () => {
 		const refused = [

@@ -1,7 +1,7 @@
 import type { ExecutionSummary, ProjectDetail, ProjectListItem } from "@shipfr/contracts";
-import { useQuery } from "@tanstack/react-query";
-import { useRouterState } from "@tanstack/react-router";
-import { ClipboardCopy, ExternalLink, FolderOpen, X } from "lucide-react";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useNavigate, useRouterState } from "@tanstack/react-router";
+import { ClipboardCopy, ExternalLink, FolderOpen, SlidersHorizontal, X } from "lucide-react";
 import {
 	type ReactElement,
 	type ReactNode,
@@ -11,12 +11,15 @@ import {
 	useState,
 } from "react";
 import { openInQuery, projectsQuery, promptQuery } from "../api.ts";
+import { SETTINGS_HREF } from "../commands.ts";
 import { PROMPT_TARGETS, type PromptPlace } from "../issue-prompt.ts";
 import { copyText } from "../lib/copy.ts";
+import { useDelayed } from "../lib/hooks.ts";
 import {
 	type FolderFacts,
 	type FolderPlan,
 	folderPlan,
+	keptFolderNow,
 	setKeptFolder,
 	useKeptFolder,
 } from "../open-folder.ts";
@@ -24,12 +27,16 @@ import {
 	type CommandTool,
 	folderCommand,
 	hasLink,
+	promptProblem,
 	repositoryLink,
-	TOOLS,
 	toolLink,
 } from "../open-links.ts";
+import { type DefaultStep, defaultStep, type Tool, useTools } from "../open-tools.ts";
+import { refreshPrivate } from "../private-cookies.ts";
+import { OPEN_IN_SETTINGS } from "../settings.ts";
 import { openIn } from "../shortcuts.ts";
 import { findProject, projectRef } from "../state.ts";
+import { usedWording } from "../wording.ts";
 import { CopyCommand } from "./copy-command.tsx";
 import { Button, buttonVariants } from "./ui/button.tsx";
 import { FormDialog } from "./ui/form-dialog.tsx";
@@ -92,7 +99,7 @@ export function OpenIn(): ReactElement {
 	// biome-ignore lint/correctness/useExhaustiveDependencies: another page is no longer about what was asked here.
 	useEffect(() => setSaid(null), [pathname]);
 
-	const anchor = asked?.anchor ?? null;
+	const anchor = asked === null || asked.byDefault === "tool" ? null : asked.anchor;
 	useLayoutEffect(() => {
 		if (anchor === null) return;
 		anchor.setAttribute("aria-expanded", "true");
@@ -107,7 +114,7 @@ export function OpenIn(): ReactElement {
 	return (
 		<>
 			<Menu
-				open={asked !== null && project !== undefined}
+				open={asked !== null && asked.byDefault !== "tool" && project !== undefined}
 				onOpenChange={(open) => {
 					if (!open) openIn.set(null);
 				}}
@@ -115,8 +122,8 @@ export function OpenIn(): ReactElement {
 				<MenuContent
 					align="end"
 					anchor={last?.anchor ?? null}
-					// A dialog the menu opens takes focus, and gives it back to the button itself.
-					finalFocus={() => (step === null ? (last?.anchor ?? null) : false)}
+					// A dialog the menu opens takes focus, and gives it back itself.
+					finalFocus={() => (step === null ? (last === null ? null : focusOf(last)) : false)}
 					aria-label={`Open ${name} in a tool`}
 					data-open-in-menu=""
 					className="w-80 max-w-[calc(100vw-1rem)]"
@@ -136,13 +143,23 @@ export function OpenIn(): ReactElement {
 					)}
 				</MenuContent>
 			</Menu>
+			{asked?.byDefault !== "tool" || project === undefined ? null : (
+				<OpenDefault
+					key={opening}
+					asked={asked}
+					project={project}
+					onStart={() => setSaid(null)}
+					onStep={setStep}
+					onSaid={setSaid}
+				/>
+			)}
 			{last === null || project === undefined ? null : (
 				<FormDialog
 					open={step !== null}
 					onOpenChange={(open) => {
 						if (open) return;
 						setStep(null);
-						last.anchor.focus({ preventScroll: true });
+						focusOf(last).focus({ preventScroll: true });
 					}}
 					title={step === null ? name : stepTitle(step, name)}
 					marker="open-in-dialog"
@@ -165,6 +182,108 @@ export function OpenIn(): ReactElement {
 			{said === null ? null : <Asking said={said} onDismiss={() => setSaid(null)} />}
 		</>
 	);
+}
+
+/** What gets focus back: where a key was pressed while that is still on the page, else the button. */
+function focusOf({ anchor, from }: Asked): HTMLElement {
+	return from?.isConnected === true ? from : anchor;
+}
+
+/**
+ * The person's default tool, asked for with O (SHIP-420): reads the folder and the prompt afresh, as the menu does, then
+ * opens the tool, its own dialog, or the menu (`defaultStep`). It draws nothing but that it is looking, if that is slow.
+ */
+function OpenDefault({
+	asked,
+	project,
+	onStart,
+	onStep,
+	onSaid,
+}: {
+	asked: Asked;
+	project: ProjectListItem;
+	onStart: () => void;
+	onStep: (step: Step) => void;
+	onSaid: (said: Said) => void;
+}): ReactElement | null {
+	const client = useQueryClient();
+	const { preferred } = useTools();
+	const slow = useDelayed(true, 150);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: one press is looked at once, as things were when it came.
+	useEffect(() => {
+		let gone = false;
+		const page = location.pathname;
+		const look = async (): Promise<{ step: DefaultStep; prompt: string }> => {
+			const menu = { step: { kind: "menu" }, prompt: "" } as const;
+			// Another tab, open beside this one, may have saved a wording or picked a folder since.
+			await refreshPrivate();
+			const { wording, problem } = usedWording();
+			// The menu says why the kept wording isn't used.
+			if (preferred === null || problem !== null) return menu;
+			try {
+				const [read, prompt] = await Promise.all([
+					client.fetchQuery(openInQuery(project.uid, asked.issue)),
+					client.fetchQuery(
+						promptQuery(project.uid, asked.issue, "copy", placeOf(project), wording),
+					),
+				]);
+				const facts = factsOf(project, read.project, read.attempt);
+				const plan = folderPlan(facts, keptFolderNow(project.uid));
+				const step = defaultStep(preferred, facts, plan, prompt.text, navigator.platform);
+				return { step, prompt: prompt.text };
+			} catch {
+				// The menu reads again, and says what is wrong.
+				return menu;
+			}
+		};
+		onStart();
+		void look().then(({ step, prompt }) => {
+			// Another issue was asked for meanwhile, or another page opened.
+			if (gone || openIn.get() !== asked) return;
+			if (location.pathname !== page) {
+				openIn.set(null);
+				return;
+			}
+			// A browser opens another program only soon after a key press or a click. Too late, the menu has the link.
+			if (step.kind === "menu" || (step.kind === "link" && !mayOpen())) {
+				openIn.set({ ...asked, byDefault: "menu" });
+				return;
+			}
+			openIn.set(null);
+			if (step.kind === "link") {
+				follow(step.href);
+				onSaid({
+					kind: "opened",
+					tool: PROMPT_TARGETS[step.tool].name,
+					where: step.folder,
+					prompt,
+				});
+			} else onStep(step.kind === "command" ? { ...step, prompt } : step);
+		});
+		return () => {
+			gone = true;
+		};
+	}, []);
+	return slow ? (
+		<Notice said="looking">
+			<p>Finding the folder…</p>
+		</Notice>
+	) : null;
+}
+
+/** Whether the person's key press still counts for the browser; a browser that doesn't say is taken to allow it. */
+function mayOpen(): boolean {
+	return (navigator as { userActivation?: UserActivation }).userActivation?.isActive !== false;
+}
+
+/** Follows a tool's link as a click on it does, so the page stays where it is. */
+function follow(href: string): void {
+	const link = document.createElement("a");
+	link.href = href;
+	link.hidden = true;
+	document.body.append(link);
+	link.click();
+	link.remove();
 }
 
 function stepTitle(step: Step, name: string): string {
@@ -221,8 +340,18 @@ function Choices({
 	onSaid: (said: Said) => void;
 }): ReactElement {
 	const read = useQuery(openInQuery(project.uid, asked.issue));
+	// The person's wording as the menu opens, one saved in another tab included; a later change is for the next opening.
+	const [used, setUsed] = useState<ReturnType<typeof usedWording> | null>(null);
+	useEffect(() => {
+		void refreshPrivate().then(() => setUsed(usedWording()));
+	}, []);
+	const { shown, preferred } = useTools();
+	const navigate = useNavigate();
 	// Every tool with ShipFR's MCP gets the same short prompt.
-	const prompt = useQuery(promptQuery(project.uid, asked.issue, "copy", placeOf(project)));
+	const prompt = useQuery({
+		...promptQuery(project.uid, asked.issue, "copy", placeOf(project), used?.wording ?? null),
+		enabled: used !== null,
+	});
 	const kept = useKeptFolder(project.uid);
 	const whereId = useId();
 	/**
@@ -265,8 +394,20 @@ function Choices({
 				: { kind: "not-copied" },
 		);
 	};
+	// Another machine's page has one link, Claude Code's by repository; with nothing bound there is none.
+	const tools = plan.kind === "elsewhere" ? shown.filter((tool) => tool === "claude-code") : shown;
 	return (
 		<>
+			{asked.byDefault === "menu" && preferred === null ? (
+				<p data-open-in-no-default="" className={NOTE}>
+					You have no default tool yet. “Choose tools and prompt…” below sets the one O opens.
+				</p>
+			) : null}
+			{used === null || used.problem === null ? null : (
+				<p data-open-in-wording-problem="" className={NOTE}>
+					Your own prompt isn't used, so this is ShipFR's. {used.problem}
+				</p>
+			)}
 			<Where
 				plan={plan}
 				chosen={chosen?.id ?? null}
@@ -276,8 +417,9 @@ function Choices({
 					setKeptFolder(project.uid, id);
 				}}
 			/>
-			{plan.kind === "folders" ? (
+			{tools.length === 0 ? null : plan.kind === "folders" ? (
 				<Tools
+					tools={tools}
 					folder={chosen?.path ?? null}
 					prompt={text}
 					whereId={whereId}
@@ -287,7 +429,7 @@ function Choices({
 			) : plan.kind === "elsewhere" ? (
 				<RepositoryTools plan={plan} prompt={text} onSaid={onSaid} />
 			) : null}
-			<MenuSeparator />
+			{plan.kind === "folders" && tools.length === 0 ? null : <MenuSeparator />}
 			<MenuItem data-open-in-tool="copy" onClick={() => void copyPrompt()}>
 				<ClipboardCopy className={ICON} strokeWidth={1.5} aria-hidden="true" />
 				Copy prompt
@@ -295,6 +437,14 @@ function Choices({
 			<MenuItem data-open-in-tool="copy-text" onClick={() => onStep({ kind: "text" })}>
 				<ClipboardCopy className={ICON} strokeWidth={1.5} aria-hidden="true" />
 				Copy prompt with the issue's text…
+			</MenuItem>
+			<MenuSeparator />
+			<MenuItem
+				data-open-in-settings=""
+				onClick={() => void navigate({ to: SETTINGS_HREF, hash: OPEN_IN_SETTINGS })}
+			>
+				<SlidersHorizontal className={ICON} strokeWidth={1.5} aria-hidden="true" />
+				Choose tools and prompt…
 			</MenuItem>
 		</>
 	);
@@ -389,35 +539,42 @@ function Where({
 	);
 }
 
-/** Each tool, for a folder on this machine; dimmed until one is picked. */
+/** Each tool the person shows, for a folder on this machine; dimmed until one is picked. */
 function Tools({
+	tools,
 	folder,
 	prompt,
 	whereId,
 	onStep,
 	onSaid,
 }: {
+	tools: readonly Tool[];
 	folder: string | null;
 	prompt: string;
 	whereId: string;
 	onStep: (step: Step) => void;
 	onSaid: (said: Said) => void;
 }): ReactElement {
-	// The folder decides for every link alike, but for a link's length: one reason, said once.
-	const items = TOOLS.map((tool) => ({
+	const items = tools.map((tool) => ({
 		tool,
 		name: PROMPT_TARGETS[tool].name,
 		link:
-			folder !== null && hasLink(tool) ? toolLink(tool, folder, prompt, navigator.platform) : null,
+			folder !== null && hasLink(tool)
+				? // Cowork's own prompt is made with its notice: here only the folder is asked about.
+					toolLink(tool, folder, tool === "claude-cowork" ? "" : prompt, navigator.platform)
+				: null,
 	}));
-	const refused = items.find(({ link }) => link?.ok === false)?.link;
+	// The folder decides for every link alike and is said once; a prompt can be too long for one tool and not another.
+	const reasons = [
+		...new Set(items.flatMap(({ link }) => (link?.ok === false ? link.reason : []))),
+	];
 	return (
 		<>
-			{refused?.ok === false ? (
+			{reasons.length === 0 ? null : (
 				<p data-open-in-refused="" className={NOTE}>
-					{refused.reason} Open the folder in your tool and paste the prompt there.
+					{reasons.join(" ")} Open the folder in your tool and paste the prompt there.
 				</p>
-			) : null}
+			)}
 			{items.map(({ tool, name, link }) => {
 				const steps = !hasLink(tool) || tool === "claude-cowork";
 				const Icon = hasLink(tool) ? ExternalLink : FolderOpen;
@@ -497,6 +654,14 @@ function RepositoryTools({
 		return href === null ? [] : [{ key, name: remote.replace(/^github\.com\//, ""), href }];
 	});
 	if (links.length === 0) return null;
+	const tooLong = promptProblem("claude-code", prompt);
+	if (tooLong !== null) {
+		return (
+			<p data-open-in-refused="" className={NOTE}>
+				{tooLong} Paste the prompt there instead.
+			</p>
+		);
+	}
 	return (
 		<>
 			<p className={NOTE}>
@@ -596,7 +761,10 @@ function TextPrompt({
 	onDone: (said: Said) => void;
 }): ReactElement {
 	const target = step.kind === "cowork" ? "claude-cowork" : "copy-text";
-	const { data, error } = useQuery(promptQuery(project.uid, asked.issue, target, placeOf(project)));
+	// ShipFR's own words, whatever the person's wording is: its markers make the issue's text data.
+	const { data, error } = useQuery(
+		promptQuery(project.uid, asked.issue, target, placeOf(project), null),
+	);
 	if (error !== null) {
 		return (
 			<div role="alert">
@@ -703,21 +871,40 @@ function Asking({ said, onDismiss }: { said: Said; onDismiss: () => void }): Rea
 		);
 	}
 	return (
+		<Notice said={said.kind} onDismiss={onDismiss}>
+			{words}
+		</Notice>
+	);
+}
+
+/** The one floating notice, 48 px above the bottom. */
+function Notice({
+	said,
+	onDismiss,
+	children,
+}: {
+	said: string;
+	onDismiss?: () => void;
+	children: ReactNode;
+}): ReactElement {
+	return (
 		<div className="pointer-events-none fixed inset-x-0 bottom-12 z-40 flex justify-center px-4">
 			<div
 				role="status"
-				data-open-in-said={said.kind}
+				data-open-in-said={said}
 				className="pointer-events-auto flex w-full max-w-md items-start gap-2 rounded-md border border-border bg-popover p-3 text-popover-foreground text-sm shadow-popover animate-in fade-in slide-in-from-bottom-1 [animation-duration:150ms]"
 			>
-				<div className="flex min-w-0 flex-1 flex-col gap-1.5">{words}</div>
-				<button
-					type="button"
-					onClick={onDismiss}
-					aria-label="Dismiss"
-					className="flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid"
-				>
-					<X className="size-4" strokeWidth={1.5} aria-hidden="true" />
-				</button>
+				<div className="flex min-w-0 flex-1 flex-col gap-1.5">{children}</div>
+				{onDismiss === undefined ? null : (
+					<button
+						type="button"
+						onClick={onDismiss}
+						aria-label="Dismiss"
+						className="flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid"
+					>
+						<X className="size-4" strokeWidth={1.5} aria-hidden="true" />
+					</button>
+				)}
 			</div>
 		</div>
 	);

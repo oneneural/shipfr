@@ -175,9 +175,14 @@ export function keepFolder(text: string | undefined, uid: string, id: string): s
 	return kept.length === 0 ? null : textOf();
 }
 
+/** The folder kept for a project, as this page has it now. */
+export function keptFolderNow(uid: string): string | null {
+	return keptFolder(privateValue(COOKIE), uid);
+}
+
 /** The folder kept for a project, kept current. */
 export function useKeptFolder(uid: string): string | null {
-	return useSyncExternalStore(subscribePrivate, () => keptFolder(privateValue(COOKIE), uid));
+	return useSyncExternalStore(subscribePrivate, () => keptFolderNow(uid));
 }
 
 /** Keeps the folder a person picked for a project. */
