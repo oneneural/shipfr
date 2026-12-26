@@ -2,7 +2,7 @@ import type { IssueComments as Comments, CommentView } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
 import { AlertTriangle, Bot } from "lucide-react";
-import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
+import { memo, type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
 import { commentsQuery } from "../api.ts";
 import {
 	addCommentCommand,
@@ -132,6 +132,9 @@ function useCommentTarget(
 	}, [hash, shown, hidden, readEarlier]);
 }
 
+/** A comment's text, parsed and drawn again only when it changes. */
+const CommentText = memo(Markdown);
+
 /** One comment: who, how and when on one line, as wireframe 03's activity rows, then its text. */
 function Comment({
 	comment,
@@ -193,7 +196,7 @@ function Comment({
 				<>
 					{comment.diagnostics.length === 0 ? null : <Problems diagnostics={comment.diagnostics} />}
 					<div data-comment-body="">
-						<Markdown text={comment.body ?? ""} issueRefs={issueRefs} />
+						<CommentText text={comment.body ?? ""} issueRefs={issueRefs} />
 					</div>
 				</>
 			)}

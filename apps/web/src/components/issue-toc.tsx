@@ -59,7 +59,8 @@ export function IssueToc({
 		const soon = (): void => {
 			if (frame === 0) frame = requestAnimationFrame(measure);
 		};
-		measure();
+		// In the next frame: measuring here would lay the page out once more while it is being put together.
+		soon();
 		const changes = new MutationObserver(soon);
 		changes.observe(area, {
 			subtree: true,

@@ -116,13 +116,19 @@ export function useIssueRefs(text: string, projectUid?: string): IssueRefs {
 		...docsQuery(projectUid ?? ""),
 		enabled: wantsRecords || wantsWiki,
 	}).data;
-	const records = useMemo(
+	const allRecords = useMemo(
 		() =>
 			!wantsRecords || docs === undefined
 				? NO_RECORDS
 				: recordTargets(docs.documents, projectRef(docs.project)),
 		[wantsRecords, docs],
 	);
+	// Only those the text names: an actor's name (`agent-1`) has a record ID's form too, and documents that turn out to
+	// hold none of them must not have the text drawn again.
+	const records = useMemo((): ReadonlyMap<string, RecordRefTarget> => {
+		const named = [...allRecords].filter(([id]) => text.includes(id));
+		return named.length === 0 ? NO_RECORDS : new Map(named);
+	}, [allRecords, text]);
 	const recordIds = useMemo((): ReadonlySet<string> => new Set(records.keys()), [records]);
 	const wiki = useMemo(
 		() =>
@@ -132,9 +138,12 @@ export function useIssueRefs(text: string, projectUid?: string): IssueRefs {
 		[wantsWiki, docs],
 	);
 	const byKey = useMemo(() => projectsByKey(projects ?? []), [projects]);
+	// The same set while the keys are the same: the project list is read again on every change, and a new set would have
+	// every text on the page parsed and drawn again.
+	const keyText = [...byKey.keys()].join("\n");
 	const keys = useMemo(
-		(): ReadonlySet<string> => (byKey.size === 0 ? NO_KEYS : new Set(byKey.keys())),
-		[byKey],
+		(): ReadonlySet<string> => (keyText === "" ? NO_KEYS : new Set(keyText.split("\n"))),
+		[keyText],
 	);
 	const named = useMemo(() => referencedKeys(text, keys), [text, keys]);
 	const lists = useQueries({
