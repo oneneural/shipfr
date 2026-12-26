@@ -352,7 +352,7 @@ export function IssueDetailPanel({
 						</Button>
 					</div>
 				</div>
-				<div className="@container min-h-0 flex-1 overflow-y-auto">
+				<div className="@container relative min-h-0 flex-1 overflow-y-auto">
 					{gone ? (
 						<p className="px-5 py-6 text-muted-foreground">{goneText(heading, projectName)}</p>
 					) : error !== null ? (

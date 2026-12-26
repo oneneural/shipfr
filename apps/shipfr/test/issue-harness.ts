@@ -49,7 +49,7 @@ Old links have no expiry.
 [spec]: https://example.com/spec
 `;
 
-export type M = ReturnType<typeof machine>;
+type M = ReturnType<typeof machine>;
 
 export interface FullIssue {
 	readonly m: M;
@@ -202,4 +202,19 @@ export async function tabTo(page: Page, selector: string, key = "Tab"): Promise<
 		`document.querySelectorAll(${JSON.stringify(selector)}).length`,
 	);
 	throw new Error(`${key} never reached ${selector} (${found} on the page)`);
+}
+
+/** Opens a property's picker on the page: from its line, or from Add property when it isn't set. */
+export async function openProperty(page: Page, field: string): Promise<void> {
+	const line = `[data-issue-page] [data-edit="${field}"]`;
+	await page.waitForSelector(`${line}, [data-issue-page] [data-add-property]`);
+	if ((await page.locator(line).count()) > 0) return await page.click(line);
+	await page.click("[data-issue-page] [data-add-property]");
+	await page.click(`[data-add-property-option="${field}"]`);
+}
+
+/** Goes back to the list from the page's menu. */
+export async function backToList(page: Page): Promise<void> {
+	await page.click("[data-issue-menu]");
+	await page.click('[role="menuitem"][data-issue-back]');
 }

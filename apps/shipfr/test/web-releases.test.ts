@@ -6,6 +6,7 @@ import { axeViolations } from "../../../test/axe.ts";
 import { readOnlyFolder } from "../../../test/read-only-folder.ts";
 import { PROCESS_TIMEOUT } from "../../../test/timeouts.ts";
 import { machine } from "./harness.ts";
+import { openProperty } from "./issue-harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows, showsLive } from "./web-harness.ts";
 
@@ -196,8 +197,7 @@ describe.skipIf(browser === null)("releases in the browser (ADR 0031)", () => {
 
 			// An issue's Release property: released and rolled-back releases take no issue; 0.13.0 does.
 			await page.goto(`${address}/projects/ATL/issues/ATL-43`);
-			await page.waitForSelector('[data-issue-page] [data-edit="release"]');
-			await page.click('[data-issue-page] [data-edit="release"]');
+			await openProperty(page, "release");
 			await shows(
 				page,
 				`document.querySelector('[data-release-option="release-1"][data-unusable]') !== null`,

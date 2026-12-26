@@ -67,6 +67,13 @@ describe.skipIf(browser === null)("an issue in parts (SHIP-433.2)", () => {
 			expect(await js(page, `${at("[data-plan-confirm]")} === null`)).toBe(true);
 			for (const name of ["notes", "git", "evidence"]) await openRecord(page, name);
 			await accessible(page, "every record open");
+
+			// However long the issue is, only its own column scrolls: a link to a part never moves the header away.
+			for (const part of ["[data-records]", "[data-comments]"]) {
+				await js(page, `(${at(part)}.scrollIntoView(), true)`);
+				expect(await js(page, "document.scrollingElement.scrollTop"), part).toBe(0);
+			}
+			expect(await js(page, "document.scrollingElement.scrollHeight <= innerHeight")).toBe(true);
 		},
 	);
 

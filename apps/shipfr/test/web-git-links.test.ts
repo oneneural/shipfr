@@ -7,6 +7,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { witness } from "../../../test/file-events.ts";
 import { machine } from "./harness.ts";
+import { openRecord } from "./issue-harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows, showsFileChange } from "./web-harness.ts";
 
@@ -65,7 +66,10 @@ describe.skipIf(browser === null)("Git links on the issue page (SHIP-331.4)", ()
 				await js(page, `document.documentElement.classList.contains("dark")`),
 				"the theme",
 			).toBe(colorScheme === "dark");
-			await shows(page, `${section}.textContent.includes("No Git links yet.")`);
+			// With none there is only the button that links one.
+			expect(await js<string>(page, `${section}.textContent.trim()`)).toBe(
+				"Link a branch, commit or PR",
+			);
 			await accessible(page, "no links");
 
 			// A pull request linked from the CLI shows without a reload, with its proof wording.
@@ -75,6 +79,7 @@ describe.skipIf(browser === null)("Git links on the issue page (SHIP-331.4)", ()
 				m,
 			);
 			expect(linked.code, linked.stderr).toBe(0);
+			await openRecord(page, "git");
 			await shows(page, `${link$("ATL-42-g1")}?.textContent.includes("PR #812")`);
 			expect(await js<string>(page, `${link$("ATL-42-g1")}.textContent`)).toContain(
 				"state not told",

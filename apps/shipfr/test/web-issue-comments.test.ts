@@ -178,16 +178,16 @@ describe.skipIf(browser === null)("an issue's comments in the browser (SHIP-300.
 		expect(await js<boolean>(page, "window.__sameDocument === true")).toBe(true);
 	});
 
-	it("says quietly when there are none, in the pane, and shows one from MCP live", async () => {
+	it("says only how to add one when there are none, in the pane, and shows one from MCP live", async () => {
 		const m = machine();
 		const atlas = m.project("atlas");
 		expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
 		const page = await opened(m, atlas, true);
 		await page.click('[data-issue="ATL-42"]');
-		await shows(page, `document.querySelector("[data-open-issue] [data-comments-empty]")`);
+		await shows(page, `document.querySelector("[data-open-issue] [data-comments-add]")`);
 		expect(
-			await js<string>(page, `document.querySelector("[data-comments-empty]").textContent`),
-		).toBe('No comments yet. Add one with shipfr issue comment ATL-42 "…"');
+			await js<string>(page, `document.querySelector("[data-comments-add]").textContent`),
+		).toBe('Add a comment with shipfr issue comment ATL-42 "…"');
 		await page.evaluate("window.__sameDocument = true");
 
 		await mcpCall(m, atlas, "issue_comment", { ref: "ATL-42", body: "From an agent." });

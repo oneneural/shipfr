@@ -189,7 +189,7 @@ export function IssuePage({
 						ref={body}
 						tabIndex={-1}
 						data-issue-page-body=""
-						className="min-h-0 min-w-0 flex-1 overflow-y-auto outline-none"
+						className="relative min-h-0 min-w-0 flex-1 overflow-y-auto outline-none"
 					>
 						<article className="mx-auto flex max-w-[760px] flex-col gap-7 px-8 pt-6 pb-8 max-sm:px-6">
 							<header className="flex flex-col gap-3">
@@ -238,7 +238,7 @@ export function IssuePage({
 					{wide && known ? (
 						<section
 							aria-label="Properties"
-							className="min-h-0 overflow-y-auto border-l px-4 py-2.5"
+							className="relative min-h-0 overflow-y-auto border-l px-4 py-2.5"
 						>
 							<IssueProperties shown={shown} project={project} final={final} editing={editing}>
 								<IssueToc scroller={body} />

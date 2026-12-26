@@ -69,7 +69,7 @@ A fenced block whose info string is `mermaid` (any case) draws as a diagram wher
 
 ## An issue's body in parts
 
-An issue draws its body as a description, its criteria sections and its records (SHIP-433.2), from one parse:
+An issue draws its body as a description, its criteria sections and its records, from one parse:
 
 - **`src/issue-sections.ts`** splits the body by the lines core reads: `issueParts` gives each section core knows (criteria, plan, notes, summary) its lines, and the description everything else, in the file's order. A test checks it against core's own reading over every fixture.
 - **`Markdown` takes `part`** and draws only the blocks that start on that part's lines (`drawPart`). The tree is parsed once for all of them, so headings keep their IDs and boxes their lines.

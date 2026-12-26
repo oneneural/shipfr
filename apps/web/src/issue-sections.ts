@@ -68,7 +68,7 @@ export function readSections(lines: readonly string[]): BodySection[] {
 export type BodyPart = CriteriaSection | "plan" | "notes" | "summary";
 
 /** Lines of a body, counted from 0: `from` to before `to`. */
-export interface LineRange {
+interface LineRange {
 	readonly from: number;
 	readonly to: number;
 }

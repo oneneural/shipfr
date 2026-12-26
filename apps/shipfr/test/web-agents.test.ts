@@ -274,7 +274,7 @@ describe.skipIf(browser === null)("agents in the browser (SHIP-314.1)", () => {
 		).toContain("Should the dates show the year?");
 		expect(
 			await js<string>(page, `document.querySelector("[data-agent-work-phase]").textContent`),
-		).toBe("Phase: plan");
+		).toBe("Plan");
 		expect(
 			await js<string>(
 				page,

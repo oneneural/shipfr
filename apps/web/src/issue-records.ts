@@ -19,8 +19,7 @@ export interface RecordLine {
 }
 
 /** An issue's records, in the order the page lists them. */
-export const RECORDS = ["plan", "notes", "summary", "questions", "git", "evidence"] as const;
-export type RecordName = (typeof RECORDS)[number];
+export type RecordName = "plan" | "notes" | "summary" | "questions" | "git" | "evidence";
 
 const plural = (count: number, one: string, many = `${one}s`): string =>
 	`${count} ${count === 1 ? one : many}`;

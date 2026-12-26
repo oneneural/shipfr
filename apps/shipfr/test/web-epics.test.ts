@@ -6,6 +6,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { PROCESS_TIMEOUT } from "../../../test/timeouts.ts";
 import { machine } from "./harness.ts";
+import { openProperty } from "./issue-harness.ts";
 import { revisionNow, shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows, showsLive } from "./web-harness.ts";
 
@@ -110,14 +111,7 @@ describe.skipIf(browser === null)("epics in the browser (ADR 0031)", () => {
 
 			// An issue's Epic property puts it in epic-2.
 			await page.goto(`${address}/projects/ATL/issues/ATL-43`);
-			await page.waitForSelector('[data-issue-page] [data-edit="epic"]');
-			expect(
-				await js(
-					page,
-					`document.querySelector('[data-issue-page] [data-edit="epic"]').dataset.value`,
-				),
-			).toBe("");
-			await page.click('[data-issue-page] [data-edit="epic"]');
+			await openProperty(page, "epic");
 			await page.click('[data-epic-option="epic-2"]');
 			await shows(
 				page,

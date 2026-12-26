@@ -6,6 +6,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { skipped } from "../../../test/skips.ts";
 import { spawns } from "../../../test/timeouts.ts";
 import { machine } from "./harness.ts";
+import { openRecord } from "./issue-harness.ts";
 import { here } from "./open-in-harness.ts";
 import { shipfr, startService, until } from "./service-harness.ts";
 import { browser, js, shows } from "./web-harness.ts";
@@ -128,6 +129,7 @@ describe.skipIf(browser === null)("the board at the machine's network address (S
 			);
 			const records = (folder: string): string[] => readdirSync(join(atlas, ".shipfr", folder));
 
+			await openRecord(page, "plan");
 			await page.click("[data-plan-approve]");
 			await page.click("[data-plan-confirm-send]");
 			const plan = `document.querySelector("[data-plan-review]").dataset.planState`;
@@ -138,6 +140,7 @@ describe.skipIf(browser === null)("the board at the machine's network address (S
 			await shows(page, `${plan} === "changes_requested"`);
 			expect(records("reviews").sort()).toStrictEqual(["ATL-43-r1.md", "ATL-43-r2.md"]);
 
+			await openRecord(page, "evidence");
 			await page.click("[data-evidence-observe]");
 			await page.check('[data-evidence-pick="AC-2"]');
 			await page.check('[data-evidence-outcome-pick="passed"]');

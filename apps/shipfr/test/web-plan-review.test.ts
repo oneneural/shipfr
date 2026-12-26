@@ -6,6 +6,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { witness } from "../../../test/file-events.ts";
 import { machine } from "./harness.ts";
+import { openRecord } from "./issue-harness.ts";
 import { revisionNow, shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows, showsFileChange } from "./web-harness.ts";
 
@@ -76,7 +77,7 @@ describe.skipIf(browser === null)("a plan review on the issue page (SHIP-329.2)"
 			await page.goto(open.data.url);
 			await page.waitForSelector('[data-issue="ATL-42"]');
 			await page.goto(`${address}/projects/ATL/issues/ATL-42`);
-			await page.waitForSelector("[data-plan-review]");
+			await openRecord(page, "plan");
 			expect(
 				await js(page, `document.documentElement.classList.contains("dark")`),
 				"the theme",

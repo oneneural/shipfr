@@ -6,6 +6,7 @@ import type { Envelope, IssueDetail, IssueShow, ServiceEvent, WebOpen } from "@s
 import type { Browser, ConsoleMessage, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { machine } from "./harness.ts";
+import { openProperty } from "./issue-harness.ts";
 import { type Machine, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
 import { browser, js, shows } from "./web-harness.ts";
 
@@ -246,7 +247,7 @@ describe.skipIf(browser === null)("creating and editing issues in the browser (S
 		await until(() => show("ATL-43").assignee === "ship-cl");
 
 		// Labels: a new one typed, one the project uses picked, then one taken off; each writes the whole list.
-		await page.click('[data-issue-page] [data-edit="labels"]');
+		await openProperty(page, "labels");
 		await page.fill('[data-picker="labels"] input', "web");
 		await page.press('[data-picker="labels"] input', "Enter");
 		await until(() => show("ATL-43").labels.join() === "web");
@@ -435,7 +436,7 @@ describe.skipIf(browser === null)("creating and editing issues in the browser (S
 		expect(show("ATL-43").title).toBe("Renamed by an agent");
 
 		// The labels picker opened on none; an agent adds one; the person's pick is a conflict, theirs kept.
-		await page.click('[data-issue-page] [data-edit="labels"]');
+		await openProperty(page, "labels");
 		await page.waitForSelector('[data-picker="labels"] input');
 		expect(shipfr(["issue", "edit", "ATL-43", "--labels", "agent"], root, m, agent).code).toBe(0);
 		await until(() => show("ATL-43").labels.join() === "agent");

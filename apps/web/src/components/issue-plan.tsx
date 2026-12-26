@@ -20,7 +20,7 @@ import { typedIn, useUnsaved } from "../unsaved.ts";
 import { Button } from "./ui/button.tsx";
 
 /** The plan's state as the page says it (ADR 0026). */
-export const PLAN_STATE_LABEL: Readonly<Record<PlanState, string>> = {
+const PLAN_STATE_LABEL: Readonly<Record<PlanState, string>> = {
 	no_plan: "No plan",
 	unreviewed: "Unreviewed",
 	approved: "Approved",

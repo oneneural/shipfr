@@ -273,7 +273,7 @@ export function IssueBody({
 }
 
 /** A section's heading: 13 px, with what it counts beside it. */
-export function SectionHeading({
+function SectionHeading({
 	id,
 	title,
 	children,

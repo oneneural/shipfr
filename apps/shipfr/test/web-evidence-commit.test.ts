@@ -5,6 +5,7 @@ import type { Browser, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { machine } from "./harness.ts";
+import { openRecord } from "./issue-harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows } from "./web-harness.ts";
 
@@ -94,7 +95,7 @@ describe.skipIf(browser === null)("evidence beside the linked branch head (SHIP-
 			await page.goto(open.data.url);
 			await page.waitForSelector('[data-issue="ATL-42"]');
 			await page.goto(`${address}/projects/ATL/issues/${ref}`);
-			await page.waitForSelector("[data-evidence]");
+			await openRecord(page, "evidence");
 			expect(
 				await js(page, `document.documentElement.classList.contains("dark")`),
 				"the theme",
