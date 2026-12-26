@@ -1,8 +1,8 @@
 import { randomBytes } from "node:crypto";
-import { lstat } from "node:fs/promises";
+import { lstat, readdir } from "node:fs/promises";
 import { basename, dirname, join } from "node:path";
-import { type FileOps, nodeFileOps, onceOf, type WriteHandle } from "./file-ops.ts";
-import { errorCode } from "./io-failure.ts";
+import { changeIf, type FileOps, nodeFileOps, onceOf, type WriteHandle } from "./file-ops.ts";
+import { errorCode, HeldFileError } from "./io-failure.ts";
 
 /**
  * A new temporary file name beside `path`, so a rename or link stays on one filesystem: `.<name>.<pid>.<8 hex>.tmp`.
@@ -12,6 +12,43 @@ export function tempPath(path: string): string {
 	return join(
 		dirname(path),
 		`.${basename(path)}.${process.pid}.${randomBytes(4).toString("hex")}.tmp`,
+	);
+}
+
+/** A name `tempPath` gives, for any file. */
+const OWN_TEMP = /^\..+\.\d+\.[0-9a-f]{8}\.tmp$/;
+
+/**
+ * The name a create left on `path`'s file when it was killed, or its clean-up refused, before the claim's name went
+ * (SHIP-496); null when there is none. Told from a hard link someone else made by all of: the file has exactly two
+ * names, the other is in the same folder and in `tempPath`'s form, and it is the same file by device and file number
+ * (as `bigint`: Windows' numbers are 64 bits). Reads only.
+ */
+export async function leftoverName(path: string): Promise<string | null> {
+	const file = await lstat(path, { bigint: true });
+	if (!file.isFile() || file.nlink !== 2n) return null;
+	const folder = dirname(path);
+	for (const name of await readdir(folder)) {
+		if (!OWN_TEMP.test(name)) continue;
+		const other = await lstat(join(folder, name), { bigint: true }).catch(() => null);
+		if (other?.isFile() && other.dev === file.dev && other.ino === file.ino)
+			return join(folder, name);
+	}
+	return null;
+}
+
+/**
+ * Removes the name `leftoverName` finds on `path`'s file, looked for again before every try, so nothing else that takes
+ * the name meanwhile is removed. The file keeps its bytes under `path`. The project lock keeps it from a create still
+ * running; without the lock that create would find its claim's name gone, and its copy dropped once the file changed.
+ */
+export async function clearLeftover(path: string, ops: FileOps): Promise<void> {
+	const left = await leftoverName(path);
+	if (left === null) return;
+	await changeIf(
+		ops,
+		async () => (await leftoverName(path)) === left,
+		(each) => each.unlink(left),
 	);
 }
 
@@ -65,7 +102,10 @@ export interface ReplaceOptions {
 	readonly mode?: number;
 	/** The temporary file to write, from `tempPath(path)`; a new one when omitted. */
 	readonly temp?: string;
-	/** Runs after the new bytes are flushed and before the rename; returning false cancels the replace. */
+	/**
+	 * Runs after the new bytes are flushed, right before every try of the rename (Windows tries again while another
+	 * program holds the file); returning false cancels the replace.
+	 */
 	readonly beforeRename?: () => Promise<boolean>;
 	readonly ops?: FileOps;
 }
@@ -82,11 +122,11 @@ export async function replaceFile(
 ): Promise<boolean> {
 	const temp = await writeTemp(chosen ?? tempPath(path), bytes, ops, mode);
 	try {
-		if (beforeRename !== undefined && !(await beforeRename())) {
+		const still = beforeRename ?? (async () => true);
+		if (!(await changeIf(ops, still, (each) => each.rename(temp, path)))) {
 			await ops.unlink(temp).catch(() => undefined);
 			return false;
 		}
-		await ops.rename(temp, path);
 	} catch (error) {
 		await ops.unlink(temp).catch(() => undefined);
 		throw error;
@@ -119,27 +159,43 @@ export async function createFile(
 		await ops.unlink(claim).catch(() => undefined);
 		throw error;
 	}
-	// The cleanup after the link is best effort and runs under the project lock: each call is tried once, never
-	// waiting out the held-file retry (the file is complete either way).
-	const once = onceOf(ops);
+	// The clean-up after the link: the file is complete either way, but the claim's name left behind is a second hard
+	// link, which a replace refuses. So a call refused because a scanner looks at the new file is tried again (SHIP-496).
+	// One bound for all of them, since the project lock is held: once one has waited it out, the rest are tried once.
+	let calls = ops;
+	const tidy = async (call: (ops: FileOps) => Promise<unknown>): Promise<void> => {
+		try {
+			await call(calls);
+		} catch (error) {
+			if (error instanceof HeldFileError) calls = onceOf(ops);
+		}
+	};
 	try {
 		const linked = await sameFile(claim);
 		try {
 			await ops.link(claim, path);
 		} catch (error) {
 			if (errorCode(error) === "EEXIST") return false;
+			if (error instanceof HeldFileError) calls = onceOf(ops);
 			throw error;
 		}
-		await once.unlink(claim).catch(() => undefined);
-		if (linked !== null && (await sameFile(path)) === linked) {
-			await once.rename(copy, path).catch(() => undefined);
-		}
+		await tidy((each) => each.unlink(claim));
+		if (linked !== null) await tidy((each) => takeName(copy, path, linked, each));
 	} finally {
-		await once.unlink(claim).catch(() => undefined);
-		await once.unlink(copy).catch(() => undefined);
+		await tidy((each) => each.unlink(claim));
+		await tidy((each) => each.unlink(copy));
 	}
 	await syncFolder(dirname(path), ops);
 	return true;
+}
+
+/** Renames `copy` over `path` while the name holds the file `linked` says, as `sameFile` gives it. */
+function takeName(copy: string, path: string, linked: string, ops: FileOps): Promise<boolean> {
+	return changeIf(
+		ops,
+		async () => (await sameFile(path)) === linked,
+		(each) => each.rename(copy, path),
+	);
 }
 
 /** A file's device, inode, size and modification time, or null when there is none: whether a name still holds it. */
@@ -192,9 +248,7 @@ export async function finishPlacedFile(
 ): Promise<void> {
 	const linked = await sameFile(temps[0]);
 	await ops.unlink(temps[0]).catch(() => undefined);
-	if (linked !== null && (await sameFile(path)) === linked) {
-		await ops.rename(temps[1], path).catch(() => undefined);
-	}
+	if (linked !== null) await takeName(temps[1], path, linked, ops).catch(() => undefined);
 	await ops.unlink(temps[1]).catch(() => undefined);
 	await syncFolder(dirname(path), ops);
 }
@@ -206,8 +260,13 @@ export async function unplaceFile(
 	temps: readonly [claim: string, copy: string],
 ): Promise<void> {
 	const linked = await sameFile(temps[0]);
-	if (linked !== null && (await sameFile(path)) === linked)
-		await ops.unlink(path).catch(() => undefined);
+	if (linked !== null) {
+		await changeIf(
+			ops,
+			async () => (await sameFile(path)) === linked,
+			(each) => each.unlink(path),
+		).catch(() => undefined);
+	}
 	await ops.unlink(temps[0]).catch(() => undefined);
 	await ops.unlink(temps[1]).catch(() => undefined);
 	await syncFolder(dirname(path), ops);

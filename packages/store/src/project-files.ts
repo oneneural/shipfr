@@ -2,7 +2,7 @@ import { existsSync, lstatSync, realpathSync } from "node:fs";
 import { lutimes, mkdir, rmdir } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { PortFailure } from "@shipfr/core";
-import { checkedOps, type FileOps } from "./file-ops.ts";
+import { checkedOps, type FileOps, withRetryOf } from "./file-ops.ts";
 
 // The calls that change a project's files (SHIP-490). A repository can carry `.shipfr`, a record folder or a documents
 // folder as a symbolic link, and Git checks it out as one. So each call here first takes the real path of the folder it
@@ -28,8 +28,9 @@ export interface ProjectFiles extends FileOps {
 
 export function createProjectFiles(root: string, ops: FileOps): ProjectFiles {
 	const check = (folder: string): void => checkFolder(root, folder);
-	return {
-		...checkedOps(ops, (path) => check(dirname(path))),
+	const checked = checkedOps(ops, (path) => check(dirname(path)));
+	const files: ProjectFiles = {
+		...checked,
 		check,
 		async mkdir(folder) {
 			check(dirname(folder));
@@ -44,6 +45,7 @@ export function createProjectFiles(root: string, ops: FileOps): ProjectFiles {
 			await lutimes(path, accessed, modified);
 		},
 	};
+	return withRetryOf(files, checked);
 }
 
 function checkFolder(root: string, folder: string): void {

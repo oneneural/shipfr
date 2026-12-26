@@ -37,18 +37,25 @@ export function onceOf(ops: FileOps): FileOps {
 export type PathCheck = (path: string) => void;
 
 /**
- * How `retryHeldFiles` gives the same calls with a check before each try, by the calls it made. Not a property of them:
- * a copy with one call replaced (`{ ...ops, rename }`, as a test makes) must not answer with the original's calls.
+ * How `retryHeldFiles` gives the same calls with something added to each try, by the calls it made. Not a property of
+ * them: a copy with one call replaced (`{ ...ops, rename }`, as a test makes) must not answer with the original's calls.
  */
-const checkedRetries = new WeakMap<FileOps, (check: PathCheck) => FileOps>();
+const retries = new WeakMap<FileOps, (each: (ops: FileOps) => FileOps) => FileOps>();
+
+/** Gives `copy`, which has the calls of `of` as they are, its retry too, so what is added to it runs before every try. */
+export function withRetryOf<T extends FileOps>(copy: T, of: FileOps): T {
+	const retry = retries.get(of);
+	if (retry !== undefined) retries.set(copy, retry);
+	return copy;
+}
 
 /**
  * `ops`, except that `check` looks at each path before a call changes it: before every try, when these retry a held
  * file, since the wait is long enough for a folder to change. A file opened to read (`r`) isn't checked.
  */
 export function checkedOps(ops: FileOps, check: PathCheck): FileOps {
-	const retried = checkedRetries.get(ops);
-	if (retried !== undefined) return retried(check);
+	const retry = retries.get(ops);
+	if (retry !== undefined) return retry((each) => checkedOps(each, check));
 	return {
 		async open(path, flags, mode) {
 			if (flags !== "r") check(path);
@@ -69,6 +76,55 @@ export function checkedOps(ops: FileOps, check: PathCheck): FileOps {
 			await ops.unlink(path);
 		},
 		...(ops.once === undefined ? {} : { once: checkedOps(ops.once, check) }),
+	};
+}
+
+/** What `changeIf` stops a change with: never an error of the file system, so never tried again. */
+const CHANGED = Symbol("the file changed");
+
+/**
+ * Makes one `change` (a rename, link or unlink of `ops`) only while `still` answers true, asked right before every try
+ * of it (SHIP-495). On Windows a refused call is tried again for up to a second, and the program that held the file is
+ * often an editor saving it, so an answer from before the wait says nothing. False, with nothing changed, once `still`
+ * answers false. A look refused because the file is held is a refused try: it goes on until the bound.
+ */
+export async function changeIf(
+	ops: FileOps,
+	still: () => Promise<boolean>,
+	change: (ops: FileOps) => Promise<void>,
+): Promise<boolean> {
+	try {
+		await change(
+			lookingFirst(ops, async () => {
+				if (!(await still())) throw CHANGED;
+			}),
+		);
+		return true;
+	} catch (error) {
+		if (error === CHANGED) return false;
+		throw error;
+	}
+}
+
+/** `ops`, with `look` run before every try of a rename, link or unlink, ahead of the check `checkedOps` makes. */
+function lookingFirst(ops: FileOps, look: () => Promise<void>): FileOps {
+	const retry = retries.get(ops);
+	if (retry !== undefined) return retry((each) => lookingFirst(each, look));
+	return {
+		open: (path, flags, mode) => ops.open(path, flags, mode),
+		async rename(from, to) {
+			await look();
+			await ops.rename(from, to);
+		},
+		async link(from, to) {
+			await look();
+			await ops.link(from, to);
+		},
+		async unlink(path) {
+			await look();
+			await ops.unlink(path);
+		},
+		...(ops.once === undefined ? {} : { once: lookingFirst(ops.once, look) }),
 	};
 }
 
@@ -147,7 +203,7 @@ export function retryHeldFiles(ops: FileOps, retry: HeldFileRetry = {}): FileOps
 		unlink: retried((path: string) => ops.unlink(path)),
 		once: onceOf(ops),
 	};
-	checkedRetries.set(retrying, (check) => retryHeldFiles(checkedOps(ops, check), retry));
+	retries.set(retrying, (each) => retryHeldFiles(each(ops), retry));
 	return retrying;
 }
 

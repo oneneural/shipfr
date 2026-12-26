@@ -15,9 +15,9 @@ import {
 	type FileOps,
 	fileOpsFor,
 	HELD_FILE_BOUND_MS,
-	type HeldFileRetry,
 	retryHeldFiles,
 } from "../src/index.ts";
+import { fakeClock, refusal } from "./held.ts";
 import { snapshot, tempFolder } from "./temp.ts";
 
 // ADR 0036, call 8 (SHIP-364.4): on Windows a rename, link or unlink over a file another program holds open without
@@ -27,23 +27,6 @@ import { snapshot, tempFolder } from "./temp.ts";
 
 const HINT =
 	"Another program may have the file open (an editor, a sync tool or a virus scanner), or the file is read-only or this user may not change it. Close it in that program, or check its permissions, then try again.";
-
-/** A clock that moves only when the retry waits, and the waits it was asked for. */
-function fakeClock(): Required<Pick<HeldFileRetry, "now" | "wait">> & { waits: number[] } {
-	let time = 0;
-	const waits: number[] = [];
-	return {
-		now: () => time,
-		wait: async (ms) => {
-			waits.push(ms);
-			time += ms;
-		},
-		waits,
-	};
-}
-
-const refusal = (code: string): Error =>
-	Object.assign(new Error(`${code}: operation refused, rename`), { code });
 
 /**
  * The real calls, except that a rename or link onto `target`, or an unlink of it, is refused with `code` while
@@ -260,7 +243,7 @@ describe("an issue file another program holds", () => {
 		expect(readdirSync(issues)).toStrictEqual([NAME]);
 	});
 
-	it("tries a create's cleanup once, never waiting out the bound under the lock", async () => {
+	it("tries a create's clean-up again for one bound in all, since the project lock is held meanwhile (SHIP-496)", async () => {
 		const { root, issues } = project();
 		const clock = fakeClock();
 		// Every temporary file held: its removal refused, as by a scanner looking at a new file.
@@ -282,11 +265,23 @@ describe("an issue file another program holds", () => {
 			NEW_FILE,
 		);
 		expect(result.kind).toBe("created");
-		expect(clock.waits).toStrictEqual([]);
+		expect(clock.waits.reduce((sum, ms) => sum + ms, 0)).toBe(HELD_FILE_BOUND_MS);
 		expect(readdirSync(issues).filter((name) => !name.startsWith("."))).toStrictEqual([
 			NAME,
 			NEW_NAME,
 		]);
+	});
+
+	it("fails a create within one bound though its temporary files are held too", async () => {
+		const { root } = project();
+		const clock = fakeClock();
+		const refuse = async (): Promise<void> => {
+			throw refusal("EBUSY");
+		};
+		const ops = retryHeldFiles({ open, rename: refuse, link: refuse, unlink: refuse }, clock);
+		const store = createFileContentStore({ fileOps: ops });
+		await failureOf(store.createIssueFile(root, NEW_NAME, NEW_FILE));
+		expect(clock.waits.reduce((sum, ms) => sum + ms, 0)).toBe(HELD_FILE_BOUND_MS);
 	});
 
 	it("fails a create whose name another program holds, leaving no file and no temporary file", async () => {
