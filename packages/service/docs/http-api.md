@@ -429,8 +429,13 @@ With the network setting on, a call from a peer that isn't loopback, this machin
 | A folder or file of this machine: `cwd` and `path` of `addProject`, `relocateProject`, `detachCheckout`, `bindRepository` and `setHome`, `folder` of an import, a claim, a start, a post or a submit, `bundle`, `file`, `backup`, and `checkout: true` | `403 service.refused`, `reason: "local_only"`. A start with no `folder` records no checkout; a told `workspace` is kept |
 | A path inside the project: `path`, `from`, `to`, `document`, `documents`, `add_documents`, `superseded_by`, `landing`, `exclude`, `paths`, `files`, `workflow`, `artifact` (a web address too) | Allowed when relative. An absolute path, a share, a drive, a backslash, a `..` or a name Windows keeps for a device is `400 invalid_input`, `details: { field, reason: "path" }`, the same on every system |
 | An image's `src` | The same, but it may climb with `..`, as documents write it: worked out from the text, and refused when it leaves the project |
+| A field with fixed words, such as `decision`, `outcome`, `kind`, `to` of a move, `sort` or `mode` | Allowed. The method's schema takes those words and nothing else, so no table lists it; any other text there is `400 invalid_input`, as from this machine |
+| A yes or no, or a number | Allowed, but `checkout: true`, which reads the caller's own checkout |
 
-The answer never repeats what was sent. A field the table doesn't name is refused, and a test reads every method's schema and fails on one, so a new field is judged before it is let through.
+The answer never repeats what was sent. Free text the table doesn't name is refused, and so is a field that takes fixed words in one form and free text in another (`fixedWordsOf`).
+A test reads every method's schema and fails on a text field in no table, on a yes or no or a number it doesn't know by name, and on a type of field it doesn't know, so a new field is judged before it is let through.
+
+So a page on another machine may make the calls a page here makes, but for [what only this machine may do](#this-machine-only).
 
 One answer does depend on a folder: `createProject` is `conflict.folder_exists` when the home has one of that name, or it would write over it.
 

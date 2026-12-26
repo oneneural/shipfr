@@ -199,6 +199,60 @@ function* withText(schema: Schema, value: string, key = ""): Generator<[string, 
 	} else if (schema.type === "string") yield ["", value];
 }
 
+/** `schema`'s smallest input again for each field with fixed words, that field now `value`; each with its name. */
+function* inWords(schema: Schema, value: string, key = ""): Generator<[string, unknown]> {
+	if (schema.enum !== undefined) yield ["", value];
+	else if (schema.anyOf !== undefined) {
+		for (const option of schema.anyOf) yield* inWords(option, value, key);
+	} else if (schema.type === "object") {
+		const whole = smallest(schema, key) as Record<string, unknown>;
+		for (const [name, property] of Object.entries(schema.properties ?? {})) {
+			for (const [at, item] of inWords(property, value, name)) {
+				yield [`${name}${at === "" ? "" : `.${at}`}`, { ...whole, [name]: item }];
+			}
+		}
+	} else if (schema.type === "array") {
+		for (const [at, item] of inWords(schema.items ?? {}, value, key)) yield [`[]${at}`, [item]];
+	}
+}
+
+/** Each field a method may be sent that takes fixed words or holds a field that does: with each word, or its smallest. */
+function* optionalWords(schema: Schema): Generator<Record<string, unknown>> {
+	for (const [name, property] of Object.entries(schema.properties ?? {})) {
+		if (schema.required?.includes(name) === true) continue;
+		if (inWords(property, "").next().done === true) continue;
+		if (property.enum !== undefined) for (const word of property.enum) yield { [name]: word };
+		else if (property.type === "array") yield { [name]: [smallest(property.items ?? {})] };
+		else yield { [name]: smallest(property, name) };
+	}
+}
+
+/** What the walks read of the API's reference. */
+interface Reference {
+	readonly paths: Readonly<
+		Record<
+			string,
+			{
+				readonly post?: {
+					readonly requestBody?: { readonly content: Record<string, { readonly schema: Schema }> };
+				};
+			}
+		>
+	>;
+}
+
+/** Every method that takes an input, with its route and what the reference says of the input. */
+async function methods(
+	send: ReturnType<typeof service>["send"],
+): Promise<[string, string, Schema][]> {
+	const answer = await send("token", "loopback", OPENAPI_ROUTE);
+	const { paths } = JSON.parse(answer.replace(/^200 /, "")) as Reference;
+	return Object.entries(API_ROUTES).flatMap(([method, route]) => {
+		const schema = paths[route]?.post?.requestBody?.content["application/json"]?.schema;
+		return schema === undefined ? [] : [[method, route, schema]];
+	});
+}
+
 /** A word no folder, project or record here has: alone, and in a path of each kind. */
 const MARK = "zq9mark";
 /** The mark in a path or alone, not in a name ShipFR made from a title (`ATL-50-zq9mark-share.md`). */
@@ -250,6 +304,64 @@ describe("a call from another machine", () => {
 		expect(opened).toStrictEqual([]);
 		// The walk reached the methods' fields: far fewer means it no longer reads the reference.
 		expect(sent).toBeGreaterThan(400);
+	});
+
+	// SHIP-561: a field with fixed words is judged by its schema. SHIP-515's walk above sends no place there, and no
+	// optional one at all.
+	it("takes no place in a field with fixed words, of any method", async () => {
+		const m = machine();
+		await registered(m);
+		const { send, asked } = service(m);
+		const wrong: string[] = [];
+		let sent = 0;
+		for (const [method, route, schema] of await methods(send)) {
+			for (const value of [
+				`\\\\${MARK}\\share`,
+				`C:\\${MARK}`,
+				`/${MARK}/share`,
+				`docs/../../${MARK}`,
+				`${MARK}/NUL`,
+			]) {
+				for (const [field, input] of inWords(schema, value)) {
+					asked.length = 0;
+					const answer = await send("token", "lan", route, input);
+					sent += 1;
+					const reads = asked.filter((what) => NAMED.test(what));
+					if (reads.length > 0 || !/^4\d\d /.test(answer)) {
+						wrong.push(`${method} ${field}: ${reads.join(" ")} ${answer.slice(0, 200)}`);
+					}
+				}
+			}
+		}
+		expect(wrong).toStrictEqual([]);
+		// The walk reached them: far fewer means it no longer reads the reference.
+		expect(sent).toBeGreaterThan(200);
+	});
+
+	it.each([
+		["a share", `\\\\${MARK}\\share`],
+		["a climb", `docs/../../${MARK}`],
+	])("makes no file or Git read of %s beside each optional fixed word", async (_, value) => {
+		const m = machine();
+		await registered(m);
+		const { send, asked } = service(m);
+		const opened: string[] = [];
+		let sent = 0;
+		for (const [method, route, schema] of await methods(send)) {
+			for (const fixed of optionalWords(schema)) {
+				for (const [field, input] of withText(schema, value)) {
+					asked.length = 0;
+					await send("token", "lan", route, { ...(input as object), ...fixed });
+					sent += 1;
+					const reads = asked.filter((what) => NAMED.test(what));
+					if (reads.length > 0) {
+						opened.push(`${method} ${field} beside ${JSON.stringify(fixed)}: ${reads.join(" ")}`);
+					}
+				}
+			}
+		}
+		expect(opened).toStrictEqual([]);
+		expect(sent).toBeGreaterThan(200);
 	});
 
 	it.each(["page", "token"] as const)(
