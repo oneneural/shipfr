@@ -36,6 +36,8 @@ export const PLATFORM_AREAS: readonly {
 			"packages/store/test/write-journal.test.ts",
 			"packages/store/test/runtime-store.test.ts",
 			"packages/store/test/held-files.test.ts",
+			"packages/store/test/held-saves.test.ts",
+			"packages/store/test/leftover-links.test.ts",
 			"apps/shipfr/test/crash.test.ts",
 			"apps/shipfr/test/held-files.test.ts",
 		],

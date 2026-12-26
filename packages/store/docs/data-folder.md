@@ -137,7 +137,11 @@ The user's agent profiles ([ADR 0014](../../../docs/adr/0014-agent-profiles-exec
 - **A file another program holds (Windows).** Windows refuses a rename, link or unlink while another program (an editor, a sync tool, a virus scanner) has the file open without delete sharing, with EPERM, EACCES or EBUSY.
   On Windows only, every such call a write makes (`nodeFileOps`, a restore's last rename) is tried again with growing waits (10 ms doubling, at most 250 ms a wait) for up to 1 second (`HELD_FILE_BOUND_MS`, [ADR 0036](../../../docs/adr/0036-windows-support-release-channels-and-publishing.md#a-held-file-ship-197-call-8)).
   Still refused, the write is `io.failure` with a hint to close the file in the other program or check its permissions (Windows gives the same errors for a read-only file); the temporary file is removed, so the old file is as it was, and no idempotency receipt is kept.
-  A stale lock's removal and a best-effort cleanup whose failure is swallowed (`FileOps.once`) are tried once, so they never wait out the bound under a lock.
+  A stale lock's removal is tried once (`FileOps.once`).
+  A create's clean-up waits at most one bound in all, as the project lock is held meanwhile.
+  A write that looks at the file before it replaces, moves or removes it looks again before each try (`changeIf`): the program that held the file is often an editor saving it.
+  A file that was saved, is gone or is another kind by then is left as it is, and the write answers as if it had found it so at first: a conflict for an edit.
+  A look refused because the file is held counts as a refused try.
   Elsewhere each call is tried once.
 - **A new descriptor** (`project add --init`, `project create`) is created the way an issue file is ([below](#creating-an-issue-file)): hard-linked to `project.md` from a temporary file in `.shipfr/`, then replaced by an identical copy.
   The link fails if a file appeared in the meantime, so an existing descriptor is never overwritten.
@@ -479,12 +483,13 @@ An MCP server's token is made per process and never written anywhere.
 `editIssueFields(root, name, { fields, body?, lines?, expectedRevision })`, called by core under the project lock with the values that differ and the body, if asked, or line edits of the body (acceptance criteria; one write for everything):
 
 1. **Check the entry** with lstat: it must be a regular file, not a symbolic link, with one hard link (a rename would split others from it), and writable by this user (a person's read-only file is respected). Otherwise `io.failure` naming why, and nothing is touched.
+   A second name that [a create left](#creating-an-issue-file) is removed first.
 2. **Read** it with `O_NOFOLLOW` and `O_NONBLOCK`, at most `limits.document_bytes`, and call `@shipfr/markdown`'s `editSource` with the expected revision: a revision mismatch is `stale`, a file the splice can't edit `refused`, the same values `unchanged`.
    An edit that would make the file larger than `limits.document_bytes` (the most ShipFR reads) is `limit.exceeded`, with `path` relative to the project, and nothing is written.
    Nothing is written in those cases.
    `written` carries the keys whose bytes changed and the body as written.
 3. **Write the new bytes** to `.<name>.<pid>.<random>.tmp` beside the file (O_EXCL, so never over anything), set the old file's mode explicitly (so the umask can't change it), fsync and close.
-4. **Look once more:** read the file again; if its revision is no longer the expected one (an editor saved meanwhile), remove the temporary file and report `stale`.
+4. **Look once more,** right before every try of step 5: read the file again; if its revision is no longer the expected one (an editor saved meanwhile), remove the temporary file and report `stale`.
 5. **Rename** the temporary file over the issue file, then fsync the folder.
 
 A failure at any step removes the temporary file and reports `io.failure` with the reason (for example `EACCES` for a read-only folder, `ENOSPC` for a full disk, or on Windows a file another program holds, [after its retry](#writing-safely)); the old file is complete, since it is only ever replaced by a rename.
@@ -495,6 +500,9 @@ A crash before step 5 leaves the old file complete and the temporary file; a cra
 Either way the next service start or write to the project settles it ([the write journal](#the-write-journal)): rolled back or forward, and the temporary file removed.
 
 **Limits:** the rename gives the file a new inode, so its owner (when another user owns it), ACLs and extended attributes are not carried over; only the mode is. The gap between step 4 and step 5 is microseconds but not zero: an editor saving in exactly that gap loses its change.
+Linux and macOS try the rename once, so there is one such gap.
+Windows has one before each try, but refuses the rename while the editor has the file open, so only a save that opens, writes and closes the file inside a gap is lost.
+A document's removal or move, a view's removal and an undone import have the same gap.
 
 ## Creating an issue file
 
@@ -521,7 +529,14 @@ The cost is one more small write and fsync per create: a median of about 17 ms p
 At every step the name is absent, or holds the complete claim, or the complete identical copy; never a partial file.
 A crash before the link leaves the name free and is rolled back; one after it is rolled forward, the copy taking the name if it hadn't yet ([the write journal](#the-write-journal)); either way the temporary files are removed.
 The link and the rename are two calls, so two gaps remain, each microseconds: a write landing between the link and the check is kept (the copy is dropped), but one landing between the check and the rename is replaced by the copy, as in an edit's last gap ([above](#replacing-an-issue-file)).
+Each gap is there again before each try on Windows, which looks at the file again before it.
 After the rename the file's modification time is the copy's, which is what `create` reads back and reports as `updated_at`.
+
+**A second name left behind.** A kill can leave the claim's name: a second hard link to the file, which a replace would refuse.
+So can a program on Windows that holds the file by both its names (a scanner that looks at the temporary file, then at the new one) for longer than the clean-up waits; held by one name only, Windows still lets the other change, and the file has one name in the end.
+The next write of the file removes it (`clearLeftover`), and only when all of this holds: the file has exactly two names, the other is in the same folder and has the form of step 4's names, and it is the same file by its device and file number (read as 64-bit integers, which Windows' need).
+It is looked for again before each try of the removal.
+Any other second name is someone's own: the write is refused, with a hint on how to find it.
 
 **Limit:** a file created by an earlier version keeps the silent delete on macOS while the system keeps that file's inode cached (how long was not measured); the service's sweep still reports it within a minute. ShipFR doesn't rewrite such files.
 

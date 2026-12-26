@@ -63,8 +63,10 @@ import {
 	revisionOf,
 } from "@shipfr/markdown";
 import {
+	clearLeftover,
 	createFile,
 	finishPlacedFile,
+	leftoverName,
 	placeFile,
 	replaceFile,
 	syncFolder,
@@ -72,7 +74,7 @@ import {
 	unplaceFile,
 } from "./atomic.ts";
 import { createDocumentReader, type OpenForRead, stampOf } from "./documents.ts";
-import { type FileOps, nodeFileOps } from "./file-ops.ts";
+import { changeIf, type FileOps, nodeFileOps } from "./file-ops.ts";
 import { createFolderCheck } from "./folder-check.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
 import { createMachinePaths } from "./machine-paths.ts";
@@ -131,10 +133,9 @@ export function createFileContentStore({
 		path: string,
 	): Promise<{ bytes: Uint8Array; mode: number } | null> => readForWriteUpTo(disk, path, max());
 	const regularFileNow = (path: string): Buffer | null => regularFileNowUpTo(path, max());
-	const regularFile = (path: string): Promise<{ ino: number; bytes: Uint8Array } | null> =>
-		regularFileUpTo(path, max());
+	const regularFile = (path: string): Promise<FileNow | null> => regularFileUpTo(path, max());
 	/** A file a recovery compares, read up to the highest limit. */
-	const recoveryFile = (path: string): Promise<{ ino: number; bytes: Uint8Array } | null> =>
+	const recoveryFile = (path: string): Promise<FileNow | null> =>
 		regularFileUpTo(path, RECOVERY_MAX_BYTES);
 	// Each read of an issue file reads its bytes; their parse is reused while they are the same (SHIP-148.1).
 	const issueParses = createParseCache(parseCacheBytes);
@@ -402,11 +403,15 @@ export function createFileContentStore({
 			const placed = await recoveryFile(target);
 			for (const temp of own) {
 				const candidate = await recoveryFile(temp);
-				if (placed === null || candidate === null || candidate.ino === placed.ino) continue;
+				if (placed === null || candidate === null || candidate.id === placed.id) continue;
 				if (!sameBytes(candidate.bytes, placed.bytes)) continue;
 				// A create stopped between its link and its last rename: the copy, never linked, takes the name.
 				try {
-					await disk.rename(temp, target);
+					await changeIf(
+						disk,
+						() => stillHolds(target, placed),
+						(each) => each.rename(temp, target),
+					);
 					await syncFolder(folder, disk);
 				} catch {
 					// The name holds the complete file already.
@@ -690,8 +695,12 @@ export function createFileContentStore({
 				for (const temp of own) {
 					const candidate = await recoveryFile(temp);
 					if (candidate === null) continue;
-					if (candidate.ino !== placed.ino && !sameBytes(candidate.bytes, placed.bytes)) continue;
-					await disk.unlink(target).catch(() => undefined);
+					if (candidate.id !== placed.id && !sameBytes(candidate.bytes, placed.bytes)) continue;
+					await changeIf(
+						disk,
+						() => stillHolds(target, placed),
+						(each) => each.unlink(target),
+					).catch(() => undefined);
 					await syncFolder(folder, disk);
 					break;
 				}
@@ -984,12 +993,20 @@ export function createFileContentStore({
 			if (current === null) return { kind: "missing" };
 			const before = revisionOf(current.bytes);
 			if (before !== expectedRevision) return { kind: "stale", currentRevision: before };
-			// The lock keeps ShipFR writers out, but not an editor: look once more just before the unlink.
-			const latest = await revisionNow(path);
-			if (latest === "") return { kind: "missing" };
-			if (latest !== expectedRevision) return { kind: "stale", currentRevision: latest };
+			// The lock keeps ShipFR writers out, but not an editor: look once more just before every try of the unlink.
+			let latest = before;
 			try {
-				await disk.unlink(path);
+				const removed = await changeIf(
+					disk,
+					async () => {
+						latest = await revisionNow(path);
+						return latest === expectedRevision;
+					},
+					(each) => each.unlink(path),
+				);
+				if (!removed) {
+					return latest === "" ? { kind: "missing" } : { kind: "stale", currentRevision: latest };
+				}
 			} catch (error) {
 				if (NOT_THERE.has(errorCode(error) ?? "")) return { kind: "missing" };
 				throw ioFailure("write", path, error);
@@ -1261,12 +1278,20 @@ export function createFileContentStore({
 			if (current === null) return { kind: "missing" };
 			const before = revisionOf(current.bytes);
 			if (before !== expectedRevision) return { kind: "stale", currentRevision: before };
-			// The lock keeps ShipFR writers out, but not an editor: look once more just before the unlink.
-			const latest = await revisionNow(path);
-			if (latest === "") return { kind: "missing" };
-			if (latest !== expectedRevision) return { kind: "stale", currentRevision: latest };
+			// The lock keeps ShipFR writers out, but not an editor: look once more just before every try of the unlink.
+			let latest = before;
 			try {
-				await disk.unlink(path);
+				const removed = await changeIf(
+					disk,
+					async () => {
+						latest = await revisionNow(path);
+						return latest === expectedRevision;
+					},
+					(each) => each.unlink(path),
+				);
+				if (!removed) {
+					return latest === "" ? { kind: "missing" } : { kind: "stale", currentRevision: latest };
+				}
 			} catch (error) {
 				if (NOT_THERE.has(errorCode(error) ?? "")) return { kind: "missing" };
 				throw ioFailure("write", path, error);
@@ -1313,15 +1338,26 @@ export function createFileContentStore({
 			if (current === null) return { kind: "missing" };
 			const before = revisionOf(current.bytes);
 			if (before !== expectedRevision) return { kind: "stale", currentRevision: before };
-			// The lock keeps ShipFR writers out, but not an editor: look once more at both names just before the rename,
-			// which would replace anything at `to`. On a volume that finds a name under another case, `to` is free only
+			// The lock keeps ShipFR writers out, but not an editor: look once more at both names just before every try of the
+			// rename, which would replace anything at `to`. On a volume that finds a name under another case, `to` is free only
 			// once the file has left `from`, so a case-only rename takes two moves through a name of its own.
-			if ((await identityOf(destination)) !== null) return { kind: "exists" };
-			const latest = await revisionNow(from);
-			if (latest === "") return { kind: "missing" };
-			if (latest !== expectedRevision) return { kind: "stale", currentRevision: latest };
+			let taken = false;
+			let latest = before;
 			try {
-				await disk.rename(from, destination);
+				const moved = await changeIf(
+					disk,
+					async () => {
+						taken = (await identityOf(destination)) !== null;
+						if (taken) return false;
+						latest = await revisionNow(from);
+						return latest === expectedRevision;
+					},
+					(each) => each.rename(from, destination),
+				);
+				if (taken) return { kind: "exists" };
+				if (!moved) {
+					return latest === "" ? { kind: "missing" } : { kind: "stale", currentRevision: latest };
+				}
 			} catch (error) {
 				if (NOT_THERE.has(errorCode(error) ?? "")) return { kind: "missing" };
 				throw ioFailure("write", from, error);
@@ -1505,8 +1541,9 @@ export function createFileContentStore({
 			// The checks readForWrite makes before a replace, so the plan leaves a file the write would refuse.
 			if (info.isSymbolicLink()) return "is a symbolic link; ShipFR doesn't write through links";
 			if (!info.isFile()) return "is not a regular file";
-			if (info.nlink > 1) {
-				return `has ${info.nlink} hard links; replacing it would split them, so ShipFR leaves it as it is`;
+			// ShipFR's own leftover name is no obstacle: the write clears it first.
+			if (info.nlink > 1 && (await leftoverName(where.path).catch(() => null)) === null) {
+				return linkedMessage(info.nlink);
 			}
 			try {
 				await access(where.path, constants.W_OK);
@@ -1575,7 +1612,13 @@ export function createFileContentStore({
 					continue;
 				}
 				try {
-					await disk.unlink(location);
+					// Its revision again before every try: one saved while another program held it is the person's now.
+					const removed = await changeIf(
+						disk,
+						async () => (await revisionNow(location)) === revision,
+						(each) => each.unlink(location),
+					);
+					if (!removed && (await identityOf(location)) !== null) kept.push(path);
 				} catch (error) {
 					if (!NOT_THERE.has(errorCode(error) ?? "")) kept.push(path);
 				}
@@ -1824,10 +1867,15 @@ async function readForWriteUpTo(
 	}
 	if (!info.isFile()) throw refusal(path, "is not a regular file");
 	if (info.nlink > 1) {
-		throw refusal(
-			path,
-			`has ${info.nlink} hard links; replacing it would split them, so ShipFR leaves it as it is`,
-		);
+		try {
+			await clearLeftover(path, disk);
+			info = await lstat(path);
+		} catch (error) {
+			if (NOT_THERE.has(errorCode(error) ?? "")) return null;
+			throw ioFailure("write", path, error);
+		}
+		if (!info.isFile()) throw refusal(path, "is not a regular file");
+		if (info.nlink > 1) throw refusal(path, linkedMessage(info.nlink), LINKED_HINT);
 	}
 	try {
 		await access(path, constants.W_OK);
@@ -1895,8 +1943,13 @@ async function putBack(at: string, temp: string, fileOps: FileOps): Promise<stri
 			if (!NOT_THERE.has(errorCode(missing) ?? "")) return basename(temp);
 		}
 		try {
-			await fileOps.rename(temp, at);
-			return null;
+			// Only while nothing has the name, looked at before every try: a file saved there meanwhile stays.
+			const back = await changeIf(
+				fileOps,
+				async () => (await identityOf(at)) === null,
+				(each) => each.rename(temp, at),
+			);
+			return back ? null : basename(temp);
 		} catch {
 			return basename(temp);
 		}
@@ -1962,15 +2015,38 @@ function regularFileNowUpTo(path: string, max: number): Buffer | null {
 	}
 }
 
-/** A regular file's inode and bytes (at most `max`), or null when there is none or it can't be read. */
-async function regularFileUpTo(
-	path: string,
-	max: number,
-): Promise<{ ino: number; bytes: Uint8Array } | null> {
+/** A regular file as it is now: its device and file number, and its bytes. */
+interface FileNow {
+	/** From `bigint`s: Windows' file numbers are 64 bits, and two of them can be one `number`. */
+	readonly id: string;
+	readonly bytes: Uint8Array;
+}
+
+/**
+ * Whether a name still holds the file `then`, unchanged. A file that can't be read now says nothing, so that error is
+ * thrown: held by a program that lets nobody read it, the look is tried again (`changeIf`).
+ */
+async function stillHolds(path: string, then: FileNow): Promise<boolean> {
 	try {
-		const info = await lstat(path);
-		if (!info.isFile() || info.size > max) return null;
-		return { ino: info.ino, bytes: new Uint8Array(await readFile(path)) };
+		const now = await fileNow(path, then.bytes.length);
+		return now !== null && now.id === then.id && sameBytes(now.bytes, then.bytes);
+	} catch (error) {
+		if (NOT_THERE.has(errorCode(error) ?? "")) return false;
+		throw error;
+	}
+}
+
+/** A regular file's identity and bytes, or null when it is another kind or larger than `max`. */
+async function fileNow(path: string, max: number): Promise<FileNow | null> {
+	const info = await lstat(path, { bigint: true });
+	if (!info.isFile() || info.size > max) return null;
+	return { id: `${info.dev}:${info.ino}`, bytes: new Uint8Array(await readFile(path)) };
+}
+
+/** A regular file's identity and bytes (at most `max`), or null when there is none or it can't be read. */
+async function regularFileUpTo(path: string, max: number): Promise<FileNow | null> {
+	try {
+		return await fileNow(path, max);
 	} catch {
 		return null;
 	}
@@ -2082,10 +2158,19 @@ function tooLargeFile(path: string, size: number, max: number): PortFailure {
 	});
 }
 
-function refusal(path: string, why: string): PortFailure {
+/** Why a file with other hard links isn't replaced: the other names would keep the old text. */
+function linkedMessage(links: number): string {
+	return `has ${links} hard links; replacing it would split them, so ShipFR leaves it as it is`;
+}
+
+const LINKED_HINT =
+	"The file has another name somewhere on this disk (a hard link), and an edit would leave the old text under it. List the names with `fsutil hardlink list <file>` on Windows or `find <folder> -samefile <file>` elsewhere, remove the one you don't need, then try again.";
+
+function refusal(path: string, why: string, hint?: string): PortFailure {
 	return new PortFailure({
 		code: "io.failure",
 		message: `${path} ${why}.`,
+		...(hint === undefined ? {} : { hint }),
 		details: { path },
 	});
 }

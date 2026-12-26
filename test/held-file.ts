@@ -29,6 +29,20 @@ const SCRIPT = [
 	"$file.Close()",
 ].join("; ");
 
+/** An editor's save: the file open for writing, others let read it only, and its text replaced when it is told to. */
+const SAVE_SCRIPT = [
+	"$ErrorActionPreference = 'Stop'",
+	"$file = [System.IO.File]::Open($env:SHIPFR_HELD_PATH, [System.IO.FileMode]::Open, [System.IO.FileAccess]::ReadWrite, [System.IO.FileShare]::Read)",
+	"[Console]::Out.WriteLine('held')",
+	"[Console]::Out.Flush()",
+	"[void][Console]::In.ReadLine()",
+	"$bytes = [System.Text.Encoding]::UTF8.GetBytes($env:SHIPFR_HELD_TEXT)",
+	"$file.SetLength(0)",
+	"$file.Write($bytes, 0, $bytes.Length)",
+	"$file.Flush($true)",
+	"$file.Close()",
+].join("; ");
+
 /** Each holder still running, with its exit. */
 const holders = new Map<ChildProcessWithoutNullStreams, Promise<unknown>>();
 
@@ -37,14 +51,24 @@ afterEach(async () => {
 });
 
 /** Opens `path` in another process with only `share` allowed to others, and resolves once it is open. */
-export async function holdFile(path: string, share: "Read" | "None"): Promise<HeldFile> {
+export function holdFile(path: string, share: "Read" | "None"): Promise<HeldFile> {
+	return hold(path, SCRIPT, { SHIPFR_HELD_SHARE: share });
+}
+
+/** Opens `path` in another process as an editor that saves does; `release` writes `text` in its place and closes it. */
+export function holdToSave(path: string, text: string): Promise<HeldFile> {
+	return hold(path, SAVE_SCRIPT, { SHIPFR_HELD_TEXT: text });
+}
+
+async function hold(
+	path: string,
+	script: string,
+	env: Readonly<Record<string, string>>,
+): Promise<HeldFile> {
 	const child = spawn(
 		"powershell.exe",
-		["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", SCRIPT],
-		{
-			env: { ...process.env, SHIPFR_HELD_PATH: path, SHIPFR_HELD_SHARE: share },
-			windowsHide: true,
-		},
+		["-NoLogo", "-NoProfile", "-NonInteractive", "-Command", script],
+		{ env: { ...process.env, SHIPFR_HELD_PATH: path, ...env }, windowsHide: true },
 	);
 	holders.set(
 		child,

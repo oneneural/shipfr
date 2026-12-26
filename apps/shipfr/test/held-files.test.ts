@@ -1,13 +1,18 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { spawn } from "node:child_process";
+import { once } from "node:events";
+import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { link, open, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { IssueEdit } from "@shipfr/contracts";
-import { type FileOps, retryHeldFiles } from "@shipfr/store";
+import type { IssueCreate, IssueEdit } from "@shipfr/contracts";
+import { type FileOps, fileOpsFor, retryHeldFiles } from "@shipfr/store";
 import { describe, expect, it } from "vitest";
-import { holdFile, NO_HELD_FILES } from "../../../test/held-file.ts";
+import { childEnv } from "../../../test/child-env.ts";
+import { type HeldFile, holdFile, holdToSave, NO_HELD_FILES } from "../../../test/held-file.ts";
 import { skipped } from "../../../test/skips.ts";
+import { spawns } from "../../../test/timeouts.ts";
 import { failed, machine, type Run, success } from "./harness.ts";
+import { bin } from "./service-harness.ts";
 
 // SHIP-364.4 (ADR 0036, call 8), through the CLI: an issue edit whose file another program holds open fails after the
 // held-file bound with io.failure (exit 6) and the hint to close it, the file byte for byte, no temporary file and no
@@ -134,4 +139,220 @@ describe("an issue file another program holds open", () => {
 			await landsOnce(m, atlas, before);
 		},
 	);
+});
+
+const REAL: FileOps = { open, link, unlink, rename };
+
+/** The atlas issue's text as the person saves it in their editor while ShipFR waits. */
+const typed = (before: Buffer): string => `${before.toString("utf8")}\nWhat the person typed.\n`;
+
+describe("an issue file saved in an editor while an edit waits for it (SHIP-495)", () => {
+	/** The edit answers a conflict, and the person's text is there; the same edit again keeps both. */
+	async function keptBoth(
+		m: M,
+		atlas: string,
+		file: string,
+		run: Run,
+		text: string,
+	): Promise<void> {
+		expect(run.code, run.stdout).toBe(4);
+		expect(failed(run).error.code).toBe("conflict.stale_revision");
+		expect(readFileSync(file, "utf8")).toBe(text);
+		expect(temps(atlas)).toStrictEqual([]);
+		expect((await m.run(ARGS, atlas)).code).toBe(0);
+		expect(readFileSync(file, "utf8")).toBe(text.replace("status: todo", "status: in_progress"));
+	}
+
+	it("is a conflict, and the person's text stays", async () => {
+		const { m, atlas, file } = await registered();
+		const text = typed(readFileSync(file));
+		let held = true;
+		const ops = retryHeldFiles(
+			{
+				...REAL,
+				rename: async (from, to) => {
+					if (held && to === file) throw Object.assign(new Error("EBUSY"), { code: "EBUSY" });
+					await rename(from, to);
+				},
+			},
+			{
+				wait: async () => {
+					writeFileSync(file, text);
+					held = false;
+				},
+			},
+		);
+		await keptBoth(m, atlas, file, await m.run(ARGS, atlas, ops), text);
+	});
+
+	it.skipIf(NO_HELD_FILES !== undefined)(
+		skipped("is the same with a real program that saves it on Windows", NO_HELD_FILES),
+		spawns,
+		async () => {
+			const { m, atlas, file } = await registered();
+			const text = typed(readFileSync(file));
+			const editor = await holdToSave(file, text);
+			let saved: Promise<void> | undefined;
+			// Real calls and waits; the first refusal has the editor save. Long enough for a slow runner's PowerShell.
+			const ops = fileOpsFor("win32", {
+				boundMs: 30_000,
+				onRetry: () => {
+					saved ??= editor.release();
+				},
+			});
+			const run = await m.run(ARGS, atlas, ops);
+			expect(saved).toBeDefined();
+			await saved;
+			await keptBoth(m, atlas, file, run, text);
+		},
+	);
+
+	it.skipIf(NO_HELD_FILES !== undefined)(
+		skipped("is never lost to the shipfr command itself on Windows", NO_HELD_FILES),
+		spawns,
+		async () => {
+			const { m, atlas, file } = await registered();
+			const text = typed(readFileSync(file));
+			const editor = await holdToSave(file, text);
+			const child = spawn(process.execPath, [bin, ...ARGS], {
+				cwd: atlas,
+				env: childEnv({
+					PATH: process.env.PATH,
+					HOME: m.home,
+					SHIPFR_HOME: m.data,
+					NO_COLOR: "1",
+				}),
+			});
+			let stdout = "";
+			child.stdout.on("data", (chunk: Buffer) => {
+				stdout += chunk.toString("utf8");
+			});
+			const exited = once(child, "close");
+			// Its temporary file is there: it has looked, and waits for the editor.
+			while (temps(atlas).length === 0 && child.exitCode === null)
+				await new Promise((resolve) => setTimeout(resolve, 2));
+			await editor.release();
+			const [code] = (await exited) as [number | null];
+			// A conflict; or, when the editor took longer than the second ShipFR waits, a held file. Never ok.
+			const { error } = failed({ code: code ?? -1, stdout, stderr: "" });
+			expect(["conflict.stale_revision", "io.failure"]).toContain(error.code);
+			expect(readFileSync(file, "utf8")).toBe(text);
+			expect(temps(atlas)).toStrictEqual([]);
+		},
+	);
+});
+
+describe("a new issue another program holds as it appears (SHIP-496)", () => {
+	const CREATE = ["issue", "create", "--title", "Seed", "--json"] as const;
+
+	type Names = Readonly<{ claim: string; path: string }>;
+
+	/** Runs the create with `opened` called once the new file is there, before ShipFR's clean-up. */
+	async function created(
+		m: M,
+		atlas: string,
+		opened: (names: Names) => Promise<void>,
+		ops: (calls: FileOps) => FileOps,
+	): Promise<{ id: string; path: string }> {
+		let path = "";
+		const run = await m.run(
+			CREATE,
+			atlas,
+			ops({
+				...REAL,
+				link: async (from, to) => {
+					await link(from, to);
+					path = to;
+					await opened({ claim: from, path: to });
+				},
+			}),
+		);
+		expect(run.code, run.stdout).toBe(0);
+		const { id } = success<IssueCreate>(run).data.issue;
+		if (id === null) throw new Error("the new issue has no ID");
+		return { id, path };
+	}
+
+	async function editable(m: M, atlas: string, id: string, path: string): Promise<void> {
+		const run = await m.run(["issue", "edit", id, "--title", "Edit 0", "--json"], atlas);
+		expect(run.code, run.stdout).toBe(0);
+		expect(readFileSync(path, "utf8")).toContain("Edit 0");
+		expect(statSync(path).nlink).toBe(1);
+	}
+
+	// Windows refuses to change only the name a program opened the file by. A scanner sees the temporary name as the file
+	// is written, then the issue's: held by both, neither goes, and the file is left with two.
+	describe.each([
+		{ by: "its temporary name", held: ["claim"], links: 1 },
+		{ by: "the issue's name", held: ["path"], links: 1 },
+		{ by: "both its names", held: ["claim", "path"], links: 2 },
+	] as const)("by $by", ({ held, links }) => {
+		const holdAll = (names: Names): Promise<HeldFile[]> =>
+			Promise.all(held.map((name) => holdFile(names[name], "Read")));
+		const letGo = async (scanners: readonly HeldFile[]): Promise<void> => {
+			await Promise.all(scanners.map((each) => each.release()));
+		};
+
+		it.skipIf(NO_HELD_FILES !== undefined)(
+			skipped("leaves one name once a real scanner lets go of it on Windows", NO_HELD_FILES),
+			spawns,
+			async () => {
+				const { m, atlas } = await registered();
+				let scanners: HeldFile[] = [];
+				let released: Promise<void> | undefined;
+				const { id, path } = await created(
+					m,
+					atlas,
+					async (names) => {
+						scanners = await holdAll(names);
+					},
+					(calls) =>
+						fileOpsFor(
+							"win32",
+							{
+								boundMs: 30_000,
+								onRetry: () => {
+									released ??= letGo(scanners);
+								},
+							},
+							calls,
+						),
+				);
+				expect(released, "the scanner never held it").toBeDefined();
+				await released;
+				expect(statSync(path).nlink).toBe(1);
+				expect(temps(atlas)).toStrictEqual([]);
+				await editable(m, atlas, id, path);
+			},
+		);
+
+		it.skipIf(NO_HELD_FILES !== undefined)(
+			skipped(
+				"can be edited after a real scanner held it past the create on Windows",
+				NO_HELD_FILES,
+			),
+			spawns,
+			async () => {
+				const { m, atlas } = await registered();
+				let scanners: HeldFile[] = [];
+				let made: { id: string; path: string };
+				let left: number;
+				try {
+					made = await created(
+						m,
+						atlas,
+						async (names) => {
+							scanners = await holdAll(names);
+						},
+						(calls) => fileOpsFor("win32", {}, calls),
+					);
+					left = statSync(made.path).nlink;
+				} finally {
+					await letGo(scanners);
+				}
+				expect(left).toBe(links);
+				await editable(m, atlas, made.id, made.path);
+			},
+		);
+	});
 });
