@@ -1,6 +1,6 @@
 import { execFile } from "node:child_process";
 import { lstat, readFile, readlink, realpath, stat } from "node:fs/promises";
-import { dirname, join, parse, resolve } from "node:path";
+import { dirname, isAbsolute, join, parse, resolve } from "node:path";
 import type {
 	CheckoutRead,
 	CommitRead,
@@ -39,9 +39,10 @@ type Ran =
 
 /**
  * Asks Git where a folder is (ADR 0008): one `git rev-parse` for the common Git directory, the work tree's root and
- * HEAD's full ref. Only a detached HEAD (for its commit) or an unborn branch (for its ref) asks a second time. Git
- * runs without any `GIT_*` variable, so a hook's `GIT_DIR` can't point it elsewhere, and without optional locks or
- * the fsmonitor, so it only reads.
+ * HEAD's full ref. A detached HEAD asks again for its commit; an unborn branch, a path with a line break in it or a ref
+ * named HEAD asks for each value on its own. None of these needs a Git newer than 2.15 (SHIP-492). Git runs without
+ * any `GIT_*` variable, so a hook's `GIT_DIR` can't point it elsewhere, and without optional locks or the fsmonitor, so
+ * it only reads.
  */
 export function createGitReader({
 	env,
@@ -93,34 +94,67 @@ export function createGitReader({
 	};
 
 	const inspect = async (folder: string): Promise<GitRead> => {
+		// A path with a line break in it takes more than one line: asked value by value.
+		if (folder.includes("\n") || (await real(folder)).includes("\n")) return apart(folder);
 		const ran = await run(folder, [
 			"rev-parse",
-			"--path-format=absolute",
 			"--git-common-dir",
 			"--show-toplevel",
 			"--symbolic-full-name",
 			"HEAD",
 		]);
 		if (!ran.ok) {
-			if (ran.missing) {
-				// The folder itself may be gone: that is no work tree, not a missing Git.
-				return (await exists(folder))
-					? { kind: "unavailable", message: `git can't be run: ${ran.message}` }
-					: { kind: "none" };
-			}
-			if (/not a git repository|must be run in a work tree/i.test(ran.stderr))
-				return { kind: "none" };
 			// An unborn branch: HEAD names a ref with no commit yet, so `--symbolic-full-name HEAD` fails.
-			if (/ambiguous argument 'HEAD'|unknown revision/i.test(ran.stderr)) return unborn(folder);
-			return { kind: "unavailable", message: firstLine(ran.stderr) || ran.message };
+			if (!ran.missing && /ambiguous argument 'HEAD'|unknown revision/i.test(ran.stderr)) {
+				return apart(folder);
+			}
+			return unread(folder, ran);
 		}
-		const [commonDir, root, ref] = ran.stdout.split("\n");
-		if (commonDir === undefined || root === undefined || ref === undefined || root === "") {
+		const [commonDir = "", root = "", ref = "", end, ...more] = ran.stdout.split("\n");
+		// Three lines, the last a ref: anything else (a repository whose path holds a line break, a ref named HEAD, for
+		// which Git prints none) can't be told apart by its place.
+		if (end !== "" || more.length > 0 || !(ref === "HEAD" || ref.startsWith("refs/"))) {
+			return apart(folder);
+		}
+		if (ref !== "HEAD") return worktree(folder, commonDir, root, ref, null);
+		return worktree(folder, commonDir, root, null, await headCommit(folder));
+	};
+
+	/** `inspect` with a call for each value, so no answer is taken for another's, and the branch from `symbolic-ref`. */
+	const apart = async (folder: string): Promise<GitRead> => {
+		const commonDir = await run(folder, ["rev-parse", "--git-common-dir"]);
+		if (!commonDir.ok) return unread(folder, commonDir);
+		const root = await run(folder, ["rev-parse", "--show-toplevel"]);
+		if (!root.ok) return unread(folder, root);
+		const ref = await run(folder, ["symbolic-ref", "-q", "HEAD"]);
+		// 1 is a detached HEAD; any other failure doesn't say.
+		if (!ref.ok && ref.exitCode !== 1) return unread(folder, ref);
+		const branch = ref.ok ? ref.stdout.trim() : null;
+		return worktree(
+			folder,
+			answerOf(commonDir.stdout),
+			answerOf(root.stdout),
+			branch,
+			branch === null ? await headCommit(folder) : null,
+		);
+	};
+
+	const headCommit = async (folder: string): Promise<string | null> => {
+		const ran = await run(folder, ["rev-parse", "--verify", "-q", "HEAD"]);
+		return ran.ok ? ran.stdout.trim() : null;
+	};
+
+	/** What a failed call of `inspect` means: no work tree, or Git that can't say. */
+	const unread = async (folder: string, ran: Extract<Ran, { ok: false }>): Promise<GitRead> => {
+		if (ran.missing) {
+			// The folder itself may be gone: that is no work tree, not a missing Git.
+			return (await exists(folder))
+				? { kind: "unavailable", message: `git can't be run: ${ran.message}` }
+				: { kind: "none" };
+		}
+		if (/not a git repository|must be run in a work tree/i.test(ran.stderr))
 			return { kind: "none" };
-		}
-		if (ref !== "HEAD") return worktree(commonDir, root, ref, null);
-		const head = await run(folder, ["rev-parse", "--verify", "-q", "HEAD"]);
-		return worktree(commonDir, root, null, head.ok ? head.stdout.trim() : null);
+		return { kind: "unavailable", message: firstLine(ran.stderr) || ran.message };
 	};
 
 	const origin = async (folder: string): Promise<string | null> => {
@@ -161,9 +195,9 @@ export function createGitReader({
 				head = ran.ok ? ran.stdout.trim() : null;
 			}
 			// The work tree's own Git directory, which names a linked worktree (ADR 0030).
-			const dir = await run(folder, ["rev-parse", "--path-format=absolute", "--git-dir"]);
+			const dir = await run(folder, ["rev-parse", "--git-dir"]);
 			if (!dir.ok) return failed(dir);
-			const gitDir = await real(dir.stdout.trim());
+			const gitDir = await gitFolder(folder, answerOf(dir.stdout));
 			const url = await origin(folder);
 			const status = await run(folder, ["status", "--porcelain", "-z", "--untracked-files=normal"]);
 			if (!status.ok) return failed(status);
@@ -332,35 +366,52 @@ export function createGitReader({
 	function failedPlaces(ran: Extract<Ran, { ok: false }>): PlacesRead {
 		return { kind: "unavailable", message: firstLine(ran.stderr) || ran.message };
 	}
-
-	async function unborn(folder: string): Promise<GitRead> {
-		const dirs = await run(folder, [
-			"rev-parse",
-			"--path-format=absolute",
-			"--git-common-dir",
-			"--show-toplevel",
-		]);
-		if (!dirs.ok) return { kind: "unavailable", message: firstLine(dirs.stderr) || dirs.message };
-		const [commonDir, root] = dirs.stdout.split("\n");
-		if (commonDir === undefined || root === undefined || root === "") return { kind: "none" };
-		const ref = await run(folder, ["symbolic-ref", "-q", "HEAD"]);
-		return worktree(commonDir, root, ref.ok ? ref.stdout.trim() : null, null);
-	}
 }
 
+/**
+ * Git's answers as a work tree. A Git folder may be named relative to `folder` (only Git 2.31 can be asked for an
+ * absolute path). An answer that is no path or no ref, such as an option an older Git printed back, is `unavailable`:
+ * it would be recorded in the registry.
+ */
 async function worktree(
+	folder: string,
 	commonDir: string,
 	root: string,
 	branch: string | null,
 	head: string | null,
 ): Promise<GitRead> {
+	if (root === "") return { kind: "none" };
+	const odd =
+		commonDir === "" || commonDir.startsWith("--")
+			? commonDir
+			: !isAbsolute(root)
+				? root
+				: branch !== null && !branch.startsWith("refs/")
+					? branch
+					: null;
+	if (odd !== null) {
+		return {
+			kind: "unavailable",
+			message: `git answered ${JSON.stringify(odd)} for where ${folder} is`,
+		};
+	}
 	return {
 		kind: "worktree",
-		commonDir: await real(commonDir),
+		commonDir: await gitFolder(folder, commonDir),
 		root: await real(root),
 		branch,
 		head,
 	};
+}
+
+/** The real path of a Git folder `rev-parse` named, absolute or relative to the real path of the folder asked about. */
+async function gitFolder(folder: string, named: string): Promise<string> {
+	return real(resolve(await real(folder), named));
+}
+
+/** The one value a call printed: its output less the line end Git adds, since a path may hold line breaks itself. */
+function answerOf(stdout: string): string {
+	return stdout.replace(/\n$/, "");
 }
 
 /**

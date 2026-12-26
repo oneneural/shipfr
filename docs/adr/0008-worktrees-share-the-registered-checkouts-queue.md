@@ -231,3 +231,13 @@ A write asked Git for the registered checkout's branch while it held the project
 - **What a write is refused for, records and writes is unchanged,** and so are the lock, its waits and when it is broken.
 - **`project relocate` still asks under the lock:** a person runs it once, and it records what Git says there.
 - **Measured** on Linux with a `git` that takes 3 s a call, in a repository with no commit yet (three calls): an edit held the lock for 9.1 s before and about 0.05 s after, in-process.
+
+## 2026-12-26: Git is asked for nothing newer than 2.15 (SHIP-492)
+
+The question to Git no longer passes `--path-format=absolute`. A Git before 2.31 prints that option back as if it were an answer, and the registry recorded it as the common Git directory.
+
+- **The call** is `git rev-parse --git-common-dir --show-toplevel --symbolic-full-name HEAD`. A directory named relative to the folder is resolved against the folder's real path.
+- **The answer** is taken by its lines only when they are three and the last is a ref. Otherwise (an unborn branch, a path with a line break in it, a ref named HEAD) each value is asked for on its own, the branch with `git symbolic-ref -q HEAD`.
+- **An answer that is no path or no ref** is Git that can't say, and is never recorded.
+- **The registry** is read back before each write, so one ShipFR can't read is never written. A Git record misread earlier reads as none, and the project's next write records it again, as for a project registered before this decision.
+- **The oldest supported Git** is 2.31, which reading commits for Git links needs. Older ones, down to 2.15, still register a project and tell its branch.

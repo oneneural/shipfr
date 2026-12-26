@@ -114,9 +114,9 @@ describe("a checkout capture", spawns, () => {
 			dirty: false,
 		});
 		expect(s.calls()).toStrictEqual([
-			"rev-parse --path-format=absolute --git-common-dir --show-toplevel --symbolic-full-name HEAD",
+			"rev-parse --git-common-dir --show-toplevel --symbolic-full-name HEAD",
 			"rev-parse --verify -q HEAD",
-			"rev-parse --path-format=absolute --git-dir",
+			"rev-parse --git-dir",
 			"config --get remote.origin.url",
 			"status --porcelain -z --untracked-files=normal",
 			"symbolic-ref -q --short refs/remotes/origin/HEAD",
@@ -142,9 +142,9 @@ describe("a checkout capture", spawns, () => {
 			origin: null,
 		});
 		expect(s.calls()).toStrictEqual([
-			"rev-parse --path-format=absolute --git-common-dir --show-toplevel --symbolic-full-name HEAD",
+			"rev-parse --git-common-dir --show-toplevel --symbolic-full-name HEAD",
 			"rev-parse --verify -q HEAD",
-			"rev-parse --path-format=absolute --git-dir",
+			"rev-parse --git-dir",
 			"config --get remote.origin.url",
 			"status --porcelain -z --untracked-files=normal",
 			"rev-parse --verify -q --end-of-options main^{commit}",
@@ -206,9 +206,9 @@ describe("a checkout capture", spawns, () => {
 			paths: null,
 		});
 		expect(s.calls()).toStrictEqual([
-			"rev-parse --path-format=absolute --git-common-dir --show-toplevel --symbolic-full-name HEAD",
+			"rev-parse --git-common-dir --show-toplevel --symbolic-full-name HEAD",
 			"rev-parse --verify -q HEAD",
-			"rev-parse --path-format=absolute --git-dir",
+			"rev-parse --git-dir",
 			"config --get remote.origin.url",
 			"status --porcelain -z --untracked-files=normal",
 		]);

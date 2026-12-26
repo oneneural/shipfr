@@ -51,8 +51,11 @@ interface RegistryFile {
 	readonly limits: Partial<Limits>;
 	/** The retention settings `config.json` sets (ADR 0033); the others are at their defaults. */
 	readonly retention: RetentionSet;
+	/** The file as read, less what `withoutMisread` leaves out: what a write starts from. */
 	readonly raw: Readonly<Record<string, unknown>>;
 	readonly rawProjects: readonly unknown[];
+	/** How many projects' entries `withoutMisread` left something out of. */
+	readonly dropped: number;
 	readonly entries: readonly RegistryEntry[];
 }
 
@@ -130,7 +133,15 @@ function registryFile(dataFolder: string, { lock = {}, fileOps = nodeFileOps }: 
 			text = await readFile(registryPath, "utf8");
 		} catch (error) {
 			if (errorCode(error) === "ENOENT")
-				return { exists: false, limits: {}, retention: {}, raw: {}, rawProjects: [], entries: [] };
+				return {
+					exists: false,
+					limits: {},
+					retention: {},
+					raw: {},
+					rawProjects: [],
+					dropped: 0,
+					entries: [],
+				};
 			throw ioFailure("read the registry", registryPath, error);
 		}
 		return parseRegistry(registryPath, text);
@@ -145,12 +156,10 @@ function registryFile(dataFolder: string, { lock = {}, fileOps = nodeFileOps }: 
 	}
 
 	async function write(next: Readonly<Record<string, unknown>>): Promise<void> {
+		const text = `${JSON.stringify(next, null, 2)}\n`;
+		checkReadable(registryPath, text);
 		try {
-			await replaceFile(
-				registryPath,
-				new TextEncoder().encode(`${JSON.stringify(next, null, 2)}\n`),
-				{ ops: fileOps },
-			);
+			await replaceFile(registryPath, new TextEncoder().encode(text), { ops: fileOps });
 		} catch (error) {
 			throw ioFailure("write the registry", registryPath, error);
 		}
@@ -472,6 +481,69 @@ function indexOf(current: RegistryFile, entry: RegistryEntry, what: string): num
 	return index;
 }
 
+/**
+ * Refuses to write a registry ShipFR couldn't read back, or would read with a value left out: one such file stops every
+ * command of every project (SHIP-492).
+ */
+function checkReadable(path: string, text: string): void {
+	let why: string | null = null;
+	try {
+		if (parseRegistry(path, text).dropped > 0) why = "a Git folder or branch in it isn't one";
+	} catch (error) {
+		if (!(error instanceof PortFailure)) throw error;
+		why = error.error.message;
+	}
+	if (why === null) return;
+	throw new PortFailure({
+		code: "internal",
+		message: `ShipFR was about to write a registry it can't read back, so nothing was written: ${why}`,
+		details: { path },
+	});
+}
+
+/** True for a Git record as `project add` writes it that names no folder or no ref: a Git answer misread (SHIP-492). */
+function isMisread(git: unknown): boolean {
+	if (typeof git !== "object" || git === null) return false;
+	const { common_dir: folder, branch } = git as Record<string, unknown>;
+	return (
+		typeof folder === "string" &&
+		typeof branch === "string" &&
+		!(isAbsolute(folder) && branch.startsWith("refs/"))
+	);
+}
+
+/** True for a binding, right in all else, whose Git folder is no absolute path: a Git answer misread (SHIP-492). */
+function isMisreadBinding(value: unknown): boolean {
+	if (typeof value !== "object" || value === null) return false;
+	const { key, common_dir: folder, path } = value as Record<string, unknown>;
+	return (
+		typeof key === "string" &&
+		typeof path === "string" &&
+		isAbsolute(path) &&
+		typeof folder === "string" &&
+		!isAbsolute(folder)
+	);
+}
+
+/**
+ * A project's raw entry without what an earlier ShipFR misread from Git: such a Git record or binding is no choice of
+ * the person's, so it reads as none and the next write leaves it out. The project's next write records Git again.
+ */
+function withoutMisread(raw: unknown): unknown {
+	if (typeof raw !== "object" || raw === null) return raw;
+	let entry = raw as Record<string, unknown>;
+	if (isMisread(entry.git)) {
+		const { git: _git, ...rest } = entry;
+		entry = rest;
+	}
+	if (Array.isArray(entry.bindings) && entry.bindings.some(isMisreadBinding)) {
+		const { bindings, ...rest } = entry;
+		const kept = (bindings as unknown[]).filter((binding) => !isMisreadBinding(binding));
+		entry = kept.length === 0 ? rest : { ...entry, bindings: kept };
+	}
+	return entry;
+}
+
 function parseRegistry(path: string, text: string): RegistryFile {
 	const invalid = (why: string, cause?: unknown): PortFailure =>
 		new PortFailure(
@@ -519,8 +591,10 @@ function parseRegistry(path: string, text: string): RegistryFile {
 	if (typeof limits === "string") throw invalid(limits);
 	const retention = parseRetention(raw.retention);
 	if (typeof retention === "string") throw invalid(retention);
-	const projects = raw.projects ?? [];
-	if (!Array.isArray(projects)) throw invalid("has a `projects` value that is not a list");
+	const listed = raw.projects ?? [];
+	if (!Array.isArray(listed)) throw invalid("has a `projects` value that is not a list");
+	const projects: unknown[] = listed.map(withoutMisread);
+	const dropped = projects.filter((project, index) => project !== listed[index]).length;
 	const entries = projects.map((project: unknown, index): RegistryEntry => {
 		const entry = project as Record<string, unknown> | null;
 		const ok =
@@ -583,8 +657,9 @@ function parseRegistry(path: string, text: string): RegistryFile {
 		exists: true,
 		limits,
 		retention,
-		raw,
+		raw: dropped === 0 ? raw : { ...raw, projects },
 		rawProjects: projects,
+		dropped,
 		entries,
 		...(home === undefined ? {} : { home }),
 		...(service === undefined ? {} : { service }),

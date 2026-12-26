@@ -46,10 +46,6 @@ describe("reading the registry", () => {
 			'{"schema_version":1,"projects":[{"uid":"019b3fa1-2ce8-7000-8000-000000000001","path":"/a","added_at":"t","git":"main"}]}',
 		],
 		[
-			"a git value with a relative common_dir",
-			'{"schema_version":1,"projects":[{"uid":"019b3fa1-2ce8-7000-8000-000000000001","path":"/a","added_at":"t","git":{"common_dir":".git","branch":"refs/heads/main"}}]}',
-		],
-		[
 			"bindings that are not a list",
 			'{"schema_version":1,"projects":[{"uid":"019b3fa1-2ce8-7000-8000-000000000001","path":"/a","added_at":"t","bindings":{}}]}',
 		],
@@ -69,10 +65,6 @@ describe("reading the registry", () => {
 			"an archived_at that is not a string",
 			'{"schema_version":1,"projects":[{"uid":"019b3fa1-2ce8-7000-8000-000000000001","path":"/a","added_at":"t","archived_at":1}]}',
 		],
-		[
-			"a git value with a short branch name",
-			'{"schema_version":1,"projects":[{"uid":"019b3fa1-2ce8-7000-8000-000000000001","path":"/a","added_at":"t","git":{"common_dir":"/a/.git","branch":"main"}}]}',
-		],
 	])("reports %s as registry_invalid and never overwrites it", async (_why, text) => {
 		const data = tempFolder();
 		writeFileSync(join(data, "config.json"), text);
@@ -87,6 +79,80 @@ describe("reading the registry", () => {
 		const after = snapshot(data);
 		expect(after["./config.json"]).toBe(before["./config.json"]);
 		expect(existsSync(join(data, "config.lock"))).toBe(false);
+	});
+});
+
+describe("a registry with a Git answer ShipFR can't use (SHIP-492)", () => {
+	const damaged = {
+		...entry(1),
+		note: "x",
+		git: { common_dir: "--path-format=absolute", branch: "/dev/p1" },
+	};
+	const text = (projects: readonly unknown[]): string =>
+		JSON.stringify({ schema_version: 1, home: "/h", projects });
+	const written = (data: string) => JSON.parse(readFileSync(join(data, "config.json"), "utf8"));
+
+	it.each([
+		["an option in place of the folder", damaged.git],
+		["a relative folder", { common_dir: ".git", branch: "refs/heads/main" }],
+		["an empty branch", { common_dir: "/dev/p1/.git", branch: "" }],
+		["a short branch", { common_dir: "/dev/p1/.git", branch: "main" }],
+	])("reads %s as no Git record, and drops it at the next write", async (_name, git) => {
+		const data = tempFolder();
+		const before = text([{ ...damaged, git }, entry(2)]);
+		writeFileSync(join(data, "config.json"), before);
+		const registry = createFileRegistry(data);
+		expect((await registry.read()).entries).toStrictEqual([entry(1), entry(2)]);
+		expect(readFileSync(join(data, "config.json"), "utf8")).toBe(before);
+		await registry.update(add(entry(3)));
+		expect(written(data)).toStrictEqual({
+			schema_version: 1,
+			home: "/h",
+			projects: [{ ...entry(1), note: "x" }, entry(2), entry(3)],
+		});
+	});
+
+	it("reads a binding without a usable folder as none, so binding again repairs it", async () => {
+		const data = tempFolder();
+		const bad = { key: "code", common_dir: "--path-format=absolute", path: "/c" };
+		const good = { key: "site", common_dir: "/s/.git", path: "/s" };
+		writeFileSync(
+			join(data, "config.json"),
+			text([
+				{ ...entry(1), bindings: [bad, good] },
+				{ ...entry(2), bindings: [bad] },
+			]),
+		);
+		const registry = createFileRegistry(data);
+		expect((await registry.read()).entries).toStrictEqual([
+			{ ...entry(1), bindings: [good] },
+			entry(2),
+		]);
+		await registry.setHome("/i");
+		expect(written(data)).toMatchObject({
+			home: "/i",
+			projects: [{ ...entry(1), bindings: [good] }, entry(2)],
+		});
+	});
+
+	it("never writes what it can't read back", async () => {
+		const data = tempFolder();
+		const registry = createFileRegistry(data);
+		await registry.update(add(entry(1)));
+		const before = readFileSync(join(data, "config.json"), "utf8");
+		const bad: readonly RegistryEntry[] = [
+			{ ...entry(2), path: "relative" },
+			{ ...entry(2), git: { common_dir: "--path-format=absolute", branch: "refs/heads/main" } },
+			{ ...entry(2), git: { common_dir: "/dev/p2/.git", branch: "" } },
+			{ ...entry(2), bindings: [{ key: "code", common_dir: ".git", path: "/c" }] },
+		];
+		for (const each of bad) {
+			await expect(registry.update(add(each))).rejects.toMatchObject({
+				error: { code: "internal" },
+			});
+			expect(readFileSync(join(data, "config.json"), "utf8")).toBe(before);
+			expect(existsSync(join(data, "config.lock"))).toBe(false);
+		}
 	});
 });
 
