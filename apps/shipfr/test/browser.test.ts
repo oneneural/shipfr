@@ -49,13 +49,30 @@ describe("the browser shipfr open starts", () => {
 	});
 
 	it("is $BROWSER on every system when set, and the default when it is blank", () => {
-		for (const platform of ["win32", "darwin", "linux"] as const) {
+		for (const platform of ["darwin", "linux"] as const) {
 			expect(browserCommand(platform, { BROWSER: " firefox " }, URL_)).toStrictEqual({
 				program: "firefox",
 				args: [URL_],
 			});
 		}
-		expect(browserCommand("win32", { ...WINDOWS_ENV, BROWSER: "  " }, URL_).program).toBe(RUNDLL32);
+		expect(browserCommand("win32", { ...WINDOWS_ENV, BROWSER: "  " }, URL_)?.program).toBe(
+			RUNDLL32,
+		);
+		const firefox = "D:\\Firefox\\firefox.exe";
+		expect(browserCommand("win32", { ...WINDOWS_ENV, BROWSER: firefox }, URL_)).toStrictEqual({
+			program: firefox,
+			args: [URL_],
+		});
+	});
+
+	it("is never a program from the working folder on Windows: a $BROWSER not on the PATH opens nothing (SHIP-497)", async () => {
+		for (const named of ["firefox", ".\\firefox.exe", "\\firefox.exe"]) {
+			const env = { ...WINDOWS_ENV, BROWSER: named };
+			expect(browserCommand("win32", env, URL_)).toBeNull();
+			const { start, calls } = fakeSpawn();
+			expect(await systemBrowser("win32", env, start).open(URL_)).toBe(false);
+			expect(calls).toStrictEqual([]);
+		}
 	});
 
 	it("starts detached, with no shell and no console window, the link unchanged", async () => {
@@ -87,7 +104,7 @@ describe("on Windows", () => {
 	it.skipIf(notWindows !== undefined)(
 		skipped("rundll32.exe starts with no shell and an empty PATH, and exits", notWindows),
 		async () => {
-			const { program } = browserCommand("win32", process.env, URL_);
+			const program = browserCommand("win32", process.env, URL_)?.program ?? "";
 			vi.stubEnv("PATH", "");
 			try {
 				const child = spawn(program, [], { ...BROWSER_SPAWN, detached: false });

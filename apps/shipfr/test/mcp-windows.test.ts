@@ -459,6 +459,8 @@ describe("mcp doctor's Windows tools", () => {
 				program(join(folder, tool), append(log, JSON.stringify(tool)));
 			}
 		}
+		// cmd finds `shipfr` on the PATH only (SHIP-497).
+		writeFileSync(join(at.project, "shipfr.cmd"), `@echo off\r\necho shipfr>>"${log}"\r\n`);
 		if (!WINDOWS) {
 			program(
 				join(system, "cmd.exe"),
