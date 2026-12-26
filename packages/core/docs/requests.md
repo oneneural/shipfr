@@ -36,14 +36,14 @@ Under the project lock, inside `journaledWrite` (operation `request.resolve`):
 1. A request with a resolution file already is `request.resolved`, naming who resolved it, with the resolution in `details`. A resolution that doesn't count is named too, and is never removed: a person removes it by hand.
 2. An invalid request can't be answered (`validation.failed`).
 3. A request whose revision isn't `request_revision` is `conflict.stale_revision`: it changed since it was shown.
-4. An answer by the asker (same actor, or same agent profile) is `request.own_request`, unless its via is `elicitation <client>`: the client's person answered, never the asking agent.
+4. The asker's own answer is `request.own_request` (`isOwnAnswer`): one with its agent profile, or with its name from a surface that isn't a person's (rule 5). On a person's surface the name alone decides nothing, since an agent started without a name of its own asks under the OS user's. The hint names the web inbox and the terminal.
 5. A `person` request answered, or anyone's request withdrawn by someone other than its asker, from a surface that isn't a person's is `request.person_required`. A person's surfaces are `web`, `terminal` and `elicitation [<client>]`.
 6. A decision's answer names one of its options; a question's answer has text (`invalid_input` otherwise).
 7. The resolution is sealed with the data folder's review key (`shipfr-request-resolution-seal-v1`) and created exclusively under its fixed name, `<request file name>-resolution.md`: named from the request's file, as reads look for it, never from its `id` key, so a copied request whose `id` names another is answered beside itself. If another writer's create won meanwhile, the answer is `request.resolved` with the winner: the first answer wins.
 
 ## When a resolution counts
 
-A resolution resolves its request only when it is valid, its seal verifies on this machine, and its rule holds: an answer isn't the asker's (an elicited one never is), a `person` request's answer came from a person's surface, and the answer fits; a withdrawal is the asker's or a person's.
+A resolution resolves its request only when it is valid, its seal verifies on this machine, and its rule holds: an answer isn't the asker's own (rule 4, the same function), a `person` request's answer came from a person's surface, and the answer fits; a withdrawal is the asker's or a person's.
 A `request_uid` that isn't the request's `uid`, or an `issue_uid` that isn't the request's `issue_uid`, is `validation.bad_value` on that key, so the resolution is invalid (ADR 0029).
 A resolution that doesn't count leaves the request `pending`, and shows with `counts: false` and its `fault` (`invalid`, `no_seal`, `bad_seal`, `no_key`, `own_request`, `not_a_person` or `bad_answer`); an invalid one shows its errors, and any other fault a `request.resolution_ignored` note.
 

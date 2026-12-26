@@ -540,6 +540,7 @@ describe("answering", () => {
 			}),
 		);
 		expect(own.code).toBe("request.own_request");
+		expect(own.message).toContain("ship-cl asked ATL-1-q1");
 		expect(content.requestWrites).toHaveLength(1);
 		// MCP elicitation is a person's surface: the person at the asking agent's client, never the asker's own answer,
 		// even under the asker's name (an agent run without SHIPFR_ACTOR acts as the OS user).
@@ -553,6 +554,83 @@ describe("answering", () => {
 			}),
 		);
 		expect(inline.request.state).toBe("answered");
+	});
+
+	it.each(["web", "terminal", "elicitation claude-code"])(
+		"takes a person's answer via %s under the asker's own name, and counts it when read again",
+		async (via) => {
+			// An agent started without a name of its own asks under the OS user's, the person who answers it (SHIP-560).
+			for (const answer_by of ["person", "anyone"] as const) {
+				const { api, revision } = await asked("question", { answer_by });
+				const answered = value(
+					await api.answerRequest({
+						scope,
+						id: "ATL-1-q1",
+						request_revision: revision,
+						body: "The board and the list.",
+						author: { actor: ASKER.actor, via },
+					}),
+				);
+				expect(answered.request.state).toBe("answered");
+				const shown = value(await api.showRequest({ scope, id: "ATL-1-q1" })).request;
+				expect(shown).toMatchObject({
+					state: "answered",
+					actor: ASKER.actor,
+					resolution: { actor: ASKER.actor, via, counts: true, fault: null, diagnostics: [] },
+				});
+			}
+		},
+	);
+
+	it.each(["cli", "mcp claude-code"])(
+		"refuses the asker's own answer via %s, naming where a person answers",
+		async (via) => {
+			for (const answer_by of ["person", "anyone"] as const) {
+				const { api, content, revision } = await asked("question", { answer_by });
+				const own = error(
+					await api.answerRequest({
+						scope,
+						id: "ATL-1-q1",
+						request_revision: revision,
+						body: "The board and the list.",
+						author: { actor: ASKER.actor, via },
+					}),
+				);
+				expect(own).toMatchObject({
+					code: "request.own_request",
+					message: `dana asked ATL-1-q1, so it can't answer it through ${via}. Nothing was written.`,
+					details: { id: "ATL-1-q1", via },
+				});
+				expect(own.hint).toContain("the web inbox (`shipfr open`)");
+				expect(own.hint).toContain(
+					"`shipfr request answer ATL-1-q1` in a terminal, without --json",
+				);
+				expect(own.hint).toContain("`shipfr request withdraw ATL-1-q1`");
+				expect(own.hint?.includes("--actor or SHIPFR_ACTOR")).toBe(answer_by === "anyone");
+				expect(content.requestWrites).toHaveLength(1);
+			}
+		},
+	);
+
+	it("never counts a stored answer the asker gave from a program", async () => {
+		// Another agent's answer counts; the same file under a request that agent asked is the asker's own.
+		const { api, content, revision } = await asked("question", { answer_by: "anyone" });
+		value(
+			await api.answerRequest({
+				scope,
+				id: "ATL-1-q1",
+				request_revision: revision,
+				body: "The board and the list.",
+				author: CORD_MCP,
+			}),
+		);
+		const text = content.requestText(ROOT, "ATL-1-q1.md");
+		content.requestFile(ROOT, "ATL-1-q1.md", text.replace('actor: "dana"', 'actor: "cord"'));
+		const shown = value(await api.showRequest({ scope, id: "ATL-1-q1" })).request;
+		expect(shown).toMatchObject({
+			state: "pending",
+			resolution: { counts: false, fault: "own_request" },
+		});
 	});
 
 	it("lets anyone answer an answer_by anyone request, an agent through MCP included", async () => {

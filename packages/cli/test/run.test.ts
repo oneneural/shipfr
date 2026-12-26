@@ -792,6 +792,14 @@ describe("issue commands", () => {
 				"  Read one: shipfr request show ATL-42-q2",
 			].join("\n"),
 		);
+
+		// An agent that asked under the person's own name: the answer says that it is the person's.
+		const own = { ...request(1, true), actor: "jo", agent: null };
+		const issueOwn = await run(
+			["issue", "show", "ATL-42"],
+			fakeApi({ ok: true, value: { ...showValue, requests: [own] }, warnings: [] }),
+		);
+		expect(issueOwn.stdout).toContain("by jo (terminal), a person's answer\n");
 	});
 
 	it("names the request it asked when issue ask --wait can't read it back, so a retry doesn't ask twice", async () => {

@@ -349,7 +349,7 @@ async function settle(
 	const message =
 		code === "request.resolved"
 			? `${request.id} was resolved first${resolvedBy(current)}, so the answer given in the form was not recorded.`
-			: `${request.id} changed since the form showed it, so the answer given in the form was not recorded; it waits in the inbox, to be answered as it is now.`;
+			: `${request.id} changed since the form showed it, so the answer given in the form was not recorded; it waits for a person, in the web inbox or \`shipfr request answer ${request.id}\` in a terminal, to be answered as it is now.`;
 	return toolResult(
 		"issue.ask",
 		{
@@ -368,7 +368,7 @@ function pending(context: AskContext, asked: RequestAsk, why: Diagnostic): ToolR
 function waits(request: RequestView, why: string): Diagnostic {
 	return warning(
 		"request.waits_in_inbox",
-		`${request.id} wasn't answered inline (${why}), so it waits in the inbox for a person: read it later with request_show.`,
+		`${request.id} wasn't answered inline (${why}), so it waits for a person, in the web inbox or \`shipfr request answer ${request.id}\` in a terminal: read it later with request_show.`,
 	);
 }
 

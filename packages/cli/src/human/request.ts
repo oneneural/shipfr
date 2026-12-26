@@ -43,6 +43,19 @@ function resolverText(resolution: ResolutionView): string {
 	return `${who}${agent}${resolution.via === null ? "" : ` (${resolution.via})`}`;
 }
 
+/**
+ * What follows who answered when an agent asked under the person's own name (ADR 0029): an answer by the asker's name
+ * that counts came from a person's surface, so it says that it is the person's.
+ */
+function personsAnswer(request: RequestView, resolution: ResolutionView): string {
+	return resolution.counts &&
+		resolution.outcome === "answered" &&
+		resolution.actor !== null &&
+		resolution.actor === request.actor
+		? ", a person's answer"
+		: "";
+}
+
 /** `issue ask`: the request written, where it waits, and how to read its answer. */
 export function requestAsk({ project, request }: RequestAsk, ctx: HumanContext): string {
 	const { style } = ctx;
@@ -71,7 +84,9 @@ export function requestAsk({ project, request }: RequestAsk, ctx: HumanContext):
 	// After `--wait`, the answer or the withdrawal that came.
 	if (request.state === "pending") {
 		lines.push(
-			style.dim(`It waits in the inbox. Read the answer: shipfr request show ${request.id}`),
+			style.dim(
+				`It waits ${request.answer_by === "anyone" ? "for an answer" : "for a person"}, in the web inbox or with \`shipfr request answer ${request.id}\` in a terminal. Read the answer: shipfr request show ${request.id}`,
+			),
 		);
 	} else {
 		lines.push("", ...requestLines(request, ctx));
@@ -102,7 +117,7 @@ export function requestSummaryLines(requests: readonly RequestView[], ctx: Human
 			const text = (resolution.body ?? "").split("\n").find((line) => line.trim() !== "") ?? "";
 			const what = [choice, text].filter((part) => part !== "").join(": ");
 			lines.push(
-				`      ${what === "" ? resolution.outcome : what}${style.dim(`  by ${resolverText(resolution)}`)}`,
+				`      ${what === "" ? resolution.outcome : what}${style.dim(`  by ${resolverText(resolution)}${personsAnswer(request, resolution)}`)}`,
 			);
 		}
 	}
@@ -168,7 +183,7 @@ function requestLines(request: RequestView, ctx: HumanContext): string[] {
 		`${style.bold(heading)}${resolution.counts ? "" : `  ${style.warning(`doesn't count: ${resolution.fault}`)}`}`,
 		...labelled(
 			[
-				["By", resolverText(resolution)],
+				["By", `${resolverText(resolution)}${personsAnswer(request, resolution)}`],
 				["At", resolution.created_at ?? "unknown"],
 				["File", resolution.file],
 			],

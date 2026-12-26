@@ -138,10 +138,29 @@ export function preview(body: string | null, lines = 2): string {
 		.join(" ");
 }
 
-/** Who asked, as a row says it: the actor, and its agent profile when another name. */
-export function askedBy(request: Pick<RequestView, "actor" | "agent">): string {
+/**
+ * Who asked, as a row says it: the actor, and its agent profile when another name. An agent without a profile that
+ * asked over MCP says so, since it can ask under the person's own name.
+ */
+export function askedBy(request: Pick<RequestView, "actor" | "agent" | "via">): string {
 	const who = request.actor ?? "Someone";
-	return request.agent === null || request.agent === who ? who : `${who} · ${request.agent}`;
+	if (request.agent !== null) return request.agent === who ? who : `${who} · ${request.agent}`;
+	return request.via?.startsWith("mcp") ? `${who} through MCP` : who;
+}
+
+/**
+ * Who answered, as a resolved row says it. An answer by the asker's own name that counts came from a person's surface
+ * (ADR 0029): an agent asked under the person's name, and the row says that the person answered.
+ */
+export function answeredBy(request: Pick<RequestView, "actor" | "resolution">): string {
+	const { resolution } = request;
+	const who = resolution?.actor ?? "Someone";
+	return resolution?.counts &&
+		resolution.outcome === "answered" &&
+		resolution.actor !== null &&
+		resolution.actor === request.actor
+		? `${who}, a person,`
+		: who;
 }
 
 /** The asker's execution as a row says it. */

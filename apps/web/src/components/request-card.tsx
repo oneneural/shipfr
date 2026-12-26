@@ -15,6 +15,7 @@ import { type KeyboardEvent, type ReactElement, useId, useRef, useState } from "
 import { NO_FOLDER, service } from "../api.ts";
 import { newKey } from "../edits.ts";
 import {
+	answeredBy,
 	askedBy,
 	EXECUTION_LABEL,
 	preview,
@@ -443,7 +444,7 @@ export function RequestCard({
 function Resolution({ request, now }: { request: RequestView; now: number }): ReactElement | null {
 	const resolution = request.resolution;
 	if (resolution === null) return null;
-	const who = resolution.actor ?? "Someone";
+	const who = answeredBy(request);
 	const how = viaLabel(resolution.via);
 	const what =
 		request.state === "answered"

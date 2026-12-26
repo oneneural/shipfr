@@ -226,7 +226,7 @@ The aliases `doc edit` and `import backlog`, and `mcp start`, which MCP clients 
 - `shipfr request show <id> [--wait SECONDS]`, `shipfr request list [--issue REF] [--state pending|answered|withdrawn|all]`: a request with its answer, and the project's requests, newest first (pending by default).
 - `shipfr request answer <id> [--option KEY] [--text TEXT | --body-file PATH|-] [--actor NAME]` and `shipfr request withdraw <id> [--reason TEXT] [--actor NAME]` (`[--idempotency-key K]`): the request's one answer or withdrawal, sealed; the first wins.
 - `shipfr inbox [--for NAME] [--resolved] [--project KEY]`: the requests waiting for a person across every registered project, newest first, with who asked, about what, since when, who it is for and whether the asker's execution is still live; `--resolved` shows the last 14 days' answers and withdrawals.
-  A request a person must answer takes it only in a terminal, after showing it and a typed yes (`via: terminal`); elsewhere `request.person_required`. The asker can't answer its own, and can withdraw it from anywhere.
+  A request a person must answer takes it only in a terminal, after showing it and a typed yes (`via: terminal`); elsewhere `request.person_required`. There you also answer an agent that asked under your own name; without a terminal the asker's name is `request.own_request`. The asker can withdraw it from anywhere.
 
 ## Claims, executions and controls
 

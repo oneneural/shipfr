@@ -249,6 +249,12 @@ If your client gives up on tool calls sooner, raise its limit above 50 seconds:
 - **Codex:** `tool_timeout_sec` under ShipFR's `[mcp_servers.shipfr]` entry in `config.toml`.
 
 A cancelled call, or a client that disconnects, ends the wait at once.
+
+You answer in the web app's Inbox, in a terminal or in the client's form.
+This works with the entry `shipfr mcp setup` writes, which gives the agent no name of its own, so it asks under your user name. The answer then says that it is a person's.
+The agent can't answer its own question with its MCP tools or a command it runs without a terminal.
+A terminal is a sign of a person, not proof: an agent that sets out to act as you on your machine can fake one.
+
 How you answer: [Review and handoffs](/docs/review-and-handoffs/#answer-an-agents-question).
 
 ## Tested clients

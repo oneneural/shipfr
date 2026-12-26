@@ -1,6 +1,6 @@
 # ADR 0029: Requests to people, their answers, and the agent delegate
 
-- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-333's plan (calls 1-A to 9-A, as recommended). Requests and resolutions built 2026-12-07 by SHIP-333.1; asking over MCP, waiting and the events built 2026-12-07 by SHIP-333.2 ([as built](#2026-12-07-asking-over-mcp-and-learning-the-answer-as-built-ship-3332)); the agent delegate built 2026-12-07 by SHIP-333.5; the inbox built 2026-12-07 by SHIP-333.3 ([as built](#2026-12-07-the-inbox-as-built-ship-3333)); MCP elicitation built 2026-12-07 by SHIP-333.4 ([as built](#2026-12-07-mcp-elicitation-as-built-ship-3334)), with one change to the counting rule (call 4 of SHIP-333.4).
+- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-333's plan (calls 1-A to 9-A, as recommended). Requests and resolutions built 2026-12-07 by SHIP-333.1; asking over MCP, waiting and the events built 2026-12-07 by SHIP-333.2 ([as built](#2026-12-07-asking-over-mcp-and-learning-the-answer-as-built-ship-3332)); the agent delegate built 2026-12-07 by SHIP-333.5; the inbox built 2026-12-07 by SHIP-333.3 ([as built](#2026-12-07-the-inbox-as-built-ship-3333)); MCP elicitation built 2026-12-07 by SHIP-333.4 ([as built](#2026-12-07-mcp-elicitation-as-built-ship-3334)), with one change to the counting rule (call 4 of SHIP-333.4); a person's answer under the asker's name counts since 2026-12-26 ([what changed](#2026-12-26-a-persons-answer-under-the-askers-name-ship-560), SHIP-560).
 - **Date:** 2026-12-07
 - **Task:** SHIP-333.1, the first subtask of M4 slice 4, people in the loop (SHIP-333); the format for SHIP-333.2 to SHIP-333.5 and catalog items SHIP-171, SHIP-176, SHIP-183 and SHIP-188
 - **Deciders:** the maintainers
@@ -12,7 +12,7 @@ An agent that needs a person asks through ShipFR instead of writing into its ter
 - **A request** is one file, `.shipfr/requests/<issue ID>-q<n>.md` (`ATL-44-q1.md`): a `question` answered in text, or a `decision` answered by choosing one of its options. It names who asked, from where, the asker's live execution, and whether a person must answer (`answer_by: person`, the default) or anyone may (`anyone`).
 - **Its resolution** is one file beside it, `<request ID>-resolution.md` (`ATL-44-q1-resolution.md`), sealed as reviews are: `answered` or `withdrawn`. There is at most one, because it is created exclusively under a fixed name: **the first answer wins** (call 1).
 - **States** are derived on read: `pending`, `answered` or `withdrawn`. There is no expiry (call 4).
-- **A person's answer** comes from the web, from the CLI in a terminal, or from MCP elicitation (call 3). `anyone` requests may be answered from any surface, a coordinator agent through MCP included (call 2). The asker never answers its own request.
+- **A person's answer** comes from the web, from the CLI in a terminal, or from MCP elicitation (call 3). `anyone` requests may be answered from any surface, a coordinator agent through MCP included (call 2). An asker never answers its own request from a program: a person's surface is the person's, also under the asker's name ([what changed](#2026-12-26-a-persons-answer-under-the-askers-name-ship-560)).
 - **Answering never starts, restarts or signals a process.** The agent sees the answer on its next read.
 - **Asking doesn't touch the issue file** (call 6). Every request belongs to an issue (call 5).
 - **`delegate`** is a new optional issue key naming the agent profile the work is delegated to. `assignee` stays the accountable person (call 7).
@@ -133,7 +133,7 @@ Read from the request and its resolution file:
 | State | When | Who moves it there |
 | --- | --- | --- |
 | `pending` | No resolution file, or one that doesn't [count](#when-a-resolution-counts) (shown with why) | The asker: an agent through MCP or the CLI, or a person through the CLI |
-| `answered` | A resolution that counts, with `outcome: answered` | `answer_by: person`: a person, in the web, in a terminal (ADR 0026's terminal rule) or inline through MCP elicitation (call 3). `anyone`: any actor through any surface. Never the asker |
+| `answered` | A resolution that counts, with `outcome: answered` | `answer_by: person`: a person, in the web, in a terminal (ADR 0026's terminal rule) or inline through MCP elicitation (call 3). `anyone`: any actor through any surface. Never the asker from a program |
 | `withdrawn` | A resolution that counts, with `outcome: withdrawn` | The asker (the same actor, or the same agent profile), or a person from the web or a terminal, dismissing it with a reason |
 
 - **No expiry** (call 4). A request waits until someone answers or withdraws it.
@@ -151,7 +151,7 @@ A resolution counts when all of these hold:
 1. Its file is valid, and its `request_uid` is the request's UID.
 2. Its seal checks on this machine.
 3. It follows the rule for its outcome:
-   - **An answer:** its actor is not the request's actor, and its agent is not the request's agent when both have one, unless its `via` is `elicitation <client>`: the client showed the form to its person, so it is never the asking agent's own ([as built](#2026-12-07-mcp-elicitation-as-built-ship-3334)). For `answer_by: person`, its `via` is a person's surface. A decision's answer names one of the request's options, and a question's answer has a body.
+   - **An answer:** its agent is not the request's agent when both have one, and its actor is not the request's actor unless its `via` is a person's surface: an agent without a name of its own asks under the person's ([what changed](#2026-12-26-a-persons-answer-under-the-askers-name-ship-560)). For `answer_by: person`, its `via` is a person's surface. A decision's answer names one of the request's options, and a question's answer has a body.
    - **A withdrawal:** it is made by the request's actor or agent profile, or its `via` is a person's surface.
 
 **A request changed since it was resolved.** Requests aren't sealed, but the seal covers `request_revision`, the request as the person was shown it. When the request file's revision is another now, the resolution still counts, with `request_changed: true` and the warning `request.changed_since_answer`, shown wherever the request is. Its `option` stays the key the person chose, and `option_label` is null, so an edited label is never shown as their choice.
@@ -166,7 +166,7 @@ A resolution that doesn't count is listed with the request, with why (`no_seal`,
 | `request.resolved` | The request already has a resolution file (the stale answer). `details.resolution` is the winner: its outcome, actor, via, time and whether it counts |
 | `conflict.stale_revision` | The request file's revision is not the one the answerer was shown (`details.field: "request"`, `details.current_revision`) |
 | `request.person_required` | An answer to an `answer_by: person` request, or a withdrawal by someone other than the asker, from a surface that isn't a person's |
-| `request.own_request` | The asker answering its own request |
+| `request.own_request` | The asker answering its own request: with its agent profile, or with its name from a surface that isn't a person's |
 | `invalid_input` | An unknown or missing option, a question answered without text, a value out of bounds |
 
 ### Asking, and learning the answer
@@ -380,3 +380,15 @@ Found the answer in the design notes.
 - **Never the asker's own (call 4-A).** The asking agent and the person share the service's user, so an elicited answer is exempt from `request.own_request`, when written and when counted. Nothing else of the counting rule changes.
 - **What the call returns.** Before any form, the request is read as it is now: an ask sent again with its idempotency key gets the first call's answer, `pending` then, so a request answered since (in an earlier form, the web or a terminal) shows no form again and returns as it is, answered. An accepted answer returns the answered request. A decline, a cancel, an answer that doesn't fit the form or no answer returns the pending request with the warning `request.waits_in_inbox`, which says why. An answer that lost to another (the web first) or met a request changed since the form was shown returns the request as it is now, with the warning `request.inline_answer_not_recorded`, naming who resolved it first.
 - **Limits.** On 2026 connections the session's own `via` (`mcp <client>`) still lacks the client's name, as before: the SDK gives no client version there.
+
+## 2026-12-26: A person's answer under the asker's name (SHIP-560)
+
+`shipfr mcp setup` writes an entry that names no actor, so its agent asks under the OS user's name. That is the name the person answers under too, on the page and in a terminal. The [counting rule](#when-a-resolution-counts) compared the names, so it refused the person. Now a person's surface decides, as it already did for MCP elicitation (call 4-A):
+
+- **The rule.** An answer is the asker's own when it has the asker's agent profile, or when it has the asker's name and its `via` is not a person's surface (`web`, `terminal`, `elicitation <client>`). One function, `isOwnAnswer`, judges it when an answer is written and when a stored one is counted. It holds for `person` and `anyone` requests alike.
+- **What stays refused.** The asker's answer through MCP (`request_answer`), and from the CLI without a terminal or with `--json`, is `request.own_request`. Its hint names where a person answers. Under another name, a `person` request refuses both with `request.person_required`.
+- **A terminal whose launcher names the agent.** `SHIPFR_AGENT` gives a profile to an MCP session only; an answer from a terminal carries none, so it is the person's. With `SHIPFR_ACTOR` set to the asker's name it is the person's too, recorded under that name, as a plan's approval is.
+- **What the mark proves.** `via` says which surface an answer came through: `terminal` that standard input and output were terminals and someone typed yes, `web` that ShipFR's own page sent it. It doesn't prove who was there. As [ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md#only-a-person-approves-calls-b-and-c) says of approvals, ShipFR never records a person's answer through an agent's interface, MCP or a non-interactive CLI, and never trusts one written into a file. It can't stop an agent that sets out to impersonate the owner on the owner's machine: faking a terminal, scripting the browser's routes, or reading the key.
+- **How it reads.** Asker and answerer can have one name, so an answer by the asker's own name says that it is a person's: `dana (terminal), a person's answer` in `request show`, `issue show` and the context pack, and "Answered by dana, a person, in the web" on the page. The page says "dana through MCP" of an asker without a profile. The records don't change.
+- **Files and versions.** The format, `schema_version` and the API's shape stay. ShipFR 0.13.0-beta.5 and earlier read such an answer as `own_request`, so the request is pending for them.
+- **The alternative: an entry that names an actor.** Every entry people have would stay refused until they ran setup again, one name in a shared `.mcp.json` would stand for everyone's agents and win over their `SHIPFR_ACTOR`, and a faked terminal or a scripted page would be taken there just the same.

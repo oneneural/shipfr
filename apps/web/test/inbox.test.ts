@@ -11,6 +11,7 @@ import {
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import {
+	answeredBy,
 	askedBy,
 	askerExecution,
 	inboxGaps,
@@ -250,9 +251,21 @@ describe("how a row says it", () => {
 			"# Context The draft has a board.",
 		);
 		expect(preview(null)).toBe("");
-		expect(askedBy({ actor: "dana", agent: "claude-1" })).toBe("dana · claude-1");
-		expect(askedBy({ actor: "claude-1", agent: "claude-1" })).toBe("claude-1");
-		expect(askedBy({ actor: null, agent: null })).toBe("Someone");
+		const mcp = "mcp claude-code";
+		expect(askedBy({ actor: "dana", agent: "claude-1", via: mcp })).toBe("dana · claude-1");
+		expect(askedBy({ actor: "claude-1", agent: "claude-1", via: mcp })).toBe("claude-1");
+		expect(askedBy({ actor: "dana", agent: null, via: mcp })).toBe("dana through MCP");
+		expect(askedBy({ actor: "dana", agent: null, via: "cli" })).toBe("dana");
+		expect(askedBy({ actor: null, agent: null, via: null })).toBe("Someone");
+		// An agent that asked under the person's own name: the row says that the person answered.
+		const at = "2026-12-07T11:00:00.000Z";
+		const by = (actor: string, fields: Partial<ResolutionView> = {}) =>
+			answeredBy({ actor, resolution: resolution(at, fields) });
+		expect(by("dana")).toBe("dana, a person,");
+		expect(by("claude-1")).toBe("dana");
+		expect(by("dana", { outcome: "withdrawn" })).toBe("dana");
+		expect(by("dana", { counts: false })).toBe("dana");
+		expect(by("dana", { actor: null })).toBe("Someone");
 		expect(viaLabel("web")).toBe("in the web");
 		expect(viaLabel("terminal")).toBe("in a terminal");
 		expect(viaLabel("mcp claude-code")).toBe("through MCP");
