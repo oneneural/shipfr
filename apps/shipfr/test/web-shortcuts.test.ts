@@ -187,6 +187,8 @@ describe.skipIf(browser === null)("the shortcut map in a browser (SHIP-299.2)", 
 		).toBe("?");
 		await page.click("[data-open-shortcuts]");
 		await page.waitForSelector(REFERENCE);
+		// Once the menu has faded out, as when a person reads the reference first: its item can't take focus back.
+		await shows(page, `document.querySelector("[data-open-shortcuts]") === null`);
 		await page.keyboard.press("Escape");
 		await shows(page, `document.querySelector(${JSON.stringify(REFERENCE)}) === null`);
 		await shows(page, `document.activeElement?.hasAttribute("data-help-menu")`);

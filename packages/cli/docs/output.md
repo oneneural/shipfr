@@ -2073,6 +2073,9 @@ Not an error: `issue ask --wait` or `request show --wait` ran out of time with t
 
 ## Changes by version
 
+**New in v0.13.0-beta.7, a Backlog.md import's finished tasks** ([ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#2026-12-26-the-finished-tasks-an-earlier-import-left-out-ship-582), [above](#finished-tasks-an-earlier-import-left-out)): `--completed` on `import backlog-md` (`completed` of `importBacklog`), and `API_VERSION` is `1.4`.
+`completed` on `BacklogImportReport` and `BacklogImportApplied`, and `skipped` on the import's `source`: what the folder holds that the import doesn't read. A skipped file that holds Markdown is a difference of `--verify`.
+
 **New in v0.13.0-beta.5, a page reads the context pack** ([ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-26-the-browser-reads-an-issues-context-pack-ship-419)): `POST /v1/issueContext` answers a page with a pack to share, and `API_VERSION` is `1.3`. In that pack only: `IssueContext.shared`, and `not_shared` as an omission's `reason` and an `instructions` state. `shipfr context` and `issue_context` answer as before.
 
 **New in v0.13.0-beta.4, Home in one read** ([ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-26-the-browser-reads-home-in-one-call-a-project-ship-4102)): `projectHome` on `ShipfrApi` (`POST /v1/projectHome`; no command or MCP tool), `ProjectHomeInput`, `ProjectHome` and `PROJECT_HOME_ROWS`, and `API_VERSION` `1.2`.
