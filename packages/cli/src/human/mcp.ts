@@ -30,7 +30,7 @@ export function mcpSetup(setup: McpSetup, ctx: HumanContext): string {
 			? "this project's file, shared through its repository"
 			: `your own file, for every folder you run ${label} in`;
 	if (setup.write !== null) {
-		const { change, lines } = setup.write;
+		const { change, lines, kept } = setup.write;
 		if (change === "unchanged") {
 			return `${path} already has the MCP server ${setup.name} running ${shellLine([setup.entry.command, ...setup.entry.args])}. Nothing changed.\n${windows(setup)}${next(setup, ctx)}`;
 		}
@@ -41,7 +41,7 @@ export function mcpSetup(setup: McpSetup, ctx: HumanContext): string {
 				: ctx.binding !== undefined && path !== tilde(`${ctx.binding.root}/.mcp.json`, ctx.home)
 					? `${style.dim(`Written in the bound checkout, not this worktree: commit .mcp.json for worktrees to have it.`)}\n`
 					: "";
-		return `${style.ok(verb)} the MCP server ${setup.name} in ${path}:\n${indent(lines.join("\n"))}\n${moved}${windows(setup)}${next(setup, ctx)}`;
+		return `${style.ok(verb)} the MCP server ${setup.name} in ${path}:\n${indent(lines.join("\n"))}\n${keeps(kept)}${moved}${windows(setup)}${next(setup, ctx)}`;
 	}
 	const now: Record<McpSetup["config"]["state"], string> = {
 		absent: "no file yet",
@@ -76,6 +76,11 @@ export function mcpSetup(setup: McpSetup, ctx: HumanContext): string {
 		indent(setup.snippet.replace(/\n$/, "")),
 	];
 	return `${lines.join("\n")}\n`;
+}
+
+/** What a replaced entry held besides, by name: a value there can be a key. */
+function keeps(kept: readonly string[]): string {
+	return kept.length === 0 ? "" : `Kept, values not shown: ${printable(kept).join(", ")}\n`;
 }
 
 /** On Windows, what to run for the person's own entry in Claude Code, which the shared file can't be (ADR 0036). */

@@ -1698,13 +1698,17 @@ Both take `--json`; `mcp doctor` takes no `--project` (exit 2), since a client's
   "snippet": "[mcp_servers.shipfr]\ncommand = \"shipfr\"\nargs = [\"mcp\", \"start\"]\n",
   "write": {
     "change": "added", "previous_revision": "sha256:...", "revision": "sha256:...",
-    "lines": ["[mcp_servers.shipfr]", "command = \"shipfr\"", "args = [\"mcp\", \"start\"]"]
+    "lines": ["[mcp_servers.shipfr]", "command = \"shipfr\"", "args = [\"mcp\", \"start\"]"],
+    "kept": []
   }
 }
 ```
 
 - `config.state` is what the file held before: `absent` (no file), `missing_entry`, `same` (the same `command` and `args` and, on Windows, the variable ShipFR sets, whatever else the entry holds), `outdated` (Windows: ShipFR's entry as an older one wrote it, which `--write` renews without `--replace`) or `differs`, with `current` the entry it holds.
   `write` is null without `--write`; with it, `change` is `added`, `replaced` (`--replace`) or `unchanged` (nothing written, `lines` empty).
+- **No answer holds text of the file**, whose other servers' settings can hold keys: `lines` is what ShipFR wrote, told from its own entry, and `kept` the names of what a replaced entry held besides (`type`, `env.API_KEY`), never a value.
+  An entry that was there (`config.current`, `details.current` of `setup.entry_exists`, and `mcp doctor`'s and `doctor`'s `details`) shows ShipFR's own words, and `...` for any other.
+  A file that doesn't parse is named by its line and a reason.
 - `--agent` must name a profile (`invalid_input` with `details.agents` otherwise).
   With `--read-only` the entry's `args` are `["mcp", "start", "--read-only"]`, then `--agent <name>` when given; under `SHIPFR_READ_ONLY` alone `--write` is refused ([read-only](#read-only)). In Claude Code's shared `.mcp.json`, a read-only entry makes every collaborator's agent read-only.
   Warnings: `setup.agent_shared` (`--agent` in Claude Code's shared `.mcp.json`), `scope.no_project` (Codex set up outside a project).

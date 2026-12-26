@@ -3639,6 +3639,7 @@ describe("mcp setup and mcp doctor", () => {
 				previous_revision: null,
 				revision: "sha256:bbbb",
 				lines: ["[mcp_servers.x]"],
+				kept: ["type", "env.API_KEY"],
 			},
 		};
 		const result = await run(
@@ -3669,7 +3670,7 @@ describe("mcp setup and mcp doctor", () => {
 			},
 		]);
 		expect(result.stdout).toContain(
-			"Added the MCP server shipfr in ~/.codex/config.toml:\n  [mcp_servers.x]\n",
+			"Added the MCP server shipfr in ~/.codex/config.toml:\n  [mcp_servers.x]\nKept, values not shown: type, env.API_KEY\n",
 		);
 	});
 
@@ -3741,6 +3742,7 @@ describe("mcp setup and mcp doctor", () => {
 						previous_revision: null,
 						revision: "sha256:bbbb",
 						lines: ['"shipfr": {'],
+						kept: [],
 					},
 				}),
 			}),

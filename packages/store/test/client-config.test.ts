@@ -17,6 +17,7 @@ import {
 	entrySnippet,
 	planEntry,
 	readClientConfig,
+	shownEntry,
 	writeClientEntry,
 } from "../src/index.ts";
 import { snapshot, tempFolder } from "./temp.ts";
@@ -114,7 +115,8 @@ describe("Codex's config.toml", () => {
 			ok: false,
 			error: {
 				code: "setup.entry_exists",
-				details: { current: { command: "/old/shipfr", args: ["serve"] }, wanted: ENTRY },
+				// A word that isn't ShipFR's isn't shown: it can be another tool's key.
+				details: { current: { command: "/old/shipfr", args: ["..."] }, wanted: ENTRY },
 			},
 		});
 		expect(readFileSync(path, "utf8")).toBe(text);
@@ -124,7 +126,8 @@ describe("Codex's config.toml", () => {
 			ok: true,
 			value: {
 				change: "replaced",
-				lines: ['command = "shipfr" # pinned', 'args = ["mcp", "start"]'],
+				lines: ['command = "shipfr"', 'args = ["mcp", "start"]'],
+				kept: ["env.A"],
 			},
 		});
 		expect(readFileSync(path, "utf8")).toBe(
@@ -167,14 +170,13 @@ describe("Claude Code's .mcp.json", () => {
 		expect(first).toMatchObject({ ok: true, value: { change: "added" } });
 		expect(readFileSync(path)).toEqual(fixture("claude-code-added.mcp.json"));
 		expect(first.ok && first.value.lines).toEqual([
-			"    },",
-			'    "shipfr": {',
-			'      "command": "shipfr",',
-			'      "args": [',
-			'        "mcp",',
-			'        "start"',
-			"      ]",
-			"    }",
+			'"shipfr": {',
+			'  "command": "shipfr",',
+			'  "args": [',
+			'    "mcp",',
+			'    "start"',
+			"  ]",
+			"}",
 		]);
 		const before = snapshot(join(path, ".."));
 		expect(await write(path, "json")).toMatchObject({ ok: true, value: { change: "unchanged" } });
@@ -224,7 +226,14 @@ describe("Claude Code's .mcp.json", () => {
 			error: { code: "setup.entry_exists" },
 		});
 		const result = await write(path, "json", { entry: wanted, replace: true });
-		expect(result).toMatchObject({ ok: true, value: { change: "replaced" } });
+		expect(result).toMatchObject({
+			ok: true,
+			value: {
+				change: "replaced",
+				lines: ['"command": "shipfr"', '"args": ["mcp", "start", "--agent", "ship-cl"]'],
+				kept: ["type"],
+			},
+		});
 		expect(readFileSync(path, "utf8")).toBe(
 			text.replace(
 				'"start"\n      ],\n      "env"',
@@ -300,6 +309,32 @@ describe("writing", () => {
 		});
 		expect(result).toMatchObject({ ok: false, error: { code: "conflict.stale_revision" } });
 		expect(readFileSync(path, "utf8")).toBe("x = 1\n");
+	});
+});
+
+describe("an entry as an answer shows it (SHIP-499)", () => {
+	it("keeps ShipFR's words, cmd's and an agent's name, and stands ... for any other", () => {
+		const shown: [string, string[], string, string[]][] = [
+			[
+				"shipfr",
+				["mcp", "start", "--agent", "ship-cl"],
+				"shipfr",
+				["mcp", "start", "--agent", "ship-cl"],
+			],
+			["cmd", ["/C", "shipfr.cmd", "mcp"], "cmd", ["/C", "shipfr.cmd", "mcp"]],
+			["C:\\Users\\Ana B\\npm\\shipfr.cmd", ["mcp"], "C:\\Users\\Ana B\\npm\\shipfr.cmd", ["mcp"]],
+			["npx", ["tickets", "--key", "K"], "npx", ["...", "...", "..."]],
+			["npx tickets --key K", [], "...", []],
+			["KEY=K", ["--agent=K"], "...", ["..."]],
+			["KEY=K /usr/bin/shipfr", [], "...", []],
+			["shipfr", ["--agent", "a b=K"], "shipfr", ["--agent", "..."]],
+		];
+		for (const [command, args, showsCommand, showsArgs] of shown) {
+			expect(shownEntry({ command, args })).toStrictEqual({
+				command: showsCommand,
+				args: showsArgs,
+			});
+		}
 	});
 });
 

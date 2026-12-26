@@ -901,3 +901,17 @@ A page may read the pack ([ADR 0020](0020-browser-writes.md#2026-12-26-the-brows
 - **`share: "network"`** (a page off loopback) leaves `AGENTS.md` out as `not_shared`, a new reason and `instructions` state. A project without the file says `absent`, as before.
 - **`shared: { title }`** in the answer says it is such a pack, and gives the issue's title masked.
 - **Without `share`** the pack is the same, byte for byte.
+
+## 2026-12-26: Setup shows only its own entry (SHIP-499)
+
+An agent runs `mcp setup` and keeps its answer. The answer's `lines` were whole lines cut out of the client's file, so an entry beside ShipFR's on the same line came with them, its `env` included.
+
+- **`lines` is told from ShipFR's entry,** never cut out of the file, so no layout can add to it.
+- **`kept` names what a replaced entry held besides** (`type`, `env.API_KEY`), never a value.
+- **An entry that was there** is shown by its `command` and `args` in setup, its refusal, `mcp doctor` and `doctor`, as before, but only ShipFR's own words in them (and cmd's, on Windows); `...` stands for any other. Another tool under ShipFR's name can carry a key in its `args`.
+- **A file that doesn't parse** is named by its line and a reason in fixed words.
+
+| Option | Trade-off | Outcome |
+| --- | --- | --- |
+| **Tell it from ShipFR's own entry** | The answer no longer shows the file's indentation or comments | **Chosen** |
+| Cut the lines out and mask what looks like a key | Shows the file as it is, but misses a key it doesn't know | Rejected |

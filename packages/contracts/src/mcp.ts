@@ -146,7 +146,10 @@ export interface McpSetup {
 		readonly state: McpConfigState;
 		/** The file's revision before any write; null when there is no file. */
 		readonly revision: string | null;
-		/** The entry of that name the file holds now (its `command` and `args`); null when it holds none. */
+		/**
+		 * The entry of that name the file holds now, its `command` and `args`; null when it holds none. `...` stands for a
+		 * word that isn't ShipFR's, which can be another tool's key.
+		 */
 		readonly current: McpEntry | null;
 	};
 	/** The text `--write` adds to the file. */
@@ -160,8 +163,10 @@ export interface McpSetupWrite {
 	/** The file's revision before the write; null when there was no file. */
 	readonly previous_revision: string | null;
 	readonly revision: string;
-	/** The lines the write added or changed, as they now read; empty when unchanged. */
+	/** What the write added or changed, from ShipFR's own entry and never cut out of the file; empty when unchanged. */
 	readonly lines: readonly string[];
+	/** The names of what a replaced entry held besides and keeps, such as `type` or `env.API_KEY`; never a value. */
+	readonly kept: readonly string[];
 }
 
 export type McpCheckName = "shipfr" | "project" | "agent" | "service" | "mcp" | "access" | "client";

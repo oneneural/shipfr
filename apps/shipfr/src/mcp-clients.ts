@@ -8,6 +8,7 @@ import {
 	missingEnv,
 	readClientConfig,
 	serversAt,
+	shownEntry,
 } from "@shipfr/store";
 import {
 	type ClaudeOwnScope,
@@ -174,7 +175,12 @@ export async function readMcpClient(
 			code: null,
 			message: `${client} has the entry ${found.name} in ${found.place.path}.`,
 			hint: null,
-			details: { client, path: found.place.path, name: found.name, entry: found.entry },
+			details: {
+				client,
+				path: found.place.path,
+				name: found.name,
+				entry: shownEntry(found.entry),
+			},
 			...(agent === null ? {} : { agent }),
 		};
 	}
@@ -183,14 +189,15 @@ export async function readMcpClient(
 		return needsShell(deps, client, found);
 	}
 	if (found !== null) {
-		const runs = [found.entry.command, ...found.entry.args].join(" ");
+		const shown = shownEntry(found.entry);
+		const runs = [shown.command, ...shown.args].join(" ");
 		return {
 			client,
 			status: "warn",
 			code: "mcp.client_entry_differs",
 			message: `${client}'s entry ${found.name} in ${found.place.path} runs \`${runs}\`, not \`shipfr mcp start\`.`,
 			hint: `Run \`shipfr mcp setup ${client} --write --replace --name ${found.name}\` to point it at shipfr.`,
-			details: { client, path: found.place.path, name: found.name, command: found.entry.command },
+			details: { client, path: found.place.path, name: found.name, command: shown.command },
 		};
 	}
 	const paths = places.map((p) => p.path).filter((p, i, all) => all.indexOf(p) === i);
@@ -241,13 +248,14 @@ const SHIPFR_MCP_START: McpEntry = { command: "shipfr", args: ["mcp", "start"] }
  * replaced by that one.
  */
 function needsShell(deps: McpClientsDeps, client: McpClientName, found: Found): McpClientRead {
-	const runs = [found.entry.command, ...found.entry.args].join(" ");
+	const shown = shownEntry(found.entry);
+	const runs = [shown.command, ...shown.args].join(" ");
 	const message = `${client}'s entry ${found.name} in ${found.place.path} runs \`${runs}\`, which ${client} can't start on Windows: npm's shipfr.cmd needs a shell, as \`cmd /c ${runs}\` gives it.`;
 	const details = {
 		client,
 		path: found.place.path,
 		name: found.name,
-		command: found.entry.command,
+		command: shown.command,
 	};
 	if (client === "codex") {
 		return {
@@ -277,7 +285,10 @@ function ownClaudeEntry(
 	run: McpEntry,
 	into: ClaudeOwnScope,
 ): { readonly hint: string; readonly scope: string; readonly local_command: string[] } {
-	const local = claudeLocalCommand(found.name, windowsEntry(run, deps.env), into);
+	// Only what ShipFR shows: a word it hides is none of `mcp start`'s, and the command is one to paste.
+	const { command, args } = shownEntry(run);
+	const own = { command, args: args.filter((arg, i) => arg === run.args[i]) };
+	const local = claudeLocalCommand(found.name, windowsEntry(own, deps.env), into);
 	const scope = found.place.scope ?? "project";
 	const hint =
 		scope === "project"
@@ -311,7 +322,7 @@ function outdated(
 		message: `${client}'s entry ${name} in ${place.path} is an older ShipFR's: on Windows it can start a program from the project's folder, such as a shipfr.cmd there, in place of ShipFR.`,
 		...(agent === null ? {} : { agent }),
 	} as const;
-	const details = { client, path: place.path, name, command: entry.command };
+	const details = { client, path: place.path, name, command: shownEntry(entry).command };
 	if (client === "claude-code") {
 		// Renewed in the scope it has; one in the shared file stays, and the person's own local one goes before it.
 		const own = place.scope === "local" || place.scope === "user" ? place.scope : undefined;
