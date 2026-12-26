@@ -3151,8 +3151,18 @@ export interface RestoreStaging {
 	discard(): Promise<void>;
 }
 
+/** How the disk a restore writes to holds names (SHIP-498), found out without writing. */
+export interface HeldNames {
+	/** Windows' rules for names (ADR 0036). */
+	readonly windows: boolean;
+	/** Whether it tells two names apart that differ only so; null when only writing there would tell. */
+	readonly tellsApart: Readonly<Record<"case" | "normalization", boolean | null>>;
+}
+
 /** A restore's folders (ADR 0032, step 4). Paths are absolute. */
 export interface RestoreFolders {
+	/** How names are held where `target` is, or would be made. Reads only. */
+	names(target: string): Promise<HeldNames>;
 	inspect(target: string): Promise<RestoreTargetState>;
 	/** The hexadecimal SHA-256 of a regular file in the target, read without following a link; null when it isn't one. */
 	hash(target: string, path: string): Promise<string | null>;

@@ -25,6 +25,7 @@ import { pathRegistered, viewRegistered } from "./add-project.ts";
 import { type CheckedBackup, checkBackup, invalidBackup } from "./backup-check.ts";
 import { isLive } from "./claims.ts";
 import { isHomeFolderName } from "./create-project.ts";
+import { windowsNameProblem } from "./doc-paths.ts";
 import { publish } from "./events.ts";
 import { listExecutions, showExecution } from "./execution-reads.ts";
 import { compare, digestOf } from "./export-archive.ts";
@@ -46,6 +47,7 @@ import type {
 } from "./ports.ts";
 import { isRepositoryKey } from "./repositories.ts";
 import { viewResolutionFile } from "./requests.ts";
+import { namesNotHeld } from "./restore-names.ts";
 import {
 	attachmentsOf,
 	byState,
@@ -166,6 +168,10 @@ async function restoreAt(
 	const { restore } = ports.backup;
 	const present = await filesAt(restore, target, checked);
 	if (!present.ok) return present;
+	if (!present.value) {
+		const held = await checkNames(restore, checked, target, apply ? [] : warnings);
+		if (!held.ok) return held;
+	}
 	let files: RestoreFilesState = present.value ? "present" : apply ? "written" : "would_write";
 
 	// Step 3: the UID. Registered at this target is an earlier run; elsewhere with its folder there, a copy.
@@ -703,6 +709,77 @@ async function realOf(ports: RestorePorts, target: string): Promise<string> {
 	return real === null || name === "" ? target : childPath(real, name);
 }
 
+/** How many names a refusal's message spells out; `details` has them all. */
+const NAMES_SHOWN = 10;
+
+function listed(names: readonly string[]): string {
+	const more = names.length - NAMES_SHOWN;
+	return `${names.slice(0, NAMES_SHOWN).join("; ")}${more > 0 ? `; and ${more} more (--json lists them all)` : ""}`;
+}
+
+/** The refusal for names the disk can't tell apart: `details.paths` is the first pair, `details.pairs` every one. */
+function collide(backup: string, collisions: CheckedBackup["collisions"]): Outcome<null> {
+	const [first] = collisions;
+	if (first === undefined) return success(null);
+	const pairs = collisions.map(
+		({ paths: [a, b] }) => `${JSON.stringify(a)} and ${JSON.stringify(b)}`,
+	);
+	return invalidBackup(
+		backup,
+		"name_collision",
+		first.paths[0],
+		first.kind,
+		`this ${first.kind === "case" ? "case-insensitive" : "normalising"} disk can't tell apart ${listed(pairs)}`,
+		{ paths: first.paths, pairs: collisions.map((each) => each.paths) },
+	);
+}
+
+/**
+ * Before step 4, in the dry run and the apply alike: every name the target's system can't hold as it is, refused
+ * together and before anything is written. None is ever restored under another name: links to it, a rerun and `--verify`
+ * all go by the backup's own.
+ */
+async function checkNames(
+	restore: RestoreFolders,
+	checked: CheckedBackup,
+	target: string,
+	warnings: Diagnostic[],
+): Promise<Outcome<null>> {
+	const held = await restore.names(target);
+	const folder = target.slice(parentOf(target).length).replace(/^[/\\]+/, "");
+	const own = held.windows ? windowsNameProblem(folder) : null;
+	if (own !== null) {
+		return failure(
+			"invalid_input",
+			`The project can't be restored into ${target}: ${own}. Nothing was written.`,
+			{
+				hint: "Give another folder with `--into <folder>`.",
+				details: { path: target, problem: "windows_name" },
+			},
+		);
+	}
+	const { windows, collisions, unsure } = namesNotHeld(checked, held);
+	const [first] = windows;
+	if (first !== undefined) {
+		return invalidBackup(
+			checked.path,
+			"name_not_held",
+			first.path,
+			"windows_name",
+			`Windows can't hold ${windows.length === 1 ? "one of its names" : `${windows.length} of its names`}: ${listed(windows.map(({ path, why }) => `${JSON.stringify(path)} (${why})`))}`,
+			{ paths: windows.map((each) => each.path), pairs: collisions.map((each) => each.paths) },
+		);
+	}
+	for (const { kind, paths } of unsure) {
+		warnings.push({
+			code: "backup.name_collision",
+			severity: "warning",
+			message: `${JSON.stringify(paths[0])} and ${JSON.stringify(paths[1])} differ only in ${kind === "case" ? "case" : "Unicode normalisation"}. A dry run can't tell whether this disk holds both; the restore checks first, and refuses before it writes the project if it doesn't.`,
+		});
+	}
+	return collide(checked.path, collisions);
+}
+
 /** Step 4: every file into a hidden temporary folder beside the target, then one rename to it. */
 async function writeFiles(
 	ports: RestorePorts,
@@ -716,15 +793,7 @@ async function writeFiles(
 		for (const collision of checked.collisions) {
 			if (!(await staging.tellsApart(collision.kind))) {
 				await staging.discard();
-				const [a, b] = collision.paths;
-				return invalidBackup(
-					checked.path,
-					"name_collision",
-					a,
-					collision.kind,
-					`it holds ${JSON.stringify(a)} and ${JSON.stringify(b)}, which this ${collision.kind === "case" ? "case-insensitive" : "normalising"} volume can't tell apart`,
-					{ paths: collision.paths },
-				);
+				return collide(checked.path, [collision]);
 			}
 		}
 		for (const folder of checked.folders) await staging.folder(folder);

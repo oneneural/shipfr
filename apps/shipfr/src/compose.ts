@@ -133,6 +133,8 @@ export interface AppIo {
 	readonly backupRows?: (rows: BackupRowsReader) => BackupRowsReader;
 	/** Tests only: called after each step of a restore, to stop the process there (the crash tests). */
 	readonly restoreStep?: (step: RestoreStep) => void;
+	/** Tests only: the system whose rules a restore judges names by, so Windows' are tested on every system. */
+	readonly restorePlatform?: NodeJS.Platform;
 	/**
 	 * Tests only: the format upgrade's steps (ADR 0032, call 8: production has none) and a call after each file it
 	 * writes, to stop the process there.
@@ -182,6 +184,7 @@ type ApiIo = Pick<
 	| "runtime"
 	| "backupRows"
 	| "restoreStep"
+	| "restorePlatform"
 	| "upgrade"
 	| "entry"
 >;
@@ -250,7 +253,7 @@ function realPorts(
 			// Restores (ADR 0032): the service restores only into the home; the CLI's process also into --into, and only
 			// it trusts a key, after a person confirms at its terminal.
 			archive: createBackupArchiveReader(),
-			restore: createRestoreFolders(dataFolder),
+			restore: createRestoreFolders(dataFolder, { platform: io.restorePlatform ?? io.platform }),
 			importer: runtime,
 			trusted: createTrustedKeys(dataFolder),
 			...(io.restoreStep === undefined ? {} : { restoreStep: io.restoreStep }),

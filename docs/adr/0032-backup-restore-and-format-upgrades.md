@@ -261,7 +261,7 @@ Exactly one of `--dry-run` and `--apply` is given, as for `import bundle`.
 
 | Code | Category (exit) | When |
 | --- | --- | --- |
-| `restore.invalid_backup` | `validation_failed` (5) | The file isn't a backup ShipFR can restore; `details.reason`: `not_zip`, `unsafe_entry`, `no_manifest`, `newer_format`, `missing_file`, `extra_file`, `bad_checksum`, `too_large` (an entry over its cap) or `name_collision` (names the target's volume can't tell apart), and `details.path` |
+| `restore.invalid_backup` | `validation_failed` (5) | The file isn't a backup ShipFR can restore; `details.reason`: `not_zip`, `unsafe_entry`, `no_manifest`, `newer_format`, `missing_file`, `extra_file`, `bad_checksum`, `too_large` (an entry over its cap), `name_collision` (names the target's volume can't tell apart) or `name_not_held` (names Windows can't hold), and `details.path` |
 | `restore.runtime_conflict` | `conflict` (4) | The backup's executions name UIDs this machine holds for another project; refused before anything is written (SHIP-345.4, review r1) |
 | `restore.differences` | `validation_failed` (5) | `--verify` found a loss; `details.report` is the report |
 | `upgrade.stale_plan` | `conflict` (4) | The project changed since the dry run's `plan_revision` |
@@ -483,3 +483,10 @@ A backup refuses a `.git` segment in any form a volume may read (Windows' traili
 - **Such a file is skipped** as `name_not_restorable`, with `problem`, and the rest backs up. A restore doesn't read the reasons, so a ShipFR before this one restores the backup too.
 - **A project folder named like a drive** (`p:atlas`) is refused before anything is written. Putting another name in the zip was the alternative: the project would come back under a name nobody gave it.
 - **The reader stays as strict.** An earlier backup with such a name is still refused, and the hint says how to get the project out of it. Reading it anyway would loosen the checks that keep a hostile zip out.
+
+## 2026-12-26: Names the target's system can't hold (SHIP-498)
+
+- **A restore refuses every name its system can't hold, before anything is written,** and the dry run refuses the same way. Step 4 wrote each file under the backup's name, and Windows reads `Plan 1:2.md` as a stream of `Plan 1`: the document was lost and the restore reported success, since its check read the same stream back.
+- **Refused, never renamed.** Links to the file, a rerun that finishes a killed restore, and `--verify` all go by the backup's names, so a new name would break each of them quietly.
+- **Case and normalisation are asked before the temporary folder is made** too, by reading only, so a dry run says it. The probe files in the temporary folder stay as the last word, since only they ask the disk itself.
+- **The rules for Windows are `windowsNameProblem`'s** ([ADR 0036](0036-windows-support-release-channels-and-publishing.md)), the ones ShipFR's own new names follow. Some versions of Windows hold a name such as `aux.md`; it is refused on all of them, so one backup restores alike.
