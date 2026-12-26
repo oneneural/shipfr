@@ -3555,6 +3555,7 @@ describe("mcp setup and mcp doctor", () => {
 		entry: { command: "shipfr", args: ["mcp", "start"] },
 		client_command: ["codex", "mcp", "add", "shipfr", "--", "shipfr", "mcp", "start"],
 		local_command: null,
+		remove_command: null,
 		config: {
 			path: "/home/dana/.codex/config.toml",
 			scope: "user",
@@ -3696,16 +3697,19 @@ describe("mcp setup and mcp doctor", () => {
 				"claude",
 				"mcp",
 				"add",
+				"--env",
+				"NoDefaultCurrentDirectoryInExePath=1",
 				"--scope",
 				"local",
 				"shipfr",
 				"--",
-				"cmd",
+				"C:\\Windows\\System32\\cmd.exe",
 				"/c",
 				"shipfr",
 				"mcp",
 				"start",
 			],
+			remove_command: null,
 			config: {
 				path: "/home/dana/dev/atlas/.mcp.json",
 				scope: "project",
@@ -3716,13 +3720,17 @@ describe("mcp setup and mcp doctor", () => {
 			snippet: '"shipfr": {\n  "command": "shipfr"\n}',
 			write: null,
 		};
-		const local = "claude mcp add --scope local shipfr -- cmd /c shipfr mcp start";
+		const local =
+			"claude mcp add --env NoDefaultCurrentDirectoryInExePath=1 --scope local shipfr -- C:\\Windows\\System32\\cmd.exe /c shipfr mcp start";
+		// Claude Code refuses a second entry of a name, so an older one goes first.
+		const remove =
+			"If you have one there already, first run claude mcp remove --scope local shipfr\n";
 		const printed = await run(["mcp", "setup", "claude-code"], fakeApi(ok(null)), {
 			mcp: control({ setup: ok(windows) }),
 		});
 		expect(printed.code).toBe(0);
 		expect(printed.stdout).toContain(
-			`  On Windows, also add your own entry here, which Claude Code starts instead; the shared\n  file keeps shipfr mcp start for teammates on other systems:\n    ${local}\n`,
+			`  On Windows, also add your own entry here, which Claude Code starts instead; the shared\n  file keeps shipfr mcp start for teammates on other systems:\n      ${local}\n  ${remove}`,
 		);
 		const written = await run(["mcp", "setup", "claude-code", "--write"], fakeApi(ok(null)), {
 			mcp: control({
@@ -3738,11 +3746,39 @@ describe("mcp setup and mcp doctor", () => {
 			}),
 		});
 		expect(written.stdout).toContain(
-			`On Windows, Claude Code can't start that entry: add your own here, which it starts instead:\n    ${local}\n`,
+			`On Windows, Claude Code can't start that entry: add your own here, which it starts instead:\n    ${local}\n${remove}`,
 		);
+		// Over an older ShipFR's entry, the two commands that renew it, ready to paste (SHIP-518).
+		const renew = await run(["mcp", "setup", "claude-code"], fakeApi(ok(null)), {
+			mcp: control({
+				setup: ok({
+					...windows,
+					remove_command: ["claude", "mcp", "remove", "--scope", "local", "shipfr"],
+				}),
+			}),
+		});
+		expect(renew.stdout).toContain(
+			`Renew it with these two commands, here:\n      claude mcp remove --scope local shipfr\n      ${local}\n`,
+		);
+		expect(renew.stdout).not.toContain("If you have one there already");
 		// Elsewhere, and for Codex, there is no such line.
 		const codex = await run(["mcp", "setup", "codex"], fakeApi(ok(null)), { mcp: control({}) });
 		expect(codex.stdout).not.toContain("On Windows");
+	});
+
+	it("says an entry an older ShipFR wrote is renewed by --write, without --replace (SHIP-518)", async () => {
+		const current = { command: "cmd", args: ["/c", "shipfr", "mcp", "start"] };
+		const outdated: McpSetup = {
+			...setupResult,
+			config: { ...setupResult.config, state: "outdated", current },
+		};
+		const result = await run(["mcp", "setup", "codex"], fakeApi(ok(null)), {
+			mcp: control({ setup: ok(outdated) }),
+		});
+		expect(result.stdout).toContain(
+			"Now:  shipfr as an older ShipFR wrote it, which --write renews\n",
+		);
+		expect(result.stdout).toContain("    shipfr mcp setup codex --write\n");
 	});
 
 	it("answers --json with the setup envelope", async () => {

@@ -8,6 +8,7 @@ import { childEnv } from "../../../test/child-env.ts";
 import { shipfrShim } from "../../../test/shipfr-shim.ts";
 import { failed, machine, snapshot, success, VERSION } from "./harness.ts";
 import { bin, shipfr, startService } from "./service-harness.ts";
+import { CLAUDE_LOCAL, CMD, CMD_ENV, ONLY_PATH } from "./windows-entry.ts";
 
 // SHIP-278.2 (ADR 0015): `shipfr mcp setup` and `mcp doctor` from a project folder, and MCP `server_info` from the
 // built binary. HOME, CODEX_HOME and SHIPFR_HOME are temporary: no test reads or writes a real client's file.
@@ -20,8 +21,10 @@ const WINDOWS = process.platform === "win32";
 
 /** The start of Codex's entry as setup writes it on this system, up to `mcp start`'s arguments. */
 const CODEX_ENTRY = WINDOWS
-	? 'command = "cmd"\nargs = ["/c", "shipfr", '
+	? `command = ${JSON.stringify(CMD)}\nargs = ["/c", "shipfr", `
 	: 'command = "shipfr"\nargs = [';
+/** What follows its arguments. */
+const CODEX_ENV = WINDOWS ? `env = { ${ONLY_PATH} = "1" }\n` : "";
 
 async function registered() {
 	const m = machine();
@@ -52,22 +55,8 @@ describe("shipfr mcp setup claude-code", () => {
 				"mcp",
 				"start",
 			],
-			local_command: WINDOWS
-				? [
-						"claude",
-						"mcp",
-						"add",
-						"--scope",
-						"local",
-						"shipfr",
-						"--",
-						"cmd",
-						"/c",
-						"shipfr",
-						"mcp",
-						"start",
-					]
-				: null,
+			local_command: WINDOWS ? CLAUDE_LOCAL : null,
+			remove_command: null,
 			config: {
 				path: join(atlas, ".mcp.json"),
 				scope: "project",
@@ -174,7 +163,7 @@ describe("shipfr mcp setup codex", () => {
 		expect(data.write).toMatchObject({ change: "added" });
 		expect(meta.warnings).toMatchObject([{ code: "scope.no_project" }]);
 		expect(readFileSync(path, "utf8")).toBe(
-			`[mcp_servers.shipfr]\n${CODEX_ENTRY}"mcp", "start"]\n`,
+			`[mcp_servers.shipfr]\n${CODEX_ENTRY}"mcp", "start"]\n${CODEX_ENV}`,
 		);
 		// Windows has no such modes: there the file is private as the profile folder it is in is.
 		if (!WINDOWS) {
@@ -198,7 +187,7 @@ describe("shipfr mcp setup codex", () => {
 		);
 		expect(named.meta.warnings).toStrictEqual([]);
 		expect(readFileSync(path, "utf8")).toBe(
-			`${text}\n[mcp_servers.sf]\n${CODEX_ENTRY}"mcp", "start"]\n`,
+			`${text}\n[mcp_servers.sf]\n${CODEX_ENTRY}"mcp", "start"]\n${CODEX_ENV}`,
 		);
 		const bad = await m.run(["mcp", "setup", "codex", "--name", "a b", "--json"], atlas);
 		expect(bad.code).toBe(2);
@@ -312,7 +301,7 @@ describe("shipfr mcp setup and mcp doctor --read-only", () => {
 		);
 		expect(codex.code, codex.stderr).toBe(0);
 		expect(readFileSync(join(env.CODEX_HOME, "config.toml"), "utf8")).toBe(
-			`[mcp_servers.shipfr]\n${CODEX_ENTRY}"mcp", "start", "--read-only", "--agent", "ship-cl"]\n`,
+			`[mcp_servers.shipfr]\n${CODEX_ENTRY}"mcp", "start", "--read-only", "--agent", "ship-cl"]\n${CODEX_ENV}`,
 		);
 		expect(codex.stdout).toContain("Check it with `shipfr mcp doctor --read-only --client codex`");
 		// On Windows the shared entry can't start: the person runs the local command setup gave, whose entry Claude Code
@@ -323,7 +312,9 @@ describe("shipfr mcp setup and mcp doctor --read-only", () => {
 			writeFileSync(
 				join(m.home, ".claude.json"),
 				JSON.stringify({
-					projects: { [atlas]: { mcpServers: { shipfr: { type: "stdio", command, args } } } },
+					projects: {
+						[atlas]: { mcpServers: { shipfr: { type: "stdio", command, args, env: CMD_ENV } } },
+					},
 				}),
 			);
 		}

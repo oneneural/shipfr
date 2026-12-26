@@ -21,6 +21,7 @@ import { shipfrShim } from "../../../test/shipfr-shim.ts";
 import { machine } from "./harness.ts";
 import { bin, shipfr, startService } from "./service-harness.ts";
 import { tilded, tildedPattern } from "./tilde.ts";
+import { CLAUDE_LOCAL } from "./windows-entry.ts";
 
 // SHIP-282.4, ADR 0016: a project in the home binds the code repository it is about, so commands and MCP servers
 // started in that repository, any of its worktrees or a folder inside its path_base reach the project. Real
@@ -328,7 +329,7 @@ describe("MCP in a bound repository", () => {
 		const before = doctor(join(wt, "apps", "web"));
 		expect(before.warnings.map((w) => w.code)).toStrictEqual(["mcp.client_not_configured"]);
 		if (windows) {
-			expect(before.client?.hint).toContain("claude mcp add --scope local shipfr -- cmd /c shipfr");
+			expect(before.client?.hint).toContain(CLAUDE_LOCAL.join(" "));
 		} else {
 			expect(before.client?.message).toContain(`${join(code, ".mcp.json")}, the bound checkout's`);
 			expect(before.client?.hint).toMatch(/^Commit /);

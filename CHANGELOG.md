@@ -27,6 +27,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - Fixed: on Windows, what you save in your editor while ShipFR writes the same file is kept. ShipFR waits up to a second for a program that has the file open, and then wrote over what you had saved meanwhile. The edit now ends in a conflict, and a removal, a move or an undone import leaves the file as you saved it.
 - Fixed: a new issue or document can always be edited. If a virus scanner had the new file open as it was made on Windows, or ShipFR was killed at that moment, every later edit could fail with "has 2 hard links". ShipFR now waits for the program, and the next edit of a file left that way repairs it. A hard link you made yourself is still left alone, and the error says how to find it.
 - Fixed: `shipfr` and `shipfr mcp start` always call the ShipFR service on your machine directly, never through a proxy. Where Node was set to use your company's proxy, issue text and the service's token went to it, and commands failed while the service ran. Update if you use ShipFR behind a proxy.
+- Fixed: on Windows your coding tool starts ShipFR's MCP server only from your `PATH`. A repository with its own `shipfr.cmd` at its root could run that in place of ShipFR, and in `shipfr mcp doctor` too. After you update, run `shipfr mcp doctor --client claude-code` or `--client codex`: it says how to renew the entry you have.
 
 ## 0.13.0-beta.4 (2026-12-26)
 

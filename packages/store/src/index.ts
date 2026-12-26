@@ -25,6 +25,8 @@ export {
 	entryOf,
 	entrySnippet,
 	entryState,
+	type IsOlder,
+	missingEnv,
 	planEntry,
 	readClientConfig,
 	sameEntry,

@@ -9,11 +9,14 @@ const CLIENT_LABEL: Readonly<Record<McpClientName, string>> = {
 	codex: "Codex",
 };
 
-/** A command's words as a person types them, quoting any word a shell would split. */
+/** A command's words as a person types them, quoting any word a shell would split. A Windows path is left as it is: cmd
+ * keeps single quotes, and PowerShell needs none. */
 function shellLine(words: readonly string[]): string {
 	return words
 		.map((word) =>
-			/^[A-Za-z0-9_@%+=:,./-]+$/.test(word) ? word : `'${word.replaceAll("'", "'\\''")}'`,
+			/^(?:[A-Za-z0-9_@%+=:,./-]+|[A-Za-z]:\\[\w.\\/-]+)$/.test(word)
+				? word
+				: `'${word.replaceAll("'", "'\\''")}'`,
 		)
 		.join(" ");
 }
@@ -44,6 +47,7 @@ export function mcpSetup(setup: McpSetup, ctx: HumanContext): string {
 		absent: "no file yet",
 		missing_entry: `no server named ${setup.name}`,
 		same: `the same entry: ${setup.name} is set up`,
+		outdated: `${setup.name} as an older ShipFR wrote it, which --write renews`,
 		differs: `another server named ${setup.name}${setup.config.current === null ? "" : `, running ${shellLine([setup.config.current.command, ...setup.config.current.args])}`}`,
 	};
 	const readOnly = setup.entry.args.includes("--read-only");
@@ -59,9 +63,10 @@ export function mcpSetup(setup: McpSetup, ctx: HumanContext): string {
 		...(setup.local_command === null
 			? []
 			: [
-					"  On Windows, also add your own entry here, which Claude Code starts instead; the shared",
-					`  file keeps ${shellLine([setup.entry.command, ...setup.entry.args])} for teammates on other systems:`,
-					`    ${shellLine(setup.local_command)}`,
+					...own(setup, [
+						"On Windows, also add your own entry here, which Claude Code starts instead; the shared",
+						`file keeps ${shellLine([setup.entry.command, ...setup.entry.args])} for teammates on other systems:`,
+					]).map((line) => `  ${line}`),
 					"",
 				]),
 		`File: ${path} (${where})`,
@@ -73,10 +78,27 @@ export function mcpSetup(setup: McpSetup, ctx: HumanContext): string {
 	return `${lines.join("\n")}\n`;
 }
 
-/** On Windows, Claude Code's command for the person's own entry, which the shared file can't be (ADR 0036). */
+/** On Windows, what to run for the person's own entry in Claude Code, which the shared file can't be (ADR 0036). */
 function windows(setup: McpSetup): string {
 	if (setup.local_command === null) return "";
-	return `On Windows, Claude Code can't start that entry: add your own here, which it starts instead:\n    ${shellLine(setup.local_command)}\n`;
+	const lead =
+		"On Windows, Claude Code can't start that entry: add your own here, which it starts instead:";
+	return `${own(setup, [lead]).join("\n")}\n`;
+}
+
+/** The commands, under `lead`; or, over an older ShipFR's entry, the two that renew it. */
+function own(setup: McpSetup, lead: readonly string[]): string[] {
+	const add = `    ${shellLine(setup.local_command ?? [])}`;
+	if (setup.remove_command !== null) {
+		return [
+			"On Windows, your own entry in Claude Code is an older ShipFR's: it can start a program from the",
+			"project's folder in place of ShipFR. Renew it with these two commands, here:",
+			`    ${shellLine(setup.remove_command)}`,
+			add,
+		];
+	}
+	const remove = shellLine(["claude", "mcp", "remove", "--scope", "local", setup.name]);
+	return [...lead, add, `If you have one there already, first run ${remove}`];
 }
 
 /** What to do after setting up: check it. */

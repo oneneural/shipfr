@@ -44,7 +44,7 @@ In this order, each `{ group, name, status, code, message, fix, details }`; `cod
 | --- | --- | --- | --- |
 | `install/node` | fail below 24.16.0 (`NODE_MIN`) | `doctor.node_old` | Install Node 24.16.0 or later |
 | `install/path` | fail with none on PATH; warn for another one first | `mcp.not_on_path`, `mcp.path_mismatch` | The PATH line, or put this one first |
-| `install/mcp` | warn when an entry runs something else, or no client has one | `mcp.client_entry_differs`, `mcp.client_not_configured` | `shipfr mcp setup <client> --write`, then `shipfr mcp doctor` |
+| `install/mcp` | warn when an entry runs something else, is an older ShipFR's (Windows), or no client has one | `mcp.client_entry_differs`, `mcp.client_not_configured` | `shipfr mcp setup <client> --write`, then `shipfr mcp doctor` |
 | `data/folder` | warn when not set up yet (no folder); fail when a link, another user's, open to others or not usable by you; on Windows, fail when its access list lets in anyone but you, SYSTEM and Administrators (`problem: "acl"`, `details.others`), skipped when it can't be read | `doctor.data_folder` | `shipfr project add` (or `--init`), `chmod 700 <path>`, the `icacls` command on Windows, or the owner to fix |
 | `data/registry` | fail | `store.registry_invalid`, `doctor.duplicate_uid` | The file to fix; `shipfr project unregister <path>` |
 | `data/stores` | fail or warn, one finding per problem | `doctor.store` (`details.file`, `details.problem`) | Upgrade, move the file away, `chmod`, or `chown` |

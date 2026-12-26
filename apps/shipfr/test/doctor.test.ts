@@ -30,6 +30,7 @@ import { diedAt } from "./crash-point.ts";
 import { machine, NO_GIT_MAINTENANCE, type Run, revisionIn, snapshot } from "./harness.ts";
 import { alive, bin, type Ran, shipfr, startService } from "./service-harness.ts";
 import { mcpCall } from "./web-harness.ts";
+import { CLAUDE_LOCAL, throughCmd } from "./windows-entry.ts";
 
 // SHIP-357.5, ADR 0034: `shipfr doctor` says what is wrong and how to fix it. Each row of the doctor table is planted
 // in a temporary HOME, found with its code and fix, and ok once the fix is run. Doctor changes no byte in the data
@@ -128,28 +129,12 @@ function pasted(m: M, fix: string | null, cwd: string): void {
 	expect(ran.code, `${commandOf(fix)}\n${ran.stdout}${ran.stderr}`).toBe(0);
 }
 
-/** Claude Code's command that adds the person's own entry on Windows (ADR 0036, call 11), as doctor prints it. */
-const LOCAL_COMMAND = [
-	"claude",
-	"mcp",
-	"add",
-	"--scope",
-	"local",
-	"shipfr",
-	"--",
-	"cmd",
-	"/c",
-	"shipfr",
-	"mcp",
-	"start",
-];
-
 /**
  * On Windows, runs `fix`'s Claude Code command in PowerShell against a fake `claude` that keeps its arguments, checks
  * Claude Code would get the local command, then writes the local entry Claude Code adds for the project.
  */
 function addLocalEntry(m: M, atlas: string, fix: string | null): void {
-	expect(fix).toContain(`\`${LOCAL_COMMAND.join(" ")}\``);
+	expect(fix).toContain(`\`${CLAUDE_LOCAL.join(" ")}\``);
 	const tools = m.folder("claude-bin");
 	const record = join(tools, "record.cjs");
 	const kept = join(tools, "arguments.json");
@@ -160,8 +145,8 @@ function addLocalEntry(m: M, atlas: string, fix: string | null): void {
 	writeFileSync(join(tools, "claude.cmd"), `@"${process.execPath}" "${record}" %*\r\n`);
 	const ran = paste(m, fix, atlas, [tools], { SHIPFR_TEST_KEEP: kept });
 	expect(ran.code, ran.stdout + ran.stderr).toBe(0);
-	expect(JSON.parse(readFileSync(kept, "utf8"))).toEqual(LOCAL_COMMAND.slice(1));
-	const entry = { type: "stdio", command: "cmd", args: ["/c", "shipfr", "mcp", "start"], env: {} };
+	expect(JSON.parse(readFileSync(kept, "utf8"))).toEqual(CLAUDE_LOCAL.slice(1));
+	const entry = { type: "stdio", ...throughCmd("shipfr") };
 	writeFileSync(
 		join(m.home, ".claude.json"),
 		`${JSON.stringify({ projects: { [atlas]: { mcpServers: { shipfr: entry } } } })}\n`,

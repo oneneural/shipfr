@@ -29,8 +29,8 @@ import {
 	type McpEntryRead,
 	readMcpClient,
 } from "./mcp-clients.ts";
+import { windowsEntry } from "./mcp-entry.ts";
 import type { EntryAgent } from "./mcp-entry-agent.ts";
-import { windowsEntry } from "./mcp-setup.ts";
 
 export interface McpDoctorDeps {
 	/** The folder the client will start the server in. */
@@ -403,16 +403,16 @@ export function doctorCommand(
 	agent: string | undefined,
 	readOnly: boolean,
 	env: McpDoctorDeps["env"],
-): { readonly command: string; readonly args: string[] } {
+): { readonly command: string; readonly args: string[]; readonly env: Record<string, string> } {
 	const args = [
 		"mcp",
 		"start",
 		...(readOnly ? ["--read-only"] : []),
 		...(agent === undefined ? [] : ["--agent", agent]),
 	];
-	if (platform !== "win32") return { command: found, args };
-	const entry = windowsEntry({ command: "shipfr", args });
-	return { command: windowsTool("cmd", env), args: [...entry.args] };
+	if (platform !== "win32") return { command: found, args, env: {} };
+	const entry = windowsEntry({ command: "shipfr", args }, env);
+	return { command: entry.command, args: [...entry.args], env: { ...entry.env } };
 }
 
 /**
@@ -426,14 +426,12 @@ async function handshakeWith(
 	readOnly: boolean,
 ): Promise<Outcome<Handshake>> {
 	const os = deps.platform ?? osPlatform();
+	const start = doctorCommand(os, found, agent, readOnly, deps.env);
 	const transport = new StdioClientTransport({
-		...doctorCommand(os, found, agent, readOnly, deps.env),
+		command: start.command,
+		args: start.args,
 		cwd: deps.cwd,
-		// cmd finds `shipfr` on the PATH only (SHIP-497).
-		env: {
-			...definedOnly(deps.env),
-			...(os === "win32" ? { NoDefaultCurrentDirectoryInExePath: "1" } : {}),
-		},
+		env: { ...definedOnly(deps.env), ...start.env },
 		stderr: "pipe",
 	});
 	let stderr = "";

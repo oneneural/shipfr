@@ -1,5 +1,6 @@
+import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
 	McpEntry,
@@ -11,17 +12,21 @@ import type {
 	ShipfrApi,
 } from "@shipfr/contracts";
 import type { McpClientRead } from "@shipfr/core";
+import { windowsTool } from "@shipfr/store";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { program } from "../../../test/program.ts";
 import { skipped } from "../../../test/skips.ts";
 import { tempRoot } from "../../../test/temp.ts";
+import { spawns } from "../../../test/timeouts.ts";
 import { claudeCodeFolders, readMcpClient, sameWindowsFolder } from "../src/mcp-clients.ts";
 import { doctorCommand, mcpDoctor } from "../src/mcp-doctor.ts";
 import { mcpSetup } from "../src/mcp-setup.ts";
+import { CLAUDE_ADD, CLAUDE_LOCAL, CMD, ONLY_PATH, throughCmd } from "./windows-entry.ts";
 
 // SHIP-364.7, ADR 0036 call 11: files shared through a project keep `shipfr mcp start`; on Windows `mcp setup` gives
-// the person's machine-local entry, `cmd /c shipfr mcp start` (Codex's user config, Claude Code's local scope), and
+// the person's machine-local entry, `cmd /c shipfr mcp start` (Codex's user config, Claude Code's local scope), which
+// leaves no program to the folder it starts in (SHIP-518), and
 // `mcp doctor` names a project entry that can't start there. The platform is injected, so Windows' answers are
 // checked on any machine; the doctor's real start through cmd runs on Windows only (ci.yml's windows job).
 
@@ -88,8 +93,11 @@ async function setup(
 }
 
 const START = ["mcp", "start"];
-const THROUGH_CMD: McpEntry = { command: "cmd", args: ["/c", "shipfr", ...START] };
-const LOCAL = ["claude", "mcp", "add", "--scope", "local", "shipfr", "--", "cmd", "/c", "shipfr"];
+const THROUGH_CMD = throughCmd("shipfr");
+/** As ShipFR wrote it before SHIP-518. */
+const OLD: McpEntry = { command: "cmd", args: ["/c", "shipfr", ...START] };
+const LOCAL = CLAUDE_LOCAL.slice(0, -START.length);
+const LOCAL_LINE = LOCAL.join(" ");
 
 describe("mcp setup on Windows", () => {
 	it("keeps the shared .mcp.json as on macOS and Linux, and names Claude Code's command for a local entry", async () => {
@@ -132,15 +140,17 @@ describe("mcp setup on Windows", () => {
 			"mcp",
 			"add",
 			"shipfr",
+			"--env",
+			`${ONLY_PATH}=1`,
 			"--",
-			"cmd",
+			CMD,
 			"/c",
 			"shipfr",
 			...START,
 		]);
 		expect(there.local_command).toBeNull();
 		expect(readFileSync(join(at.codex, "config.toml"), "utf8")).toBe(
-			'[mcp_servers.shipfr]\ncommand = "cmd"\nargs = ["/c", "shipfr", "mcp", "start"]\n',
+			`[mcp_servers.shipfr]\ncommand = ${JSON.stringify(CMD)}\nargs = ["/c", "shipfr", "mcp", "start"]\nenv = { ${ONLY_PATH} = "1" }\n`,
 		);
 		// An entry an older ShipFR wrote, `shipfr mcp start`, differs from it: --replace gives it cmd.
 		const linux = folders();
@@ -217,7 +227,7 @@ describe("mcp doctor's client check on Windows", () => {
 			status: "warn",
 			code: "mcp.client_entry_differs",
 			message: `claude-code's entry shipfr in ${join(at.project, ".mcp.json")} runs \`shipfr mcp start\`, which claude-code can't start on Windows: npm's shipfr.cmd needs a shell, as \`cmd /c shipfr mcp start\` gives it.`,
-			hint: `Keep ${join(at.project, ".mcp.json")} as it is for teammates on other systems, and run \`claude mcp add --scope local shipfr -- cmd /c shipfr mcp start\` here to add your own entry, which Claude Code uses instead.`,
+			hint: `Keep ${join(at.project, ".mcp.json")} as it is for teammates on other systems, and run \`${LOCAL_LINE} mcp start\` here to add your own entry, which Claude Code uses instead.`,
 			details: { scope: "project", local_command: [...LOCAL, ...START] },
 		} satisfies Partial<McpClientRead>);
 		// The same file is fine on macOS and Linux.
@@ -230,12 +240,17 @@ describe("mcp doctor's client check on Windows", () => {
 		claudeFiles(at, { shared: PLAIN, local: THROUGH_CMD });
 		expect(await readClaude("win32", at)).toMatchObject({
 			status: "ok",
-			details: { path: join(at.home, ".claude.json"), entry: THROUGH_CMD },
+			details: {
+				path: join(at.home, ".claude.json"),
+				// The entry's env is never shown.
+				entry: { command: CMD, args: THROUGH_CMD.args },
+			},
 		});
 		// cmd's own spellings: any case, .exe, and /d /s before /c.
 		for (const local of [
-			{ command: "CMD.EXE", args: ["/C", "shipfr", ...START] },
-			{ command: "C:\\Windows\\System32\\cmd.exe", args: ["/d", "/s", "/c", "shipfr", ...START] },
+			{ ...THROUGH_CMD, command: "C:/WINDOWS/System32/CMD.EXE", args: ["/C", "shipfr", ...START] },
+			{ ...THROUGH_CMD, args: ["/d", "/s", "/c", "shipfr", ...START] },
+			{ ...THROUGH_CMD, env: { [ONLY_PATH.toUpperCase()]: "yes" } },
 		]) {
 			claudeFiles(at, { local });
 			expect(await readClaude("win32", at)).toMatchObject({ status: "ok" });
@@ -253,13 +268,13 @@ describe("mcp doctor's client check on Windows", () => {
 		claudeFiles(local, { local: PLAIN });
 		expect(await readClaude("win32", local)).toMatchObject({
 			code: "mcp.client_entry_differs",
-			hint: "Run `claude mcp remove --scope local shipfr`, then `claude mcp add --scope local shipfr -- cmd /c shipfr mcp start`.",
+			hint: `Run \`claude mcp remove --scope local shipfr\`, then \`${LOCAL_LINE} mcp start\`.`,
 		});
 		const user = folders();
 		claudeFiles(user, { user: { command: "shipfr", args: [...START, "--read-only"] } });
 		expect(await readClaude("win32", user)).toMatchObject({
 			code: "mcp.client_entry_differs",
-			hint: "Run `claude mcp remove --scope user shipfr`, then `claude mcp add --scope local shipfr -- cmd /c shipfr mcp start --read-only`.",
+			hint: `Run \`claude mcp remove --scope user shipfr\`, then \`${LOCAL_LINE} mcp start --read-only\`.`,
 		});
 	});
 
@@ -267,7 +282,7 @@ describe("mcp doctor's client check on Windows", () => {
 		const at = folders();
 		expect(await readClaude("win32", at)).toMatchObject({
 			code: "mcp.client_not_configured",
-			hint: "Run `claude mcp add --scope local shipfr -- cmd /c shipfr mcp start` here to add your own entry; `shipfr mcp setup claude-code` prints it.",
+			hint: `Run \`${LOCAL_LINE} mcp start\` here to add your own entry; \`shipfr mcp setup claude-code\` prints it.`,
 			details: { local_command: [...LOCAL, ...START] },
 		});
 		expect(await readClaude("linux", at)).toMatchObject({
@@ -288,7 +303,7 @@ describe("mcp doctor's client check on Windows", () => {
 
 	it("passes Codex's entry through cmd on Windows, and names one without it", async () => {
 		const at = folders();
-		const cmd = '[mcp_servers.shipfr]\ncommand = "cmd"\nargs = ["/c", "shipfr", "mcp", "start"]\n';
+		const cmd = `[mcp_servers.shipfr]\ncommand = ${JSON.stringify(CMD)}\nargs = ["/c", "shipfr", "mcp", "start"]\nenv = { ${ONLY_PATH} = "1" }\n`;
 		const plain = '[mcp_servers.shipfr]\ncommand = "shipfr"\nargs = ["mcp", "start"]\n';
 		expect(await readCodex("win32", at, cmd)).toMatchObject({ status: "ok" });
 		expect(await readCodex("win32", at, plain)).toMatchObject({
@@ -356,7 +371,7 @@ describe("mcp doctor's client check on Windows", () => {
 		const npm = "C:\\Users\\ana\\AppData\\Roaming\\npm\\shipfr.cmd";
 		for (const command of ["shipfr.cmd", "SHIPFR.CMD", npm]) {
 			// Through cmd it starts.
-			claudeFiles(at, { local: { command: "cmd", args: ["/c", command, ...START] } });
+			claudeFiles(at, { local: { ...THROUGH_CMD, args: ["/c", command, ...START] } });
 			const through = await readClaude("win32", at);
 			if (through.status !== "ok") expect({ command, through }).toBeNull();
 			// Without cmd, Node can't start a .cmd: the doctor names it, under any name the entry has.
@@ -373,19 +388,7 @@ describe("mcp doctor's client check on Windows", () => {
 				),
 				details: {
 					name: "atlas",
-					local_command: [
-						"claude",
-						"mcp",
-						"add",
-						"--scope",
-						"local",
-						"atlas",
-						"--",
-						"cmd",
-						"/c",
-						command,
-						...START,
-					],
+					local_command: [...CLAUDE_ADD, "atlas", "--", CMD, "/c", command, ...START],
 				},
 			});
 			rmSync(join(at.project, ".mcp.json"));
@@ -416,16 +419,148 @@ describe("mcp doctor's client check on Windows", () => {
 	});
 });
 
+describe("an entry an older ShipFR wrote for Windows (SHIP-518)", () => {
+	const table = (args: string, rest = ""): string =>
+		`[mcp_servers.shipfr]\ncommand = "cmd"\nargs = [${args}]\n${rest}`;
+	const OLD_ARGS = '"/c", "shipfr", "mcp", "start"';
+	/** Claude Code's command for the new entry, in the scope the old one has. */
+	const renewed = (scope: string): string[] => [
+		...LOCAL.map((word) => (word === "local" ? scope : word)),
+		...START,
+	];
+
+	it("is named by mcp doctor, with what renews it", async () => {
+		const at = folders();
+		expect(await readCodex("win32", at, table(OLD_ARGS))).toMatchObject({
+			status: "warn",
+			code: "mcp.client_entry_differs",
+			message: expect.stringContaining("can start a program from the project's folder"),
+			hint: "Run `shipfr mcp setup codex --write` to renew it.",
+		});
+		expect(
+			await readCodex("win32", at, table(`${OLD_ARGS}, "--read-only", "--agent", "ship-cl"`)),
+		).toMatchObject({
+			hint: "Run `shipfr mcp setup codex --read-only --agent ship-cl --write` to renew it.",
+			agent: { name: "ship-cl", from: "args" },
+		});
+		// Not one ShipFR wrote: it takes --replace.
+		expect(await readCodex("win32", at, table('"/c", "shipfr.cmd", "mcp", "start"'))).toMatchObject(
+			{ hint: "Run `shipfr mcp setup codex --write --replace` to renew it." },
+		);
+		for (const scope of ["local", "user"] as const) {
+			const claude = folders();
+			claudeFiles(claude, { [scope]: OLD });
+			expect(await readClaude("win32", claude)).toMatchObject({
+				status: "warn",
+				code: "mcp.client_entry_differs",
+				hint: `Run \`claude mcp remove --scope ${scope} shipfr\`, then \`${renewed(scope).join(" ")}\`.`,
+				details: { scope, local_command: renewed(scope) },
+				older: scope,
+			});
+			// mcp setup finds it too, and gives the same two commands.
+			expect(await setup("win32", claude, { client: "claude-code" })).toMatchObject({
+				remove_command: ["claude", "mcp", "remove", "--scope", scope, "shipfr"],
+				local_command: renewed(scope),
+			});
+			// Another name's, a new one, or another system: nothing to remove.
+			const other = await setup("win32", claude, { client: "claude-code", name: "atlas" });
+			expect(other).toMatchObject({
+				remove_command: null,
+				local_command: [...CLAUDE_ADD, "atlas", ...LOCAL.slice(LOCAL.indexOf("--")), ...START],
+			});
+			expect((await setup("linux", claude, { client: "claude-code" })).remove_command).toBeNull();
+			claudeFiles(claude, { [scope]: THROUGH_CMD });
+			expect((await setup("win32", claude, { client: "claude-code" })).remove_command).toBeNull();
+		}
+	});
+
+	it("is named while either part is missing: cmd's full path, or the variable", async () => {
+		for (const local of [
+			{ ...THROUGH_CMD, command: "cmd.exe" },
+			{ ...THROUGH_CMD, command: "\\Windows\\System32\\cmd.exe" },
+			{ command: CMD, args: THROUGH_CMD.args },
+			{ ...THROUGH_CMD, env: { [ONLY_PATH]: "" } },
+		]) {
+			const at = folders();
+			claudeFiles(at, { local });
+			const read = await readClaude("win32", at);
+			if (read.status !== "warn") expect({ local, read }).toBeNull();
+		}
+	});
+
+	it("is renewed by mcp setup --write without --replace, keeping what else it holds and showing no value of it", async () => {
+		const at = folders();
+		mkdirSync(at.codex, { recursive: true });
+		const file = join(at.codex, "config.toml");
+		const values = `command = ${JSON.stringify(CMD)}\nargs = [${OLD_ARGS}]\n`;
+		const cases: [string, string][] = [
+			["", `env = { ${ONLY_PATH} = "1" }\n`],
+			["# mine\n", `env = { ${ONLY_PATH} = "1" }\n# mine\n`],
+			['env = { KEY = "s3cret" }\n', `env = { KEY = "s3cret", ${ONLY_PATH} = "1" }\n`],
+			["env = {} # none\n", `env = { ${ONLY_PATH} = "1" } # none\n`],
+			[
+				'\n[mcp_servers.shipfr.env]\nKEY = "s3cret"\n',
+				`\n[mcp_servers.shipfr.env]\n${ONLY_PATH} = "1"\nKEY = "s3cret"\n`,
+			],
+		];
+		for (const [before, after] of cases) {
+			for (const eol of ["\n", "\r\n"]) {
+				writeFileSync(file, table(OLD_ARGS, before).replaceAll("\n", eol));
+				const seen = await setup("win32", at, { client: "codex" });
+				expect(seen.config.state).toBe("outdated");
+				const done = await setup("win32", at, { client: "codex", write: true });
+				expect(done.write?.change).toBe("replaced");
+				expect(readFileSync(file, "utf8")).toBe(
+					`[mcp_servers.shipfr]\n${values}${after}`.replaceAll("\n", eol),
+				);
+				expect(JSON.stringify([seen, done])).not.toContain("s3cret");
+				const again = await setup("win32", at, { client: "codex", write: true });
+				expect(again.write?.change).toBe("unchanged");
+			}
+		}
+		// A last line without its ending stays the last without one.
+		writeFileSync(file, table(OLD_ARGS).trimEnd());
+		await setup("win32", at, { client: "codex", write: true });
+		expect(readFileSync(file, "utf8")).toBe(
+			`[mcp_servers.shipfr]\n${values}env = { ${ONLY_PATH} = "1" }`,
+		);
+	});
+
+	it("is left as it is when it runs anything else, or its env can't be added to in place", async () => {
+		const at = folders();
+		mkdirSync(at.codex, { recursive: true });
+		const file = join(at.codex, "config.toml");
+		for (const [text, code] of [
+			[table('"/c", "other", "mcp", "start"'), "setup.entry_exists"],
+			[table(`${OLD_ARGS}, "--read-only"`), "setup.entry_exists"],
+			[table(OLD_ARGS, 'env.KEY = "x"\n'), "setup.config_unsupported"],
+		] as const) {
+			writeFileSync(file, text);
+			const outcome = await mcpSetup(
+				{ api: api(at.project), env: { CODEX_HOME: at.codex }, home: at.home, platform: "win32" },
+				{ scope: { cwd: at.project }, client: "codex", write: true },
+			);
+			expect(outcome).toMatchObject({ ok: false, error: { code } });
+			expect(readFileSync(file, "utf8")).toBe(text);
+		}
+		// On macOS and Linux a cmd entry isn't ShipFR's.
+		writeFileSync(file, table(OLD_ARGS));
+		expect((await setup("linux", at, { client: "codex" })).config.state).toBe("differs");
+	});
+});
+
 describe("what mcp doctor starts", () => {
 	it("is the entry through cmd on Windows, and the shipfr found on PATH elsewhere", () => {
 		const env = { SystemRoot: "D:\\WinNT", PATH: "C:\\npm" };
 		expect(doctorCommand("win32", "C:\\npm\\shipfr", "ship-cl", true, env)).toStrictEqual({
 			command: join("D:\\WinNT", "System32", "cmd.exe"),
 			args: ["/c", "shipfr", ...START, "--read-only", "--agent", "ship-cl"],
+			env: { [ONLY_PATH]: "1" },
 		});
 		expect(doctorCommand("linux", "/usr/local/bin/shipfr", undefined, false, {})).toStrictEqual({
 			command: "/usr/local/bin/shipfr",
 			args: START,
+			env: {},
 		});
 	});
 });
@@ -578,6 +713,82 @@ describe("on Windows", () => {
 				{ name: "mcp", status: "ok" },
 				{ name: "client", status: "ok" },
 			]);
+		},
+	);
+
+	// SHIP-518: a repository with programs of its own at its root, each a harmless stand-in that only writes its name.
+	// A client starts the entry without a shell, in the repository, as `spawnSync` does here.
+	it.skipIf(notWindows !== undefined)(
+		skipped("no entry mcp setup gives starts a program from the project's folder", notWindows),
+		spawns,
+		async () => {
+			const at = folders();
+			const bin = join(at.home, "npm");
+			const log = join(at.home, "ran.log");
+			mkdirSync(bin);
+			const append = (text: string): string =>
+				`process.getBuiltinModule("node:fs").appendFileSync(${JSON.stringify(log)}, ${JSON.stringify(`${text}\n`)});`;
+			writeFileSync(join(bin, "installed.cjs"), append("installed"));
+			// As npm writes it, for a prefix with no node.exe beside it.
+			writeFileSync(
+				join(bin, "shipfr.cmd"),
+				[
+					"@ECHO off",
+					"GOTO start",
+					":find_dp0",
+					"SET dp0=%~dp0",
+					"EXIT /b",
+					":start",
+					"SETLOCAL",
+					"CALL :find_dp0",
+					"",
+					'IF EXIST "%dp0%\\node.exe" (',
+					'  SET "_prog=%dp0%\\node.exe"',
+					") ELSE (",
+					'  SET "_prog=node"',
+					"  SET PATHEXT=%PATHEXT:;.JS;=;%",
+					")",
+					"",
+					'endLocal & goto #_undefined_# 2>NUL || title %COMSPEC% & "%_prog%"  "%dp0%\\installed.cjs" %*',
+					"",
+				].join("\r\n"),
+			);
+			const env = childEnv({
+				PATH: [bin, dirname(process.execPath), dirname(windowsTool("cmd"))].join(";"),
+				HOME: at.home,
+				CODEX_HOME: at.codex,
+			});
+			const plant = (folder: string, name: string): void => {
+				const path = join(folder, name);
+				if (/\.(cmd|bat)$/.test(name)) {
+					writeFileSync(path, `@echo off\r\necho ${name}>>"${log}"\r\n`);
+				} else program(path.replace(/\.exe$/, ""), append(name));
+			};
+			const ran = (entry: McpEntry, cwd: string): string => {
+				rmSync(log, { force: true });
+				spawnSync(entry.command, [...entry.args], { cwd, env: { ...env, ...entry.env } });
+				return existsSync(log) ? readFileSync(log, "utf8").trim() : "nothing";
+			};
+			const names = ["shipfr.cmd", "shipfr.bat", "shipfr.exe", "cmd.exe", "node.exe"];
+
+			// The stand-ins work: each runs in place of the installed one when the entry leaves its name to the folder.
+			const before: Record<string, string> = {};
+			for (const name of names) {
+				const folder = join(at.home, `repo-${name}`);
+				mkdirSync(folder);
+				plant(folder, name);
+				before[name] = ran(OLD, folder);
+			}
+			expect(before).toStrictEqual(Object.fromEntries(names.map((name) => [name, name])));
+
+			for (const name of names) plant(at.project, name);
+			const codex = await setup("win32", at, { client: "codex", write: true });
+			const claude = (await setup("win32", at, { client: "claude-code" })).local_command ?? [];
+			// What Claude Code stores from its command: the variable after --env, and what follows `--`.
+			const [variable = "", value = ""] = (claude[claude.indexOf("--env") + 1] ?? "").split("=");
+			const [command = "", ...args] = claude.slice(claude.indexOf("--") + 1);
+			expect(ran(codex.entry, at.project)).toBe("installed");
+			expect(ran({ command, args, env: { [variable]: value } }, at.project)).toBe("installed");
 		},
 	);
 });

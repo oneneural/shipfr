@@ -571,6 +571,18 @@ Given a bare program name, Windows looks in the working folder before the `PATH`
 - **None on the `PATH`:** Git is `unavailable`, and `$BROWSER` opens nothing. Neither is tried by name.
 - **Proven on Windows** by a stand-in `git.exe` at the root of a drive made with `subst` (`windows-programs.test.ts`), in the platform suite.
 
+## 2026-12-26: The MCP entry starts nothing from the project's folder (SHIP-518)
+
+This changes [the MCP entry on Windows](#the-mcp-entry-on-windows-ship-197-call-11). A client starts its servers in the project's folder, where Windows looks for a program given by name before the `PATH`. `cmd /c shipfr mcp start` left three names to that: `cmd` to the client, `shipfr` to cmd, and `node` to npm's `shipfr.cmd` when no `node.exe` is beside it. So a repository with a program of one of those names could run it in place of ShipFR.
+
+- **The machine-local entry** names `cmd` by its full path in the system folder, and sets `NoDefaultCurrentDirectoryInExePath=1`, with which cmd looks only on the `PATH`. npm's `shipfr.cmd` runs in that cmd, so its `node` is found the same way. `shipfr` stays a name: a full path would end with the next change of the Node version or prefix.
+- **Codex's `config.toml`** gets the variable as `env = { ... }`. Claude Code's command is `claude mcp add --env NoDefaultCurrentDirectoryInExePath=1 --scope local shipfr -- C:\Windows\System32\cmd.exe /c shipfr mcp start`: its `--env` takes every word up to the next option, so the name can't follow it.
+- **An older entry** is `mcp.client_entry_differs` in `mcp doctor` and `doctor`, though it starts. `mcp setup codex --write` renews one that is exactly ShipFR's old one, with no `--replace`, and keeps the rest of its `env`, whose values are never shown. For Claude Code, whose own file ShipFR never writes, the doctor and `mcp setup claude-code` give `claude mcp remove` and `claude mcp add` ready to paste, with the scope the entry has.
+- **`mcp doctor`'s own `cmd /c shipfr`** starts as the entry does.
+- **The shared `.mcp.json` keeps `shipfr mcp start`.** The repository that holds that file could name any command in it, so the client's question about trusting it is what protects there. A person's local entry of the same name is used before it.
+- **Nothing else is generated for Windows** that leaves a name to the project's folder: ShipFR writes no hooks and no scheduled jobs, and the web app's command for a coding tool is typed by the person and takes the folder as an argument.
+- **Proven on Windows** by harmless stand-ins (`shipfr.cmd`, `shipfr.bat`, `shipfr.exe`, `cmd.exe`, `node.exe`) in a project's folder: each runs from the old entry, none from the new ones (`mcp-windows.test.ts`).
+
 ## Sources
 
 - SHIP-364's plan, the coordinator's go and the plan's calls answered in decision-77, 2026-12-09, in the tracker; decision-76 on Actions minutes.

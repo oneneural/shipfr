@@ -93,13 +93,15 @@ export const MCP_ENTRY_NAME_PATTERN: RegExp = /^[A-Za-z0-9_-]{1,64}$/;
 export interface McpEntry {
 	readonly command: string;
 	readonly args: readonly string[];
+	/** The variables ShipFR's own entry sets, on Windows only. Never those of an entry read from a file. */
+	readonly env?: Readonly<Record<string, string>>;
 }
 
 /**
- * What the client's file holds now: no file, no entry of that name, the same `command` and `args`, or another entry
- * of that name.
+ * What the client's file holds now: no file, no entry of that name, ShipFR's entry, ShipFR's entry as an older ShipFR
+ * wrote it on Windows (`write` renews it), or another entry of that name.
  */
-export type McpConfigState = "absent" | "missing_entry" | "same" | "differs";
+export type McpConfigState = "absent" | "missing_entry" | "same" | "outdated" | "differs";
 
 /** `project`: Claude Code's `.mcp.json`, shared through the project's repository; `user`: Codex's own file. */
 export type McpConfigScope = "project" | "user";
@@ -127,11 +129,16 @@ export interface McpSetup {
 	/** The client's own command that adds the entry, as its words, for a person to run. */
 	readonly client_command: readonly string[];
 	/**
-	 * On Windows, for Claude Code: its own command that adds the person's machine-local entry, `cmd /c shipfr mcp start`
+	 * On Windows, for Claude Code: its own command that adds the person's machine-local entry, `cmd /c shipfr mcp start`,
 	 * in its local scope, which it uses instead of the shared `.mcp.json`'s (ADR 0036, call 11). Null elsewhere, and for
 	 * Codex, whose entry is the user's own file.
 	 */
 	readonly local_command: readonly string[] | null;
+	/**
+	 * On Windows, when Claude Code holds an older ShipFR's entry of that name: its own command that removes it, to run
+	 * before `local_command`, which then keeps that entry's scope. Null otherwise.
+	 */
+	readonly remove_command: readonly string[] | null;
 	readonly config: {
 		/** The file `--write` edits, absolute. */
 		readonly path: string;
