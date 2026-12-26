@@ -250,7 +250,7 @@
 	flex: 0 1 280px;
 	min-width: 0;
 	height: 28px;
-	border: 1px solid var(--input);
+	border: 1px solid var(--field);
 	border-radius: 6px;
 	background: var(--background);
 	padding: 0 8px;
