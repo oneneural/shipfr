@@ -116,24 +116,24 @@ export function Projects(): ReactElement | null {
 	return (
 		<>
 			<ViewHeader
-				trail={["Workspace", "Projects"]}
+				trail={["Workspace"]}
 				title={
 					<span data-view-title="">
 						Projects <span className="font-normal text-muted-foreground tabular-nums">{count}</span>
 					</span>
 				}
-			>
-				<div className="flex-1" />
-				<Button
-					size="sm"
-					variant="outline"
-					onClick={() => newProject.set(true)}
-					data-new-project-open=""
-				>
-					<Plus strokeWidth={1.5} aria-hidden="true" />
-					New project
-				</Button>
-			</ViewHeader>
+				action={
+					<Button
+						size="sm"
+						variant="outline"
+						onClick={() => newProject.set(true)}
+						data-new-project-open=""
+					>
+						<Plus strokeWidth={1.5} aria-hidden="true" />
+						New project
+					</Button>
+				}
+			/>
 			<div ref={scroller} className="@container min-h-0 flex-1 overflow-y-auto" data-projects="">
 				<div
 					aria-hidden="true"
@@ -204,7 +204,7 @@ function ProjectRow({
 			<div
 				className={cn(
 					"flex items-center pr-3 transition-colors duration-100 ease-out hover:bg-muted/60",
-					selected && "bg-muted hover:bg-muted",
+					selected && "item-highlight hover:bg-muted",
 				)}
 			>
 				<Link

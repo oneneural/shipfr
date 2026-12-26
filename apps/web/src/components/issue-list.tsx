@@ -12,7 +12,6 @@ import {
 import { useGradual } from "../gradual.ts";
 import {
 	fileName,
-	fullTime,
 	type IssueGroup,
 	issueRef,
 	liveClaim,
@@ -25,25 +24,12 @@ import { type IssueScope, issueTarget, listKey } from "../view.ts";
 import { AssigneeDelegate } from "./assignee-delegate.tsx";
 import { BlockedBadge } from "./blocked-badge.tsx";
 import { ClaimBadge } from "./claim-badge.tsx";
+import { ASSIGNEE_CELL, IssueRow, issueRowHeadings, LABELS_CELL } from "./issue-row.tsx";
 import { RowOpenIn } from "./open-in-button.tsx";
 import { PickBox } from "./pick-box.tsx";
-import { PriorityIcon } from "./priority-icon.tsx";
 import { Progress } from "./progress.tsx";
 import { DropLine, dropLine, useRowDrag } from "./row-drag.tsx";
 import { StatusIcon } from "./status-icon.tsx";
-
-/**
- * The row grid: status, ID, title, priority, labels, assignee, updated. As the list narrows, columns go before the
- * title truncates (SHIP-299.6): the labels below 800 px of list width (the widest column), then the assignee below
- * 640 px; both stay in the detail. Status, ID, title, priority and the updated time always show, and the title keeps
- * at least about 330 px down to the 480 px the pane leaves the list.
- */
-const GRID =
-	"grid grid-cols-[16px_64px_minmax(0,1fr)_16px_152px_104px_44px] @max-[800px]:grid-cols-[16px_64px_minmax(0,1fr)_16px_104px_44px] @max-[640px]:grid-cols-[16px_64px_minmax(0,1fr)_16px_44px] items-center gap-x-3 px-4";
-/** The labels cell and heading: gone below 800 px of list width. */
-const LABELS_CELL = "@max-[800px]:hidden";
-/** The assignee cell and heading: gone below 640 px of list width. */
-const ASSIGNEE_CELL = "@max-[640px]:hidden";
 
 /** What the list says about a file that isn't fine, beside its title. */
 const STATE_TEXT = { ok: null, read_only: "Read-only", invalid: "Invalid" } as const;
@@ -85,8 +71,10 @@ export interface IssueListProps {
 	readonly startAt?: number;
 }
 
-/** A row's height, border included: what the rows not drawn yet keep free (`h-9`). */
+/** A row's height, border included (`h-9`): how many rows fill the view, and a guess when they fold and are taller. */
 const ROW_HEIGHT = 36;
+/** What a row not drawn yet keeps free: its height, folded with one line of title below 560 px of list width. */
+const ROW_SPACE = "[--issue-row:36px] @max-[560px]:[--issue-row:55px]";
 
 /** Wireframe 01's list: one section per status, then a row per issue. Every row is a link to its detail. */
 export function IssueList({
@@ -131,7 +119,7 @@ export function IssueList({
 		>
 			<div
 				className={cn(
-					GRID,
+					issueRowHeadings("list"),
 					"sticky top-0 z-10 h-8 border-b bg-background text-muted-foreground text-xs",
 				)}
 				aria-hidden="true"
@@ -174,11 +162,12 @@ export function IssueList({
 						</h2>
 						<ul
 							aria-label={group.label}
+							className={ROW_SPACE}
 							// The rows still to come keep their place, so the scrollbar and a place gone back to are right.
 							style={
 								drawn === group.issues.length
 									? undefined
-									: { paddingBottom: (group.issues.length - drawn) * ROW_HEIGHT }
+									: { paddingBottom: `calc(${group.issues.length - drawn} * var(--issue-row))` }
 							}
 						>
 							{group.issues.slice(0, drawn).map((issue, index) => {
@@ -275,11 +264,11 @@ const IssueItem = memo(function IssueItem(props: IssueItemProps): ReactElement {
 					checked={picked}
 					shown={props.picking}
 					onPick={(range) => onPick(ref, range)}
-					className="top-[11px] left-px"
+					className="top-[11px] left-[2px]"
 				/>
 			)}
 			<DropLine at={line} />
-			<IssueRow {...props} />
+			<ListRow {...props} />
 			{issue.id === null ? null : (
 				<RowOpenIn
 					project={props.project}
@@ -293,7 +282,7 @@ const IssueItem = memo(function IssueItem(props: IssueItemProps): ReactElement {
 	);
 });
 
-function IssueRow({
+function ListRow({
 	issue,
 	project,
 	scope,
@@ -317,112 +306,110 @@ function IssueRow({
 	const troubled = issue.diagnostics.some((d) => d.severity !== "note");
 	const blockDetail = scope === "blocked" && issue.blocked;
 	return (
-		<Link
-			{...issueTarget(project, scope, ref, savedView)}
-			search
-			state={{ fromList: listKey(project, scope, savedView) }}
-			ref={(element) => rowRef(ref, element)}
-			tabIndex={tabbable ? 0 : -1}
-			aria-current={open ? "page" : undefined}
-			data-issue={ref}
-			data-selected={selected ? "" : undefined}
-			aria-describedby={describedBy}
-			draggable={movable ? false : undefined}
-			data-picked={picked ? "" : undefined}
-			onFocus={() => onFocusRow(ref)}
-			// Shift-click picks every row from the anchor to this one (SHIP-337.10), never opening a window or selecting text.
-			onMouseDown={
-				onPick === undefined
-					? undefined
-					: (event) => {
-							if (event.shiftKey) event.preventDefault();
-						}
+		<IssueRow
+			columns="list"
+			selected={selected}
+			// Picked: the selected row's fill, so its text keeps its contrast; the checked box marks it.
+			filled={open || picked}
+			link={
+				<Link
+					{...issueTarget(project, scope, ref, savedView)}
+					search
+					state={{ fromList: listKey(project, scope, savedView) }}
+					ref={(element: HTMLAnchorElement | null) => rowRef(ref, element)}
+					tabIndex={tabbable ? 0 : -1}
+					aria-current={open ? "page" : undefined}
+					data-issue={ref}
+					data-selected={selected ? "" : undefined}
+					aria-describedby={describedBy}
+					draggable={movable ? false : undefined}
+					data-picked={picked ? "" : undefined}
+					onFocus={() => onFocusRow(ref)}
+					// Shift-click picks every row from the anchor to this one (SHIP-337.10), never opening a window or selecting text.
+					onMouseDown={
+						onPick === undefined
+							? undefined
+							: (event) => {
+									if (event.shiftKey) event.preventDefault();
+								}
+					}
+					onClick={
+						onPick === undefined
+							? undefined
+							: (event) => {
+									if (!event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
+									event.preventDefault();
+									event.currentTarget.focus({ preventScroll: true });
+									onPick(ref, true);
+								}
+					}
+					className={movable ? "select-none" : ""}
+				/>
 			}
-			onClick={
-				onPick === undefined
-					? undefined
-					: (event) => {
-							if (!event.shiftKey || event.metaKey || event.ctrlKey || event.altKey) return;
-							event.preventDefault();
-							event.currentTarget.focus({ preventScroll: true });
-							onPick(ref, true);
-						}
+			icon={<StatusIcon status={issue.status} blocked={issue.blocked} />}
+			id={issue.id ?? "-"}
+			title={issue.title ?? fileName(issue.file)}
+			untitled={issue.title === null}
+			beside={
+				<>
+					{picked ? <span className="sr-only">Selected</span> : null}
+					{stateText !== null || troubled ? (
+						<span
+							className={cn(
+								"flex shrink-0 items-center gap-1 text-xs",
+								stateText === null ? "text-status-progress" : "text-destructive",
+							)}
+							title={issue.diagnostics.map((d) => d.message).join("\n")}
+						>
+							<AlertTriangle className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+							{stateText ?? <span className="sr-only">Has problems</span>}
+						</span>
+					) : null}
+					{issue.blocked ? (
+						<BlockedBadge
+							type={issue.blocked_type}
+							reason={issue.blocked_reason}
+							nextAction={issue.blocked_next_action}
+						/>
+					) : null}
+					{claim === null ? null : <ClaimBadge claim={claim} />}
+					{progress === null ? null : (
+						<Progress checked={progress.checked} total={progress.total} label={progress.full} />
+					)}
+				</>
 			}
-			className={cn(
-				GRID,
-				blockDetail ? "min-h-9 py-1.5" : "h-9",
-				"border-b border-border/60 text-sm outline-none transition-colors duration-100 ease-out",
-				"hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring",
-				(selected || open) && "bg-muted",
-				// Picked: the selected row's background, so its text keeps its contrast; the checked box marks it.
-				picked && "bg-muted",
-				movable && "select-none",
-			)}
-		>
-			<StatusIcon status={issue.status} blocked={issue.blocked} />
-			<span className="truncate font-mono text-muted-foreground text-xs">{issue.id ?? "-"}</span>
-			<span className="flex min-w-0 items-center gap-2">
-				<span className={cn("truncate", issue.title === null && "text-muted-foreground")}>
-					{issue.title ?? fileName(issue.file)}
+			priority={issue.priority}
+			labels={
+				<span className={cn("flex min-w-0 items-center gap-1 overflow-hidden", LABELS_CELL)}>
+					{labels.shown.map((label) => (
+						<span
+							key={label}
+							className="max-w-24 truncate rounded-sm border px-1.5 text-muted-foreground text-xs leading-5"
+						>
+							{label}
+						</span>
+					))}
+					{labels.more > 0 ? (
+						<span
+							className="shrink-0 rounded-sm border px-1 text-muted-foreground text-xs leading-5"
+							title={issue.labels.join(", ")}
+						>
+							+{labels.more}
+						</span>
+					) : null}
 				</span>
-				{picked ? <span className="sr-only">Selected</span> : null}
-				{stateText !== null || troubled ? (
-					<span
-						className={cn(
-							"flex shrink-0 items-center gap-1 text-xs",
-							stateText === null ? "text-status-progress" : "text-destructive",
-						)}
-						title={issue.diagnostics.map((d) => d.message).join("\n")}
-					>
-						<AlertTriangle className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-						{stateText ?? <span className="sr-only">Has problems</span>}
-					</span>
-				) : null}
-				{issue.blocked ? (
-					<BlockedBadge
-						type={issue.blocked_type}
-						reason={issue.blocked_reason}
-						nextAction={issue.blocked_next_action}
-					/>
-				) : null}
-				{claim === null ? null : <ClaimBadge claim={claim} />}
-				{progress === null ? null : (
-					<Progress checked={progress.checked} total={progress.total} label={progress.full} />
-				)}
-			</span>
-			<PriorityIcon priority={issue.priority} />
-			<span className={cn("flex min-w-0 items-center gap-1 overflow-hidden", LABELS_CELL)}>
-				{labels.shown.map((label) => (
-					<span
-						key={label}
-						className="max-w-24 truncate rounded-sm border px-1.5 text-muted-foreground text-xs leading-5"
-					>
-						{label}
-					</span>
-				))}
-				{labels.more > 0 ? (
-					<span
-						className="shrink-0 rounded-sm border px-1 text-muted-foreground text-xs leading-5"
-						title={issue.labels.join(", ")}
-					>
-						+{labels.more}
-					</span>
-				) : null}
-			</span>
-			<AssigneeDelegate
-				assignee={issue.assignee}
-				delegate={issue.delegate}
-				className={ASSIGNEE_CELL}
-			/>
-			<time
-				dateTime={issue.updated_at ?? undefined}
-				title={fullTime(issue.updated_at)}
-				className="text-right font-mono text-muted-foreground text-xs tabular-nums"
-			>
-				{updated}
-			</time>
-			{blockDetail ? <BlockDetail issue={issue} /> : null}
-		</Link>
+			}
+			assignee={
+				<AssigneeDelegate
+					quiet
+					assignee={issue.assignee}
+					delegate={issue.delegate}
+					className={ASSIGNEE_CELL}
+				/>
+			}
+			time={{ at: issue.updated_at, text: updated }}
+			{...(blockDetail ? { below: <BlockDetail issue={issue} /> } : {})}
+		/>
 	);
 }
 
@@ -439,12 +426,12 @@ function BlockDetail({
 	return (
 		<span
 			data-block-detail=""
-			className="col-start-3 col-end-[-1] flex min-w-0 items-baseline gap-4 pb-0.5 text-xs"
+			className="flex min-w-0 flex-1 items-baseline gap-4 pb-0.5 text-xs @max-[560px]:flex-col @max-[560px]:gap-0.5"
 		>
 			<span
 				data-block-reason=""
 				className={cn(
-					"min-w-0 flex-1 truncate",
+					"min-w-0 flex-1 truncate @max-[560px]:line-clamp-2 @max-[560px]:whitespace-normal",
 					issue.blocked_reason === null ? missing : "text-foreground/80",
 				)}
 				title={issue.blocked_reason ?? undefined}
@@ -453,7 +440,7 @@ function BlockDetail({
 			</span>
 			<span
 				data-block-next=""
-				className="min-w-0 max-w-[45%] truncate text-muted-foreground"
+				className="min-w-0 max-w-[45%] truncate text-muted-foreground @max-[560px]:line-clamp-2 @max-[560px]:max-w-full @max-[560px]:whitespace-normal"
 				title={issue.blocked_next_action ?? undefined}
 			>
 				Next:{" "}
@@ -478,7 +465,7 @@ export function IssueListSkeleton(): ReactElement {
 			{["a", "b", "c", "d", "e", "f"].map((key) => (
 				<div key={key} className="flex h-9 items-center gap-3">
 					<span className="size-3.5 rounded-full bg-muted" />
-					<span className="h-3 w-14 rounded-sm bg-muted" />
+					<span className="h-3 w-20 rounded-sm bg-muted" />
 					<span className="h-3 flex-1 rounded-sm bg-muted motion-safe:animate-pulse" />
 				</div>
 			))}

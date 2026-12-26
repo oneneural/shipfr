@@ -1123,17 +1123,17 @@ export function ProjectIssues({
 					className={cn("flex min-h-0 flex-1 flex-col", pageOpen && "invisible")}
 				>
 					<ViewHeader
-						trail={savedView === undefined ? [name, label] : [name, "Views", label]}
+						trail={savedView === undefined ? [name] : [name, "Views"]}
 						title={
 							<span
-								className="flex items-baseline gap-2"
+								className="flex min-w-0 items-baseline gap-2"
 								title={isHiddenPath(project.path) ? undefined : project.path}
 								data-view-title={savedView === undefined ? scope : "saved"}
 								{...(saved === undefined ? {} : { "data-saved-view": viewRef(saved) ?? "" })}
 							>
-								{label}
+								<span className="truncate">{label}</span>
 								{scopeTotal === undefined || noBacklog ? null : (
-									<span className="whitespace-nowrap font-normal text-muted-foreground text-sm tabular-nums">
+									<span className="min-w-0 shrink-[10000] truncate font-normal text-muted-foreground text-sm tabular-nums">
 										{isFiltered(filter)
 											? `${shownCount} of ${issueCountLabel(scopeTotal)}`
 											: issueCountLabel(scopeTotal)}
@@ -1141,20 +1141,21 @@ export function ProjectIssues({
 								)}
 							</span>
 						}
+						action={
+							creatable ? (
+								<Button
+									size="sm"
+									variant="outline"
+									data-new-issue=""
+									onClick={() => setCreating((now) => now ?? createIn)}
+								>
+									<Plus aria-hidden="true" strokeWidth={1.5} />
+									New issue
+									<Kbd className="@max-[640px]/header:hidden">C</Kbd>
+								</Button>
+							) : null
+						}
 					>
-						{creatable ? (
-							<Button
-								size="sm"
-								variant="outline"
-								data-new-issue=""
-								onClick={() => setCreating((now) => now ?? createIn)}
-								className="order-last ml-auto"
-							>
-								<Plus aria-hidden="true" strokeWidth={1.5} />
-								New issue
-								<Kbd className="@max-[640px]/header:hidden">C</Kbd>
-							</Button>
-						) : null}
 						{!hasIssues || scope !== "all" ? null : (
 							<LayoutSwitch layout={shownAs} onChange={chooseLayout} />
 						)}
@@ -1570,7 +1571,12 @@ function UndoButtons({
 		{ direction: "redo", name: "Redo", what: redo },
 	] as const;
 	return (
-		<fieldset aria-label="Undo and redo" data-undo-buttons="" className="flex items-center">
+		<fieldset
+			aria-label="Undo and redo"
+			data-undo-buttons=""
+			// First where the header's controls scroll sideways, so they are in view without scrolling to them.
+			className="flex items-center @max-[500px]/header:order-first"
+		>
 			{buttons.map(({ direction, name, what }) => {
 				const Icon = UNDO_ICON[direction];
 				const label = what === null ? `Nothing to ${direction}` : `${name} ${what}`;

@@ -5,7 +5,6 @@ import type { ReactElement, ReactNode } from "react";
 import { agentsQuery } from "../api.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
 import { EMPTY_LINK } from "../components/empty-state.tsx";
-import { PriorityIcon } from "../components/priority-icon.tsx";
 import { StatusIcon } from "../components/status-icon.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
 import {
@@ -79,8 +78,8 @@ export function Home(): ReactElement | null {
 
 	return (
 		<>
-			<ViewHeader trail={["Workspace", "Home"]} title={<span data-view-title="">Home</span>} />
-			<div className="min-h-0 flex-1 overflow-y-auto pt-2" data-home="">
+			<ViewHeader trail={["Workspace"]} title={<span data-view-title="">Home</span>} />
+			<div className="@container min-h-0 flex-1 overflow-y-auto pt-2" data-home="">
 				<WorkSection
 					id="attention"
 					title="Needs attention"
@@ -215,15 +214,16 @@ function AttentionRow({ item, ...row }: { item: AttentionItem } & RowProps): Rea
 				title={item.issue.title ?? item.issue.file}
 				project={item.project}
 				detail={
-					<span className="inline-flex items-center gap-1.5">
+					<span className="flex min-w-0 items-center gap-1.5">
 						<Icon
 							className="size-3.5 shrink-0"
 							strokeWidth={1.5}
 							aria-label={KIND_LABEL[item.kind]}
 						/>
-						{item.detail}
+						<span className="truncate">{item.detail}</span>
 					</span>
 				}
+				priority={item.issue.priority}
 				time={item.at}
 				data={{ "data-attention": item.kind }}
 			/>
@@ -241,7 +241,7 @@ function ReadyRowView({ row, ...props }: { row: ReadyRow } & RowProps): ReactEle
 				id={row.issue.id}
 				title={row.issue.title}
 				project={row.project}
-				extra={<PriorityIcon priority={row.issue.priority} />}
+				priority={row.issue.priority}
 				time={null}
 				data={{ "data-ready": row.issue.id }}
 			/>
@@ -259,7 +259,7 @@ function RecentRow({ row, ...props }: { row: IssueRow } & RowProps): ReactElemen
 				id={row.issue.id}
 				title={row.issue.title ?? row.issue.file}
 				project={row.project}
-				extra={<PriorityIcon priority={row.issue.priority} />}
+				priority={row.issue.priority}
 				time={row.issue.updated_at}
 				data={{ "data-recent": row.issue.id ?? row.issue.file }}
 			/>

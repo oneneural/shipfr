@@ -87,24 +87,22 @@ export function AgentsView({ project }: { project: ProjectListItem | null }): Re
 	return (
 		<>
 			<ViewHeader
-				trail={
-					project === null ? ["Workspace", "Agents"] : ["Workspace", projectName(project), "Agents"]
-				}
+				trail={[project === null ? "Workspace" : projectName(project)]}
 				title={<span data-view-title="">Agents</span>}
-			>
-				<div className="flex-1" />
-				{project === null ? null : (
-					<button
-						type="button"
-						data-reset-claims-open=""
-						title={`End every live claim in ${projectRef(project)}, as \`shipfr project reset-claims\` does`}
-						onClick={() => setResetting(true)}
-						className="flex h-7 items-center rounded-sm border px-2.5 text-sm outline-none transition-colors duration-100 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 focus-visible:outline-solid"
-					>
-						Reset claims…
-					</button>
-				)}
-			</ViewHeader>
+				action={
+					project === null ? null : (
+						<button
+							type="button"
+							data-reset-claims-open=""
+							title={`End every live claim in ${projectRef(project)}, as \`shipfr project reset-claims\` does`}
+							onClick={() => setResetting(true)}
+							className="flex h-7 items-center rounded-sm border px-2.5 text-sm outline-none transition-colors duration-100 hover:bg-muted focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 focus-visible:outline-solid"
+						>
+							Reset claims…
+						</button>
+					)
+				}
+			/>
 			<div
 				className="@container/agents min-h-0 flex-1 overflow-y-auto px-6 pt-4 pb-8"
 				data-agents-view=""

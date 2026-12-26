@@ -135,14 +135,8 @@ export function ProjectDocs({
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
 			<ViewHeader
-				trail={
-					links
-						? [name, "Docs", "Broken links"]
-						: open === undefined
-							? [name, "Docs"]
-							: [name, "Docs", open.title]
-				}
-				title="Docs"
+				trail={links || open !== undefined ? [name, "Docs"] : [name]}
+				title={links ? "Broken links" : (open?.title ?? "Docs")}
 			/>
 			{list.isError ? (
 				<div role="alert" className="px-6 py-6">
@@ -264,7 +258,7 @@ function Decisions({
 									title={`${record.title}\n${record.path}`}
 									className={cn(
 										"flex w-full min-w-0 flex-col gap-0.5 rounded-sm px-2 py-1.5 text-left transition-colors duration-100 ease-out hover:bg-muted/70",
-										current ? "bg-muted text-foreground" : "text-foreground/85",
+										current ? "item-highlight text-foreground" : "text-foreground/85",
 									)}
 								>
 									<span className="flex items-center gap-2">
@@ -538,7 +532,9 @@ function DocTree({
 											title={`${document.title}\n${document.path}\nArchived ${document.archived_at}`}
 											className={cn(
 												ROW,
-												current ? "bg-muted font-medium text-foreground" : "text-muted-foreground",
+												current
+													? "item-highlight font-medium text-foreground"
+													: "text-muted-foreground",
 											)}
 										>
 											<FileText
@@ -588,7 +584,7 @@ function TreeNode({
 					title={node.title === node.name ? node.path : `${node.title}\n${node.path}`}
 					className={cn(
 						ROW,
-						current ? "bg-muted font-medium text-foreground" : "text-foreground/85",
+						current ? "item-highlight font-medium text-foreground" : "text-foreground/85",
 					)}
 				>
 					<FileText

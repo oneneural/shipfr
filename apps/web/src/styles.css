@@ -36,6 +36,8 @@
 	--accent-foreground: var(--foreground);
 	--border: oklch(0 0 0 / 8%);
 	--input: oklch(0 0 0 / 12%);
+	/* The edge of a text field (SHIP-433.1): at least 3:1 on what a field sits on (WCAG 1.4.11), where --input is 1.3:1. */
+	--field: oklch(0.6 0.012 128);
 	--primary: oklch(0.46 0.12 132);
 	--primary-foreground: oklch(1 0 0);
 	--ring: var(--primary);
@@ -82,6 +84,7 @@
 	--muted-foreground: oklch(0.7 0.015 125);
 	--border: oklch(1 0 0 / 8%);
 	--input: oklch(1 0 0 / 12%);
+	--field: oklch(0.53 0.012 128);
 	--primary: oklch(0.913 0.18 124);
 	--primary-foreground: oklch(0.202 0.017 129);
 	--destructive: oklch(0.65 0.2 25);
@@ -118,6 +121,7 @@
 	--color-accent-foreground: var(--accent-foreground);
 	--color-border: var(--border);
 	--color-input: var(--input);
+	--color-field: var(--field);
 	--color-primary: var(--primary);
 	--color-primary-foreground: var(--primary-foreground);
 	--color-ring: var(--ring);
@@ -159,12 +163,6 @@
 }
 
 /*
- * The item the arrows reach in a menu, picker or the palette (DESIGN.md, Components): the quiet --muted fill and a
- * 2 px --highlight bar at its inline start, inset 6 px top and bottom, like the table of contents' current section.
- * Drawn over the item's padding, so nothing moves. Use it behind the item's own state, as
- * `data-highlighted:item-highlight` or `aria-selected:item-highlight`.
- */
-/*
  * A list's row out of view (SHIP-410.1): the browser leaves its contents unstyled and undrawn until it nears the view.
  * Its text is still there for find in page, screen readers and focus. Only for rows of exactly this height: a guess that
  * is off moves what is in view as rows are drawn, so the board's cards don't use it. While a row holds focus or shows
@@ -172,12 +170,19 @@
  */
 @utility skip-row {
 	content-visibility: auto;
-	contain-intrinsic-size: auto 36px;
+	contain-intrinsic-size: auto var(--issue-row, 36px);
 	&:focus-within,
 	&[data-drop] {
 		content-visibility: visible;
 	}
 }
+/*
+ * Where you are (DESIGN.md, Components): the item the arrows reach in a menu, picker or the palette, a list's selected
+ * row, and the current entry of the sidebar. The quiet --muted fill and a
+ * 2 px --highlight bar at its inline start, inset 6 px top and bottom, like the table of contents' current section.
+ * Drawn over the item's padding, so nothing moves. Use it behind the item's own state, as
+ * `data-highlighted:item-highlight` or `aria-selected:item-highlight`.
+ */
 @utility item-highlight {
 	position: relative;
 	background-color: var(--color-muted);

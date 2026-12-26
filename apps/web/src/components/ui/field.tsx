@@ -3,7 +3,7 @@ import { CodedText, Hint } from "../hint.tsx";
 
 /** A form's text input. */
 export const INPUT =
-	"h-8 w-full rounded-sm border border-input bg-background px-2.5 text-sm outline-none transition-colors duration-100 placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring/40 aria-invalid:border-destructive";
+	"h-8 w-full rounded-sm border border-field bg-background px-2.5 text-sm outline-none transition-colors duration-100 placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring/40 aria-invalid:border-destructive";
 
 /** A labelled field, with its note, or the problem with what is typed and what to do. */
 export function Field({

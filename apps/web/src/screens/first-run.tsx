@@ -14,10 +14,7 @@ import { ViewHeader } from "../components/view-header.tsx";
 export function FirstRun(): ReactElement {
 	return (
 		<>
-			<ViewHeader
-				trail={["Workspace", "Projects"]}
-				title={<span data-view-title="">Projects</span>}
-			/>
+			<ViewHeader trail={["Workspace"]} title={<span data-view-title="">Projects</span>} />
 			<EmptyState
 				name="first-run"
 				data-first-run=""

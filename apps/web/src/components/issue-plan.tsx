@@ -199,7 +199,7 @@ export function IssuePlanReview({
 										required
 										value={reason}
 										onChange={(event) => setReason(event.target.value.replace(/[\r\n]+/g, " "))}
-										className="h-8 rounded-sm border border-input bg-background px-2 text-sm focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 focus-visible:outline-solid"
+										className="h-8 rounded-sm border border-field bg-background px-2 text-sm focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 focus-visible:outline-solid"
 									/>
 								</label>
 							) : null}

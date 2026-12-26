@@ -4,15 +4,18 @@ import { cn } from "../lib/cn.ts";
 
 /**
  * The assignee, and beside it the agent profile the work is delegated to (ADR 0029): the person stays accountable, the
- * profile does the work. The list's rows and the board's cards show it; the whole pair is in the title.
+ * profile does the work. The issue rows and the board's cards show it; the whole pair is in the title. `quiet`, a row's
+ * cell, leaves no one empty and says "Unassigned" to screen readers only (SHIP-433.1).
  */
 export function AssigneeDelegate({
 	assignee,
 	delegate,
+	quiet = false,
 	className,
 }: {
 	assignee: string | null;
 	delegate: string | null;
+	quiet?: boolean;
 	className?: string;
 }): ReactElement {
 	const title =
@@ -22,7 +25,11 @@ export function AssigneeDelegate({
 	return (
 		<span className={cn("flex min-w-0 items-center gap-1", className)} title={title}>
 			<span
-				className={cn("truncate", assignee === null ? "text-muted-foreground" : "text-foreground")}
+				className={cn(
+					"truncate",
+					assignee === null ? "text-muted-foreground" : "text-foreground",
+					quiet && assignee === null && "sr-only",
+				)}
 			>
 				{assignee ?? "Unassigned"}
 			</span>

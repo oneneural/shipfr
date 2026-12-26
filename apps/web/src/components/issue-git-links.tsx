@@ -47,7 +47,7 @@ import { fieldsText, typedIn, useUnsaved } from "../unsaved.ts";
 import { Button } from "./ui/button.tsx";
 
 const INPUT =
-	"h-7 min-w-0 rounded-sm border border-input bg-background px-2 text-sm focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 focus-visible:outline-solid";
+	"h-7 min-w-0 rounded-sm border border-field bg-background px-2 text-sm focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 focus-visible:outline-solid";
 
 const PLACEHOLDER: Readonly<Record<GitLinkKind, string>> = {
 	branch: "atl-42-share-links",
