@@ -4,7 +4,7 @@ import type {
 	BackupLinkLeaving,
 	BackupList,
 } from "@shipfr/contracts";
-import { exportSkipText, ROLE_NOUN } from "./export.ts";
+import { ROLE_NOUN, skippedLines } from "./export.ts";
 import { columns, count, type HumanContext, labelled, shortRevision, tilde } from "./format.ts";
 
 // Human output of `backup create` and `backup list` (ADR 0032): what a backup holds, where it went, the links that
@@ -62,7 +62,7 @@ export function backupCreated(result: BackupCreated, ctx: HumanContext): string 
 	];
 	if (result.skipped.length > 0) {
 		lines.push("", `Skipped (${result.skipped.length})`);
-		lines.push(...columns(result.skipped.map((s) => [`  ${s.path}`, exportSkipText(s)])));
+		lines.push(...skippedLines(result.skipped));
 	}
 	if (result.links_leaving.length > 0) {
 		lines.push("", `Links leaving the backup (${result.links_leaving.length})`);

@@ -18,6 +18,7 @@ import {
 	type Outcome,
 } from "@shipfr/contracts";
 import { parseSource } from "@shipfr/markdown";
+import { hasGitSegment, UNRESTORABLE_BACKUP_HINT } from "./backup-names.ts";
 import { isMarkdownName } from "./doc-paths.ts";
 import { compare, digestOf, shipfrRole } from "./export-archive.ts";
 import { isImageName } from "./images.ts";
@@ -90,7 +91,10 @@ export function invalidBackup<T>(
 		"restore.invalid_backup",
 		`${backup} isn't a backup ShipFR can restore: ${message}. Nothing was written.`,
 		{
-			hint: "Restore another backup, or make a new one with `shipfr backup create` on the machine that has the project.",
+			hint:
+				problem === "git_folder"
+					? UNRESTORABLE_BACKUP_HINT
+					: "Restore another backup, or make a new one with `shipfr backup create` on the machine that has the project.",
 			details: { reason, path, problem, ...extra },
 		},
 	);
@@ -576,17 +580,6 @@ const EXECUTION_UID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]
 
 /** An execution's file, as ShipFR writes them: `.shipfr/executions/<name>.md`, a name of safe characters. */
 const EXECUTION_FILE = /^\.shipfr\/executions\/[A-Za-z0-9][A-Za-z0-9._-]{0,200}\.md$/;
-
-/**
- * A Git folder at any depth, as a volume may read a name: `.git` in any case, with an NTFS stream suffix
- * (`.git::$INDEX_ALLOCATION`) or the trailing dots or spaces Windows drops, or a short name `GIT~1`.
- */
-function hasGitSegment(path: string): boolean {
-	return path.split("/").some((segment) => {
-		const name = (segment.split(":")[0] ?? "").replace(/[. ]+$/, "").toLowerCase();
-		return name === ".git" || /^git~\d+$/.test(name);
-	});
-}
 
 /**
  * Why a content file is one `backup create` never writes, or null (ADR 0032, step 1): the descriptor and the records

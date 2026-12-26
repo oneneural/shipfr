@@ -72,7 +72,20 @@ export type ExportSkipReason =
 	/** It couldn't be opened, such as for want of permission. */
 	| "unreadable"
 	/** A backup only: its name in the zip is longer than a restore reads (`BACKUP_NAME_MAX_BYTES` and the rest). */
-	| "name_too_long";
+	| "name_too_long"
+	/** A backup only: a restore refuses its name, such as one with a backslash, a control character or a byte order mark. */
+	| "name_not_restorable";
+
+/** What makes a restore refuse a name in a backup's zip (`restore.invalid_backup`'s `problem`, SHIP-493). */
+export type BackupNameProblem =
+	| "name_too_long"
+	| "backslash"
+	| "absolute"
+	| "control_character"
+	| "byte_order_mark"
+	| "dot_segment"
+	| "empty_segment"
+	| "git_folder";
 
 export interface ExportSkipped {
 	readonly path: string;
@@ -80,6 +93,8 @@ export interface ExportSkipped {
 	/** For `too_large`: the limit it is over, `image_bytes` or `asset_bytes`, and its value (ADR 0033). */
 	readonly limit?: "image_bytes" | "asset_bytes";
 	readonly max?: number;
+	/** For `name_not_restorable`: what a restore refuses in the name. */
+	readonly problem?: BackupNameProblem;
 }
 
 /** What an archive never holds, always listed in the manifest with why. */

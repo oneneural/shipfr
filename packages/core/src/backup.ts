@@ -22,6 +22,7 @@ import {
 	type ProjectDetail,
 } from "@shipfr/contracts";
 import { parseSource } from "@shipfr/markdown";
+import { entryNameProblem } from "./backup-names.ts";
 import {
 	type ContentPlan,
 	changedError,
@@ -34,6 +35,7 @@ import {
 	inShipfrFolder,
 	type Planned,
 	planContent,
+	rootName,
 	writeContent,
 } from "./export-archive.ts";
 import { auditLinks } from "./link-audit.ts";
@@ -112,6 +114,8 @@ export async function createBackup(
 ): Promise<Outcome<BackupCreated>> {
 	const readable = checkProjectReadable(project);
 	if (!readable.ok) return readable;
+	const named = checkRootName(project);
+	if (!named.ok) return named;
 	const { backup } = ports;
 
 	// `--output` first, so an existing file or a folder that can't be written fails before any file is read.
@@ -138,6 +142,24 @@ export async function createBackup(
 		if (opened !== null) await opened.opened.sink.abort();
 		throw error;
 	}
+}
+
+/**
+ * The project folder's own name is every entry's first folder in the zip, so one a restore refuses can't be left out as
+ * a file is: the backup is refused before anything is written, rather than made under a name the person never gave.
+ */
+function checkRootName(project: ProjectDetail): Outcome<null> {
+	const root = rootName(project.path);
+	const problem = entryNameProblem(`${root}/`);
+	if (problem === null) return success(null);
+	return failure(
+		"invalid_input",
+		`No backup was made: the project's folder is named ${JSON.stringify(root)}, a name a restore refuses, because in the backup it ${problem.why}.`,
+		{
+			hint: "Rename the folder, run `shipfr project relocate` in it, and make the backup again.",
+			details: { path: project.path, problem: problem.problem },
+		},
+	);
 }
 
 /** Where a backup goes: an opened file and its path. */
