@@ -21,6 +21,7 @@ import {
 	type SettingsShow,
 	type ShipfrApi,
 	type ShipfrError,
+	type ShowImageInput,
 	WEB_KEY_ROUTE,
 	withNextStep,
 } from "@shipfr/contracts";
@@ -33,6 +34,7 @@ import { compressAnswer } from "./compress.ts";
 import { createEventLog, type EventLog } from "./event-log.ts";
 import { DEFAULT_HEARTBEAT_MS, eventStream } from "./event-stream.ts";
 import { isLocalPeer, isLoopbackPeer, isOwnAddress, unmapped } from "./network.ts";
+import { type FromOffMachine, fromOffMachine } from "./off-machine.ts";
 import {
 	type ConnectionEnds,
 	createOwnerCheck,
@@ -198,8 +200,13 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 	 * a peer that isn't this machine's loopback. Such a page is told no place on this machine (`forOffLoopback`). Off
 	 * the network every peer is loopback; a token call is told what it asks.
 	 */
-	const offLoopback = (c: Context): boolean =>
-		vias.get(c) === "browser" && options.network !== undefined && !isLoopbackPeer(peerOf(c));
+	const offLoopback = (c: Context): boolean => vias.get(c) === "browser" && offMachine(c);
+	/**
+	 * Whether a call, a page's or a token's, is from another machine: with the network setting on, from any peer but
+	 * this machine's loopback, its own network address included. Such a call names no place here (`fromOffMachine`).
+	 */
+	const offMachine = (c: Context): boolean =>
+		options.network !== undefined && !isLoopbackPeer(peerOf(c));
 	/** The data folder and the home, for every answer's words. */
 	const own = [options.places?.dataFolder, options.places?.home].filter(
 		(place): place is string => place !== undefined && place !== "",
@@ -308,7 +315,7 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		// machine is the owner's: without it (Windows, or a UID the process can't tell) a page gets the command instead.
 		const local = LOCAL_ONLY.get(`${c.req.method} ${c.req.path}`);
 		if (local !== undefined) {
-			if (options.network !== undefined && !isLoopbackPeer(peerOf(c))) {
+			if (offMachine(c)) {
 				return refuse(c, 403, "local_only", local.offLoopback, local.hint);
 			}
 			if (local.owner && ownerCheck === undefined) {
@@ -542,6 +549,12 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 					}),
 				);
 			}
+			// From another machine: its project by key or UID, and no place here, told by the text before anything is
+			// looked up (SHIP-515).
+			const judged = offMachine(c)
+				? fromOffMachine(method, parsed.data)
+				: { ok: true as const, input: parsed.data };
+			if (!judged.ok) return refuseSent(c, judged);
 			const browser = vias.get(c) === "browser";
 			// A page adds a folder that already holds a project, never writes a descriptor into one (ADR 0034).
 			if (
@@ -606,10 +619,10 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 				);
 			}
 			const input = browser
-				? asBrowser(method, parsed.data, options.user, offLoopback(c))
+				? asBrowser(method, judged.input, options.user, offLoopback(c))
 				: isElicited(via)
-					? asElicited(parsed.data, options.user)
-					: parsed.data;
+					? asElicited(judged.input, options.user)
+					: judged.input;
 			// Checked once the body is read, so a refused call's connection closes cleanly. A stopping service runs no
 			// call, so a client that gets no answer from a clean stop knows its call never ran (SHIP-326).
 			if (options.calls?.begin() === false) {
@@ -674,11 +687,16 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 				),
 			);
 		}
-		const read = await images.readImage({
+		const input: ShowImageInput = {
 			scope: { cwd: "/", project },
 			src,
 			...(document === undefined ? {} : { document }),
-		});
+		};
+		const judged = offMachine(c)
+			? fromOffMachine("showImage", input)
+			: { ok: true as const, input };
+		if (!judged.ok) return refuseSent(c, judged);
+		const read = await images.readImage(judged.input as ShowImageInput);
 		if (!read.ok) return answer(c, await shown(c, read));
 		const { bytes, type } = read.value;
 		return c.body(bytes as Uint8Array<ArrayBuffer>, 200, {
@@ -904,6 +922,28 @@ function refuse(
 	hint = "Run `shipfr service status`; clients read the address and token from the service's record. In a browser, open the address `shipfr open` shows.",
 ): Response {
 	return answer(c, fail("service.refused", message, { reason }, hint), status);
+}
+
+/** A call from another machine refused for what it sent (`fromOffMachine`); the answer never repeats it. */
+function refuseSent(c: Context, sent: Extract<FromOffMachine, { ok: false }>): Response {
+	if (sent.refused === "path") {
+		return answer(
+			c,
+			fail(
+				"invalid_input",
+				`From another machine, \`${sent.field}\` is a path inside the project: relative, with no \`..\`, no backslash or drive, and no name Windows keeps for a device. Nothing was looked up.`,
+				{ field: sent.field, reason: "path" },
+				"Give the path relative to the project's folder, with `/` between folders.",
+			),
+		);
+	}
+	return refuse(
+		c,
+		403,
+		"local_only",
+		`\`${sent.field}\` names a place on the machine ShipFR runs on, so only a call from that machine may send it. Nothing was looked up.`,
+		"Run the command on the machine ShipFR runs on.",
+	);
 }
 
 /**

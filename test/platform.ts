@@ -53,6 +53,8 @@ export const PLATFORM_AREAS: readonly {
 			"packages/core/test/scope-paths.test.ts",
 			"packages/core/test/windows-names.test.ts",
 			"packages/service/test/paths.test.ts",
+			"packages/service/test/off-machine.test.ts",
+			"apps/shipfr/test/off-machine.test.ts",
 			"apps/shipfr/test/project-add.test.ts",
 			"apps/shipfr/test/project-relocate.test.ts",
 			"apps/shipfr/test/home.test.ts",

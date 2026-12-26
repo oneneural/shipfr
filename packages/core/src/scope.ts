@@ -1,4 +1,10 @@
-import type { Outcome, ProjectDetail, Scope, ShipfrError } from "@shipfr/contracts";
+import {
+	NO_CALLER_FOLDER,
+	type Outcome,
+	type ProjectDetail,
+	type Scope,
+	type ShipfrError,
+} from "@shipfr/contracts";
 import { bindHint, inBinding } from "./bound-folder.ts";
 import { failure, success } from "./outcome.ts";
 import { pathsOf } from "./paths.ts";
@@ -22,6 +28,8 @@ const KEY_ANY_CASE = /^[A-Za-z][A-Za-z0-9]{1,9}$/;
  *   project (ADR 0034); the outcome's `checkout` is the attached folder.
  * - Otherwise a folder in a repository a project binds, inside its `path_base`, is that project (ADR 0016); the
  *   outcome's `binding` names the binding and the work tree. A folder in Git that reaches none is told to bind it.
+ * - A caller with no folder here (`NO_CALLER_FOLDER`) finds a project by its UID or key only. Anything else gets one
+ *   answer, made without touching the disk, so it never tells which folders this machine has.
  */
 export async function resolveProject(
 	scope: Scope,
@@ -30,30 +38,18 @@ export async function resolveProject(
 	git: GitReader,
 ): Promise<Outcome<ProjectDetail>> {
 	const { cwd, project: ref } = scope;
+	const named = ref === undefined ? null : byName(projects, ref);
+	if (named !== null) return named;
+	if (cwd === NO_CALLER_FOLDER) {
+		return failure("not_found.project", "No registered project has that key or UID.", {
+			hint: "From another machine, name a registered project by its key or its UID.",
+		});
+	}
 	if (ref !== undefined) {
 		if (UID_ANY_CASE.test(ref)) {
-			const found = projects.find((p) => p.uid === ref.toLowerCase());
-			return found === undefined
-				? failure("not_found.project", `No registered project has the UID ${ref}.`, {
-						hint: "Run `shipfr project list` to see the registered projects.",
-					})
-				: success(found);
-		}
-		if (KEY_ANY_CASE.test(ref)) {
-			const matches = projects.filter((p) => p.key?.toUpperCase() === ref.toUpperCase());
-			if (matches.length === 1 && matches[0] !== undefined) return success(matches[0]);
-			if (matches.length > 1) {
-				return failure(
-					"scope.ambiguous",
-					`${matches.length} registered projects use the key ${ref.toUpperCase()}: ${matches.map((p) => p.path).join(", ")}.`,
-					{
-						hint: "Pass the project's path or UID to --project instead.",
-						details: {
-							candidates: matches.map(({ uid, key, name, path }) => ({ uid, key, name, path })),
-						},
-					},
-				);
-			}
+			return failure("not_found.project", `No registered project has the UID ${ref}.`, {
+				hint: "Run `shipfr project list` to see the registered projects.",
+			});
 		}
 		const folder = await content.resolveDirectory(cwd, ref);
 		const found = folder === null ? null : await inFolder(projects, folder, content, git);
@@ -125,6 +121,28 @@ export async function resolveProject(
 				: "Run the command inside a project folder, pass --project, or register one with `shipfr project add`.",
 		details: { cwd },
 	});
+}
+
+/** The registered project a UID or a key names, or that several have the key; null when none has it. */
+function byName(projects: readonly ProjectDetail[], ref: string): Outcome<ProjectDetail> | null {
+	if (UID_ANY_CASE.test(ref)) {
+		const found = projects.find((p) => p.uid === ref.toLowerCase());
+		return found === undefined ? null : success(found);
+	}
+	if (!KEY_ANY_CASE.test(ref)) return null;
+	const matches = projects.filter((p) => p.key?.toUpperCase() === ref.toUpperCase());
+	if (matches.length === 1 && matches[0] !== undefined) return success(matches[0]);
+	if (matches.length === 0) return null;
+	return failure(
+		"scope.ambiguous",
+		`${matches.length} registered projects use the key ${ref.toUpperCase()}: ${matches.map((p) => p.path).join(", ")}.`,
+		{
+			hint: "Pass the project's path or UID to --project instead.",
+			details: {
+				candidates: matches.map(({ uid, key, name, path }) => ({ uid, key, name, path })),
+			},
+		},
+	);
 }
 
 function reached(found: Extract<InFolder, { kind: "project" }>): Outcome<ProjectDetail> {

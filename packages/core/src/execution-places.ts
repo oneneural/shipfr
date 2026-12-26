@@ -9,6 +9,7 @@ import {
 	type ExecutionIsolation,
 	type ExecutionRunner,
 	type ExecutionWorkspaceInput,
+	NO_CALLER_FOLDER,
 	type Outcome,
 	type ProjectDetail,
 } from "@shipfr/contracts";
@@ -174,6 +175,8 @@ export async function readPlace(
 	const explicit = input.checkout === true;
 	if (input.read === "never" || (input.read === "checkout" && !explicit)) return success(NOTHING);
 	const folder = input.folder ?? callerFolder;
+	// A caller on another machine has no checkout here to read.
+	if (folder === NO_CALLER_FOLDER) return success(NOTHING);
 	const read = await git.checkout(folder, null);
 	if (read.kind === "checkout") {
 		// A diff that failed leaves the entry without Base and Paths: the caller hears why.

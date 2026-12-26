@@ -232,6 +232,12 @@ export type Outcome<T> =
 	  }
 	| { readonly ok: false; readonly error: ShipfrError };
 
+/**
+ * A `cwd` for a caller with no folder on this machine: a call the service gets from another one. Such a scope finds a
+ * registered project by its key or UID only, no folder is looked up for it, and there is no checkout to read.
+ */
+export const NO_CALLER_FOLDER = "";
+
 /** Where a command runs, and the project the caller named, if any (`--project`: a key, a UID or a path). */
 export interface Scope {
 	readonly cwd: string;
