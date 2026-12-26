@@ -35,6 +35,7 @@ If you deleted the folder already, get it back from Git or a backup first: ShipF
 - Fixed: `shipfr import backlog-md` brings in the finished tasks that Backlog.md moved to `completed/`, each with its own status, dates and links.
 - Fixed: the dry run, the import and `--verify` name every file and folder the Backlog.md import doesn't read, such as `archive/docs/`. `--verify` finds a difference (exit 5) while one of them holds Markdown, a `README.md` of yours included, so it no longer says that nothing was lost when something was left out.
 - Fixed: in a document you edit, ⌘↵ (Ctrl+Enter) no longer deletes the selected text when the first selected line is blank.
+- Fixed: when you close the keyboard shortcuts you opened from the Help menu, the keyboard's focus goes back to Help. Before, it was lost, so you had to find your place again.
 
 ## 0.13.0-beta.6 (2026-12-26)
 
