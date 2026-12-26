@@ -29,20 +29,24 @@ export function ProjectChangelog({ project }: { project: ProjectListItem }): Rea
 	const issueRefs = useIssueRefs(shown, project.uid);
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
-			<ViewHeader trail={[name, "Changelog"]} title="Changelog">
-				{changelog === undefined ? null : (
-					<span className="text-muted-foreground text-sm">
-						{changelog.releases.length === 1
-							? "1 release"
-							: `${changelog.releases.length} releases`}
-					</span>
-				)}
-				<div className="ml-auto">
-					{changelog === undefined || changelog.releases.length === 0 ? null : (
+			<ViewHeader
+				trail={[name]}
+				title="Changelog"
+				note={
+					changelog === undefined ? null : (
+						<span className="shrink-0 text-muted-foreground text-sm">
+							{changelog.releases.length === 1
+								? "1 release"
+								: `${changelog.releases.length} releases`}
+						</span>
+					)
+				}
+				action={
+					changelog === undefined || changelog.releases.length === 0 ? null : (
 						<CopyMarkdown markdown={changelog.markdown} />
-					)}
-				</div>
-			</ViewHeader>
+					)
+				}
+			/>
 			<div className="min-h-0 flex-1 overflow-y-auto">
 				<div className="mx-auto flex max-w-[880px] flex-col gap-6 px-8 pt-6 pb-12">
 					{query.isError ? (

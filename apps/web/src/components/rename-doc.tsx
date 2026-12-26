@@ -160,7 +160,7 @@ export function RenameDocDialog({
 							void plan();
 						}
 					}}
-					className="w-full rounded-sm border border-input bg-background px-2 py-1.5 font-mono text-[13px] outline-none focus-visible:border-ring"
+					className="w-full rounded-sm border border-field bg-background px-2 py-1.5 font-mono text-[13px] outline-none focus-visible:border-ring"
 				/>
 				{shown === null ? null : <PlanView plan={shown} />}
 				{breaking ? (

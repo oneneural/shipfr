@@ -56,7 +56,7 @@ export function InboxView({ params }: { params: InboxParams }): ReactElement | n
 	return (
 		<>
 			<ViewHeader
-				trail={["Workspace", "Inbox"]}
+				trail={["Workspace"]}
 				title={
 					<span data-view-title="">
 						Inbox{" "}
@@ -68,7 +68,6 @@ export function InboxView({ params }: { params: InboxParams }): ReactElement | n
 					</span>
 				}
 			>
-				<div className="flex-1" />
 				<Choice
 					label="Requests"
 					items={[

@@ -5,7 +5,6 @@ import { type FormEvent, type ReactElement, useState } from "react";
 import { agentsQuery } from "../api.ts";
 import { ClaimBadge } from "../components/claim-badge.tsx";
 import { EMPTY_LINK, EmptyState } from "../components/empty-state.tsx";
-import { PriorityIcon } from "../components/priority-icon.tsx";
 import { StatusIcon } from "../components/status-icon.tsx";
 import { Button } from "../components/ui/button.tsx";
 import {
@@ -59,7 +58,7 @@ export function MyWork(): ReactElement | null {
 	return (
 		<>
 			<ViewHeader
-				trail={["Workspace", "My work"]}
+				trail={["Workspace"]}
 				title={
 					<span data-view-title="">
 						My work{" "}
@@ -68,16 +67,14 @@ export function MyWork(): ReactElement | null {
 						) : null}
 					</span>
 				}
-			>
-				<div className="flex-1" />
-				<NamesPicker me={me} across={across} />
-			</ViewHeader>
-			<div className="min-h-0 flex-1 overflow-y-auto pt-2" data-my-work="">
+				action={<NamesPicker me={me} across={across} />}
+			/>
+			<div className="@container min-h-0 flex-1 overflow-y-auto pt-2" data-my-work="">
 				{across.unavailable.length === 0 ? null : (
 					<div
 						role="note"
 						data-unavailable=""
-						className="mx-6 mb-4 flex items-start gap-2 rounded-md border border-destructive/40 px-3 py-2 text-sm"
+						className="mx-4 mb-4 flex items-start gap-2 rounded-md border border-destructive/40 px-3 py-2 text-sm"
 					>
 						<AlertTriangle
 							className="mt-0.5 size-4 shrink-0 text-destructive"
@@ -103,7 +100,7 @@ export function MyWork(): ReactElement | null {
 					</div>
 				)}
 				{me.length === 0 ? (
-					<div data-my-work-empty="names" className="px-6 py-4 text-sm">
+					<div data-my-work-empty="names" className="px-4 py-4 text-sm">
 						<p className="text-muted-foreground">
 							You haven't said who you are yet, so ShipFR can't tell which work is yours. Choose the
 							names you go by: the name issues are assigned to, the name you claim as, and your
@@ -113,7 +110,7 @@ export function MyWork(): ReactElement | null {
 						<NameChoices me={me} names={usedNames(across)} className="mt-4" />
 					</div>
 				) : settled && total === 0 ? (
-					<div className="px-6 py-4">
+					<div className="px-4 py-4">
 						<EmptyState
 							name="my-work"
 							data-my-work-empty="none"
@@ -150,12 +147,8 @@ export function MyWork(): ReactElement | null {
 											id={row.issue.id}
 											title={row.issue.title ?? row.issue.file}
 											project={row.project}
-											extra={
-												<>
-													{claim === null ? null : <ClaimBadge claim={claim} />}
-													<PriorityIcon priority={row.issue.priority} />
-												</>
-											}
+											{...(claim === null ? {} : { beside: <ClaimBadge claim={claim} /> })}
+											priority={row.issue.priority}
 											time={row.issue.updated_at}
 											data={{ "data-work": row.issue.id ?? row.issue.file, "data-mine": row.mine }}
 										/>
@@ -204,7 +197,7 @@ function NamesPicker({
 				aria-label={me.length === 0 ? "Choose who you are" : `You are ${me.join(", ")}; change`}
 			>
 				<UserRound strokeWidth={1.5} aria-hidden="true" />
-				<span className="max-w-64 truncate">
+				<span className="max-w-64 truncate max-sm:max-w-28">
 					{me.length === 0 ? "You are…" : `You are ${me.join(", ")}`}
 				</span>
 			</PopoverTrigger>
@@ -240,7 +233,7 @@ function NamesPicker({
 						placeholder="Add a name"
 						aria-label="Add a name"
 						autoComplete="off"
-						className="h-7 min-w-0 flex-1 rounded-sm border border-input bg-background px-2 text-sm outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+						className="h-7 min-w-0 flex-1 rounded-sm border border-field bg-background px-2 text-sm outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
 					/>
 					<Button size="sm" type="submit" disabled={typed.trim() === ""}>
 						Add
@@ -325,7 +318,7 @@ function NameChoices({
 					placeholder="Or type a name"
 					aria-label="Add a name"
 					autoComplete="off"
-					className="h-7 min-w-0 flex-1 rounded-sm border border-input bg-background px-2 text-sm outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+					className="h-7 min-w-0 flex-1 rounded-sm border border-field bg-background px-2 text-sm outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
 				/>
 				<Button size="sm" type="submit" disabled={typed.trim() === ""}>
 					Add

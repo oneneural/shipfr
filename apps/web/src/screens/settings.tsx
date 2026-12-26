@@ -85,14 +85,15 @@ export function SettingsView({ projectRef: ref }: { projectRef: string | null })
 	const { data } = useQuery(projectsQuery);
 	const projects = data?.projects ?? [];
 	const project = ref === null ? undefined : findProject(projects, ref);
-	const title =
-		ref === null ? "Workspace" : project === undefined ? "No such project" : projectName(project);
 	return (
 		<div
 			className="flex min-h-0 flex-1 flex-col"
 			data-settings={ref === null ? "workspace" : "project"}
 		>
-			<ViewHeader trail={["Settings", title]} title="Settings" />
+			<ViewHeader
+				trail={[project === undefined ? "Workspace" : projectName(project)]}
+				title="Settings"
+			/>
 			<div className="@container/settings flex min-h-0 flex-1">
 				<SectionList projects={projects} current={ref === null ? null : (project?.uid ?? ref)} />
 				<div
@@ -179,7 +180,7 @@ function SectionLink({
 			aria-current={active ? "page" : undefined}
 			className={cn(
 				"flex h-8 min-w-0 items-center gap-2 rounded-sm px-2 text-foreground/85 text-sm outline-none transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring",
-				active && "bg-muted font-medium text-foreground",
+				active && "item-highlight font-medium text-foreground",
 			)}
 		>
 			{children}

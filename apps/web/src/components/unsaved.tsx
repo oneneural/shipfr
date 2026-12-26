@@ -215,7 +215,7 @@ function UnsavedText({ what, text }: { what: string; text: string }): ReactEleme
 						aria-label={what}
 						value={text}
 						rows={4}
-						className="w-full rounded-sm border border-input bg-background p-2 font-mono text-xs"
+						className="w-full rounded-sm border border-field bg-background p-2 font-mono text-xs"
 					/>
 				</>
 			) : null}

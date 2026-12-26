@@ -6,6 +6,7 @@ import type { ReactElement, ReactNode } from "react";
 import { issuesQuery, milestonesQuery, projectQuery } from "../api.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
 import { EMPTY_LINK, EmptyButtons, EmptyState } from "../components/empty-state.tsx";
+import { IssueRow, PLAN_ROWS } from "../components/issue-row.tsx";
 import { MachinePath } from "../components/machine-path.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { CurrentMark, MilestoneIcon } from "../components/milestone-mark.tsx";
@@ -44,12 +45,18 @@ export function ProjectOverview({ project }: { project: ProjectListItem }): Reac
 	const state = STATE_LABEL[project.state];
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
-			<ViewHeader trail={[name, "Overview"]} title={name}>
-				{project.key === null ? null : (
-					<span className="font-mono text-muted-foreground text-sm">{project.key}</span>
-				)}
-				{state === null ? null : <span className="text-destructive text-sm">{state}</span>}
-			</ViewHeader>
+			<ViewHeader
+				trail={[name]}
+				title="Overview"
+				note={
+					<>
+						{project.key === null ? null : (
+							<span className="font-mono text-muted-foreground text-sm">{project.key}</span>
+						)}
+						{state === null ? null : <span className="text-destructive text-sm">{state}</span>}
+					</>
+				}
+			/>
 			<div className="min-h-0 flex-1 overflow-y-auto">
 				<div className="mx-auto flex max-w-[880px] flex-col gap-8 px-8 pt-6 pb-12">
 					<Problems diagnostics={project.diagnostics} />
@@ -491,47 +498,31 @@ function ProgressList({
 			{issues.length === 0 ? (
 				<p className="text-muted-foreground text-sm">{empty}</p>
 			) : (
-				<ul aria-labelledby={id} className="-mx-2 flex flex-col">
+				<ul aria-labelledby={id} className={PLAN_ROWS}>
 					{issues.map((issue) => {
 						const target = issue.id ?? issue.uid;
-						const cells = (
-							<>
-								<StatusIcon status={issue.status} blocked={issue.blocked} />
-								<span className="w-20 shrink-0 truncate font-mono text-muted-foreground text-xs tabular-nums">
-									{issue.id ?? ""}
-								</span>
-								<span
-									className={cn(
-										"min-w-0 flex-1 truncate",
-										issue.title === null && "text-muted-foreground",
-									)}
-								>
-									{issue.title ?? fileName(issue.file)}
-								</span>
-								<span className="w-16 shrink-0 text-right text-muted-foreground text-xs tabular-nums">
-									{issue.updated_at === null ? null : (
-										<time dateTime={issue.updated_at} title={fullTime(issue.updated_at)}>
-											{relativeTime(issue.updated_at, now)}
-										</time>
-									)}
-								</span>
-							</>
-						);
-						const row = "flex h-9 items-center gap-3 rounded-sm px-2 text-sm";
 						return (
 							<li key={issue.uid ?? issue.file}>
-								{target === null ? (
-									<div className={row}>{cells}</div>
-								) : (
-									<Link
-										to="/projects/$ref/issues/$issue"
-										params={{ ref, issue: target }}
-										data-progress-row={target}
-										className={cn(row, ROW_LINK)}
-									>
-										{cells}
-									</Link>
-								)}
+								<IssueRow
+									columns="changes"
+									link={
+										target === null ? (
+											<div />
+										) : (
+											<Link
+												to="/projects/$ref/issues/$issue"
+												params={{ ref, issue: target }}
+												data-progress-row={target}
+											/>
+										)
+									}
+									icon={<StatusIcon status={issue.status} blocked={issue.blocked} />}
+									id={issue.id}
+									title={issue.title ?? fileName(issue.file)}
+									untitled={issue.title === null}
+									priority={issue.priority}
+									time={{ at: issue.updated_at, text: relativeTime(issue.updated_at, now) }}
+								/>
 							</li>
 						);
 					})}
