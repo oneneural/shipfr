@@ -15,6 +15,7 @@ import { INDEX_FILE } from "./index-store.ts";
 import { createServiceSettings } from "./registry.ts";
 import { REVIEW_KEY_FILE } from "./review-key.ts";
 import { RUNTIME_FILE } from "./runtime-store.ts";
+import { STALE_LOCKS_FILE } from "./stale-locks.ts";
 
 // What `shipfr diagnostics` reads of the data folder (ADR 0033, SHIP-346.6). Each file is looked at with lstat and
 // never followed; a credential is never opened; a SQLite file is opened read-only, never created; nothing is written.
@@ -37,6 +38,7 @@ export const DIAGNOSTICS_DATA_FILES: readonly {
 	{ name: "service/service.lock", credential: false },
 	{ name: "service/service.log", credential: false },
 	{ name: "locks/", credential: false },
+	{ name: STALE_LOCKS_FILE, credential: false },
 	{ name: `${REVIEW_KEYS_FOLDER}/`, credential: false },
 	{ name: `${BACKUPS_FOLDER}/`, credential: false },
 ];

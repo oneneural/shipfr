@@ -98,6 +98,7 @@ export {
 	stoppedCleanly,
 } from "./service-files.ts";
 export { createSiteFolderWriter, type SiteFolderOptions } from "./site-folder.ts";
+export { STALE_LOCKS_FILE } from "./stale-locks.ts";
 export { createTrustedKeys } from "./trusted-keys.ts";
 export {
 	type DocumentsHint,

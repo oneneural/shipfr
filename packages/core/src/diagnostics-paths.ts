@@ -62,6 +62,7 @@ const DATA_NAMES = new Set([
 	"service.lock",
 	"service.log",
 	"locks",
+	"stale-locks.sqlite",
 	"review-keys",
 	"backups",
 ]);

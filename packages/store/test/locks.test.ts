@@ -19,7 +19,7 @@ import { holdFile, NO_HELD_FILES } from "../../../test/held-file.ts";
 import { skipped } from "../../../test/skips.ts";
 import { spawns } from "../../../test/timeouts.ts";
 import { type FileOps, plainFileOps } from "../src/file-ops.ts";
-import { createFileProjectLocks } from "../src/index.ts";
+import { createFileProjectLocks, STALE_LOCKS_FILE } from "../src/index.ts";
 import { tempFolder } from "./temp.ts";
 
 // SHIP-364.4 (ADR 0036, locking): a project lock left by a process that was killed is broken by the next write; a
@@ -113,7 +113,8 @@ describe("a project lock and its holder", spawns, () => {
 			async () => "written",
 		);
 		expect(result).toBe("written");
-		expect(readdirSync(folder)).toStrictEqual([]);
+		// The empty file dead locks are removed under stays (dead-locks.test.ts).
+		expect(readdirSync(folder)).toStrictEqual([STALE_LOCKS_FILE]);
 	});
 
 	it("never breaks another host's lock, even when its pid is gone here", async () => {
