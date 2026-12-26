@@ -32,7 +32,7 @@ import { BROWSER_ROUTES, LOCAL_ONLY } from "./browser-routes.ts";
 import { compressAnswer } from "./compress.ts";
 import { createEventLog, type EventLog } from "./event-log.ts";
 import { DEFAULT_HEARTBEAT_MS, eventStream } from "./event-stream.ts";
-import { isLocalPeer, isLoopbackPeer } from "./network.ts";
+import { isLocalPeer, isLoopbackPeer, isOwnAddress, unmapped } from "./network.ts";
 import {
 	type ConnectionEnds,
 	createOwnerCheck,
@@ -97,8 +97,13 @@ export interface ServiceAppOptions {
 	/**
 	 * Set when the service listens on the local network (ADR 0022): it also answers requests for `addresses()` (this
 	 * machine's own IPv4 addresses) on its port, from a peer on this machine or a private network. None: 127.0.0.1 only.
+	 * `isOwn` says whether a peer's address that `addresses()` leaves out is this machine's all the same (`isOwnAddress`
+	 * by default; tests fake it).
 	 */
-	readonly network?: { readonly addresses: () => readonly string[] };
+	readonly network?: {
+		readonly addresses: () => readonly string[];
+		readonly isOwn?: (peer: string, service: string) => Promise<boolean>;
+	};
 	/**
 	 * The OS user the service runs as, by UID (ADR 0033): every connection from this machine must come from them. Read
 	 * in `apps/shipfr/src/bin.ts` and passed in. On Windows `ownerAccount` names them instead. Neither (a UID the
@@ -171,7 +176,7 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		options.ownerCheck ??
 		createOwnerCheck({ uid: options.ownerUid, account: options.ownerAccount });
 	// One answer per connection: a browser's keep-alive connection is checked once, not on every request.
-	const owners = new WeakMap<NodeSocket, Promise<OwnerAnswer>>();
+	const callers = new WeakMap<NodeSocket, Promise<OwnerAnswer | { readonly kind: "elsewhere" }>>();
 	// A failed check is logged once per cause, so a refused flood doesn't fill the log.
 	const failures = new Set<string>();
 	const log: LogSink = options.log ?? (() => undefined);
@@ -214,25 +219,47 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		const listed = await api.listProjects().catch(() => undefined);
 		return forOffLoopback(value, [...own, ...(listed?.ok === true ? placesIn(listed.value) : [])]);
 	};
-	/** Whether a connection's other end is the owner: asked once per socket, fail closed (ADR 0033). */
-	const isOwner = async (
+	/**
+	 * Whether a connection comes from this machine, whatever address of it the caller chose. With the network setting
+	 * off always, since the service listens on 127.0.0.1 only: a program here may call that from any of the machine's
+	 * addresses. A peer that can't be told (no socket, or one reset before its ends were kept) counts as this machine.
+	 */
+	const isThisMachine = async (ends: OwnerConnection | undefined): Promise<boolean> => {
+		const { network } = options;
+		if (network === undefined || ends?.remoteAddress === undefined) return true;
+		if (isLoopbackPeer(ends.remoteAddress)) return true;
+		const peer = unmapped(ends.remoteAddress);
+		if (network.addresses().includes(peer)) return true;
+		return await (network.isOwn ?? isOwnAddress)(peer, unmapped(ends.localAddress ?? "127.0.0.1"));
+	};
+	/** Who a connection is from: another machine, or on this one whoever its owner check says. */
+	const judge = async (
+		check: OwnerCheck,
+		ends: OwnerConnection,
+	): Promise<OwnerAnswer | { readonly kind: "elsewhere" }> => {
+		try {
+			return (await isThisMachine(ends)) ? await check(ends) : { kind: "elsewhere" };
+		} catch (error) {
+			return { kind: "failed", cause: error instanceof Error ? error.message : String(error) };
+		}
+	};
+	/**
+	 * Whether a connection may call the service: another machine's (which ADR 0022's rules judge), or the owner's. Asked
+	 * once per socket, fail closed (ADR 0033).
+	 */
+	const mayCall = async (
 		socket: NodeSocket | undefined,
 		ends: OwnerConnection | undefined,
 	): Promise<boolean> => {
 		if (ownerCheck === undefined) return true;
-		let answer: Promise<OwnerAnswer> | undefined;
+		let answer: ReturnType<typeof judge> | undefined;
 		if (socket === undefined || ends === undefined) {
 			answer = Promise.resolve({ kind: "failed", cause: "the request came on no socket" });
 		} else {
-			answer = owners.get(socket);
+			answer = callers.get(socket);
 			if (answer === undefined) {
-				answer = ownerCheck(ends).catch(
-					(error: unknown): OwnerAnswer => ({
-						kind: "failed",
-						cause: error instanceof Error ? error.message : String(error),
-					}),
-				);
-				owners.set(socket, answer);
+				answer = judge(ownerCheck, ends);
+				callers.set(socket, answer);
 			}
 		}
 		const found = await answer;
@@ -240,7 +267,7 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 			failures.add(found.cause);
 			log("owner", `check failed: ${found.cause}`);
 		}
-		return found.kind === "owner";
+		return found.kind === "owner" || found.kind === "elsewhere";
 	};
 
 	/**
@@ -336,8 +363,7 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		const host = new URL(c.req.url).host;
 		const origin = c.req.header("origin");
 		const { network } = options;
-		// On the network, every request's peer is checked first, whatever Host it names (ADR 0022). Off it, the
-		// service listens on 127.0.0.1 only, so every peer is this machine.
+		// On the network, every request's peer is checked first, whatever Host it names (ADR 0022).
 		const socket = (c.env as NodeBindings | undefined)?.incoming?.socket;
 		const ends = socket === undefined ? undefined : endsOf(socket);
 		const peer = ends?.remoteAddress;
@@ -349,14 +375,9 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 				`The service answers only this machine and private network addresses, not ${peer ?? "an unknown peer"}.`,
 			);
 		}
-		// A connection from this machine (loopback, or one of its own network addresses) must be the owner's, with the
-		// token or without, for the API and the pages alike (ADR 0033). Another machine keeps ADR 0022's rules. A peer
-		// that can't be told (no socket, or one reset before its ends were kept) is checked, and so refused.
-		if (
-			ownerCheck !== undefined &&
-			(peer === undefined || isThisMachine(peer, network)) &&
-			!(await isOwner(socket, ends))
-		) {
+		// A connection from this machine must be the owner's, with the token or without, for the API and the pages alike
+		// (ADR 0033). Another machine keeps ADR 0022's rules.
+		if (!(await mayCall(socket, ends))) {
 			return refuse(
 				c,
 				403,
@@ -883,17 +904,6 @@ function refuse(
 	hint = "Run `shipfr service status`; clients read the address and token from the service's record. In a browser, open the address `shipfr open` shows.",
 ): Response {
 	return answer(c, fail("service.refused", message, { reason }, hint), status);
-}
-
-/** Whether a peer is this machine: loopback, or (on the network) one of its own addresses. */
-function isThisMachine(
-	peer: string | undefined,
-	network: { readonly addresses: () => readonly string[] } | undefined,
-): boolean {
-	if (isLoopbackPeer(peer)) return true;
-	if (network === undefined || peer === undefined) return false;
-	const address = peer.startsWith("::ffff:") ? peer.slice(7) : peer;
-	return network.addresses().includes(address);
 }
 
 /**

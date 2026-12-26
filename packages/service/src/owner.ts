@@ -139,35 +139,42 @@ export function procOwnerCheck(
 			}
 			tables.push(["tcp6", hex6(peer6, little), hex6(service6, little)]);
 		}
-		for (const [name, peerHex, serviceHex] of tables) {
-			let text: string;
-			try {
-				text = await read(name);
-			} catch (error) {
-				// No IPv6 on this machine: no tcp6 table, so no IPv6 socket either.
-				if (name === "tcp6" && errorCode(error) === "ENOENT") continue;
-				return {
-					kind: "failed",
-					cause: `can't read /proc/net/${name} (${errorCode(error) ?? "error"})`,
-				};
+		const look = async (): Promise<number | OwnerAnswer> => {
+			for (const [name, peerHex, serviceHex] of tables) {
+				let text: string;
+				try {
+					text = await read(name);
+				} catch (error) {
+					// No IPv6 on this machine: no tcp6 table, so no IPv6 socket either.
+					if (name === "tcp6" && errorCode(error) === "ENOENT") continue;
+					return {
+						kind: "failed",
+						cause: `can't read /proc/net/${name} (${errorCode(error) ?? "error"})`,
+					};
+				}
+				const uid = socketUid(
+					text,
+					`${peerHex}:${port4(ends.peerPort)}`,
+					`${serviceHex}:${port4(ends.servicePort)}`,
+				);
+				if (uid !== undefined) return uid;
 			}
-			const uid = socketUid(
-				text,
-				`${peerHex}:${port4(ends.peerPort)}`,
-				`${serviceHex}:${port4(ends.servicePort)}`,
-			);
-			if (uid !== undefined) return uid === ownerUid ? { kind: "owner" } : { kind: "other" };
-		}
-		return { kind: "failed", cause: "no socket row for the connection" };
+			return { kind: "failed", cause: "no socket row for the connection" };
+		};
+		let found = await look();
+		// The kernel before 6.17 reads a row's UID and its inode one after the other, so a socket closed in between shows
+		// UID 0 beside its old inode. A closed socket has none from then on: root's is believed when a second look agrees.
+		if (found === 0 && ownerUid === 0) found = await look();
+		if (typeof found !== "number") return found;
+		return found === ownerUid ? { kind: "owner" } : { kind: "other" };
 	};
 }
 
-/** TCP's TIME_WAIT state in `/proc/net/tcp`: a closed socket the kernel keeps, owned by no one (UID 0). */
-const TIME_WAIT = "06";
-
 /**
  * The `uid` column of the row of a `/proc/net/tcp` or `tcp6` text whose local and remote addresses are these
- * (`0100007F:C350`), skipping a TIME_WAIT row; undefined when there is none. A row is
+ * (`0100007F:C350`); undefined when there is none. A socket no process holds any more (closed, whatever its state,
+ * TIME_WAIT included) has inode 0, and the kernel writes its UID as 0 unless it still knows whose it was: such a row
+ * of UID 0 is no one's, never root's, and is skipped. A row is
  * `sl local remote st tx_queue:rx_queue tr:tm->when retrnsmt uid timeout inode ...`. One string search per row found,
  * not a parse of every row, so 5,000 sockets cost one scan of the text.
  */
@@ -177,11 +184,12 @@ export function socketUid(text: string, local: string, remote: string): number |
 	while (at !== -1) {
 		const start = at + needle.length;
 		const end = text.indexOf("\n", start);
-		const [state, , , , uid] = text
+		const [, , , , uid, , inode] = text
 			.slice(start, end === -1 ? undefined : end)
 			.trim()
 			.split(/\s+/);
-		if (state !== TIME_WAIT && uid !== undefined && /^\d+$/.test(uid)) return Number(uid);
+		const held = Number(inode) > 0;
+		if (uid !== undefined && /^\d+$/.test(uid) && (held || Number(uid) !== 0)) return Number(uid);
 		at = text.indexOf(needle, start);
 	}
 	return undefined;
@@ -201,7 +209,7 @@ export type LsofRunner = (args: readonly string[]) => Promise<LsofResult>;
  * macOS: `lsof -nP -a -u <owner> -iTCP@<peer>:<port> -F n` lists the owner's TCP sockets with the peer's address and
  * port at either end. Without root lsof shows only the owner's own processes, so another user's socket is not
  * listed. The service's own socket is listed too (its remote end is the peer), so only a row whose local end is the
- * peer's counts. Exit 1 with no output means none was found.
+ * peer's and whose remote end is the service's counts. Exit 1 with no output means none was found.
  */
 export function lsofOwnerCheck(
 	ownerUid: number,
@@ -212,6 +220,7 @@ export function lsofOwnerCheck(
 		const ends = endsOf(connection);
 		if (ends === undefined) return { kind: "failed", cause: "the connection has no address" };
 		const peer = lsofHost(unmapped(ends.peer));
+		const service = `${lsofHost(unmapped(ends.service))}:${ends.servicePort}`;
 		const result = await run([
 			"-nP",
 			"-a",
@@ -229,7 +238,7 @@ export function lsofOwnerCheck(
 			case "error":
 				return { kind: "failed", cause: `lsof failed (${result.message})` };
 			default:
-				if (lsofHolds(result.stdout, `${peer}:${ends.peerPort}`)) return { kind: "owner" };
+				if (lsofHolds(result.stdout, `${peer}:${ends.peerPort}`, service)) return { kind: "owner" };
 				if (result.code === 0 || (result.code === 1 && result.stdout.trim() === "")) {
 					return { kind: "other" };
 				}
@@ -239,17 +248,22 @@ export function lsofOwnerCheck(
 }
 
 /**
- * Whether `lsof -F n` output has a socket whose local end is `local` (`127.0.0.1:51234` or `[::1]:51234`). An IPv6
- * socket connected to an IPv4 address is printed mapped (`[::ffff:127.0.0.1]:51234`), and is the same end.
+ * Whether `lsof -F n` output has the socket whose local end is `local` (`127.0.0.1:51234` or `[::1]:51234`) and whose
+ * remote end is `remote`. An IPv6 socket connected to an IPv4 address is printed mapped
+ * (`[::ffff:127.0.0.1]:51234`), and is the same end.
  */
-export function lsofHolds(stdout: string, local: string): boolean {
-	for (const line of stdout.split("\n")) {
-		if (!line.startsWith("n")) continue;
-		const [from = ""] = line.slice(1).trim().split("->");
-		const mapped = /^\[::ffff:(\d+\.\d+\.\d+\.\d+)\](:\d+)$/i.exec(from);
-		if ((mapped === null ? from : `${mapped[1]}${mapped[2]}`) === local) return true;
-	}
-	return false;
+export function lsofHolds(stdout: string, local: string, remote: string): boolean {
+	return stdout.split("\n").some((line) => {
+		if (!line.startsWith("n")) return false;
+		const [from = "", to = ""] = line.slice(1).trim().split("->").map(plainEnd);
+		return from === local && to === remote;
+	});
+}
+
+/** An end as lsof prints it, a mapped IPv4 address as the plain one. */
+function plainEnd(end: string): string {
+	const mapped = /^\[::ffff:(\d+\.\d+\.\d+\.\d+)\](:\d+)$/i.exec(end);
+	return mapped === null ? end : `${mapped[1]}${mapped[2]}`;
 }
 
 function runLsof(timeoutMs: number): LsofRunner {

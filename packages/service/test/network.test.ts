@@ -1,3 +1,4 @@
+import { networkInterfaces } from "node:os";
 import {
 	API_ROUTES,
 	EVENTS_ROUTE,
@@ -11,7 +12,7 @@ import {
 	type ShipfrApi,
 } from "@shipfr/contracts";
 import { describe, expect, it, vi } from "vitest";
-import { createServiceApp, isLocalPeer, isLoopbackPeer } from "../src/index.ts";
+import { createServiceApp, isLocalPeer, isLoopbackPeer, isOwnAddress } from "../src/index.ts";
 
 // ADR 0022: with the network setting on, the service also answers for this machine's own addresses on its port, from
 // peers on this machine or a private network, and every other host, origin and peer is refused as before. A browser
@@ -140,6 +141,51 @@ describe("isLocalPeer", () => {
 		[undefined, false],
 	])("%s is %s", (address, local) => {
 		expect(isLocalPeer(address)).toBe(local);
+	});
+});
+
+describe("isOwnAddress", () => {
+	// 203.0.113.0/24 is kept for documentation (RFC 5737), so no machine has an address in it.
+	const ELSEWHERE = "203.0.113.9";
+	const listed = Object.values(networkInterfaces())
+		.flat()
+		.filter((i) => i !== undefined && i.family === "IPv4")
+		.map((i) => i?.address ?? "");
+
+	it("knows this machine's addresses from another's by asking the system", async () => {
+		for (const address of ["127.0.0.1", ...listed]) {
+			expect(await isOwnAddress(address, "127.0.0.1"), address).toBe(true);
+		}
+		expect(await isOwnAddress(ELSEWHERE, "127.0.0.1")).toBe(false);
+	});
+
+	it("counts an address the system can't answer for as this machine's, so its owner is checked", async () => {
+		// An IPv6 address, which an IPv4 socket can't be asked about.
+		expect(await isOwnAddress("::1", "127.0.0.1")).toBe(true);
+	});
+
+	it("where a program may bind any address, asks whether it could call from it", async () => {
+		// `ip_nonlocal_bind`, a Linux setting: a bind says nothing, a connect from the address does.
+		const asked: string[][] = [];
+		const anyBind = {
+			bind: async () => true,
+			reaches: async (address: string, service: string) => {
+				asked.push([address, service]);
+				return address === HERE;
+			},
+			bindsAny: async () => true,
+		};
+		expect(await isOwnAddress(HERE, "192.168.1.21", anyBind)).toBe(true);
+		expect(await isOwnAddress(PEER, "192.168.1.21", anyBind)).toBe(false);
+		expect(asked).toStrictEqual([
+			[HERE, "192.168.1.21"],
+			[PEER, "192.168.1.21"],
+		]);
+		// Everywhere else the bind is the answer.
+		expect(
+			await isOwnAddress(PEER, "192.168.1.21", { ...anyBind, bindsAny: async () => false }),
+		).toBe(true);
+		expect(asked).toHaveLength(2);
 	});
 });
 

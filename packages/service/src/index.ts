@@ -10,7 +10,14 @@ export {
 	type Subscription,
 } from "./event-log.ts";
 export { DEFAULT_HEARTBEAT_MS } from "./event-stream.ts";
-export { ANY_IPV4, isLocalPeer, isLoopbackPeer, machineAddresses } from "./network.ts";
+export {
+	type AddressProbe,
+	ANY_IPV4,
+	isLocalPeer,
+	isLoopbackPeer,
+	isOwnAddress,
+	machineAddresses,
+} from "./network.ts";
 export {
 	type ConnectionEnds,
 	createConnectionEnds,
