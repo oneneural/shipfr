@@ -33,7 +33,7 @@ A version without a pre-release part (`1.0.0`) needs the maintainers' agreement 
 
 ### 1. Prepare the pull request
 
-- **The version.** Set `version` in `apps/shipfr/package.json` (for example `0.13.0-beta.5`, [versions](#versions)) and run `pnpm install` so the lockfile agrees.
+- **The version.** Set `version` in `apps/shipfr/package.json` (for example `0.13.0-beta.6`, [versions](#versions)) and run `pnpm install` so the lockfile agrees.
   Update the release's own case in `apps/shipfr/test/release-tag.test.ts` (it accepts this tag and refuses the previous one).
   `git grep -nF '<previous version>'` lists the other places that name it, such as the README's install steps, the issue templates and the site's install page: update those that mean the current release.
 - **The changelog.** In [CHANGELOG.md](../CHANGELOG.md), move the entries this version ships from Unreleased under its new heading, `## <version> (<date>)`. The site publishes only the release sections.
@@ -354,7 +354,7 @@ The CI and Release workflows run `pnpm build:web` before the pack, and `pnpm bui
 
 ### Check a downloaded tarball
 
-`release:smoke` takes an optional path, so it also checks a downloaded tarball: `node apps/shipfr/scripts/smoke.ts ~/Downloads/shipfr-0.13.0-beta.5.tgz`.
+`release:smoke` takes an optional path, so it also checks a downloaded tarball: `node apps/shipfr/scripts/smoke.ts ~/Downloads/shipfr-0.13.0-beta.6.tgz`.
 It needs only Node and npm, and this checkout, for its fixtures and `playwright-core` (`pnpm install`).
 It uses a temporary HOME, npm prefix, npm cache and `SHIPFR_HOME`, a dead registry address and npm's offline mode, and removes them when it passes.
 

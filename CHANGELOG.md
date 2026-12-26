@@ -4,11 +4,23 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## Unreleased
 
+## 0.13.0-beta.6 (2026-12-26)
+
+**At this upgrade,** if you have 0.13.0-beta.5, your agents keep working. Run `npm install -g @oneneural/shipfr`, and leave them and your open pages as they are:
+
+- An agent session that is open goes on with its claim, with the older service and then with the newer one.
+- The next agent session replaces the older service once no agent holds a claim. To have the fixes at once, run `shipfr service stop`, then `shipfr service start`: the claims stay. If a program such as systemd runs your service, restart it there instead.
+- An open page of the web app keeps what you typed, and says when ShipFR was updated so you can reload it.
+
+If you have 0.13.0-beta.4 or earlier, stop the service and restart your agents once, as [the upgrade steps](https://shipfr.dev/docs/install/#upgrade-or-remove-it) say.
+
+**Update soon** if you open the board from another machine on your network, or if you answer your agent's questions in the web inbox or a terminal. The fixes below say why.
+
 - Fixed: you can answer your agent's question in the web inbox and in a terminal when the agent runs from the entry `shipfr mcp setup` writes. That entry gives the agent no name of its own, so it asks under your user name, and your answer was refused as its own. The entries you have work after the update, with or without `--agent`. An answer under the asker's name now says that it is a person's, and the agent still can't answer its own question through MCP or without a terminal ([waiting for an answer](https://shipfr.dev/docs/connect-an-agent/#waiting-for-an-answer)).
-- Fixed: a note, plan or summary can start with a code block. ShipFR put the date and your name in front of its first line, so the block came apart and the rest of the issue became code: its acceptance criteria were gone from `issue show` and no longer stopped a move to Review. The date and name now go on a line of their own above a text that starts with a code block, a list, a table, a quote or a heading; any other note is written as before. If an issue lost its criteria this way, move the opening ``` of that note to the start of a line of its own, in an editor ([notes](https://shipfr.dev/docs/issues/#notes-and-comments)).
-- Fixed: `shipfr issue note --set`, and `issue_section` over MCP, no longer delete the sections after one that holds a code block that is never closed. Such a write, and a note there, is refused with the line of the block, so you can close it first.
-- Fixed: criteria can't be hidden by the text above them. `shipfr issue create` with criteria, or in a project with a Definition of Done, refuses a body whose code block is never closed, and an import reports such an issue before it writes anything. `shipfr release changelog` closes a code block that a release's notes leave open, so the older releases stay readable.
 - Fixed: the board opened from another machine on your network does again what it does on your own: approve a plan or ask for changes, record evidence, withdraw a control, drag an issue or a milestone, link a branch or a pull request, save a view, search by kind and filter Activity. In 0.13.0-beta.5 these were refused there with "names a place on the machine ShipFR runs on". A program of yours that calls the API from another machine can send these fields again too ([what it may send](packages/service/docs/http-api.md#what-another-machine-may-send)).
+- Fixed: a note, plan or summary can start with a code block. ShipFR put the date and your name in front of its first line, so the block came apart and the rest of the issue became code: its acceptance criteria were gone from `issue show` and no longer stopped a move to Review. The date and name now go on a line of their own above a text that starts with a code block, a list, a table, a quote or a heading. If an issue lost its criteria this way, move the opening ``` of that note to the start of a line of its own, in an editor ([notes](https://shipfr.dev/docs/issues/#notes-and-comments)).
+- Fixed: a code block that is never closed can't cost an issue its other sections. `shipfr issue note --set`, and `issue_section` over MCP, deleted the sections after it. Such a write, and a note there, is now refused with the line of the block, so you can close it first. `shipfr issue create` refuses a body that would hide its criteria this way, and an import reports such an issue before it writes anything.
+- Fixed: `shipfr release changelog` closes a code block that a release's notes leave open, so the older releases stay readable.
 
 ## 0.13.0-beta.5 (2026-12-26)
 
