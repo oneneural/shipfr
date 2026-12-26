@@ -817,7 +817,8 @@ export interface ShipfrApi {
 	/**
 	 * Answers a request (ADR 0029): its resolution file, created under a fixed name, so the first answer wins and a
 	 * second is `request.resolved`. A request changed since it was shown is `conflict.stale_revision`; an `answer_by:
-	 * person` request needs a person's surface (`request.person_required`); the asker can't answer its own.
+	 * person` request needs a person's surface (`request.person_required`); the asker can't
+	 * answer its own from any other (`request.own_request`).
 	 */
 	answerRequest(input: AnswerRequestInput): Promise<Outcome<RequestResolve>>;
 	/** Withdraws a request (ADR 0029): by its asker, or by a person dismissing it; written as an answer is. */

@@ -90,7 +90,7 @@ export function isPersonVia(via: string | null | undefined): boolean {
 }
 
 /** Whether `via` is MCP elicitation's (ADR 0029, call 3): `elicitation`, or `elicitation <client>`. */
-export function isElicitedVia(via: string | null | undefined): boolean {
+function isElicitedVia(via: string | null | undefined): boolean {
 	return via === "elicitation" || (via?.startsWith("elicitation ") ?? false);
 }
 
@@ -100,6 +100,23 @@ export function sameAsker(
 	b: { readonly actor: string | null; readonly agent: string | null },
 ): boolean {
 	return (a.actor !== null && a.actor === b.actor) || (a.agent !== null && a.agent === b.agent);
+}
+
+/**
+ * Whether an answer is the asker's own (ADR 0029), when it is written and when it is counted: it has the asker's agent
+ * profile, or the asker's name from a surface that isn't a person's. On a person's surface the name alone says nothing:
+ * an agent started without a name of its own asks under the OS user's, which is the person's who answers.
+ */
+export function isOwnAnswer(
+	request: { readonly actor: string | null; readonly agent: string | null },
+	answer: {
+		readonly actor: string | null;
+		readonly agent: string | null;
+		readonly via: string | null;
+	},
+): boolean {
+	if (request.agent !== null && request.agent === answer.agent) return true;
+	return sameAsker(request, answer) && !isPersonVia(answer.via);
 }
 
 /** The request ID a file name is (`ATL-44-q1` for `ATL-44-q1.md`), or null; a resolution's name is not one. */
@@ -610,8 +627,7 @@ function faultOf(request: RequestFile, resolution: ResolutionFile): ResolutionFa
 	if (resolution.outcome === "withdrawn") {
 		return sameAsker(request, resolution) || isPersonVia(resolution.via) ? null : "not_a_person";
 	}
-	// An elicited answer is the person at the asking agent's client, never the agent's own, even under one name.
-	if (!isElicitedVia(resolution.via) && sameAsker(request, resolution)) return "own_request";
+	if (isOwnAnswer(request, resolution)) return "own_request";
 	if (request.answerBy !== "anyone" && !isPersonVia(resolution.via)) return "not_a_person";
 	if (request.kind === "decision") {
 		return request.options.some((option) => option.key === resolution.option) ? null : "bad_answer";
@@ -627,7 +643,8 @@ const FAULT_MESSAGE: Readonly<Record<Exclude<ResolutionFault, "invalid">, string
 		"The resolution's seal doesn't match what it says: it was edited, or written by something else, so it doesn't resolve the request. Remove it by hand to answer here.",
 	no_key:
 		"This machine has no key to check the resolution's seal (it was written on another machine, or the key was lost), so it doesn't resolve the request here.",
-	own_request: "The resolution is an answer by the request's own asker, so it doesn't count.",
+	own_request:
+		"The resolution is an answer by the request's own asker, not from a person's surface (the web, a terminal or MCP elicitation), so it doesn't count. Remove it by hand to answer here.",
 	not_a_person:
 		"The request needs a person, and the resolution came from a surface that isn't a person's (the web, a terminal or MCP elicitation), so it doesn't count.",
 	bad_answer:

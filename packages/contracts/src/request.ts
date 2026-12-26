@@ -54,7 +54,8 @@ export type ResolutionOutcome = "answered" | "withdrawn";
  * Why a resolution file doesn't resolve its request (ADR 0029), the first that holds:
  * - `invalid`: its file breaks a rule (its diagnostics say which), or names another request.
  * - `no_seal`, `bad_seal`, `no_key`: its seal doesn't check on this machine (ADR 0026).
- * - `own_request`: an answer by the request's own asker.
+ * - `own_request`: an answer by the request's own asker: with its agent profile, or with its name from a surface that
+ *   isn't a person's.
  * - `not_a_person`: an answer to an `answer_by: person` request, or a withdrawal by someone other than the asker, from
  *   a surface that isn't a person's.
  * - `bad_answer`: a decision's answer naming no option of the request, or a question's answer without text.
@@ -213,8 +214,8 @@ export interface RequestList {
 
 /**
  * Answers a request (ADR 0029): a new resolution file under a fixed name, so the first answer wins. A person's
- * surface is needed for an `answer_by: person` request (`request.person_required`), and the asker can't answer its
- * own (`request.own_request`).
+ * surface is needed for an `answer_by: person` request (`request.person_required`), and an asker can't answer its own
+ * from any other surface (`request.own_request`).
  */
 export interface AnswerRequestInput extends SecretAllowance {
 	readonly scope: Scope;

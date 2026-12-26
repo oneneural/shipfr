@@ -326,7 +326,9 @@ describe.each(["2026-07-28", "2025-11-25"] as const)("issue_ask with elicitation
 		const { envelope } = await ask(client);
 		expect(envelope.data?.request).toMatchObject({ state: "pending", revision: "sha256:cccc" });
 		expect(envelope.meta?.warnings[0]?.code).toBe("request.inline_answer_not_recorded");
-		expect(envelope.meta?.warnings[0]?.message).toContain("waits in the inbox");
+		expect(envelope.meta?.warnings[0]?.message).toContain(
+			"waits for a person, in the web inbox or `shipfr request answer ATL-42-q1` in a terminal",
+		);
 	});
 
 	it("returns the pending request at once to a client without the capability", async () => {

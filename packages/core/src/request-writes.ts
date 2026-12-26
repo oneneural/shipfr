@@ -46,7 +46,7 @@ import { entryOf, viewProject } from "./project-view.ts";
 import {
 	characters,
 	findRequest,
-	isElicitedVia,
+	isOwnAnswer,
 	isPersonVia,
 	issueIdOf,
 	judge,
@@ -278,9 +278,9 @@ export async function askRequest(
 /**
  * Answers a request (ADR 0029): its resolution file under a fixed name, so the first answer wins. Under the project
  * lock, core reads the request: one already resolved is `request.resolved` naming the winner, one changed since it was
- * shown is `conflict.stale_revision`, the asker answering is `request.own_request`, and an `answer_by: person` request
- * answered from a surface that isn't a person's is `request.person_required`. Then it seals the resolution and creates
- * it, never over another file: a name taken meanwhile is the first answer winning.
+ * shown is `conflict.stale_revision`, the asker's own answer (`isOwnAnswer`) is `request.own_request`, and an
+ * `answer_by: person` request answered from a surface that isn't a person's is `request.person_required`. Then it seals
+ * the resolution and creates it, never over another file: a name taken meanwhile is the first answer winning.
  */
 export function answerRequest(
 	ports: RequestPorts,
@@ -424,23 +424,21 @@ async function resolveRequest(
 							},
 						);
 					}
-					// An elicited answer is the person at the asking agent's client, shown the form instead of the agent,
-					// even when both run under one name (ADR 0029, call 3): never the asker's own.
-					const asker =
-						!isElicitedVia(author.value.via) &&
-						sameAsker(request, {
-							actor: author.value.actor,
-							agent: author.value.agent ?? null,
-						});
-					const person = isPersonVia(author.value.via);
+					const by = {
+						actor: author.value.actor,
+						agent: author.value.agent ?? null,
+						via: author.value.via,
+					};
+					const person = isPersonVia(by.via);
 					if (outcome === "answered") {
-						if (asker) {
+						if (isOwnAnswer(request, by)) {
+							const who = request.actor === by.actor ? by.actor : by.agent;
 							return failure(
 								"request.own_request",
-								`${author.value.actor} asked ${requestId}, so it can't answer it. Nothing was written.`,
+								`${who} asked ${requestId}, so it can't answer it through ${by.via}. Nothing was written.`,
 								{
-									hint: "Wait for someone else to answer, or withdraw it with `shipfr request withdraw`.",
-									details: { id: requestId },
+									hint: `A person answers it in the web inbox (\`shipfr open\`), or with \`shipfr request answer ${requestId}\` in a terminal, without --json.${request.answerBy === "anyone" ? " Another agent answers it under its own name (--actor or SHIPFR_ACTOR)." : ""} Withdraw it with \`shipfr request withdraw ${requestId}\`.`,
+									details: { id: requestId, via: by.via },
 								},
 							);
 						}
@@ -448,7 +446,7 @@ async function resolveRequest(
 							return personRequired(requestId, author.value.via, outcome);
 						const fits = answerFits(request.kind, request.options, option, body.value, requestId);
 						if (!fits.ok) return fits;
-					} else if (!asker && !person) {
+					} else if (!sameAsker(request, by) && !person) {
 						return personRequired(requestId, author.value.via, outcome);
 					}
 					const uid = ports.ids.uuid();

@@ -1133,7 +1133,14 @@ function requestPart(request: ContextRequest): string {
 	if (resolution === null) {
 		lines.push("- State: pending: no answer yet");
 	} else {
-		const by = `by ${resolution.actor ?? "unknown"}${resolution.via === null ? "" : ` (${resolution.via})`}${resolution.created_at === null ? "" : ` at ${resolution.created_at}`}`;
+		// An agent can ask under the person's own name (ADR 0029): an answer by that name came from a person's surface.
+		const persons =
+			resolution.outcome === "answered" &&
+			resolution.actor !== null &&
+			resolution.actor === request.actor
+				? ", a person's answer,"
+				: "";
+		const by = `by ${resolution.actor ?? "unknown"}${resolution.via === null ? "" : ` (${resolution.via})`}${persons}${resolution.created_at === null ? "" : ` at ${resolution.created_at}`}`;
 		const chose =
 			resolution.option === null
 				? ""

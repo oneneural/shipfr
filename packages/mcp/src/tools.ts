@@ -690,7 +690,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_ask",
 		title: "Ask a person on an issue",
 		description:
-			"Asks a question or requests a decision on an issue (as `shipfr issue ask --json`), when you need a person's answer to go on: one new Markdown file in .shipfr/requests/, named <issue ID>-q<n>, attributed to this session and linked to your live execution, which then shows as waiting. It needs no claim and never changes the issue file. When your client supports MCP elicitation, the person at it gets the question as a form and their answer comes back in this call (state: answered); otherwise, or when the form isn't answered, it returns the request still pending (a request.waits_in_inbox warning says why), and it waits in the person's inbox. Read the answer with request_show (wait_seconds to wait for it), or later in issue_show, issue_context or execution_resume. An answer_by: person request (the default) is answered only by a person, never by an agent; nothing restarts or signals you. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
+			"Asks a question or requests a decision on an issue (as `shipfr issue ask --json`), when you need a person's answer to go on: one new Markdown file in .shipfr/requests/, named <issue ID>-q<n>, attributed to this session and linked to your live execution, which then shows as waiting. It needs no claim and never changes the issue file. When your client supports MCP elicitation, the person at it gets the question as a form and their answer comes back in this call (state: answered); otherwise, or when the form isn't answered, it returns the request still pending (a request.waits_in_inbox warning says why), and it waits for the person, who answers in the web inbox or with `shipfr request answer <id>` in a terminal, whatever name this session runs under. Read the answer with request_show (wait_seconds to wait for it), or later in issue_show, issue_context or execution_resume. An answer_by: person request (the default) is answered only by a person, never by an agent; nothing restarts or signals you. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
 		schema: issueAskSchema,
 		command: "issue.ask",
 		readOnly: false,
@@ -703,7 +703,7 @@ export const TOOLS: readonly Tool[] = [
 	tool<RequestShowArgs>({
 		name: "request_show",
 		title: "Show a request and its answer",
-		description: `One request to a person (as \`shipfr request show --json\`): its state (pending, answered or withdrawn), options, context and revision, and its resolution with the answer, who gave it and from where. With wait_seconds (at most ${REQUEST_WAIT_SECONDS_MAX}), it reads the request again every second until it is answered or withdrawn or the time runs out, then answers with the request as it is: still pending means no answer yet, so call again or carry on with other work.`,
+		description: `One request to a person (as \`shipfr request show --json\`): its state (pending, answered or withdrawn), options, context and revision, and its resolution with the answer, who gave it and from where: one via web, terminal or elicitation is the person's, even under this session's own name. With wait_seconds (at most ${REQUEST_WAIT_SECONDS_MAX}), it reads the request again every second until it is answered or withdrawn or the time runs out, then answers with the request as it is: still pending means no answer yet, so call again or carry on with other work.`,
 		schema: requestShowSchema,
 		command: "request.show",
 		readOnly: true,
@@ -731,7 +731,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "request_answer",
 		title: "Answer another agent's request",
 		description:
-			"Answers a request another agent asked with answer_by: anyone (as `shipfr request answer --json`): a decision's option, or a question's answer in body, with the request_revision you read. The first answer wins: a request answered already is request.resolved, naming the answer. You can't answer your own request (request.own_request), nor an answer_by: person one (request.person_required): only a person answers those, in the web or a terminal.",
+			"Answers a request another agent asked with answer_by: anyone (as `shipfr request answer --json`): a decision's option, or a question's answer in body, with the request_revision you read. The first answer wins: a request answered already is request.resolved, naming the answer. You can't answer a request asked under your own name or profile (request.own_request), nor an answer_by: person one (request.person_required): only a person answers those, in the web or a terminal.",
 		schema: requestAnswerSchema,
 		command: "request.answer",
 		readOnly: false,

@@ -118,7 +118,7 @@ The request is a new file in `.shipfr/requests/`, linked to the issue. With `--o
 Answer it where you are:
 
 - **In the web app:** the Inbox lists every project's questions and decisions. Answer a decision with its option and Enter, a question in its text box, or withdraw one with a reason. The sidebar counts what waits (G then N).
-- **In a terminal:** `shipfr inbox` lists the same across projects (`--for` and `--resolved` narrow it), and `shipfr request answer` answers one after you type yes.
+- **In a terminal:** `shipfr inbox` lists the same across projects (`--for` and `--resolved` narrow it), and `shipfr request answer` answers one after you type yes, without `--json`.
 - **In the agent's client,** when it supports MCP elicitation: it shows you a form with the options or a text box.
 
 The first answer wins. The agent reads it with `request_show`; how it waits: [Connect an agent](/docs/connect-an-agent/#waiting-for-an-answer).

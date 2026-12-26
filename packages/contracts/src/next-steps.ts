@@ -136,7 +136,7 @@ export const NEXT_STEPS: Readonly<Record<ErrorCode, string>> = {
 	"request.person_required":
 		"Ask the asker, or a person from the web or a terminal, to withdraw it.",
 	"request.own_request":
-		"Wait for someone else to answer, or withdraw it with `shipfr request withdraw`.",
+		"A person answers it in the web inbox, or with `shipfr request answer` in a terminal, without --json; withdraw it with `shipfr request withdraw`.",
 	"import.source_invalid":
 		"Fix the source file at the place the message names, then run the dry run again.",
 	"import.unmapped_status":
