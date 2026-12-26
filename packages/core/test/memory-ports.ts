@@ -518,7 +518,7 @@ export class MemoryContent implements ContentStore {
 	async folderNow(base: string, path: string): Promise<FolderNow> {
 		const asked = posix.resolve(base, path);
 		this.foldersAsked.push(asked);
-		if (this.silent.has(asked)) return { state: "unknown" };
+		if (this.silent.has(asked)) return { state: "unknown", why: `${asked} didn't answer` };
 		const real = await this.resolveDirectory(base, path);
 		return real === null ? { state: "gone" } : { state: "there", path: real };
 	}

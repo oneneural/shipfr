@@ -209,23 +209,36 @@ export function withFolders(
 	);
 }
 
-/** A stale-binding warning for each of the project's bindings here whose common Git directory no longer exists. */
-export async function goneBindings(
+/** What the disk says of the project's bindings here: a stale warning for each repository that is gone, and why it can't say of the others. */
+export interface BindingsNow {
+	readonly gone: readonly Diagnostic[];
+	readonly unknown: readonly string[];
+}
+
+/** Whether each binding's common Git directory is there now. One the disk can't say of isn't stale, nor known to be fine. */
+export async function bindingsNow(
 	content: ContentReader,
 	project: ProjectDetail,
-): Promise<Diagnostic[]> {
-	// Together, so a mount that doesn't answer is waited for once; a folder that isn't known to be gone isn't stale.
+): Promise<BindingsNow> {
+	const gone: Diagnostic[] = [];
+	const unknown: string[] = [];
+	// Together, so a mount that doesn't answer is waited for once.
 	const found = await Promise.all(
-		(project.repositories ?? []).map(async ({ key, local }) => {
-			if (local === null) return null;
-			const now = await content.folderNow(local.common_dir, ".");
-			return now.state !== "gone"
-				? null
-				: staleWarning(
-						{ key, common_dir: local.common_dir, path: local.path },
-						`its repository (${local.common_dir}) is no longer on this machine`,
-					);
-		}),
+		(project.repositories ?? []).flatMap(({ key, local }) =>
+			local === null
+				? []
+				: [content.folderNow(local.common_dir, ".").then((now) => ({ key, local, now }))],
+		),
 	);
-	return found.filter((warning) => warning !== null);
+	for (const { key, local, now } of found) {
+		if (now.state === "unknown") unknown.push(now.why);
+		if (now.state !== "gone") continue;
+		gone.push(
+			staleWarning(
+				{ key, common_dir: local.common_dir, path: local.path },
+				`its repository (${local.common_dir}) is no longer on this machine`,
+			),
+		);
+	}
+	return { gone, unknown };
 }

@@ -1,6 +1,6 @@
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { createFolderCheck } from "../src/folder-check.ts";
 
@@ -27,7 +27,11 @@ describe("a folder on the disk now", () => {
 		const refused = createFolderCheck({
 			real: () => Promise.reject(Object.assign(new Error("no"), { code: "EACCES" })),
 		});
-		expect(await refused("/", "x")).toStrictEqual({ state: "unknown" });
+		const at = join(root, "x");
+		expect(await refused(root, "x")).toStrictEqual({
+			state: "unknown",
+			why: `${at} can't be read (EACCES)`,
+		});
 	});
 
 	it("answers unknown for a disk that doesn't, asks it once, and holds two calls at most", async () => {
@@ -41,8 +45,12 @@ describe("a folder on the disk now", () => {
 		});
 		const folders = ["/a", "/a", "/b", "/c", "/d"];
 		const answers = await Promise.all(folders.map((folder) => check(folder, ".")));
-		expect(answers).toStrictEqual(folders.map(() => ({ state: "unknown" })));
-		expect(await check("/a", ".")).toStrictEqual({ state: "unknown" });
+		const silence = (folder: string) => ({
+			state: "unknown",
+			why: `${resolve(folder)} didn't answer within 1 ms`,
+		});
+		expect(answers).toStrictEqual(folders.map(silence));
+		expect(await check("/a", ".")).toStrictEqual(silence("/a"));
 		expect(asked).toHaveLength(2);
 	});
 

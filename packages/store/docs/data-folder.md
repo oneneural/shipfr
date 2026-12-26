@@ -721,7 +721,7 @@ None of these ever runs `log` or `fetch`, or reaches a remote.
 
 - **Within 500 ms,** else `unknown`. A folder on a network mount that went away can hold a file call for minutes.
 - **At most two of its file calls at a time,** since each holds one of Node's four file threads until it ends. The rest wait in line, within the same 500 ms, and a folder still being asked about isn't asked about again. So a silent mount never stops ShipFR's other file work.
-- **Where it is used:** `showProject`'s bound checkouts and their Git directories, `doctor`'s bindings check, and the live attempts of `listExecutions` for one issue. A binding is called stale only when its Git directory is `gone`, never `unknown`.
+- **Where it is used:** `showProject`'s bound checkouts and their Git directories, `doctor`'s bindings check, and the live attempts of `listExecutions` for one issue. A binding is called stale only when its Git directory is `gone`. An `unknown` one says why, and `doctor` marks its check `skipped` with that reason.
 
 ## Reading and writing an archive
 

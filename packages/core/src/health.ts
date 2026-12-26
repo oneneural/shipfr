@@ -48,7 +48,7 @@ import {
 	type ShipfrOnPath,
 } from "./ports.ts";
 import { DESCRIPTOR_FILE, markDuplicateKeys, viewProject } from "./project-view.ts";
-import { goneBindings } from "./repositories.ts";
+import { bindingsNow } from "./repositories.ts";
 import { resolveProject } from "./scope.ts";
 import { serviceFit } from "./service-fit.ts";
 import { type FixShell, shellWord } from "./shell-words.ts";
@@ -1114,11 +1114,21 @@ function journalCheck(
 async function bindingsCheck(deps: HealthDeps, project: ProjectDetail): Promise<HealthCheck> {
 	const about = { project: projectOf(project) };
 	const name = shown(project);
-	const stale = [
-		...project.diagnostics.filter((d) => d.code === "project.binding_stale"),
-		...(await goneBindings(deps.content, project)),
-	];
+	const { gone, unknown } = await bindingsNow(deps.content, project);
+	const stale = [...project.diagnostics.filter((d) => d.code === "project.binding_stale"), ...gone];
 	const first = stale[0];
+	// Not known to be stale, nor to be current: said as such, with why.
+	if (first === undefined && unknown.length > 0) {
+		return check(
+			"project",
+			"bindings",
+			"skipped",
+			null,
+			`${name}'s repository bindings: not checked, a read failed (${unknown.join("; ")})`,
+			null,
+			{ ...about, reason: "io.failure" },
+		);
+	}
 	return first === undefined
 		? check(
 				"project",

@@ -41,7 +41,13 @@ export function createFolderCheck({
 			const found = await real(path);
 			return found === null ? { state: "gone" } : { state: "there", path: found };
 		} catch (error) {
-			return NOT_THERE.has(errorCode(error) ?? "") ? { state: "gone" } : { state: "unknown" };
+			const code = errorCode(error);
+			return NOT_THERE.has(code ?? "")
+				? { state: "gone" }
+				: {
+						state: "unknown",
+						why: `${path} can't be read${code === undefined ? "" : ` (${code})`}`,
+					};
 		} finally {
 			asked.delete(path);
 			// The place goes to the next in line, else back.
@@ -60,7 +66,10 @@ export function createFolderCheck({
 		}
 		let timer: NodeJS.Timeout | undefined;
 		const late = new Promise<FolderNow>((give) => {
-			timer = setTimeout(() => give({ state: "unknown" }), timeoutMs);
+			timer = setTimeout(
+				() => give({ state: "unknown", why: `${absolute} didn't answer within ${timeoutMs} ms` }),
+				timeoutMs,
+			);
 		});
 		try {
 			return await Promise.race([answer, late]);

@@ -194,7 +194,7 @@ export interface MachinePaths {
 export type FolderNow =
 	| { readonly state: "there"; readonly path: string }
 	| { readonly state: "gone" }
-	| { readonly state: "unknown" };
+	| { readonly state: "unknown"; readonly why: string };
 
 /** Reading project files. Read operations get only this, so they can't write (SHIP-45). */
 export interface ContentReader {
