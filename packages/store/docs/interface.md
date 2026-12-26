@@ -69,8 +69,9 @@ What `@shipfr/store` exports. `src/index.ts` lists every export, and each option
 
 - `readClientConfig(path, format)`, `entryState`, `planEntry`, `writeClientEntry({ path, format, name, entry, replace })` (in `client-config.ts`):
   an MCP client's own file, Claude Code's `.mcp.json` (`json`) or Codex's `config.toml` (`toml`), for `shipfr mcp setup` and `mcp doctor` ([ADR 0015](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#with---write-add-the-entry-and-nothing-else)).
+  No answer holds text of the file, which can hold other servers' keys: a write's `lines` come from ShipFR's own entry and `kept` holds names, and an entry that was there is shown through `shownEntry`, `...` for any word that isn't ShipFR's.
   JSON is read by a scanner that keeps each value's place and refuses duplicate keys, TOML 1.0 by `smol-toml`; a file that doesn't parse is `setup.config_invalid` with its line, and is never written.
-  The write splices one entry into the file's text (the last member of `mcpServers`, indented as its first member; a `[mcp_servers.<name>]` table after one blank line; with `replace`, or for an entry `isOlder` knows, only the `command` and `args` values where they stand, and the variables of the wanted entry that its `env` lacks; no answer holds what an `env` had),
+  The write splices one entry into the file's text (the last member of `mcpServers`, indented as its first member; a `[mcp_servers.<name>]` table after one blank line; with `replace`, or for an entry `isOlder` knows, only the `command` and `args` values where they stand, and the variables of the wanted entry that its `env` lacks),
   checks that the new text parses to the old value plus that entry (else `internal`), and replaces the file atomically after reading it again (`conflict.stale_revision` if it changed), keeping its mode and following a symbolic link to its target.
   A missing file is created 0600 in a 0700 folder.
   `serversAt` and `entryOf` read entries for the doctor, which never writes.

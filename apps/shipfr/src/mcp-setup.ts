@@ -17,6 +17,7 @@ import {
 	entrySnippet,
 	entryState,
 	readClientConfig,
+	shownEntry,
 	writeClientEntry,
 } from "@shipfr/store";
 import { claudeCodeFolders, readMcpClient } from "./mcp-clients.ts";
@@ -184,7 +185,7 @@ export async function mcpSetup(
 				scope: client === "claude-code" ? "project" : "user",
 				state,
 				revision: read.value.revision,
-				current,
+				current: current === null ? null : shownEntry(current),
 			},
 			snippet: entrySnippet(format, name, entry),
 			write,

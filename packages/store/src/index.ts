@@ -31,6 +31,7 @@ export {
 	readClientConfig,
 	sameEntry,
 	serversAt,
+	shownEntry,
 	writeClientEntry,
 } from "./client-config.ts";
 export { type ContentStoreOptions, createFileContentStore } from "./content-store.ts";

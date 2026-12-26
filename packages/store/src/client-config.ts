@@ -13,7 +13,9 @@ import { replaceFile } from "./atomic.ts";
 import { errorCode } from "./io-failure.ts";
 
 // An MCP client's own configuration file (ADR 0015): Claude Code's `.mcp.json` (JSON) and Codex's `config.toml`
-// (TOML 1.0). ShipFR reads it, and on `mcp setup --write` adds its one entry and keeps every other byte.
+// (TOML 1.0). ShipFR reads it, and on `mcp setup --write` adds its one entry and keeps every other byte. The file holds
+// other servers' settings, keys included, so nothing here answers its text: what a write did is told from ShipFR's own
+// entry (`entryLines`), and an entry that was there through `shownEntry` (SHIP-499).
 
 export type ClientConfigFormat = "json" | "toml";
 
@@ -126,6 +128,40 @@ export function entryOf(value: unknown): McpEntry | null {
 	};
 }
 
+/** In place of a word of an entry that ShipFR doesn't show. */
+const HIDDEN = "...";
+
+/** The words of an entry that are ShipFR's own, and cmd's before them on Windows. */
+const OWN_WORDS: ReadonlySet<string> = new Set([
+	"mcp",
+	"start",
+	"--read-only",
+	"--agent",
+	"--actor",
+	"/c",
+	"/d",
+	"/q",
+	"/s",
+]);
+
+/**
+ * An entry a file holds, as an answer may show it (SHIP-499): another tool's can carry a key in its `args`, or in a
+ * whole command line put as its `command`. So `args` shows ShipFR's own words and the name after `--agent` or
+ * `--actor`, `command` a single word or ShipFR's or cmd's path, and `...` stands for anything else.
+ */
+export function shownEntry(entry: McpEntry): McpEntry {
+	const ours = (word: string): boolean =>
+		/^(?:(?:[A-Za-z]:)?[\\/][^=]*[\\/])?(?:shipfr(?:\.cmd)?|cmd(?:\.exe)?)$/i.test(word);
+	return {
+		command: ours(entry.command) || /^[^\s=]*$/.test(entry.command) ? entry.command : HIDDEN,
+		args: entry.args.map((arg, i) => {
+			const named =
+				/^--(?:agent|actor)$/.test(entry.args[i - 1] ?? "") && /^[\w.@-]{1,64}$/.test(arg);
+			return named || ours(arg) || OWN_WORDS.has(arg.toLowerCase()) ? arg : HIDDEN;
+		}),
+	};
+}
+
 export function sameEntry(a: McpEntry, b: McpEntry): boolean {
 	return (
 		a.command === b.command &&
@@ -140,11 +176,39 @@ export function entrySnippet(format: ClientConfigFormat, name: string, entry: Mc
 	return `${JSON.stringify(name)}: ${JSON.stringify(entry, null, 2)}`;
 }
 
-/** The new text of a file with the entry added or replaced, and the lines that changed, as they now read. */
+/** The new text of a file with the entry added or replaced, and what an answer says of it. */
 export interface EntryPlan {
 	readonly change: "added" | "replaced" | "unchanged";
 	readonly text: string | null;
+	/** What ShipFR wrote, from its own entry (`entryLines`), never cut out of the file. */
 	readonly lines: readonly string[];
+	/** The names of what a replaced entry held besides, and keeps: `type`, `env.API_KEY`. Never a value. */
+	readonly kept: readonly string[];
+}
+
+/** What a write put in the file, one line for each value of a replaced entry, or the whole entry when it was added. */
+function entryLines(
+	format: ClientConfigFormat,
+	name: string,
+	entry: McpEntry,
+	missing: readonly [string, string][] | null,
+): string[] {
+	if (missing === null) return entrySnippet(format, name, entry).trimEnd().split("\n");
+	if (format === "json") {
+		return [`"command": ${JSON.stringify(entry.command)}`, `"args": ${compactJson(entry.args)}`];
+	}
+	const [, command = "", args = ""] = tomlTable(name, entry, "\n").split("\n");
+	return [command, args, ...(missing.length === 0 ? [] : [`env = { ${tomlPairs(missing)} }`])];
+}
+
+/** The names of an entry's own keys and variables that ShipFR's `command`, `args` and `env` leave as they are. */
+function keptNames(value: unknown): string[] {
+	if (!isObject(value)) return [];
+	return Object.keys(value).flatMap((key) => {
+		if (key === "command" || key === "args") return [];
+		const held = value[key];
+		return key === "env" && isObject(held) ? Object.keys(held).map((name) => `env.${name}`) : [key];
+	});
 }
 
 /**
@@ -160,21 +224,24 @@ export function planEntry(
 	isOlder?: IsOlder,
 ): Outcome<EntryPlan> {
 	const { state, current } = entryState(file, name, entry, isOlder);
-	if (state === "same") return ok({ change: "unchanged", text: null, lines: [] });
+	if (state === "same") return ok({ change: "unchanged", text: null, lines: [], kept: [] });
 	if (state === "differs" && !replace) {
 		return fail({
 			code: "setup.entry_exists",
 			message: `${file.path} already has an MCP server named ${name} that runs something else.`,
 			hint: "Add --replace to give it ShipFR's command and args, or choose another --name.",
-			details: { path: file.path, name, current, wanted: entry },
+			details: {
+				path: file.path,
+				name,
+				current: current === null ? null : shownEntry(current),
+				wanted: entry,
+			},
 		});
 	}
 	const text = file.bytes === null ? null : decodeText(file.bytes);
 	const change = state === "differs" || state === "outdated" ? "replaced" : "added";
-	const missing =
-		change === "added"
-			? []
-			: missingEnv(serversAt(file.value, [SERVERS[file.format]])?.[name], entry.env);
+	const before = serversAt(file.value, [SERVERS[file.format]])?.[name];
+	const missing = change === "added" ? [] : missingEnv(before, entry.env);
 	const edit =
 		file.format === "json"
 			? planJson(text, name, entry, change === "replaced", missing)
@@ -186,7 +253,7 @@ export function planEntry(
 		});
 	}
 	// The check: the new text parses, to the old value with only this entry added or its own values changed.
-	const after = parseConfig(edit.value.text, file.format);
+	const after = parseConfig(edit.value, file.format);
 	const expected = expectedValue(file, name, entry);
 	if (!after.ok || !deepEqual(after.value, expected)) {
 		return fail({
@@ -197,8 +264,9 @@ export function planEntry(
 	}
 	return ok({
 		change,
-		text: edit.value.text,
-		lines: edit.value.lines,
+		text: edit.value,
+		lines: entryLines(file.format, name, entry, change === "added" ? null : missing),
+		kept: change === "added" ? [] : keptNames(before),
 	});
 }
 
@@ -228,6 +296,7 @@ export async function writeClientEntry(input: {
 			previous_revision: file.revision,
 			revision: file.revision ?? "",
 			lines: [],
+			kept: [],
 		});
 	}
 	const bytes = new TextEncoder().encode(plan.value.text);
@@ -267,6 +336,7 @@ export async function writeClientEntry(input: {
 		previous_revision: file.revision,
 		revision: revisionOf(bytes),
 		lines: plan.value.lines,
+		kept: plan.value.kept,
 	});
 }
 
@@ -324,8 +394,11 @@ function parseConfig(text: string, format: ClientConfigFormat): Parsed {
 			return { ok: true, value: parseToml(text) as Record<string, unknown> };
 		} catch (error) {
 			const line = error instanceof TomlError ? error.line : 1;
-			const message = error instanceof Error ? (error.message.split("\n")[0] ?? "") : String(error);
-			return { ok: false, line, message: message.replace(/^Invalid TOML document: /, "") };
+			const message = error instanceof Error ? (error.message.split("\n")[0] ?? "") : "";
+			const reason = message.replace(/^Invalid TOML document: /, "");
+			// The parser's own reasons are plain words; one it passes on from elsewhere may quote the file.
+			const plain = /^[a-z][a-z ,.:'-]*$/.test(reason);
+			return { ok: false, line, message: plain ? reason : "not valid TOML 1.0" };
 		}
 	}
 	const scanned = scanJson(text);
@@ -510,7 +583,8 @@ function scanJson(text: string): Scanned {
 
 // Splicing into `.mcp.json`.
 
-type Edit = Outcome<{ readonly text: string; readonly lines: readonly string[] }>;
+/** The file's new text. */
+type Edit = Outcome<string>;
 
 function planJson(
 	text: string | null,
@@ -521,7 +595,7 @@ function planJson(
 ): Edit {
 	if (text === null) {
 		const created = `${JSON.stringify({ [SERVERS.json]: { [name]: entry } }, null, 2)}\n`;
-		return ok({ text: created, lines: created.replace(/\n$/, "").split("\n") });
+		return ok(created);
 	}
 	const scanned = scanJson(text);
 	if (!scanned.ok || scanned.root.kind !== "object")
@@ -578,8 +652,7 @@ function insertMember(
 		at = last.value.end;
 		inserted = `,${newline}${memberIndent}${JSON.stringify(key)}: ${rendered}`;
 	}
-	const next = text.slice(0, at) + inserted + text.slice(at);
-	return ok({ text: next, lines: linesAround(next, at, at + inserted.length) });
+	return ok(text.slice(0, at) + inserted + text.slice(at));
 }
 
 /** Rewrites the entry's `command` and `args` values where they stand. */
@@ -606,16 +679,7 @@ function replaceJson(text: string, object: JsonObject, entry: McpEntry, newline:
 	].sort((a, b) => b.start - a.start);
 	let next = text;
 	for (const edit of edits) next = next.slice(0, edit.start) + edit.text + next.slice(edit.end);
-	// The changed lines, in file order: each edit's span in the new text.
-	const spans = [...edits].reverse();
-	let shift = 0;
-	const lines: string[] = [];
-	for (const edit of spans) {
-		const start = edit.start + shift;
-		lines.push(...linesAround(next, start, start + edit.text.length));
-		shift += edit.text.length - (edit.end - edit.start);
-	}
-	return ok({ text: next, lines });
+	return ok(next);
 }
 
 /** `{"command": "shipfr", "args": ["mcp", "start"]}`: JSON on one line, spaced as people write it. */
@@ -666,7 +730,7 @@ function planToml(
 			`${SERVERS.toml} is defined in a way ShipFR can't add a [${SERVERS.toml}.${name}] table to.`,
 		);
 	}
-	return ok({ text: next, lines: table.replace(/\r?\n$/, "").split(/\r?\n/) });
+	return ok(next);
 }
 
 /** The header line of a table of the entry's: `[mcp_servers.<name>]`, or with `under` the table of that name in it. */
@@ -722,25 +786,23 @@ function replaceToml(
 		lines[index] = line.slice(0, value.start) + text + line.slice(value.end);
 		changed.push(index);
 	}
-	const shown = changed.sort((a, b) => a - b).map((i) => (lines[i] ?? "").replace(/\r$/, ""));
 	if (missing.length > 0) {
 		const added = addTomlEnv(lines, name, { start, end, after: Math.max(...changed) }, missing);
 		if (!added.ok) return added;
-		shown.push(added.value);
 	}
-	return ok({ text: lines.join("\n"), lines: shown });
+	return ok(lines.join("\n"));
 }
 
 /**
  * Adds variables to the entry's `env` where it stands (`env = { … }` on one line, or its own table), or a line for it
- * after `after`, changing `lines`. Answers the line as shown, without what the `env` held: that can be a secret.
+ * after `after`, changing `lines`.
  */
 function addTomlEnv(
 	lines: string[],
 	name: string,
 	table: { readonly start: number; readonly end: number; readonly after: number },
 	missing: readonly [string, string][],
-): Outcome<string> {
+): Outcome<null> {
 	const pairs = tomlPairs(missing);
 	const at = lines.findIndex(
 		(line, i) => i > table.start && i < table.end && /^\s*(?:env|"env")\s*[=.]/.test(line),
@@ -755,7 +817,7 @@ function addTomlEnv(
 		const empty = held === "{";
 		lines[at] =
 			`${line.slice(0, value.start)}${held}${empty ? " " : ", "}${pairs} }${line.slice(value.end)}`;
-		return ok(empty ? `env = { ${pairs} }` : `env = { ..., ${pairs} }`);
+		return ok(null);
 	}
 	const own = lines.findIndex((line) => tomlHeader(name, `(?:env|"env"|'env')`).test(line));
 	const added = own === -1 ? `env = { ${pairs} }` : pairs;
@@ -766,7 +828,7 @@ function addTomlEnv(
 	const last = before === lines.length - 1;
 	if (crlf && last) lines[before] = `${lines[before] ?? ""}\r`;
 	lines.splice(before + 1, 0, `${indent}${added}${crlf && !last ? "\r" : ""}`);
-	return ok(added);
+	return ok(null);
 }
 
 /** Where the value of a `key = value  # comment` line starts and ends, when the value is whole on that line. */
@@ -813,16 +875,6 @@ function lineOf(text: string, offset: number): number {
 function indentOf(text: string, offset: number): string {
 	const start = text.lastIndexOf("\n", offset - 1) + 1;
 	return /^[ \t]*/.exec(text.slice(start))?.[0] ?? "";
-}
-
-/** The whole lines from the one holding `start` to the one holding `end`, without their line endings. */
-function linesAround(text: string, start: number, end: number): string[] {
-	const from = text.lastIndexOf("\n", start - 1) + 1;
-	const next = text.indexOf("\n", end);
-	return text
-		.slice(from, next === -1 ? text.length : next)
-		.split("\n")
-		.map((line) => line.replace(/\r$/, ""));
 }
 
 function isObject(value: unknown): value is Record<string, unknown> {
