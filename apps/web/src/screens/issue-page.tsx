@@ -3,20 +3,14 @@ import { Link } from "@tanstack/react-router";
 import { type ReactElement, useEffect, useRef } from "react";
 import { EditableTitle } from "../components/edit-fields.tsx";
 import { IssueBody } from "../components/issue-body.tsx";
+import { IssueProperties, PropertyChips } from "../components/issue-properties.tsx";
 import { OpenInButton } from "../components/open-in-button.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
 import { fileName } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { type IssueScope, SCOPE_LABEL, SCOPE_LIST, VIEW_LIST } from "../view.ts";
-import {
-	FieldExtras,
-	goneText,
-	IssueStates,
-	Properties,
-	useEditing,
-	useShownIssue,
-} from "./issue-detail.tsx";
+import { FieldExtras, goneText, IssueStates, useEditing, useShownIssue } from "./issue-detail.tsx";
 
 /** The page's title in the browser while an issue is open, and once it closes. */
 const APP_TITLE = "ShipFR";
@@ -85,22 +79,7 @@ export function IssuePage({
 		[],
 	);
 
-	// Beside the body when both fit; otherwise under the title, as a compact grid, scrolling with the body.
-	const rail =
-		gone || error !== null || shown === null ? null : (
-			<section
-				aria-label="Properties"
-				className={wide ? "min-h-0 overflow-y-auto border-l" : "border-b pb-2"}
-			>
-				<h2 className={cn("font-semibold text-sm", wide && "px-4 pt-5")}>Properties</h2>
-				<Properties
-					shown={shown}
-					project={project}
-					editing={editing}
-					className={wide ? "flex flex-col px-4 pt-1 pb-5" : "grid grid-cols-2 gap-x-6 pt-1"}
-				/>
-			</section>
-		);
+	const known = !gone && error === null;
 
 	return (
 		<IssueStates states={states}>
@@ -188,11 +167,8 @@ export function IssuePage({
 						data-issue-page-body=""
 						className="min-h-0 min-w-0 flex-1 overflow-y-auto outline-none"
 					>
-						<article className="mx-auto flex max-w-[760px] flex-col gap-4 px-8 pt-6 pb-12">
-							<header className="flex flex-col gap-1 border-b pb-5">
-								<span data-issue-id="" className="font-mono text-muted-foreground text-xs">
-									{heading}
-								</span>
+						<article className="mx-auto flex max-w-[760px] flex-col gap-7 px-8 pt-6 pb-8 max-sm:px-6">
+							<header className="flex flex-col gap-3">
 								{editing !== null && title !== null ? (
 									<EditableTitle
 										as="h1"
@@ -213,8 +189,10 @@ export function IssuePage({
 								{shown === null ? null : (
 									<FieldExtras editing={editing} field="title" issue={shown.issue} />
 								)}
+								{wide || !known ? null : (
+									<PropertyChips shown={shown} project={project} final={final} editing={editing} />
+								)}
 							</header>
-							{wide || rail === null ? null : rail}
 							{gone ? (
 								<p className="text-muted-foreground">{goneText(heading, projectName)}</p>
 							) : error !== null ? (
@@ -233,7 +211,14 @@ export function IssuePage({
 							)}
 						</article>
 					</div>
-					{wide && rail !== null ? rail : null}
+					{wide && known ? (
+						<section
+							aria-label="Properties"
+							className="min-h-0 overflow-y-auto border-l px-4 py-2.5"
+						>
+							<IssueProperties shown={shown} project={project} final={final} editing={editing} />
+						</section>
+					) : null}
 				</div>
 			</section>
 		</IssueStates>
