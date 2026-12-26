@@ -5,6 +5,7 @@ import {
 	lstat,
 	mkdir,
 	open,
+	opendir,
 	readdir,
 	readFile,
 	rm,
@@ -112,15 +113,71 @@ function inside(root: string, path: string): string {
 }
 
 /**
+ * Whether the disk under `folder`, or under its nearest parent there, tells names apart by case: an entry in it is
+ * looked up in the other case, which writes nothing. A folder with no entry that can tell is asked by its parents, as
+ * long as they are on the same disk. Null when none can.
+ */
+async function tellsCase(folder: string): Promise<boolean | null> {
+	try {
+		for await (const { name } of await opendir(folder)) {
+			const other = otherCase(name);
+			if (other === name) continue;
+			const [here, there] = await Promise.all([
+				lstat(join(folder, name), { bigint: true }),
+				lstat(join(folder, other), { bigint: true }).catch((error: unknown) => {
+					if (errorCode(error) === "ENOENT") return null;
+					throw error;
+				}),
+			]);
+			return there === null || there.ino !== here.ino || there.dev !== here.dev;
+		}
+		const parent = dirname(folder);
+		if (parent === folder) return null;
+		const [own, above] = await Promise.all([lstat(folder), lstat(parent)]);
+		return own.dev === above.dev ? tellsCase(parent) : null;
+	} catch (error) {
+		if (errorCode(error) === "ENOENT" && dirname(folder) !== folder)
+			return tellsCase(dirname(folder));
+		// Not allowed to look, or an entry gone meanwhile: the temporary folder tells.
+		return null;
+	}
+}
+
+/** `name` with each ASCII letter in the other case. */
+function otherCase(name: string): string {
+	return name.replace(/[A-Za-z]/g, (letter) =>
+		letter < "a" ? letter.toLowerCase() : letter.toUpperCase(),
+	);
+}
+
+/**
  * `dataFolder` holds the restore locks: `locks/restore-<16 hex>.lock`, named by the SHA-256 of the target's path. A
  * restore holds one from choosing its target to its last step, so two restores of one target never interleave.
  */
 export function createRestoreFolders(
 	dataFolder: string,
 	/** The calls the commit's rename makes: with the held-file retry on Windows; tests pass their own. */
-	{ fileOps = nodeFileOps }: { readonly fileOps?: FileOps } = {},
+	{
+		fileOps = nodeFileOps,
+		platform,
+	}: {
+		readonly fileOps?: FileOps;
+		/** The system whose rules for names hold; none: not Windows'. */
+		readonly platform?: NodeJS.Platform;
+	} = {},
 ): RestoreFolders {
 	return {
+		async names(target) {
+			return {
+				windows: platform === "win32",
+				tellsApart: {
+					case: await tellsCase(dirname(target)),
+					// No disk of Windows or Linux normalises names, and the temporary folder asks the disk itself; macOS's
+					// usually takes the two forms as one.
+					normalization: platform === "darwin" ? null : true,
+				},
+			};
+		},
 		async withTargetLock(target, work) {
 			const folder = join(dataFolder, "locks");
 			try {

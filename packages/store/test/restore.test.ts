@@ -26,7 +26,7 @@ import {
 	RUNTIME_FILE,
 } from "../src/index.ts";
 import { trustedKeysFor } from "../src/trusted-keys.ts";
-import { tempFolder } from "./temp.ts";
+import { snapshot, tempFolder } from "./temp.ts";
 
 // SHIP-345.4, ADR 0032: the store's half of a restore. The runtime rows go in once, in one transaction, and the epoch
 // moves on each time; the target is written through a hidden folder one rename makes it, never over files; a trusted
@@ -287,6 +287,36 @@ describe("a restore's folders", () => {
 			".atlas.restore-nothex00",
 			".other.restore-0a1b2c3d",
 		]);
+	});
+
+	it("tells how the disk holds names without writing, from the nearest folder there (SHIP-498)", async () => {
+		const home = tempFolder();
+		mkdirSync(join(home, "Probe"));
+		const folds = existsSync(join(home, "pROBE"));
+		const before = snapshot(home);
+		for (const target of [join(home, "atlas"), join(home, "not", "there", "atlas")]) {
+			const folders = createRestoreFolders(tempFolder(), { platform: "linux" });
+			expect(await folders.names(target)).toEqual({
+				windows: false,
+				tellsApart: { case: !folds, normalization: true },
+			});
+		}
+		expect(snapshot(home)).toStrictEqual(before);
+	});
+
+	it("asks an empty folder's parents, and doesn't guess where the disk may normalise names (SHIP-498)", async () => {
+		const outer = tempFolder();
+		mkdirSync(join(outer, "Probe"));
+		const folds = existsSync(join(outer, "pROBE"));
+		const home = join(outer, "Probe", "1");
+		mkdirSync(home);
+		const names = (platform: NodeJS.Platform) =>
+			createRestoreFolders(tempFolder(), { platform }).names(join(home, "atlas"));
+		expect(await names("darwin")).toEqual({
+			windows: false,
+			tellsApart: { case: !folds, normalization: null },
+		});
+		expect((await names("win32")).windows).toBe(true);
 	});
 
 	it("refuses a path that would leave the temporary folder", async () => {

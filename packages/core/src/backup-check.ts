@@ -78,10 +78,14 @@ type Reason =
 	| "too_large"
 	| "unsafe_entry";
 
+/** The backup is whole, and only this system or disk can't hold it. */
+const NOT_HELD_HINT =
+	"Rename them in the project on the machine that has it, and make a new backup with `shipfr backup create`; or restore this one on a system or disk that holds such names.";
+
 /** `restore.invalid_backup` (ADR 0032) with `details.reason`, the entry's path and the exact problem. */
 export function invalidBackup<T>(
 	backup: string,
-	reason: Reason | "name_collision",
+	reason: Reason | "name_collision" | "name_not_held",
 	path: string,
 	problem: string,
 	message: string,
@@ -94,7 +98,9 @@ export function invalidBackup<T>(
 			hint:
 				problem === "git_folder"
 					? UNRESTORABLE_BACKUP_HINT
-					: "Restore another backup, or make a new one with `shipfr backup create` on the machine that has the project.",
+					: reason === "name_collision" || reason === "name_not_held"
+						? NOT_HELD_HINT
+						: "Restore another backup, or make a new one with `shipfr backup create` on the machine that has the project.",
 			details: { reason, path, problem, ...extra },
 		},
 	);

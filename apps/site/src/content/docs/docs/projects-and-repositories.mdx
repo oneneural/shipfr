@@ -215,6 +215,9 @@ shipfr backup trust ATL-20261208T101500Z.zip
 - `--verify`, any time later, checks whether anything the source had is lost here. It writes nothing.
 - `backup trust`, later and at a terminal, trusts the backup's key for the approvals it carried.
 
+A restore never changes a file's name. When this system can't hold one, such as `Plan 1:2.md` or `aux.md` on Windows, or two names that differ only in case on most Windows and macOS disks, it lists them and writes nothing, and `--dry-run` says so first.
+Rename them on the machine that has the project and back up again, or restore on a system that holds them.
+
 A backup made by 0.13.0-beta.4 or earlier can hold a name a restore refuses. If the project is still there, make a new backup. If it isn't, unpack the zip with an unzip program and run `shipfr project add` in the project's folder: its files come back, but not its claims, agents or review key.
 
 Each answers the restore report: the identity of every record, the files, the links, the attachments, the approvals, the runtime state restored and left out, the work to pick up and the index.

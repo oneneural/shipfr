@@ -57,6 +57,7 @@ export const PLATFORM_AREAS: readonly {
 			"apps/shipfr/test/project-relocate.test.ts",
 			"apps/shipfr/test/home.test.ts",
 			"apps/shipfr/test/windows-paths.test.ts",
+			"apps/shipfr/test/restore-names.test.ts",
 			"apps/shipfr/test/long-path-watch.test.ts",
 			"apps/shipfr/test/doc-rename-case.test.ts",
 		],
