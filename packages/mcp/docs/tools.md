@@ -353,9 +353,11 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
   Items without an ID are `criteria.missing_id` notes on the issue and count by their box; two items with one ID are a `criteria.duplicate_id` warning.
 - **Plans, notes and summaries** ([ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#issue-body-sections)): `issue_section` writes one `##` section of the body and no other byte.
   `append` adds `YYYY-MM-DD <who>: <text>` (today in UTC; this session's agent profile, else its actor) after the section's text; `set` replaces its text.
+  A text that starts with a code block, a list, a table or another block goes under `YYYY-MM-DD <who>:` on a line of its own, a blank line between.
   A missing section is added at the end.
   An append needs no revision (it is made on the file as it is) and checks one when given; a set without one is `invalid_input` on `expected_revision`.
   Acceptance criteria and Definition of Done are `invalid_input` with `details.reason` `criteria_section`; a level-1 or level-2 heading in the text, or an open fence, is `heading_in_text` or `unclosed_fence`.
+  `unclosed_fence` with `details.where` `issue` means the issue's own body holds a code block that is never closed, at `details.line` of its file: close it, then write again.
   No claim is needed.
   `issue_edit` doesn't take `section` ([the rules](../../core/docs/sections.md)).
 - **Comments** ([ADR 0021](../../../docs/adr/0021-comments-are-one-markdown-file-each.md)): `issue_comment` writes one new file, `.shipfr/comments/<issue ID>-c<n>.md`, attributed to the session (`actor`, `agent`, `via`, `session`, also in `meta.attribution`).

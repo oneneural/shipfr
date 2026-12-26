@@ -415,17 +415,20 @@ Each item is `{ "id", "text", "checked", "removed", "line" }`.
   `--json` has them in `issue.criteria` (`acceptance_criteria`, `definition_of_done`, `checked_is_self_reported: true`).
   An item without an ID is a `criteria.missing_id` note and still counts by its box; two items with one ID are a `criteria.duplicate_id` warning.
 - `issue create --ac <text>` (repeatable) writes the acceptance criteria as `AC-1` up, and the project's Definition of Done (its workflow's `definition_of_done`; the presets have none) follows as `DOD-1` up.
+  A body whose code block is never closed would hide them, so it is refused then: `invalid_input` (exit 2), `details.reason` `unclosed_fence`, `details.line` in the body.
   Over HTTP and in the API the key is `acceptance_criteria`; edits take `criteria: { section, action, ids | texts }`, never with `body`.
 
 ### Plans, notes and summaries
 
 `issue note <ref> [--section <name>] --body-file <path>|- [--set]` writes one `##` section of the body and no other byte ([ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#issue-body-sections), [the rules](../../core/docs/sections.md)).
 Without `--set` it appends `<date> <actor>: <text>` after the section's text (today in UTC; the actor is `--actor`, else `SHIPFR_ACTOR`, else your user name); with `--set` it replaces the section's text.
+A text that starts with a code block, a list, a table or another Markdown block keeps it: `<date> <actor>:` goes on a line of its own above it, with a blank line between.
 `--section` defaults to `notes`; `plan`, `notes` and `summary` also match Backlog.md's `Implementation Plan`, `Implementation Notes` and `Final Summary`, and a missing one is added at the end of the body as `## Plan`, `## Notes` or `## Summary`.
 Another name is matched ignoring case and written as given.
 
 - The text comes only from `--body-file`: a file, or standard input with `-` (refused when it is a terminal), so a long plan never goes on the command line.
   Blank lines before it and line breaks after it are trimmed; blank text, a level-1 or level-2 heading outside fenced code (use `###`) or an open fence is `invalid_input` (exit 2) with `details.reason` `empty`, `heading_in_text` or `unclosed_fence`, and nothing is written.
+  When the issue itself holds a code block that is never closed, and it runs through the section or could hide it, both forms are `unclosed_fence` with `details.where` `issue`, `details.file` and `details.line`: close the block, then write again.
   So is `--section "Acceptance criteria"` or `"Definition of Done"` (`criteria_section`): use `issue ac` or `issue dod`.
 - It is an `issue edit` of the body: journaled, `--expected-revision` checked when given, `--idempotency-key` for a safe repeat, open on a claimed issue.
   `--set` replaces the section's text, so it needs `--expected-revision` (from `issue show`); without it, `invalid_input` (exit 2) as for a new body. An append needs none.

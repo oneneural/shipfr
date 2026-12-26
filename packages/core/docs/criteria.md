@@ -58,4 +58,5 @@ the rule for every box is this one place in `editIssue` (whether a person in the
 ## A new issue
 
 `createIssue` writes `acceptance_criteria` as `AC-1` up and the project's Definition of Done as `DOD-1` up, after the body given: the `definition_of_done` of the workflow it reads under the lock (`workflow.ts`; the presets have none).
+A body that would hide them, since a code block it opens is never closed, is `invalid_input` with `details` `field: "body"`, `reason: "unclosed_fence"` and the fence's `line` in the body; without items to add, the body is written as given.
 While the workflow is invalid no issue is created (`workflow.invalid`), as for every issue write.

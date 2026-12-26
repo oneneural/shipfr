@@ -2,6 +2,7 @@
 // issues it shipped, and the changelog derived from the released and rolled-back releases. Pure: no reads, no writes.
 
 import { CHANGELOG_MARKER } from "@shipfr/contracts";
+import { openFence } from "@shipfr/markdown";
 
 /** One shipped issue as the notes name it. */
 export interface NoteIssue {
@@ -128,7 +129,8 @@ export function changelogReleases<T extends ChangelogRelease>(releases: readonly
 /**
  * The changelog (ADR 0031): ShipFR's marker line, `# Changelog`, then for each release `changelogReleases` keeps a
  * `## <version> (<UTC date of released_at>)` heading, ` (rolled back)` after a rolled-back one, and its notes, with
- * their surrounding blank lines trimmed. Ends with one newline.
+ * their surrounding blank lines trimmed. A code block the notes never close is closed after them, so it can't take in
+ * the older releases. Ends with one newline.
  */
 export function changelogMarkdown(releases: readonly ChangelogRelease[]): string {
 	const parts = [CHANGELOG_MARKER, "# Changelog"];
@@ -139,9 +141,17 @@ export function changelogMarkdown(releases: readonly ChangelogRelease[]): string
 		const rolled = release.status === "rolled_back" ? " (rolled back)" : "";
 		parts.push(`## ${oneLine(name)} (${date})${rolled}`);
 		const notes = trimBlankLines(release.body ?? "");
-		if (notes !== "") parts.push(notes);
+		if (notes !== "") parts.push(closed(notes));
 	}
 	return `${parts.join("\n\n")}\n`;
+}
+
+/** Notes with the code block they leave open closed after them; one in a list or a quote ends with it, so needs none. */
+function closed(notes: string): string {
+	const line = openFence(notes);
+	if (line === null) return notes;
+	const mark = /`{3,}|~{3,}/.exec(notes.split(/\r?\n/)[line - 1] ?? "")?.[0] ?? "";
+	return `${notes}\n${mark}`;
 }
 
 function instantOf(at: string | null): number | null {

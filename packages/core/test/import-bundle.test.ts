@@ -1236,6 +1236,31 @@ describe("the import", () => {
 		expect(value(await verify(api))).toMatchObject({ equal: true, levels: ["bundle"] });
 	});
 
+	it("refuses an issue whose criteria a code block left open would hide, writing nothing (SHIP-541)", async () => {
+		const body = { format: "markdown", text: "Steps:\n\n```\nnpm test\n" };
+		const { api, content } = setup({
+			bundle: bundleText(
+				RECORDS.map((record) =>
+					(record as { id: string }).id === "t-1" ? { ...(record as object), body } : record,
+				),
+			),
+		});
+		const before = state(content);
+		const report = error(await dryRun(api)).details?.report as BundleImportReport;
+		expect(report.invalid).toMatchObject([
+			{
+				diagnostics: [
+					{
+						code: "import.source_invalid",
+						key: "body",
+						message: expect.stringContaining("line 3 of the body"),
+					},
+				],
+			},
+		]);
+		expect(state(content)).toBe(before);
+	});
+
 	it("refuses a stale bundle or config revision, writing nothing", async () => {
 		const { api, content, bundles } = setup();
 		const report = value(await dryRun(api));

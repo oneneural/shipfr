@@ -292,3 +292,44 @@ describe("slugOf", () => {
 		expect(content.issueCreates.map(({ name }) => name)).toStrictEqual(["ATL-1.md"]);
 	});
 });
+
+// SHIP-541: ShipFR adds the criteria after the body given, so a code block left open there would hide them.
+describe("createIssue: criteria after a code block that is never closed", () => {
+	const OPEN = "Steps:\n\n```\nnpm test\n";
+
+	it("refuses the body with the block's line, writing nothing", async () => {
+		const { create, content } = atlas();
+		const refused = error(
+			await create({ title: "Hidden", body: OPEN, acceptance_criteria: ["It works"] }),
+		);
+		expect(refused).toMatchObject({
+			code: "invalid_input",
+			details: { field: "body", reason: "unclosed_fence", line: 3 },
+		});
+		expect(refused.message).toContain("line 3");
+		expect(content.issueCreates).toStrictEqual([]);
+	});
+
+	it("takes the body when the block is closed, when nothing is added, or when the items go above it", async () => {
+		const closed = atlas();
+		const made = value(
+			await closed.create({
+				title: "A",
+				body: `${OPEN}\`\`\`\n`,
+				acceptance_criteria: ["It works"],
+			}),
+		);
+		expect(made.issue.criteria?.acceptance_criteria.total).toBe(1);
+		const alone = atlas();
+		expect(value(await alone.create({ title: "A", body: OPEN })).issue.body).toBe(OPEN);
+		const above = atlas();
+		const added = value(
+			await above.create({
+				title: "A",
+				body: `## Acceptance criteria\n\n- [ ] AC-1 One\n\n${OPEN}`,
+				acceptance_criteria: ["Two"],
+			}),
+		);
+		expect(added.issue.criteria?.acceptance_criteria.total).toBe(2);
+	});
+});

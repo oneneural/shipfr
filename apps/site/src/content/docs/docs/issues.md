@@ -244,6 +244,7 @@ shipfr issue comments MYP-2
 ```
 
 - `issue note` adds a dated entry to the body's `## Notes`. `--section plan --set` replaces `## Plan` instead, and needs `--expected-revision` from `issue show`.
+- A note can start with anything, such as a command's output in a code block: the date and your name then go on a line of their own above it. A code block in the issue that is never closed is refused with its line, since it would hide what follows.
 - `issue comment` writes a comment to its own file, `.shipfr/comments/MYP-2-c1.md`.
 - `issue comments` lists every comment, oldest first. `issue show` lists the latest 20.
 

@@ -40,7 +40,7 @@ import {
 } from "@shipfr/markdown";
 import { viewComment } from "./comments.ts";
 import { slugOf } from "./create-issue.ts";
-import { newIssueBody, readCriteria } from "./criteria.ts";
+import { hidesAdded, newIssueBody, readCriteria } from "./criteria.ts";
 import { joinPath } from "./doc-paths.ts";
 import { ownedUids } from "./forks.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
@@ -1750,11 +1750,19 @@ function criteriaBody(
 			key,
 		});
 	}
-	return withCriteria(
-		body,
-		refused(criteria) ? undefined : criteria,
-		refused(done) ? undefined : done,
-	);
+	const items = refused(criteria) ? [] : (criteria ?? []);
+	const doneItems = refused(done) ? [] : (done ?? []);
+	const next = withCriteria(body, items, doneItems);
+	const open = hidesAdded(body, next, items.length + doneItems.length);
+	if (open !== null) {
+		entry.diagnostics.push({
+			code: "import.source_invalid",
+			severity: "error",
+			message: `The code block opened at line ${open} of the body is never closed, so it would hide the criteria written after it. Close it in the source.`,
+			key: "body",
+		});
+	}
+	return next;
 }
 
 /**

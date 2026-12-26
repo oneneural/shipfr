@@ -8,7 +8,7 @@ import {
 } from "@shipfr/contracts";
 import { formatNewFile, parseSource } from "@shipfr/markdown";
 import { attributionOf, parseActor } from "./claims.ts";
-import { newIssueBody } from "./criteria.ts";
+import { hidesAdded, newIssueBody } from "./criteria.ts";
 import { loadCycles, localToday, resolveCycleAsk } from "./cycles.ts";
 import { findDocument, refusedDocument } from "./docs.ts";
 import { type NewIssueValues, parseNewIssueValues, statusWord } from "./edit-values.ts";
@@ -162,6 +162,18 @@ async function create(
 		decided.acceptanceCriteria,
 		workflow.value.definition_of_done,
 	);
+	const added = decided.acceptanceCriteria.length + workflow.value.definition_of_done.length;
+	const open = hidesAdded(decided.body, body, added);
+	if (open !== null) {
+		return failure(
+			"invalid_input",
+			`The code block opened at line ${open} of the body is never closed, so it would hide the ${decided.acceptanceCriteria.length === 0 ? "Definition of Done" : "acceptance criteria"} written after it. Nothing was written.`,
+			{
+				hint: "Close the block with the same ``` or ~~~ it opens with.",
+				details: { field: "body", reason: "unclosed_fence", line: open },
+			},
+		);
+	}
 	// Creating an issue in a state runs that state's gates against it (ADR 0012): it has no claim, and its items are
 	// unchecked.
 	const reasons = moveReasons(

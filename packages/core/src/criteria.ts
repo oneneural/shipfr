@@ -13,7 +13,7 @@ import {
 	type IssueCriteria,
 	type Outcome,
 } from "@shipfr/contracts";
-import { applyBodyLines, type BodyLineEdit, bodyLines } from "@shipfr/markdown";
+import { applyBodyLines, type BodyLineEdit, bodyLines, openFenceIn } from "@shipfr/markdown";
 import { text } from "./edit-values.ts";
 import { failure, success } from "./outcome.ts";
 
@@ -534,4 +534,13 @@ export function newIssueBody(
 		if (applied.ok) next = applied.body;
 	}
 	return next;
+}
+
+/**
+ * The line of the code block that hides criteria added after a body (`newIssueBody`): one the body opens and never
+ * closes, counted from 1 in the body. Null when every added item reads back, as when they go above the block.
+ */
+export function hidesAdded(body: string, after: string, added: number): number | null {
+	if (readCriteria(after).items.length >= readCriteria(body).items.length + added) return null;
+	return openFenceIn(body)?.line ?? null;
 }

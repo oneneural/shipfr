@@ -95,12 +95,15 @@ export { reviewSealMessage } from "./review-seal.ts";
 export { revisionOf } from "./revision.ts";
 export {
 	type BodySection,
+	type OpenFence,
+	openFenceIn,
 	type PlannedSection,
 	planSection,
 	readSections,
 	type SectionWrite,
 	sectionKey,
 	sectionTextProblem,
+	startsWithBlock,
 } from "./sections.ts";
 export {
 	isRecordTarget,
