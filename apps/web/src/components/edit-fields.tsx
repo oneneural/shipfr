@@ -22,8 +22,11 @@ import {
 	Fragment,
 	type ReactElement,
 	type ReactNode,
+	type RefObject,
+	useCallback,
 	useEffect,
 	useId,
+	useLayoutEffect,
 	useRef,
 	useState,
 } from "react";
@@ -170,6 +173,24 @@ function useSeenAtOpen<T>(value: T): {
 	};
 }
 
+/**
+ * Gives a picker's button focus in the event that closes it, for Esc and a choice. Base UI waits until the picker has
+ * faded out, and a Tab pressed before that was lost, or left the Properties popover (SHIP-433.2). A click elsewhere and
+ * Tab past the last choice take focus where they go.
+ */
+function useFocusBack(): {
+	readonly trigger: RefObject<HTMLButtonElement | null>;
+	readonly onOpenChange: (open: boolean, details: { readonly reason: string }) => void;
+} {
+	const trigger = useRef<HTMLButtonElement>(null);
+	const onOpenChange = useCallback((open: boolean, { reason }: { readonly reason: string }) => {
+		if (!open && (reason === "escape-key" || reason === "item-press")) {
+			trigger.current?.focus({ preventScroll: true });
+		}
+	}, []);
+	return { trigger, onOpenChange };
+}
+
 /** The status, as a menu of the moves the workflow allows from it (ADR 0020); the gates are checked by the write. */
 export function StatusPicker({
 	status,
@@ -183,9 +204,16 @@ export function StatusPicker({
 }): ReactElement {
 	const moves = allowedMoves(states, status);
 	const opened = useSeenAtOpen(status);
+	const back = useFocusBack();
 	return (
-		<Menu onOpenChange={opened.onOpenChange}>
+		<Menu
+			onOpenChange={(open, details) => {
+				opened.onOpenChange(open);
+				back.onOpenChange(open, details);
+			}}
+		>
 			<MenuTrigger
+				ref={back.trigger}
 				data-edit="status"
 				data-value={status ?? ""}
 				aria-label={`Status: ${status === null ? "None" : statusLabel(status, states)}`}
@@ -228,9 +256,16 @@ export function PriorityPicker({
 	onPick: (priority: Priority | null, seen: Priority | null) => void;
 }): ReactElement {
 	const opened = useSeenAtOpen(priority);
+	const back = useFocusBack();
 	return (
-		<Menu onOpenChange={opened.onOpenChange}>
+		<Menu
+			onOpenChange={(open, details) => {
+				opened.onOpenChange(open);
+				back.onOpenChange(open, details);
+			}}
+		>
 			<MenuTrigger
+				ref={back.trigger}
 				data-edit="priority"
 				data-value={priority ?? ""}
 				aria-label={`Priority: ${priority === null ? "None" : PRIORITY_LABEL[priority]}`}
@@ -307,6 +342,7 @@ export function EpicPicker({
 	beside?: string | undefined;
 }): ReactElement {
 	const opened = useSeenAtOpen(epicUid);
+	const back = useFocusBack();
 	const current = epicUid === null ? undefined : epics.find((epic) => epic.uid === epicUid);
 	const shown =
 		beside ??
@@ -316,8 +352,15 @@ export function EpicPicker({
 				? "Not an epic of this project"
 				: epicText(current));
 	return (
-		<Menu onOpenChange={opened.onOpenChange} {...menuArriving(arriving)}>
+		<Menu
+			onOpenChange={(open, details) => {
+				opened.onOpenChange(open);
+				back.onOpenChange(open, details);
+			}}
+			{...menuArriving(arriving)}
+		>
 			<MenuTrigger
+				ref={back.trigger}
 				data-edit="epic"
 				data-value={current?.id ?? epicUid ?? ""}
 				aria-label={`Epic: ${shown}`}
@@ -396,6 +439,7 @@ export function CyclePicker({
 	beside?: string | undefined;
 }): ReactElement {
 	const opened = useSeenAtOpen(cycleUid);
+	const back = useFocusBack();
 	const current = cycleUid === null ? undefined : cycles.find((cycle) => cycle.uid === cycleUid);
 	const shown =
 		beside ??
@@ -405,8 +449,15 @@ export function CyclePicker({
 				? "Not a cycle of this project"
 				: cycleText(current));
 	return (
-		<Menu onOpenChange={opened.onOpenChange} {...menuArriving(arriving)}>
+		<Menu
+			onOpenChange={(open, details) => {
+				opened.onOpenChange(open);
+				back.onOpenChange(open, details);
+			}}
+			{...menuArriving(arriving)}
+		>
 			<MenuTrigger
+				ref={back.trigger}
 				data-edit="cycle"
 				data-value={current?.id ?? cycleUid ?? ""}
 				aria-label={`Cycle: ${shown}`}
@@ -497,6 +548,7 @@ export function ReleasePicker({
 	beside?: string | undefined;
 }): ReactElement {
 	const opened = useSeenAtOpen(releaseUid);
+	const back = useFocusBack();
 	const current =
 		releaseUid === null ? undefined : releases.find((release) => release.uid === releaseUid);
 	const shown =
@@ -507,8 +559,15 @@ export function ReleasePicker({
 				? "Not a release of this project"
 				: releaseText(current));
 	return (
-		<Menu onOpenChange={opened.onOpenChange} {...menuArriving(arriving)}>
+		<Menu
+			onOpenChange={(open, details) => {
+				opened.onOpenChange(open);
+				back.onOpenChange(open, details);
+			}}
+			{...menuArriving(arriving)}
+		>
 			<MenuTrigger
+				ref={back.trigger}
 				data-edit="release"
 				data-value={current?.id ?? releaseUid ?? ""}
 				aria-label={`Release: ${shown}`}
@@ -602,20 +661,42 @@ function PickerPopover({
 }): ReactElement {
 	const [open, setOpen] = useState(arriving !== undefined);
 	const id = useId();
+	const back = useFocusBack();
+	// The field takes focus in the event that opens the picker, as the command palette's does (SHIP-304), so a name typed
+	// straight after Enter keeps its first letters: Base UI waits for the next frame. After a touch it is left to Base UI,
+	// which keeps the screen's keyboard down.
+	const input = useRef<HTMLInputElement | null>(null);
+	const touched = useRef(false);
+	const inputRef = useCallback((element: HTMLInputElement | null): void => {
+		input.current = element;
+		if (!touched.current) element?.focus({ preventScroll: true });
+	}, []);
+	useLayoutEffect(() => {
+		// Opened again before it had gone, the field is there already.
+		if (open && !touched.current) input.current?.focus({ preventScroll: true });
+	}, [open]);
 	const change = (next: boolean): void => {
 		if (next !== open) onOpenChange(next);
 		setOpen(next);
 		if (!next) onQuery("");
 	};
+	const pick = (): void => {
+		change(false);
+		back.onOpenChange(false, { reason: "item-press" });
+	};
 	return (
 		<Popover.Root
 			open={open}
-			onOpenChange={change}
+			onOpenChange={(next, details) => {
+				touched.current = "pointerType" in details.event && details.event.pointerType === "touch";
+				change(next);
+				back.onOpenChange(next, details);
+			}}
 			onOpenChangeComplete={(now) => {
 				if (!now) arriving?.onClosed();
 			}}
 		>
-			<Popover.Trigger data-edit={field} aria-label={name} className={TRIGGER}>
+			<Popover.Trigger ref={back.trigger} data-edit={field} aria-label={name} className={TRIGGER}>
 				{trigger}
 			</Popover.Trigger>
 			<Popover.Portal>
@@ -627,9 +708,11 @@ function PickerPopover({
 				>
 					<Popover.Popup
 						data-picker={field}
+						inert={!open}
 						className="w-60 origin-(--transform-origin) rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-popover outline-none transition-[opacity,scale] duration-150 ease-out-expo data-ending-style:scale-[0.98] data-ending-style:opacity-0 data-starting-style:scale-[0.98] data-starting-style:opacity-0"
 					>
 						<input
+							ref={inputRef}
 							id={id}
 							aria-label={label}
 							placeholder={placeholder}
@@ -639,13 +722,11 @@ function PickerPopover({
 								if (event.key !== "Enter") return;
 								event.preventDefault();
 								// What was typed waits here while no service would get it.
-								if (!isAway() && onEnter()) change(false);
+								if (!isAway() && onEnter()) pick();
 							}}
 							className="mb-1 h-8 w-full rounded-sm border border-field bg-background px-2 text-sm outline-none focus-visible:border-ring"
 						/>
-						<div className="flex max-h-64 flex-col overflow-y-auto">
-							{children(() => change(false))}
-						</div>
+						<div className="flex max-h-64 flex-col overflow-y-auto">{children(pick)}</div>
 					</Popover.Popup>
 				</Popover.Positioner>
 			</Popover.Portal>

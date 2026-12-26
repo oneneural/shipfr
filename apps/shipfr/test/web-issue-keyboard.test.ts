@@ -18,16 +18,9 @@ async function press(page: Page, selector: string, key = "Enter", way = "Tab"): 
 	await page.keyboard.press(key);
 }
 
-/** Waits for the menu or the picker that holds `option` to have focus: a key typed sooner goes to its button. */
-async function ready(page: Page, option: string): Promise<void> {
-	await page.waitForSelector(option);
-	const popup = `${at(option)}?.closest('[role="menu"], [role="dialog"]')`;
-	await shows(page, `${popup}?.contains(document.activeElement) === true`);
-}
-
 /** Picks the menu's or the list's `option`: by what it says, as type-ahead and the filter field both take it. */
 async function pick(page: Page, option: string, typed: string): Promise<void> {
-	await ready(page, option);
+	await page.waitForSelector(option);
 	await page.keyboard.type(typed);
 	await page.waitForTimeout(100);
 	if ((await js(page, `${at(option)} !== null`)) !== true) throw new Error(`no ${option}`);
@@ -40,11 +33,10 @@ async function pick(page: Page, option: string, typed: string): Promise<void> {
 /** Some hundreds of keys, each sent once the last one is done: 15 s alone, and over a minute on a loaded machine. */
 const LONG_MS = 180_000;
 
-describe.skipIf(browser === null)(
-	"an issue by keyboard alone (SHIP-433.2)",
-	{ timeout: LONG_MS },
-	() => {
-		it.each(["page", "pane"] as const)("does everything an issue offers (%s)", async (view) => {
+describe.skipIf(browser === null)("an issue by keyboard alone (SHIP-433.2)", () => {
+	it.each(["page", "pane"] as const)(
+		"does everything an issue offers (%s)",
+		async (view) => {
 			const { page, address, as } = await openAtlas({ view });
 			as("dana", ["epic", "create", "--title", "Sharing"]);
 			const issue = (): IssueShow =>
@@ -155,14 +147,11 @@ describe.skipIf(browser === null)(
 			await press(page, `${property}assignee]`);
 			await pick(page, '[data-picker="assignee"]', "sam");
 			await press(page, `${property}labels]`);
-			await ready(page, '[data-picker="labels"]');
+			await page.waitForSelector('[data-picker="labels"]');
 			await page.keyboard.type("mobile");
 			await page.keyboard.press("Enter");
 			await page.keyboard.press("Escape");
 			await shows(page, `${text('[data-property="Labels"]')}.includes("mobile")`);
-			// Until the picker is gone, Tab goes through its choices.
-			await shows(page, `${at('[data-picker="labels"]')} === null`);
-			await shows(page, `document.activeElement?.matches('[data-edit="labels"]') === true`);
 			const add = async (what: string, typed: string): Promise<void> => {
 				await press(page, "[data-add-property]");
 				await pick(page, `[data-add-property-option="${what}"]`, typed);
@@ -230,6 +219,7 @@ describe.skipIf(browser === null)(
 
 			await page.keyboard.press("Escape");
 			await shows(page, `location.pathname === "/projects/ATL"`);
-		});
-	},
-);
+		},
+		LONG_MS,
+	);
+});

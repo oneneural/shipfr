@@ -730,19 +730,14 @@ function AddProperty({
 	addable: readonly Addable[];
 	onAdd: (field: Addable) => void;
 }): ReactElement {
-	const picked = useRef<Addable | null>(null);
-	/** Whether the menu closes for a pick: the menu asks where focus goes after `picked` was taken. */
+	/** Whether the menu closes for a pick, whose line takes focus itself. */
 	const forPick = useRef(false);
 	return (
 		<Menu
-			onOpenChange={(open) => {
+			onOpenChange={(open, { reason }) => {
 				if (open) forPick.current = false;
-			}}
-			onOpenChangeComplete={(open) => {
-				// Once the menu is gone, so the picker that opens next keeps focus.
-				const field = picked.current;
-				picked.current = null;
-				if (!open && field !== null) onAdd(field);
+				// At once, so the next Tab goes on from here (`useFocusBack`).
+				else if (reason === "escape-key") buttonRef.current?.focus({ preventScroll: true });
 			}}
 		>
 			<MenuTrigger
@@ -760,8 +755,9 @@ function AddProperty({
 						key={field}
 						data-add-property-option={field}
 						onClick={() => {
-							picked.current = field;
 							forPick.current = true;
+							// In the same event, so what is typed next is already the new line's.
+							onAdd(field);
 						}}
 					>
 						{ADDABLE_LABEL[field]}

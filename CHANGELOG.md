@@ -12,6 +12,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - Answer a question from the keyboard: 1, 2 or 3 chooses, and Send says which answer goes out before you press it.
 - An issue's properties take one line each, and those it doesn't have wait under Add property. On a narrow screen and beside the list, the issue's text comes first and its properties open from a button.
 - Fixed: in a file with Windows line endings (CRLF), the text after an HTML block no longer shows as raw HTML while you edit it.
+- Fixed: a name typed right after you open an issue's assignee, delegate or labels keeps its first letters, and Tab right after you close a property's choices goes to the next property.
 - Fixed: while an issue loads, the web app no longer says that its epic, cycle or release isn't one of the project's.
 - Fixed: what you approve, answer, record or cancel in the web app is always what you read. When it changes while you decide, the page says so and sends nothing.
 

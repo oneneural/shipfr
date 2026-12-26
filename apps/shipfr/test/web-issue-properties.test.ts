@@ -116,6 +116,59 @@ describe.skipIf(browser === null)("an issue's properties (SHIP-433.2)", () => {
 		await shows(page, `location.pathname.includes("/epics/")`);
 	});
 
+	it("keeps every letter typed as a picker opens, and Tab goes on while one closes", async () => {
+		const { page, address, as } = await openAtlas({ full: false, view: "pane" });
+		as("dana", ["issue", "edit", "ATL-43", "--add-label", "mobile"]);
+		await page.goto(`${address}/projects/ATL/issues/ATL-43`);
+		await shows(page, `${at("[data-properties-open]")}?.disabled === false`);
+		await page.click("[data-properties-open]");
+		await page.waitForSelector("[data-properties] [data-add-property]");
+		const property = (field: string): string => `[data-properties] [data-edit="${field}"]`;
+		const focused = (selector: string): Promise<boolean> =>
+			js<boolean>(page, `document.activeElement?.matches(${JSON.stringify(selector)}) === true`);
+		/** Keys as fast as they can be sent, none waiting for the page. */
+		const keys = async (...pressed: readonly string[]): Promise<void> => {
+			await Promise.all(pressed.map((key) => page.keyboard.press(key)));
+		};
+
+		// The field has focus by the end of the key that opens it, not a frame later.
+		await page.focus(property("assignee"));
+		await keys("Enter", "s", "a", "m");
+		expect(await js(page, `${at('[data-picker="assignee"] input')}?.value`)).toBe("sam");
+		// Esc, then Tab before the picker has faded: the next property, and Properties stays open.
+		await keys("Escape", "Tab");
+		expect(await focused(property("labels"))).toBe(true);
+		await shows(page, `${at("[data-picker]")} === null`);
+		expect(await focused(property("labels"))).toBe(true);
+
+		// The same from a menu, from a choice, and from Labels, whose picker holds more to go through.
+		await page.focus(property("priority"));
+		await keys("Enter");
+		await page.waitForSelector('[data-priority-option="low"]');
+		await keys("Escape", "Tab");
+		expect(await focused(property("assignee"))).toBe(true);
+		await shows(page, `${at('[role="menu"]')} === null`);
+		await keys("Enter", "s", "a", "m", "Enter", "Tab");
+		expect(await focused(property("labels"))).toBe(true);
+		await shows(page, `${text(property("assignee"))} === "sam"`);
+		await keys("Enter", "Escape", "Tab");
+		expect(await focused("[data-properties] [data-add-property]")).toBe(true);
+
+		// Add property opens its line's picker in the key that chose it.
+		await keys("Enter");
+		await page.waitForSelector('[data-add-property-option="delegate"]');
+		await page.keyboard.type("Del");
+		await shows(
+			page,
+			`${at('[data-add-property-option="delegate"]')}?.hasAttribute("data-highlighted") === true`,
+		);
+		await keys("Enter", "a", "g", "e", "n", "t", "-", "2");
+		expect(await js(page, `${at('[data-picker="delegate"] input')}?.value`)).toBe("agent-2");
+		await keys("Enter");
+		await shows(page, `${text(property("delegate"))}.includes("agent-2")`);
+		expect(await js(page, `${at("[data-properties]")} !== null`)).toBe(true);
+	});
+
 	it.each(["light", "dark"] as const)(
 		"puts three under the title of a narrow page, and never hides a block (%s)",
 		async (colorScheme) => {
