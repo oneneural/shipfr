@@ -106,7 +106,16 @@ export function createDocumentReader(openForRead: OpenForRead = openSync): {
 						? { kind: "refused", reason: "missing" }
 						: { kind: "refused", reason: "missing", near };
 				}
-				listed.push(found.name.normalize("NFC"));
+				const name = found.name.normalize("NFC");
+				// As the walk: below a link, an entry is matched where it really is too.
+				const folder = await realOrNull(location);
+				if (folder !== null && inside(resolved.real, folder)) {
+					const place = relativeIn(resolved.real, folder);
+					if (place !== listed.join("/") && excluded(joinIn(place, name))) {
+						return { kind: "refused", reason: "excluded" };
+					}
+				}
+				listed.push(name);
 				location = join(location, found.name);
 			}
 			const real = await realOrNull(location);
@@ -207,9 +216,10 @@ export type MountScan =
 /**
  * Walks a mount (ADR 0010), the one walk `doc list`, the search index and the service's watching of mount folders
  * share: entries in code-unit order, excluded paths never listed or entered, symbolic links followed only while their
- * real path stays inside the mount (each real folder once) and never into an excluded path, regular files only, each
- * stat taken with `lstat` (or `stat` of a link's target) and no file opened. Synchronous: the service runs it every few
- * seconds to compare stats, where the promise API costs three times the CPU for the same wall time (SHIP-13.11).
+ * real path stays inside the mount (each real folder once) and never into an excluded path, what lies below a
+ * link matched by its real path too, regular files only, each stat taken with `lstat` (or `stat` of a link's target)
+ * and no file opened. Synchronous: the service runs it every few seconds to compare stats, where the promise API costs
+ * three times the CPU for the same wall time (SHIP-13.11).
  */
 export function scanMount(root: string, mount: string, filter: MountFilter): MountScan {
 	const resolved = resolveMount(root, mount);
@@ -235,11 +245,16 @@ export function scanMount(root: string, mount: string, filter: MountFilter): Mou
 			throw ioFailure("list", folder, error);
 		}
 		folders.push({ location: folder, real, rel });
+		// Below a link, where the folder really is in the mount: a link to a folder above an excluded one is no way
+		// around the exclusion.
+		const place = relativeIn(resolved.real, real);
+		const linked = place !== rel;
 		dirents.sort((a, b) => (a.name < b.name ? -1 : a.name > b.name ? 1 : 0));
 		for (const dirent of dirents) {
 			const listed = dirent.name.normalize("NFC");
-			const path = rel === "" ? listed : `${rel}/${listed}`;
+			const path = joinIn(rel, listed);
 			if (filter.excluded(path)) continue;
+			if (linked && filter.excluded(joinIn(place, listed))) continue;
 			const location = join(folder, dirent.name);
 			if (dirent.isDirectory()) {
 				const target = realOrNullSync(location);
@@ -337,6 +352,11 @@ function relativeIn(folder: string, path: string): string {
 /** Where a path relative to the project root is on disk. */
 function locate(root: string, path: string): string {
 	return path === "." ? root : join(root, ...path.split("/"));
+}
+
+/** The path of `name` in a folder given relative to its mount ("" for the mount itself). */
+function joinIn(folder: string, name: string): string {
+	return folder === "" ? name : `${folder}/${name}`;
 }
 
 function joinRel(mount: string, rel: string): string {

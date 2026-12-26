@@ -81,7 +81,8 @@ export type MountRead =
 export interface MountFilter {
 	/**
 	 * True when a path relative to the mount, a file's or a folder's, is excluded: the walk neither lists nor enters
-	 * it, nor follows a symbolic link whose target (relative to the mount's real path) it matches.
+	 * it, nor follows a symbolic link whose target (relative to the mount's real path) it matches. Below a link it is
+	 * also asked for each entry's real path, relative to the mount's.
 	 */
 	excluded(path: string): boolean;
 	/** True for a file name the walk lists (a Markdown name). */
@@ -265,8 +266,8 @@ export interface ContentReader {
 	/**
 	 * Finds `path` (relative to `root`, form-checked, inside the mount at `mount`) without opening it: each segment
 	 * matched in its folder's listing, exactly (NFC) or, where the volume itself finds the name under another case
-	 * or normalization, as the volume does. A symbolic link whose target `excluded` matches (its real path relative
-	 * to the mount's) is refused as `excluded`, so a link never reaches an excluded file.
+	 * or normalization, as the volume does. A path that passes through or ends at a place `excluded` matches (a real
+	 * path relative to the mount's) is refused as `excluded`, so a link never reaches an excluded file.
 	 */
 	locateDocument(
 		root: string,
