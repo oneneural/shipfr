@@ -146,10 +146,10 @@ describe.skipIf(browser === null)("the shortcut map in a browser (SHIP-299.2)", 
 			`Object.fromEntries([...document.querySelectorAll("[data-shortcut-group]")].map((g) => [g.dataset.shortcutGroup, [...g.querySelectorAll("[data-shortcut-entry]")].map((e) => e.dataset.shortcutEntry)]))`,
 		);
 		expect(groups).toStrictEqual(MAP);
-		// S, P and A are said to act on the open issue, else the selected one.
+		// S, P, A and O are said to act on the open issue, else the selected one.
 		expect(
 			await js(page, `document.querySelector(${JSON.stringify(REFERENCE)}).innerText`),
-		).toContain("S, P and A act on the open issue (page or pane), else the selected one.");
+		).toContain("S, P, A and O act on the open issue (page or pane), else the selected one.");
 		// The keys as words, as the palette shows them: one map.
 		expect(
 			await js(

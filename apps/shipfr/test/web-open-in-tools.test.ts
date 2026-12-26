@@ -166,6 +166,10 @@ describe.skipIf(browser === null)("your tools and your prompt (SHIP-420)", () =>
 			for (const name of ["claude-code", "claude-desktop", "claude-cowork"]) {
 				await page.click(`[data-show-tool="${name}"]`);
 			}
+			// On the issue's page: the pane's own Close button isn't this test's.
+			await context.addCookies([
+				{ name: "shipfr_issue_view", value: "page", domain: "127.0.0.1", path: "/" },
+			]);
 			await page.goto(`${address}${ISSUE}`);
 			await openMenu(page);
 			expect(await offered(page)).toStrictEqual(["copy", "copy-text"]);
