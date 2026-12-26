@@ -41,7 +41,7 @@ export function registerInbox(cli: Runner, program: Command): void {
 				name ?? null,
 				options.resolved === true,
 			);
-			cli.report("inbox", outcome, (value, here) => human.inbox(human.readable(value), here));
+			cli.report("inbox", outcome, (value, here) => human.inbox(value, here));
 		});
 }
 

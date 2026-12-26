@@ -8,8 +8,8 @@ What `shipfr` prints, for people and for scripts. Version 1 of the envelope (`EN
 - **Errors can't act on the terminal.** An error, hint, warning or problem often repeats text ShipFR didn't write, such as a path you gave or a file's title. Its control, bidi and invisible characters print as `\uXXXX`, wherever it is printed:
   `shipfr project check $'p/a\e[31mX'` says `p/a\u001b[31mX`. A line break in that text prints as `\u000a`, so it can't start a line of its own.
   The reports printed before an error (`project check`, `import`, `doctor`, `mcp doctor`) do the same. `--json` gives the text as it is, escaped as JSON escapes it.
-- **A file's values stay on their line.** The commands that read issues, comments, evidence, links, requests and executions, `project list` and `search` print a value's line breaks, control characters and direction marks as `\uXXXX`.
-  A text of several lines (a body, a comment, a handoff) is indented. Letters of any language, and emoji, print as they are.
+- **A file's values stay on their line.** Every command prints a value's line breaks, control characters and direction marks as `\uXXXX`; `context`, `release notes` and `release changelog` print their Markdown as it is.
+  A text of several lines (a body, a comment, a handoff) keeps them, indented. Letters of any language, and emoji, print as they are.
 - **`--json`** prints exactly one envelope on stdout, pretty-printed, and nothing on stderr. No colour, no banners. Paths are absolute.
 - **Statuses and priorities** read as labels in text (`In Progress`, `High`) in `issue list`, `issue show`, `issue create` and `issue edit`. `--json` and the files always carry the slug (`"status": "in_progress"`, `"priority": "high"`).
 - **Lease ends** read in local time in text, with the ISO 8601 value beside it:

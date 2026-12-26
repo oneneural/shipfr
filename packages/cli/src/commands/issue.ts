@@ -79,9 +79,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 				...(view === undefined ? {} : { view }),
 				...page,
 			});
-			cli.report("issue.list", outcome, (value, here) =>
-				human.issueList(human.readable(value), here),
-			);
+			cli.report("issue.list", outcome, (value, here) => human.issueList(value, here));
 		});
 
 	issue
@@ -104,9 +102,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			const page = cli.pageOf(paging);
 			if (page === null) return;
 			const outcome = await cli.io.api.readyIssues({ scope: scopeOf(cli.io.cwd, chosen), ...page });
-			cli.report("issue.ready", outcome, (value, here) =>
-				human.readyList(human.readable(value), here),
-			);
+			cli.report("issue.ready", outcome, (value, here) => human.readyList(value, here));
 		});
 
 	issue
@@ -118,9 +114,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			cli.ran = "issue.show";
 			const { project: chosen } = command.optsWithGlobals<{ project?: string }>();
 			const outcome = await cli.io.api.showIssue({ scope: scopeOf(cli.io.cwd, chosen), ref });
-			cli.report("issue.show", outcome, (value, here) =>
-				human.issueShow(human.readable(value), here),
-			);
+			cli.report("issue.show", outcome, (value, here) => human.issueShow(value, here));
 		});
 
 	issue
@@ -135,7 +129,7 @@ export function registerIssue(cli: Runner, program: Command): Command {
 			const deps: Outcome<IssueDeps> = outcome.ok
 				? { ...outcome, value: depsOf(outcome.value) }
 				: outcome;
-			cli.report("issue.deps", deps, (value, here) => human.issueDeps(human.readable(value), here));
+			cli.report("issue.deps", deps, (value, here) => human.issueDeps(value, here));
 		});
 
 	issue

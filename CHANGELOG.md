@@ -4,7 +4,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## Unreleased
 
-- Fixed: in the context pack, and in what `issue show` and the other read commands print, a value from a project's file stays on its own line, its line breaks and control characters shown as `\u000a`, so an agent can tell the project's instructions from everything else. Upgrade to get it.
+- Fixed: in the context pack, and in what the commands print, a value from a project's file stays on its own line, its line breaks and control characters shown as `\u000a`, so an agent can tell the project's instructions from everything else. Upgrade to get it.
 
 ## 0.13.0-beta.7 (2026-12-27)
 

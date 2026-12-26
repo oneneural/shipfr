@@ -145,9 +145,9 @@ async function review(
 			details: { field: "plan" },
 		});
 	}
-	io.stdout.write(human.planShow(list, false, cli.ctx));
+	io.stdout.write(human.planShow(human.readable(list), false, cli.ctx));
 	if (list.diff?.lines.some((line) => line.op !== " ")) {
-		io.stdout.write(`\n${human.planDiffText(list.diff, cli.ctx)}`);
+		io.stdout.write(`\n${human.planDiffText(human.readable(list.diff), cli.ctx)}`);
 	}
 	const verb = decision === "approved" ? "Approve" : "Request changes to";
 	io.stdout.write(

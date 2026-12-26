@@ -83,8 +83,6 @@ export function registerComment(cli: Runner, issue: Command): void {
 				...(limit === undefined ? {} : { limit }),
 				...(offset === undefined ? {} : { offset }),
 			});
-			cli.report("issue.comments", outcome, (value, here) =>
-				human.commentList(human.readable(value), here),
-			);
+			cli.report("issue.comments", outcome, (value, here) => human.commentList(value, here));
 		});
 }

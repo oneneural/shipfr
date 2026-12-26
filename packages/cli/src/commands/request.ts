@@ -153,7 +153,7 @@ export function registerAsk(cli: Runner, issue: Command): void {
 				outcome = { ...asked, value: { ...asked.value, request: shown.value.request } };
 			}
 			cli.report("issue.ask", keyedHint(outcome, options), (value, here) =>
-				human.requestAsk(human.readable(value), here),
+				human.requestAsk(value, here),
 			);
 			if (outcome.ok && wait !== undefined && outcome.value.request.state === "pending") {
 				cli.exitCode = EXIT_WAIT_TIMEOUT;
@@ -216,9 +216,7 @@ export function registerRequest(cli: Runner, program: Command): void {
 				id,
 				wait ?? 0,
 			);
-			cli.report("request.show", outcome, (value, here) =>
-				human.requestShow(human.readable(value), here),
-			);
+			cli.report("request.show", outcome, (value, here) => human.requestShow(value, here));
 			if (outcome.ok && wait !== undefined && outcome.value.request.state === "pending") {
 				cli.exitCode = EXIT_WAIT_TIMEOUT;
 			}
@@ -246,9 +244,7 @@ export function registerRequest(cli: Runner, program: Command): void {
 				...(options.issue === undefined ? {} : { issue: options.issue }),
 				...(states === null ? {} : { state: states }),
 			});
-			cli.report("request.list", outcome, (value, here) =>
-				human.requestList(human.readable(value), here),
-			);
+			cli.report("request.list", outcome, (value, here) => human.requestList(value, here));
 		});
 
 	request
@@ -296,7 +292,7 @@ export function registerRequest(cli: Runner, program: Command): void {
 				...keyOf(options),
 			});
 			cli.report("request.answer", keyedHint(outcome, options), (value, here) =>
-				human.requestResolve(human.readable(value), here),
+				human.requestResolve(value, here),
 			);
 		});
 
@@ -331,7 +327,7 @@ export function registerRequest(cli: Runner, program: Command): void {
 				...keyOf(options),
 			});
 			cli.report("request.withdraw", keyedHint(outcome, options), (value, here) =>
-				human.requestResolve(human.readable(value), here),
+				human.requestResolve(value, here),
 			);
 		});
 }

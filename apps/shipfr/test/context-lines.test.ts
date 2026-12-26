@@ -4,6 +4,7 @@ import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
+import { skipped } from "../../../test/skips.ts";
 import { type machine as Machine, machine, type Run } from "./harness.ts";
 import { bin, startService } from "./service-harness.ts";
 
@@ -164,6 +165,9 @@ describe("the terminal's text", () => {
 	it("keeps a file's values on ShipFR's lines, and its texts indented", async () => {
 		for (const lineBreak of ["\n", "\r", "\u2028"]) {
 			const { m, root } = await atlas();
+			if (process.platform !== "win32") {
+				for (const set of Object.values(NAMES)) set(root, text(lineBreak));
+			}
 			for (const [name, set] of Object.entries(VALUES)) {
 				// A source with LF or CR makes its file invalid, and the value isn't shown.
 				if (lineBreak !== "\u2028" && name === "evidence's source") continue;
@@ -180,6 +184,28 @@ describe("the terminal's text", () => {
 				}
 				expect(forged(stdout), `${name} ${JSON.stringify(lineBreak)}`).toStrictEqual([]);
 			}
+		}
+	});
+
+	const why = process.platform === "win32" ? "a file name can't hold a line break" : undefined;
+	it.skipIf(why !== undefined)(skipped("does so in what a write prints", why), async () => {
+		const { m, root } = await atlas();
+		for (const set of Object.values(NAMES)) set(root, text("\n"));
+		const { stdout } = await ok(m.run(["issue", "edit", "ATL-2", "--priority", "high"], root));
+		expect(stdout).toContain("FORGED");
+		expect(forged(stdout)).toStrictEqual([]);
+	});
+
+	it("keeps the lines of a text of several, each indented", async () => {
+		const { m, root } = await atlas();
+		const project = join(root, ".shipfr/project.md");
+		writeFileSync(project, `${readFileSync(project, "utf8")}\n## Overview\n\nOne\n\n\tTwo\n`);
+		writeFileSync(join(root, "docs/sharing.md"), "# Sharing\n\nOne\n\n\tTwo\n");
+		for (const args of [
+			["project", "show"],
+			["doc", "show", "docs/sharing.md"],
+		]) {
+			expect((await ok(m.run(args, root))).stdout).toContain("\n  One\n\n  \tTwo\n");
 		}
 	});
 });
