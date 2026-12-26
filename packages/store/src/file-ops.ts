@@ -33,6 +33,45 @@ export function onceOf(ops: FileOps): FileOps {
 	return ops.once ?? ops;
 }
 
+/** Looks at a path right before a call changes it, and throws to refuse the call. */
+export type PathCheck = (path: string) => void;
+
+/**
+ * How `retryHeldFiles` gives the same calls with a check before each try, by the calls it made. Not a property of them:
+ * a copy with one call replaced (`{ ...ops, rename }`, as a test makes) must not answer with the original's calls.
+ */
+const checkedRetries = new WeakMap<FileOps, (check: PathCheck) => FileOps>();
+
+/**
+ * `ops`, except that `check` looks at each path before a call changes it: before every try, when these retry a held
+ * file, since the wait is long enough for a folder to change. A file opened to read (`r`) isn't checked.
+ */
+export function checkedOps(ops: FileOps, check: PathCheck): FileOps {
+	const retried = checkedRetries.get(ops);
+	if (retried !== undefined) return retried(check);
+	return {
+		async open(path, flags, mode) {
+			if (flags !== "r") check(path);
+			return ops.open(path, flags, mode);
+		},
+		async rename(from, to) {
+			check(from);
+			check(to);
+			await ops.rename(from, to);
+		},
+		async link(from, to) {
+			check(from);
+			check(to);
+			await ops.link(from, to);
+		},
+		async unlink(path) {
+			check(path);
+			await ops.unlink(path);
+		},
+		...(ops.once === undefined ? {} : { once: checkedOps(ops.once, check) }),
+	};
+}
+
 /** Node's calls, tried once. */
 export const plainFileOps: FileOps = { open, rename, link, unlink };
 
@@ -75,15 +114,13 @@ export interface HeldFileRetry {
  * refuses these calls while another program holds the file open without delete sharing; the caller still removes its
  * temporary file on the failure, so the old file stays as it was.
  */
-export function retryHeldFiles(
-	ops: FileOps,
-	{
+export function retryHeldFiles(ops: FileOps, retry: HeldFileRetry = {}): FileOps {
+	const {
 		boundMs = HELD_FILE_BOUND_MS,
-		wait = (ms) => sleep(ms),
+		wait = (ms: number) => sleep(ms),
 		now = Date.now,
 		onRetry,
-	}: HeldFileRetry = {},
-): FileOps {
+	} = retry;
 	const retried =
 		<A extends unknown[]>(call: (...args: A) => Promise<void>) =>
 		async (...args: A): Promise<void> => {
@@ -103,13 +140,15 @@ export function retryHeldFiles(
 				}
 			}
 		};
-	return {
+	const retrying: FileOps = {
 		open: (path, flags, mode) => ops.open(path, flags, mode),
 		rename: retried((from: string, to: string) => ops.rename(from, to)),
 		link: retried((from: string, to: string) => ops.link(from, to)),
 		unlink: retried((path: string) => ops.unlink(path)),
 		once: onceOf(ops),
 	};
+	checkedRetries.set(retrying, (check) => retryHeldFiles(checkedOps(ops, check), retry));
+	return retrying;
 }
 
 /** The calls a write makes on `os`: on Windows `ops` with the held-file retry, elsewhere `ops` tried once. */

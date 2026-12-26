@@ -353,5 +353,6 @@ Why: [ADR 0033](https://github.com/oneneural/shipfr/blob/main/docs/adr/0033-trus
 ## Files and folders
 
 - Issues are Markdown files in [file format v1](https://github.com/oneneural/shipfr/blob/main/docs/adr/0001-file-format-v1.md), so they can also be written by hand.
+- ShipFR changes files only inside the project. If `.shipfr`, a folder in it or a documents folder is a symbolic link that leads out of the project, or into a Git folder, a write there is refused. For `.shipfr` and its folders the error names the link: put a real folder in its place. A link to a folder inside the project works, and so does opening the project through a link.
 - `SHIPFR_HOME` keeps the registry and runtime files somewhere other than the platform's user data folder, for example a temporary folder while trying ShipFR. It is the data folder, not the home where projects live (`SHIPFR_PROJECTS_HOME`). Where each lives: [Install](/docs/install/#where-shipfr-keeps-its-files). Every file ShipFR writes: [the data folder](https://github.com/oneneural/shipfr/blob/main/packages/store/docs/data-folder.md).
 - Nothing ShipFR does reaches beyond your machine: the CLI, the service, MCP and the web app work with the network off.

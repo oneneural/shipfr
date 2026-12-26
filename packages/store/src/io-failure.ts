@@ -47,8 +47,9 @@ function hintFor(error: unknown): string | undefined {
 	return undefined;
 }
 
-/** Wraps a filesystem error as `io.failure`, naming what ShipFR was doing. */
+/** Wraps a filesystem error as `io.failure`, naming what ShipFR was doing. One ShipFR made itself is given as it is. */
 export function ioFailure(doing: string, path: string, error: unknown): PortFailure {
+	if (error instanceof PortFailure) return error;
 	const reason = error instanceof Error ? error.message : String(error);
 	const hint = hintFor(error);
 	return new PortFailure({

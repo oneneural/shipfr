@@ -12,6 +12,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - `shipfr service start` and `shipfr service status` name both versions when the running service is another one, and `service start` says why it left it and how to change it.
 - Fixed: `shipfr` exits with an error when the service answers one it doesn't know. With a newer service running, a failure whose code came after your `shipfr` printed its message and exited 0, so a script took it for a success; over MCP it had no `category`. The service now sends each error's category, and an unknown code exits by it ([exit codes](packages/cli/docs/output.md#error-codes-and-exit-codes)).
 - Fixed: a diagram is whole when your system's reduced motion setting is on. Flowcharts, and class, state, entity relationship, mindmap, timeline and other diagrams, lost their right side or bottom, or came out at the wrong size.
+- Fixed: ShipFR no longer writes, moves or deletes files outside a project whose `.shipfr` folder, or a folder in it, is a symbolic link to somewhere else, as a cloned repository can have. Such a write is refused and names the link, and so is one through a link that leads into a Git folder. If you linked the folder on purpose, put a real folder in its place, or link to a folder inside the project. Links that stay inside the project, and a project folder you reach through a link, work as before ([files and folders](https://shipfr.dev/docs/projects-and-repositories/#files-and-folders)).
 
 ## 0.13.0-beta.4 (2026-12-26)
 
