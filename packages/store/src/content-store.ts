@@ -7,19 +7,7 @@ import {
 	openSync,
 	readFileSync,
 } from "node:fs";
-import {
-	access,
-	lstat,
-	lutimes,
-	mkdir,
-	open,
-	readdir,
-	readFile,
-	realpath,
-	rmdir,
-	stat,
-	unlink,
-} from "node:fs/promises";
+import { access, lstat, open, readdir, readFile, realpath, stat } from "node:fs/promises";
 import { basename, dirname, join, resolve, sep } from "node:path";
 import { DEFAULT_LIMITS, LIMIT_SPECS, type ParsedSource } from "@shipfr/contracts";
 import {
@@ -89,6 +77,7 @@ import { createFolderCheck } from "./folder-check.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
 import { createMachinePaths } from "./machine-paths.ts";
 import { createParseCache, EXECUTION_CACHE_BYTES, executionMemory } from "./parse-cache.ts";
+import { createProjectFiles, type ProjectFiles } from "./project-files.ts";
 
 /**
  * The most a recovery reads of a file it compares (a temporary file, one placed by an interrupted write): the highest
@@ -135,8 +124,12 @@ export function createFileContentStore({
 		readSourceUpTo(path, flags, max(), parse);
 	const readRegular = (path: string, parse?: Parse): Promise<SourceRead> =>
 		readRegularUpTo(path, max(), parse);
-	const readForWrite = (path: string): Promise<{ bytes: Uint8Array; mode: number } | null> =>
-		readForWriteUpTo(path, max());
+	/** The calls that change the files of the project at `root`: the only ones a write here makes (SHIP-490). */
+	const diskOf = (root: string): ProjectFiles => createProjectFiles(root, fileOps);
+	const readForWrite = (
+		disk: ProjectFiles,
+		path: string,
+	): Promise<{ bytes: Uint8Array; mode: number } | null> => readForWriteUpTo(disk, path, max());
 	const regularFileNow = (path: string): Buffer | null => regularFileNowUpTo(path, max());
 	const regularFile = (path: string): Promise<{ ino: number; bytes: Uint8Array } | null> =>
 		regularFileUpTo(path, max());
@@ -156,6 +149,7 @@ export function createFileContentStore({
 	 * still has the expected revision: checked against the bytes read and again just before the rename.
 	 */
 	async function replaceWhole(
+		disk: ProjectFiles,
 		path: string,
 		name: string,
 		replace: DescriptorReplace,
@@ -163,7 +157,7 @@ export function createFileContentStore({
 		/** What the journal's names start with: `issues/` for `project upgrade`'s record files, none otherwise. */
 		prefix = "",
 	): Promise<DescriptorWrite> {
-		const current = await readForWrite(path);
+		const current = await readForWrite(disk, path);
 		if (current === null) return { kind: "missing" };
 		const before = revisionOf(current.bytes);
 		if (before !== replace.expectedRevision) return { kind: "stale", currentRevision: before };
@@ -184,7 +178,7 @@ export function createFileContentStore({
 			replaced = await replaceFile(path, replace.bytes, {
 				mode: current.mode,
 				temp,
-				ops: fileOps,
+				ops: disk,
 				beforeRename: async () => {
 					latest = await revisionNow(path);
 					return latest === replace.expectedRevision;
@@ -198,6 +192,7 @@ export function createFileContentStore({
 	}
 
 	async function createIn(
+		disk: ProjectFiles,
 		folder: string,
 		name: string,
 		what: string,
@@ -208,6 +203,8 @@ export function createFileContentStore({
 		if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
 			throw refusal(path, `is not ${what} file name`);
 		}
+		// Before the journal entry too, so a refused create leaves nothing to settle; the calls below check again.
+		disk.check(folder);
 		const bytes = "bytes" in file ? file.bytes : formatNewFile(file.fields, file.body);
 		fits(path, bytes.length);
 		const revision = revisionOf(bytes);
@@ -222,22 +219,23 @@ export function createFileContentStore({
 		});
 		let madeFolder = false;
 		try {
-			madeFolder = (await mkdir(folder)) === undefined;
+			madeFolder = (await disk.mkdir(folder)) === undefined;
 		} catch (error) {
 			if (errorCode(error) !== "EEXIST") throw ioFailure("create", folder, error);
 		}
 		try {
-			return (await createFile(path, bytes, fileOps, temps))
+			return (await createFile(path, bytes, disk, temps))
 				? { kind: "created", revision }
 				: { kind: "exists" };
 		} catch (error) {
-			if (madeFolder) await rmdir(folder).catch(() => undefined);
+			if (madeFolder) await disk.rmdir(folder).catch(() => undefined);
 			throw ioFailure("write", path, error);
 		}
 	}
 
 	/** Splices values into a file of one of `.shipfr/`'s folders (an issue or a milestone), as `editIssueFields` says. */
 	async function editFieldsIn(
+		disk: ProjectFiles,
 		folder: string,
 		name: string,
 		what: string,
@@ -250,7 +248,7 @@ export function createFileContentStore({
 			throw refusal(join(folder, name), `is not ${what} file name`);
 		}
 		const path = join(folder, name);
-		const current = await readForWrite(path);
+		const current = await readForWrite(disk, path);
 		if (current === null) return { kind: "missing" };
 
 		const result = editSource(current.bytes, edit);
@@ -269,6 +267,7 @@ export function createFileContentStore({
 		// The reviews written with the edit (an override's, a reopen's, ADR 0026), linked into place before the issue is
 		// replaced.
 		const reviews = (edit.reviews ?? []).map((review) => plannedReview(reviewFolder, review));
+		for (const review of reviews) disk.check(review.folder);
 		// Recorded before anything is written: a failure to record leaves the file untouched.
 		const temp = tempPath(path);
 		await journal?.begin({
@@ -291,12 +290,12 @@ export function createFileContentStore({
 		});
 		const placed: PlannedReview[] = [];
 		const unplace = async (): Promise<void> => {
-			for (const review of placed) await unplaceFile(review.path, fileOps, review.temps);
+			for (const review of placed) await unplaceFile(review.path, disk, review.temps);
 		};
 		for (const review of reviews) {
 			let fits: boolean;
 			try {
-				fits = await placeReview(review);
+				fits = await placeReview(disk, review);
 			} catch (error) {
 				await unplace();
 				throw error;
@@ -314,7 +313,7 @@ export function createFileContentStore({
 			replaced = await replaceFile(path, result.bytes, {
 				mode: current.mode,
 				temp,
-				ops: fileOps,
+				ops: disk,
 				// The lock keeps ShipFR writers out, but not an editor: look once more just before the rename.
 				beforeRename: async () => {
 					latest = await revisionNow(path);
@@ -332,7 +331,7 @@ export function createFileContentStore({
 			return { kind: "stale", currentRevision: latest };
 		}
 		// The issue file's replace committed them all; each review's create is finished, as `createFile` finishes one.
-		for (const review of placed) await finishPlacedFile(review.path, fileOps, review.temps);
+		for (const review of placed) await finishPlacedFile(review.path, disk, review.temps);
 		return {
 			kind: "written",
 			revision: result.revision,
@@ -369,25 +368,26 @@ export function createFileContentStore({
 	}
 
 	/** Links a review into place (`placeFile`), making its folder when missing; false when the name is taken. */
-	async function placeReview(review: PlannedReview): Promise<boolean> {
+	async function placeReview(disk: ProjectFiles, review: PlannedReview): Promise<boolean> {
 		let madeFolder = false;
 		try {
-			madeFolder = (await mkdir(review.folder)) === undefined;
+			madeFolder = (await disk.mkdir(review.folder)) === undefined;
 		} catch (error) {
 			if (errorCode(error) !== "EEXIST") throw ioFailure("create", review.folder, error);
 		}
 		try {
-			const placed = await placeFile(review.path, review.bytes, fileOps, review.temps);
-			if (!placed && madeFolder) await rmdir(review.folder).catch(() => undefined);
+			const placed = await placeFile(review.path, review.bytes, disk, review.temps);
+			if (!placed && madeFolder) await disk.rmdir(review.folder).catch(() => undefined);
 			return placed;
 		} catch (error) {
-			if (madeFolder) await rmdir(review.folder).catch(() => undefined);
+			if (madeFolder) await disk.rmdir(review.folder).catch(() => undefined);
 			throw ioFailure("write", review.path, error);
 		}
 	}
 
 	/** Settles a write to a file of `folder` that stopped mid-way: its temporary files go, a create's copy is placed. */
 	async function settleIn(
+		disk: ProjectFiles,
 		folder: string,
 		write: Pick<WritePlan, "file" | "temps">,
 		direction: "back" | "forward",
@@ -406,8 +406,8 @@ export function createFileContentStore({
 				if (!sameBytes(candidate.bytes, placed.bytes)) continue;
 				// A create stopped between its link and its last rename: the copy, never linked, takes the name.
 				try {
-					await fileOps.rename(temp, target);
-					await syncFolder(folder, fileOps);
+					await disk.rename(temp, target);
+					await syncFolder(folder, disk);
 				} catch {
 					// The name holds the complete file already.
 				}
@@ -415,7 +415,7 @@ export function createFileContentStore({
 			}
 		}
 		for (const temp of own) {
-			if ((await recoveryFile(temp)) !== null) await fileOps.unlink(temp).catch(() => undefined);
+			if ((await recoveryFile(temp)) !== null) await disk.unlink(temp).catch(() => undefined);
 		}
 	}
 
@@ -553,11 +553,11 @@ export function createFileContentStore({
 			file: NewIssueFile,
 			journal?: WriteJournal,
 		): Promise<IssueCreateWrite> {
-			return createIn(gitLinksPath(root), name, "a Git link", file, journal);
+			return createIn(diskOf(root), gitLinksPath(root), name, "a Git link", file, journal);
 		},
 
 		settleGitLinkWrite(root, write, direction): Promise<void> {
-			return settleIn(gitLinksPath(root), write, direction);
+			return settleIn(diskOf(root), gitLinksPath(root), write, direction);
 		},
 
 		createCommentFile(
@@ -566,11 +566,11 @@ export function createFileContentStore({
 			file: NewIssueFile | PreparedFile,
 			journal?: WriteJournal,
 		): Promise<IssueCreateWrite> {
-			return createIn(commentsPath(root), name, "a comment", file, journal);
+			return createIn(diskOf(root), commentsPath(root), name, "a comment", file, journal);
 		},
 
 		settleCommentWrite(root, write, direction): Promise<void> {
-			return settleIn(commentsPath(root), write, direction);
+			return settleIn(diskOf(root), commentsPath(root), write, direction);
 		},
 
 		listReviewFiles(root): Promise<IssueFolderRead> {
@@ -590,11 +590,11 @@ export function createFileContentStore({
 			file: NewIssueFile,
 			journal?: WriteJournal,
 		): Promise<IssueCreateWrite> {
-			return createIn(reviewsPath(root), name, "a review", file, journal);
+			return createIn(diskOf(root), reviewsPath(root), name, "a review", file, journal);
 		},
 
 		settleReviewWrite(root, write, direction): Promise<void> {
-			return settleIn(reviewsPath(root), write, direction);
+			return settleIn(diskOf(root), reviewsPath(root), write, direction);
 		},
 
 		listEvidenceFiles(root): Promise<IssueFolderRead> {
@@ -614,11 +614,11 @@ export function createFileContentStore({
 			file: NewIssueFile,
 			journal?: WriteJournal,
 		): Promise<IssueCreateWrite> {
-			return createIn(evidencePath(root), name, "an evidence", file, journal);
+			return createIn(diskOf(root), evidencePath(root), name, "an evidence", file, journal);
 		},
 
 		settleEvidenceWrite(root, write, direction): Promise<void> {
-			return settleIn(evidencePath(root), write, direction);
+			return settleIn(diskOf(root), evidencePath(root), write, direction);
 		},
 
 		listRequestFiles(root): Promise<IssueFolderRead> {
@@ -642,11 +642,11 @@ export function createFileContentStore({
 			file: NewIssueFile,
 			journal?: WriteJournal,
 		): Promise<IssueCreateWrite> {
-			return createIn(requestsPath(root), name, "a request", file, journal);
+			return createIn(diskOf(root), requestsPath(root), name, "a request", file, journal);
 		},
 
 		settleRequestWrite(root, write, direction): Promise<void> {
-			return settleIn(requestsPath(root), write, direction);
+			return settleIn(diskOf(root), requestsPath(root), write, direction);
 		},
 
 		listControlFiles(root): Promise<IssueFolderRead> {
@@ -670,14 +670,15 @@ export function createFileContentStore({
 			file: NewIssueFile,
 			journal?: WriteJournal,
 		): Promise<IssueCreateWrite> {
-			return createIn(controlsPath(root), name, "a control", file, journal);
+			return createIn(diskOf(root), controlsPath(root), name, "a control", file, journal);
 		},
 
 		settleControlWrite(root, write, direction): Promise<void> {
-			return settleIn(controlsPath(root), write, direction);
+			return settleIn(diskOf(root), controlsPath(root), write, direction);
 		},
 
 		async undoReviewWrite(root, write): Promise<void> {
+			const disk = diskOf(root);
 			const folder = reviewsPath(root);
 			const { file } = write;
 			if (basename(file) !== file || file.startsWith(".") || !file.endsWith(".md")) return;
@@ -690,13 +691,13 @@ export function createFileContentStore({
 					const candidate = await recoveryFile(temp);
 					if (candidate === null) continue;
 					if (candidate.ino !== placed.ino && !sameBytes(candidate.bytes, placed.bytes)) continue;
-					await fileOps.unlink(target).catch(() => undefined);
-					await syncFolder(folder, fileOps);
+					await disk.unlink(target).catch(() => undefined);
+					await syncFolder(folder, disk);
 					break;
 				}
 			}
 			for (const temp of own) {
-				if ((await recoveryFile(temp)) !== null) await fileOps.unlink(temp).catch(() => undefined);
+				if ((await recoveryFile(temp)) !== null) await disk.unlink(temp).catch(() => undefined);
 			}
 		},
 
@@ -800,7 +801,15 @@ export function createFileContentStore({
 		},
 
 		editIssueFields(root, name, edit: FieldsEdit, journal?: WriteJournal): Promise<IssueWrite> {
-			return editFieldsIn(issuesPath(root), name, "an issue", edit, journal, reviewsPath(root));
+			return editFieldsIn(
+				diskOf(root),
+				issuesPath(root),
+				name,
+				"an issue",
+				edit,
+				journal,
+				reviewsPath(root),
+			);
 		},
 
 		createIssueFile(
@@ -809,7 +818,7 @@ export function createFileContentStore({
 			file: NewIssueFile | PreparedFile,
 			journal?: WriteJournal,
 		): Promise<IssueCreateWrite> {
-			return createIn(issuesPath(root), name, "an issue", file, journal);
+			return createIn(diskOf(root), issuesPath(root), name, "an issue", file, journal);
 		},
 
 		createExecutionFile(
@@ -818,7 +827,7 @@ export function createFileContentStore({
 			file: NewIssueFile,
 			journal?: WriteJournal,
 		): Promise<IssueCreateWrite> {
-			return createIn(executionsPath(root), name, "an execution", file, journal);
+			return createIn(diskOf(root), executionsPath(root), name, "an execution", file, journal);
 		},
 
 		async appendExecutionFile(
@@ -827,11 +836,12 @@ export function createFileContentStore({
 			append: ExecutionAppend,
 			journal?: WriteJournal,
 		): Promise<ExecutionWrite> {
+			const disk = diskOf(root);
 			const path = join(executionsPath(root), name);
 			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
 				throw refusal(path, "is not an execution file name");
 			}
-			const current = await readForWrite(path);
+			const current = await readForWrite(disk, path);
 			if (current === null) return { kind: "missing" };
 			// Read under the project lock: an editor's change since core's read is a stale revision, read again by core.
 			const before = revisionOf(current.bytes);
@@ -859,7 +869,7 @@ export function createFileContentStore({
 				replaced = await replaceFile(path, result.bytes, {
 					mode: current.mode,
 					temp,
-					ops: fileOps,
+					ops: disk,
 					// The lock keeps ShipFR writers out, but not an editor: look once more just before the rename.
 					beforeRename: async () => {
 						latest = await revisionNow(path);
@@ -876,7 +886,7 @@ export function createFileContentStore({
 		},
 
 		settleWrite(root, write: Pick<WritePlan, "file" | "temps">, direction: "back" | "forward") {
-			return settleIn(issuesPath(root), write, direction);
+			return settleIn(diskOf(root), issuesPath(root), write, direction);
 		},
 
 		createMilestoneFile(
@@ -885,15 +895,15 @@ export function createFileContentStore({
 			file: NewIssueFile | PreparedFile,
 			journal?: WriteJournal,
 		): Promise<IssueCreateWrite> {
-			return createIn(milestonesPath(root), name, "a milestone", file, journal);
+			return createIn(diskOf(root), milestonesPath(root), name, "a milestone", file, journal);
 		},
 
 		editMilestoneFields(root, name, edit: FieldsEdit, journal?: WriteJournal): Promise<IssueWrite> {
-			return editFieldsIn(milestonesPath(root), name, "a milestone", edit, journal);
+			return editFieldsIn(diskOf(root), milestonesPath(root), name, "a milestone", edit, journal);
 		},
 
 		settleMilestoneWrite(root, write, direction): Promise<void> {
-			return settleIn(milestonesPath(root), write, direction);
+			return settleIn(diskOf(root), milestonesPath(root), write, direction);
 		},
 
 		createEpicFile(
@@ -902,15 +912,15 @@ export function createFileContentStore({
 			file: NewIssueFile | PreparedFile,
 			journal?: WriteJournal,
 		): Promise<IssueCreateWrite> {
-			return createIn(epicsPath(root), name, "an epic", file, journal);
+			return createIn(diskOf(root), epicsPath(root), name, "an epic", file, journal);
 		},
 
 		editEpicFields(root, name, edit: FieldsEdit, journal?: WriteJournal): Promise<IssueWrite> {
-			return editFieldsIn(epicsPath(root), name, "an epic", edit, journal);
+			return editFieldsIn(diskOf(root), epicsPath(root), name, "an epic", edit, journal);
 		},
 
 		settleEpicWrite(root, write, direction): Promise<void> {
-			return settleIn(epicsPath(root), write, direction);
+			return settleIn(diskOf(root), epicsPath(root), write, direction);
 		},
 
 		createCycleFile(
@@ -919,15 +929,15 @@ export function createFileContentStore({
 			file: NewIssueFile | PreparedFile,
 			journal?: WriteJournal,
 		): Promise<IssueCreateWrite> {
-			return createIn(cyclesPath(root), name, "a cycle", file, journal);
+			return createIn(diskOf(root), cyclesPath(root), name, "a cycle", file, journal);
 		},
 
 		editCycleFields(root, name, edit: FieldsEdit, journal?: WriteJournal): Promise<IssueWrite> {
-			return editFieldsIn(cyclesPath(root), name, "a cycle", edit, journal);
+			return editFieldsIn(diskOf(root), cyclesPath(root), name, "a cycle", edit, journal);
 		},
 
 		settleCycleWrite(root, write, direction): Promise<void> {
-			return settleIn(cyclesPath(root), write, direction);
+			return settleIn(diskOf(root), cyclesPath(root), write, direction);
 		},
 
 		createReleaseFile(
@@ -936,15 +946,15 @@ export function createFileContentStore({
 			file: NewIssueFile | PreparedFile,
 			journal?: WriteJournal,
 		): Promise<IssueCreateWrite> {
-			return createIn(releasesPath(root), name, "a release", file, journal);
+			return createIn(diskOf(root), releasesPath(root), name, "a release", file, journal);
 		},
 
 		editReleaseFields(root, name, edit: FieldsEdit, journal?: WriteJournal): Promise<IssueWrite> {
-			return editFieldsIn(releasesPath(root), name, "a release", edit, journal);
+			return editFieldsIn(diskOf(root), releasesPath(root), name, "a release", edit, journal);
 		},
 
 		settleReleaseWrite(root, write, direction): Promise<void> {
-			return settleIn(releasesPath(root), write, direction);
+			return settleIn(diskOf(root), releasesPath(root), write, direction);
 		},
 
 		createViewFile(
@@ -953,23 +963,24 @@ export function createFileContentStore({
 			file: NewIssueFile | PreparedFile,
 			journal?: WriteJournal,
 		): Promise<IssueCreateWrite> {
-			return createIn(viewsPath(root), name, "a view", file, journal);
+			return createIn(diskOf(root), viewsPath(root), name, "a view", file, journal);
 		},
 
 		editViewFields(root, name, edit: FieldsEdit, journal?: WriteJournal): Promise<IssueWrite> {
-			return editFieldsIn(viewsPath(root), name, "a view", edit, journal);
+			return editFieldsIn(diskOf(root), viewsPath(root), name, "a view", edit, journal);
 		},
 
 		settleViewWrite(root, write, direction): Promise<void> {
-			return settleIn(viewsPath(root), write, direction);
+			return settleIn(diskOf(root), viewsPath(root), write, direction);
 		},
 
 		async removeViewFile(root, name, expectedRevision): Promise<DocumentRemove> {
+			const disk = diskOf(root);
 			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
 				throw refusal(join(viewsPath(root), name), "is not a view file name");
 			}
 			const path = join(viewsPath(root), name);
-			const current = await readForWrite(path);
+			const current = await readForWrite(disk, path);
 			if (current === null) return { kind: "missing" };
 			const before = revisionOf(current.bytes);
 			if (before !== expectedRevision) return { kind: "stale", currentRevision: before };
@@ -978,7 +989,7 @@ export function createFileContentStore({
 			if (latest === "") return { kind: "missing" };
 			if (latest !== expectedRevision) return { kind: "stale", currentRevision: latest };
 			try {
-				await unlink(path);
+				await disk.unlink(path);
 			} catch (error) {
 				if (NOT_THERE.has(errorCode(error) ?? "")) return { kind: "missing" };
 				throw ioFailure("write", path, error);
@@ -987,9 +998,10 @@ export function createFileContentStore({
 		},
 
 		async removeRecordFile(root, path, expectedRevision, journal): Promise<RecordRemove> {
+			const disk = diskOf(root);
 			const at = prunablePath(root, path);
 			// Read up to the highest document_bytes: what a person was shown is hashed whole, whatever the limit now.
-			const current = await readForWriteUpTo(at, LIMIT_SPECS.document_bytes.max);
+			const current = await readForWriteUpTo(disk, at, LIMIT_SPECS.document_bytes.max);
 			if (current === null) return { kind: "gone" };
 			const before = revisionOf(current.bytes);
 			if (before !== expectedRevision) {
@@ -1006,7 +1018,7 @@ export function createFileContentStore({
 				text: { path, before: null, after: new Uint8Array() },
 			});
 			try {
-				await fileOps.rename(at, temp);
+				await disk.rename(at, temp);
 			} catch (error) {
 				if (NOT_THERE.has(errorCode(error) ?? "")) return { kind: "gone" };
 				throw ioFailure("write", at, error);
@@ -1020,7 +1032,7 @@ export function createFileContentStore({
 				return {
 					kind: "kept",
 					message: `${ioFailure("read", temp, error).message}`,
-					keptAside: await putBack(at, temp, fileOps),
+					keptAside: await putBack(at, temp, disk),
 				};
 			}
 			// Removed by someone else meanwhile: gone, as if before the rename.
@@ -1029,21 +1041,21 @@ export function createFileContentStore({
 				return {
 					kind: "changed",
 					currentRevision: moved,
-					keptAside: await putBack(at, temp, fileOps),
+					keptAside: await putBack(at, temp, disk),
 				};
 			}
 			try {
-				await fileOps.unlink(temp);
+				await disk.unlink(temp);
 			} catch (error) {
 				if (!NOT_THERE.has(errorCode(error) ?? "")) {
 					return {
 						kind: "kept",
 						message: ioFailure("write", temp, error).message,
-						keptAside: await putBack(at, temp, fileOps),
+						keptAside: await putBack(at, temp, disk),
 					};
 				}
 			}
-			await syncFolder(dirname(at), fileOps).catch(() => undefined);
+			await syncFolder(dirname(at), disk).catch(() => undefined);
 			return { kind: "removed" };
 		},
 
@@ -1058,6 +1070,7 @@ export function createFileContentStore({
 		},
 
 		async dropRemovalTemp(root, write: WriteEntry): Promise<string | null> {
+			const disk = diskOf(root);
 			const at = prunablePath(root, write.file);
 			const temp = removalTemp(at, write);
 			if (temp === null || write.expectedRevision === null) return null;
@@ -1067,7 +1080,7 @@ export function createFileContentStore({
 			if (now === "") return null;
 			if (now !== write.expectedRevision) return basename(temp);
 			try {
-				await fileOps.unlink(temp);
+				await disk.unlink(temp);
 			} catch (error) {
 				if (!NOT_THERE.has(errorCode(error) ?? "")) throw ioFailure("write", temp, error);
 			}
@@ -1096,6 +1109,7 @@ export function createFileContentStore({
 			document: NewDocument | PreparedFile,
 			journal?: WriteJournal,
 		): Promise<DocumentCreateWrite> {
+			const disk = diskOf(root);
 			const segments = documentSegments(target.path);
 			const mountSegments = target.mount === "." ? [] : documentSegments(target.mount);
 			const path = join(root, ...segments);
@@ -1118,6 +1132,7 @@ export function createFileContentStore({
 			const folderReal = await projectedReal(folder);
 			if (folderReal === "not_folder") return { kind: "refused", reason: "not_folder" };
 			if (!inside(mountReal, folderReal)) return { kind: "refused", reason: "outside_mount" };
+			disk.check(folder);
 
 			const revision = revisionOf(bytes);
 			const temps = [tempPath(path), tempPath(path)] as const;
@@ -1135,7 +1150,7 @@ export function createFileContentStore({
 				for (let i = 1; i < segments.length; i++) {
 					const at = join(root, ...segments.slice(0, i));
 					try {
-						await mkdir(at);
+						await disk.mkdir(at);
 						made.push(at);
 					} catch (error) {
 						if (errorCode(error) !== "EEXIST") throw error;
@@ -1148,11 +1163,11 @@ export function createFileContentStore({
 						"leads out of its mount through a symbolic link that appeared meanwhile",
 					);
 				}
-				return (await createFile(path, bytes, fileOps, temps))
+				return (await createFile(path, bytes, disk, temps))
 					? { kind: "created", revision }
 					: { kind: "exists" };
 			} catch (error) {
-				for (const at of made.reverse()) await rmdir(at).catch(() => undefined);
+				for (const at of made.reverse()) await disk.rmdir(at).catch(() => undefined);
 				if (error instanceof PortFailure) throw error;
 				throw ioFailure("write", path, error);
 			}
@@ -1164,6 +1179,7 @@ export function createFileContentStore({
 			edit: DocumentEdit,
 			journal?: WriteJournal,
 		): Promise<DocumentWrite> {
+			const disk = diskOf(root);
 			const segments = documentSegments(target.path);
 			const mountSegments = target.mount === "." ? [] : documentSegments(target.mount);
 			const path = join(root, ...segments);
@@ -1180,7 +1196,7 @@ export function createFileContentStore({
 			) {
 				return { kind: "missing" };
 			}
-			const current = await readForWrite(path);
+			const current = await readForWrite(disk, path);
 			if (current === null) return { kind: "missing" };
 			const result = editDocument(current.bytes, {
 				fields: edit.fields,
@@ -1217,7 +1233,7 @@ export function createFileContentStore({
 				replaced = await replaceFile(path, result.bytes, {
 					mode: current.mode,
 					temp,
-					ops: fileOps,
+					ops: disk,
 					// The lock keeps ShipFR writers out, but not an editor: look once more just before the rename.
 					beforeRename: async () => {
 						latest = await revisionNow(path);
@@ -1238,9 +1254,10 @@ export function createFileContentStore({
 			target: DocumentTarget,
 			expectedRevision: string,
 		): Promise<DocumentRemove> {
+			const disk = diskOf(root);
 			const path = await inItsMount(root, target);
 			if (path === null) return { kind: "missing" };
-			const current = await readForWrite(path);
+			const current = await readForWrite(disk, path);
 			if (current === null) return { kind: "missing" };
 			const before = revisionOf(current.bytes);
 			if (before !== expectedRevision) return { kind: "stale", currentRevision: before };
@@ -1249,7 +1266,7 @@ export function createFileContentStore({
 			if (latest === "") return { kind: "missing" };
 			if (latest !== expectedRevision) return { kind: "stale", currentRevision: latest };
 			try {
-				await unlink(path);
+				await disk.unlink(path);
 			} catch (error) {
 				if (NOT_THERE.has(errorCode(error) ?? "")) return { kind: "missing" };
 				throw ioFailure("write", path, error);
@@ -1284,6 +1301,7 @@ export function createFileContentStore({
 			to: string,
 			expectedRevision: string,
 		): Promise<DocumentMove> {
+			const disk = diskOf(root);
 			const from = await inItsMount(root, target);
 			if (from === null) return { kind: "missing" };
 			const toSegments = documentSegments(to);
@@ -1291,7 +1309,7 @@ export function createFileContentStore({
 			if (dirname(destination) !== dirname(from)) {
 				throw refusal(to, `is not in the same folder as ${target.path}`);
 			}
-			const current = await readForWrite(from);
+			const current = await readForWrite(disk, from);
 			if (current === null) return { kind: "missing" };
 			const before = revisionOf(current.bytes);
 			if (before !== expectedRevision) return { kind: "stale", currentRevision: before };
@@ -1303,12 +1321,12 @@ export function createFileContentStore({
 			if (latest === "") return { kind: "missing" };
 			if (latest !== expectedRevision) return { kind: "stale", currentRevision: latest };
 			try {
-				await fileOps.rename(from, destination);
+				await disk.rename(from, destination);
 			} catch (error) {
 				if (NOT_THERE.has(errorCode(error) ?? "")) return { kind: "missing" };
 				throw ioFailure("write", from, error);
 			}
-			await syncFolder(dirname(from), fileOps).catch(() => undefined);
+			await syncFolder(dirname(from), disk).catch(() => undefined);
 			return { kind: "moved" };
 		},
 
@@ -1343,7 +1361,12 @@ export function createFileContentStore({
 				return;
 			}
 			const name = segments.pop() as string;
-			await settleIn(join(root, ...segments), { file: name, temps: write.temps }, direction);
+			await settleIn(
+				diskOf(root),
+				join(root, ...segments),
+				{ file: name, temps: write.temps },
+				direction,
+			);
 		},
 
 		settleExecutionWrite(
@@ -1351,7 +1374,7 @@ export function createFileContentStore({
 			write: Pick<WritePlan, "file" | "temps">,
 			direction: "back" | "forward",
 		) {
-			return settleIn(executionsPath(root), write, direction);
+			return settleIn(diskOf(root), executionsPath(root), write, direction);
 		},
 
 		async editDescriptorList(
@@ -1359,8 +1382,9 @@ export function createFileContentStore({
 			edit: DescriptorListEdit,
 			journal?: WriteJournal,
 		): Promise<DescriptorWrite> {
+			const disk = diskOf(root);
 			const path = descriptorPath(root);
-			const current = await readForWrite(path);
+			const current = await readForWrite(disk, path);
 			if (current === null) return { kind: "missing" };
 			const result = editListItems(current.bytes, edit);
 			if (!result.ok) {
@@ -1388,7 +1412,7 @@ export function createFileContentStore({
 				replaced = await replaceFile(path, result.bytes, {
 					mode: current.mode,
 					temp,
-					ops: fileOps,
+					ops: disk,
 					beforeRename: async () => {
 						latest = await revisionNow(path);
 						return latest === edit.expectedRevision;
@@ -1409,11 +1433,11 @@ export function createFileContentStore({
 			file: PreparedFile,
 			journal?: WriteJournal,
 		): Promise<IssueCreateWrite> {
-			return createIn(workflowsPath(root), name, "a workflow", file, journal);
+			return createIn(diskOf(root), workflowsPath(root), name, "a workflow", file, journal);
 		},
 
 		settleWorkflowWrite(root, write, direction): Promise<void> {
-			return settleIn(workflowsPath(root), write, direction);
+			return settleIn(diskOf(root), workflowsPath(root), write, direction);
 		},
 
 		createImportConfig(
@@ -1422,7 +1446,7 @@ export function createFileContentStore({
 			file: PreparedFile,
 			journal?: WriteJournal,
 		): Promise<IssueCreateWrite> {
-			return createIn(importsPath(root), name, "an import config", file, journal);
+			return createIn(diskOf(root), importsPath(root), name, "an import config", file, journal);
 		},
 
 		async replaceImportConfig(
@@ -1435,11 +1459,11 @@ export function createFileContentStore({
 			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
 				throw refusal(path, "is not an import config file name");
 			}
-			return replaceWhole(path, name, replace, journal);
+			return replaceWhole(diskOf(root), path, name, replace, journal);
 		},
 
 		settleImportConfigWrite(root, write, direction): Promise<void> {
-			return settleIn(importsPath(root), write, direction);
+			return settleIn(diskOf(root), importsPath(root), write, direction);
 		},
 
 		replaceDescriptor(
@@ -1447,7 +1471,7 @@ export function createFileContentStore({
 			replace: DescriptorReplace,
 			journal?: WriteJournal,
 		): Promise<DescriptorWrite> {
-			return replaceWhole(descriptorPath(root), DESCRIPTOR_NAME, replace, journal);
+			return replaceWhole(diskOf(root), descriptorPath(root), DESCRIPTOR_NAME, replace, journal);
 		},
 
 		async replaceShipfrFile(
@@ -1463,7 +1487,7 @@ export function createFileContentStore({
 			// No folder on the way may be a link, as readShipfrFile reads: the file is replaced where it was read.
 			const folder = await shipfrFolderRefusal(root, where.prefix);
 			if (folder !== null) throw refusal(folder.path, folder.why);
-			return replaceWhole(where.path, where.name, replace, journal, where.prefix);
+			return replaceWhole(diskOf(root), where.path, where.name, replace, journal, where.prefix);
 		},
 
 		async shipfrFileRefusal(root, file): Promise<string | null> {
@@ -1516,17 +1540,18 @@ export function createFileContentStore({
 			const temps = write.temps
 				.filter((temp) => temp.startsWith(where.prefix))
 				.map((temp) => temp.slice(where.prefix.length));
-			await settleIn(dirname(where.path), { file: where.name, temps }, direction);
+			await settleIn(diskOf(root), dirname(where.path), { file: where.name, temps }, direction);
 		},
 
 		async setModifiedTimes(root, times: readonly ModifiedTime[]): Promise<void> {
+			const disk = diskOf(root);
 			for (const { path, at } of times) {
 				const location = join(root, ...documentSegments(path));
 				const when = new Date(at);
 				if (Number.isNaN(when.getTime())) throw refusal(location, `can't take the time ${at}`);
 				try {
 					// lutimes: a link that replaced the file meanwhile is never followed.
-					await lutimes(location, when, when);
+					await disk.lutimes(location, when, when);
 				} catch (error) {
 					if (NOT_THERE.has(errorCode(error) ?? "")) continue;
 					throw ioFailure("write", location, error);
@@ -1539,6 +1564,7 @@ export function createFileContentStore({
 			files: readonly WrittenFile[],
 			folders: readonly string[],
 		): Promise<readonly string[]> {
+			const disk = diskOf(root);
 			const kept: string[] = [];
 			for (const { path, revision } of [...files].reverse()) {
 				const location = join(root, ...documentSegments(path));
@@ -1549,7 +1575,7 @@ export function createFileContentStore({
 					continue;
 				}
 				try {
-					await fileOps.unlink(location);
+					await disk.unlink(location);
 				} catch (error) {
 					if (!NOT_THERE.has(errorCode(error) ?? "")) kept.push(path);
 				}
@@ -1559,13 +1585,13 @@ export function createFileContentStore({
 				const location = join(root, ...documentSegments(folder));
 				try {
 					// Only an empty folder goes; one that holds anything stays as it is.
-					await rmdir(location);
+					await disk.rmdir(location);
 				} catch (error) {
 					if (!NOT_THERE.has(errorCode(error) ?? "")) kept.push(folder);
 				}
 			}
 			for (const folder of new Set(files.map(({ path }) => dirname(join(root, path))))) {
-				await syncFolder(folder, fileOps);
+				await syncFolder(folder, disk);
 			}
 			return kept;
 		},
@@ -1575,8 +1601,9 @@ export function createFileContentStore({
 			edit: DescriptorFieldsEdit,
 			journal?: WriteJournal,
 		): Promise<DescriptorFieldsWrite> {
+			const disk = diskOf(root);
 			const path = descriptorPath(root);
-			const current = await readForWrite(path);
+			const current = await readForWrite(disk, path);
 			if (current === null) return { kind: "missing" };
 			const result = editSource(current.bytes, edit);
 			if (!result.ok) {
@@ -1605,7 +1632,7 @@ export function createFileContentStore({
 				replaced = await replaceFile(path, result.bytes, {
 					mode: current.mode,
 					temp,
-					ops: fileOps,
+					ops: disk,
 					beforeRename: async () => {
 						latest = await revisionNow(path);
 						return latest === edit.expectedRevision;
@@ -1621,27 +1648,29 @@ export function createFileContentStore({
 		},
 
 		async settleDescriptorWrite(root, temps) {
+			const disk = diskOf(root);
 			const folder = join(root, ".shipfr");
 			for (const temp of temps) {
 				if (!isTempOf(DESCRIPTOR_NAME, temp)) continue;
 				const path = join(folder, temp);
-				if ((await recoveryFile(path)) !== null) await fileOps.unlink(path).catch(() => undefined);
+				if ((await recoveryFile(path)) !== null) await disk.unlink(path).catch(() => undefined);
 			}
 		},
 
 		async createDescriptor(root, fields: readonly DescriptorField[]) {
+			const disk = diskOf(root);
 			const folder = join(root, ".shipfr");
 			const bytes = formatNewFile(fields);
 			let madeFolder = false;
 			try {
-				madeFolder = (await mkdir(folder)) === undefined;
+				madeFolder = (await disk.mkdir(folder)) === undefined;
 			} catch (error) {
 				if (errorCode(error) !== "EEXIST") throw ioFailure("create", folder, error);
 			}
 			try {
-				return (await createFile(descriptorPath(root), bytes, fileOps)) ? "created" : "exists";
+				return (await createFile(descriptorPath(root), bytes, disk)) ? "created" : "exists";
 			} catch (error) {
-				if (madeFolder) await rmdir(folder).catch(() => undefined);
+				if (madeFolder) await disk.rmdir(folder).catch(() => undefined);
 				throw ioFailure("write", descriptorPath(root), error);
 			}
 		},
@@ -1778,9 +1807,11 @@ async function modifiedAt(path: string): Promise<string | null> {
  * write, and anything that is not a regular file.
  */
 async function readForWriteUpTo(
+	disk: ProjectFiles,
 	path: string,
 	max: number,
 ): Promise<{ bytes: Uint8Array; mode: number } | null> {
+	disk.check(dirname(path));
 	let info: Awaited<ReturnType<typeof lstat>>;
 	try {
 		info = await lstat(path);

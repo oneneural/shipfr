@@ -2031,7 +2031,7 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
   Nothing is left running, and no lock or record.
 - `mcp.handshake_failed` (`io_failure`): `mcp doctor`: the `shipfr mcp start` it started exited, didn't finish its handshake within 10 s, spoke no agreed protocol, or resolved another project; `details.reason` (`exited`, `timeout`, `protocol` or `project`) and `details.stderr` (its last 2 KiB).
 - `io.failure` (`io_failure`): a filesystem operation failed, such as listing `.shipfr/issues/` or writing or creating an issue (a read-only folder, a full disk, `.shipfr/issues` that is a file; the old file is left complete, and a failed create leaves no file),
-  or `issue edit` refused a symbolic link, a hard-linked or a read-only file.
+  or `issue edit` refused a symbolic link, a hard-linked or a read-only file. A write is also refused when `.shipfr` or the folder it changes is a symbolic link that leads out of the project, into a Git folder or nowhere: `details.path` is the link.
 
 ### Exit 7
 

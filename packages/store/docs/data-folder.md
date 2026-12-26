@@ -142,6 +142,21 @@ The user's agent profiles ([ADR 0014](../../../docs/adr/0014-agent-profiles-exec
   The temporary files are always removed.
   `project add --init` doesn't make `.shipfr/issues/` (Git would drop the empty folder anyway); the first `issue create` does ([below](#creating-an-issue-file)).
 
+## Writing only inside the project
+
+A repository can carry `.shipfr`, a folder in it or a documents folder as a symbolic link, and Git checks it out as one.
+So every call that changes a project's files goes through `createProjectFiles(root, ops)` (`src/project-files.ts`): opening a file to write, a rename, a hard link, an unlink, making or removing a folder, and setting a file's times.
+
+- **The check:** right before each call, the real path of the folder it changes must be inside the project's real path and not in a Git folder (`.git`, or a folder that holds `HEAD`, `objects` and `refs`).
+  Both sides are real paths, so a project opened through a link works, and so does a folder link that stays inside the project.
+- **The refusal** is `io.failure`. It names the link (`.shipfr`, or `.shipfr/issues`), not the file, and says how to fix it. A link that leads nowhere is refused the same way.
+- **When:** a write also checks before it reads the file and before its journal entry, so a refused one leaves nothing to settle. On Windows the check runs again before each try of a held file.
+- **Documents** keep their stricter rule: they also stay inside their mount ([below](#reading-project-files)). `project upgrade` writes through no folder link at all.
+- **Recovery and undo** skip what they may not change and don't fail, so a linked folder never blocks the project's other writes. The one exception is the temporary file of an interrupted removal: it is refused as a write is.
+- **What remains:** Node has no call relative to an open folder, so another program of the same user that swaps a folder for a link in the moment between a check and its call isn't seen.
+
+`content-store.ts` imports no call that changes a file. `test/linked-folders.test.ts` runs every method of the store that writes through such links, and fails for one it doesn't know.
+
 ## Project locks
 
 - **`locks/<project-uid>.lock`** in the data folder, one per project, so nothing appears in the project or in `git status` (ADR 0001). `locks/` is created, mode 0700, by the first write; reads never create it.
