@@ -70,18 +70,7 @@ export function IssueComments({
 			</div>
 			{unreadable !== undefined ? (
 				<Notice data="folder">The comments can't be read: {unreadable}</Notice>
-			) : comments.total === 0 ? (
-				<p data-comments-empty="" className="py-2 text-muted-foreground text-sm">
-					No comments yet.
-					{issueId === null ? null : (
-						<>
-							{" "}
-							Add one with{" "}
-							<code className="font-mono text-[13px]">{addCommentCommand(issueId)}</code>
-						</>
-					)}
-				</p>
-			) : (
+			) : comments.total === 0 ? null : (
 				<>
 					{hidden === 0 ? null : (
 						<div className="py-1">
@@ -110,6 +99,12 @@ export function IssueComments({
 						))}
 					</ol>
 				</>
+			)}
+			{issueId === null || unreadable !== undefined ? null : (
+				<p data-comments-add="" className="py-2 text-muted-foreground text-sm">
+					Add a comment with{" "}
+					<code className="break-words font-mono text-[13px]">{addCommentCommand(issueId)}</code>
+				</p>
 			)}
 		</section>
 	);

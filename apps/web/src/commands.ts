@@ -59,6 +59,8 @@ export interface ShortcutEntry {
 	readonly keys: readonly Shortcut[];
 	/** Fires while typing and over menus too: only ⌘K and ⌘⇧P, which no field or menu takes. */
 	readonly anywhere?: true;
+	/** How many of its keys the reference lists, when the rest go on in the same way (1, 2, 3 …). */
+	readonly listed?: number;
 	/** A held key repeats it: the moves only. */
 	readonly repeats?: true;
 }
@@ -123,9 +125,10 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
 	// A key only chooses; Send, which names the choice, sends it (SHIP-433.2).
 	{
 		id: "question.choose",
-		title: "Choose an answer to the question on screen",
+		title: "Choose one of the answers on screen",
 		group: "issue",
 		keys: ["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((key) => [[key]]),
+		listed: 3,
 	},
 	{
 		id: "list.down",

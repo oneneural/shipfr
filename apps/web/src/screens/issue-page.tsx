@@ -1,17 +1,15 @@
 import type { IssueSummary } from "@shipfr/contracts";
 import { Link } from "@tanstack/react-router";
-import { ArrowLeft, Ellipsis } from "lucide-react";
+import { ArrowLeft } from "lucide-react";
 import { type ReactElement, useEffect, useRef, useState } from "react";
 import { EditableTitle } from "../components/edit-fields.tsx";
 import { IssueBody } from "../components/issue-body.tsx";
+import { IssueMenu } from "../components/issue-menu.tsx";
 import { IssueProperties, PropertyChips } from "../components/issue-properties.tsx";
 import { IssueStepButtons, type IssueSteps, steppedByButton } from "../components/issue-steps.tsx";
 import { IssueToc } from "../components/issue-toc.tsx";
 import { OpenInButton } from "../components/open-in-button.tsx";
 import { Button } from "../components/ui/button.tsx";
-import { Kbd } from "../components/ui/kbd.tsx";
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "../components/ui/menu.tsx";
-import { chooseIssueView } from "../issue-view.ts";
 import { fileName } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { type IssueScope, SCOPE_LABEL, SCOPE_LIST, VIEW_LIST } from "../view.ts";
@@ -170,24 +168,13 @@ export function IssuePage({
 						{shown?.issue.id == null || gone ? null : (
 							<OpenInButton project={project} issue={issueRef} name={heading} />
 						)}
-						<Menu>
-							<MenuTrigger
-								data-issue-menu=""
-								aria-label={`More for ${heading}`}
-								className="flex size-7 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid"
-							>
-								<Ellipsis className="size-4" strokeWidth={1.5} aria-hidden="true" />
-							</MenuTrigger>
-							<MenuContent align="end" className="min-w-52">
-								<MenuItem data-issue-back="" onClick={onBack}>
-									<span className="flex-1">{backText}</span>
-									<Kbd>Esc</Kbd>
-								</MenuItem>
-								<MenuItem data-issue-beside="" onClick={() => chooseIssueView("pane")}>
-									Show issues beside the list
-								</MenuItem>
-							</MenuContent>
-						</Menu>
+						<IssueMenu
+							name={heading}
+							id={shown?.issue.id ?? null}
+							file={shown?.issue.file ?? null}
+							backText={backText}
+							onBack={onBack}
+						/>
 					</div>
 				</div>
 				<div

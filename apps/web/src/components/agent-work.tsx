@@ -68,7 +68,9 @@ export function AgentWork({
 			</div>
 			<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
 				<span className="flex items-center gap-1.5 font-medium">
-					<AgentDot quiet={!live || isQuiet(execution.last_update, now)} />
+					<AgentDot
+						quiet={!live || (execution.state !== "waiting" && isQuiet(execution.last_update, now))}
+					/>
 					{execution.actor ?? "unknown"}
 				</span>
 				{execution.agent === null ? null : (
