@@ -226,7 +226,7 @@ A process killed while it holds a lock leaves it, and the next writers meet ther
 3. Close the file, which ends the transaction. Nothing was written.
 
 - **What is guaranteed:** after a process is killed, at any moment, two writers never hold its lock together. Nobody else removes the lock in a turn, since its own process is gone and every other needs the turn. Two writes of one process, such as the service's, keep each other out too.
-- **A turn is never left behind.** The system drops the transaction when its process ends, however it ends. The file holds no state, stays at 0 bytes and never gets a `-journal`, so finding it means nothing. It is made by the first turn in a folder, in `locks/` or, for `config.lock`, `agents.lock` and `review-keys.lock`, in the data folder, and it can be deleted while no ShipFR runs.
+- **A turn is never left behind.** The system drops the transaction when its process ends, however it ends. The file holds no state, stays at 0 bytes and never gets a `-journal`, so finding it means nothing. It is made by the first turn in a folder, in `locks/`, in `service/` or, for `config.lock`, `agents.lock` and `review-keys.lock`, in the data folder, and it can be deleted while no ShipFR runs.
 - **What it costs.** A write that finds its lock free, or held by a running process, never opens the file. Removing a dead lock took 0.16 ms instead of 0.1 ms (Linux, 2026-12-26).
 - **Where no turn can be had,** such as a folder this user can't write or a disk without file locks, the dead lock stays and `store.locked` names it, as for one that can't be unlinked. It is never removed without a turn.
 - **A pid that is another program's by now** makes a dead lock look live, unless its `boot` says otherwise. It stays, and `store.locked` names the file to delete.
@@ -625,7 +625,7 @@ For [the import](../../core/docs/import.md#the-import), core plans every byte an
 
 ## The service's files
 
-The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.md)) keeps three files in `service/`, and a fourth while one service replaces another, in the data folder:
+The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.md)) keeps three files in `service/`, and a fourth while one service replaces another, in the data folder (and the empty [`stale-locks.sqlite`](#removing-a-lock-left-behind) once a lock left there was removed):
 
 | File | Holds | Written |
 | --- | --- | --- |
@@ -639,7 +639,7 @@ The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.
 - **Reads never write:** every command reads `service.json` to find the service; neither it nor `service status` creates the folder or cleans anything.
 - **Stale files:** a lock whose process is [certainly gone](#whose-lock-it-is), one that can't be parsed and is over 5 s old, or a lock and record whose address nothing answers (the pid was reused) are left by a stopped service.
   Nothing answering, a refused connection and never a timeout, counts only for a lock written on this computer, in this process's network (`answersHere`), whatever its process table: another computer's or container's 127.0.0.1 is not this one's, so its files stay.
-  `service start` and `service stop` remove them, only after re-reading that they are still the same session's; a record without its session's lock goes too.
+  `service start` and `service stop` remove them, only after re-reading that they are still the same session's, and the lock [one process at a time](#removing-a-lock-left-behind), so of several starts that meet at a killed service's lock one gets it; a record without its session's lock goes too.
 - **One service per data folder:** a second start finds the lock held by a live service and reports that service.
 - **A lock that can't be judged from here** (another computer's, another container's, or an older one under another host name) is refused by `service start`, `status`, `stop` and `open` at once, with nothing removed, unless its service answers.
 - **A lock being written:** the lock is created with O_EXCL and then written and fsynced in place, not written to a temporary file and linked, so another process can find it empty or half-written for a moment.
@@ -651,7 +651,7 @@ The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.
 
 `createDiagnosticsFiles(dataFolder)` is what `shipfr diagnostics` reads here ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#diagnostics-on-request-ship-105-ship-201-call-7)). It writes nothing: the bundle goes where the person runs the command, never into the data folder.
 
-- **Known files:** `config.json`, `agents.json`, the three SQLite files, `review.key`, `browser.key`, `holders/`, `service/` and its three files, `locks/`, `stale-locks.sqlite`, `review-keys/` and `backups/` (`DIAGNOSTICS_DATA_FILES`), each looked at with `lstat` (a link is reported as one, with no mode, never followed): its kind, mode, whether this user owns it, and a file's size.
+- **Known files:** `config.json`, `agents.json`, the three SQLite files, `review.key`, `browser.key`, `holders/`, `service/` and its files, `locks/`, `stale-locks.sqlite`, `review-keys/` and `backups/` (`DIAGNOSTICS_DATA_FILES`), each looked at with `lstat` (a link is reported as one, with no mode, never followed): its kind, mode, whether this user owns it, and a file's size.
   The credential store (`review.key`, `browser.key`, `holders/`, `service/service.json`) gives its mode and owner only: it is never opened, and its size isn't given.
 - **Schema versions:** the `user_version` of `runtime.sqlite`, `index.sqlite` and `activity.sqlite`, read from the file's header (byte 60) without opening it as a database, so no `-wal`, `-shm` or lock is made; a version still in the write-ahead log shows after its checkpoint. A missing file, or one that isn't SQLite, reads as null.
 - **Settings:** `config.json`'s `service` with its defaults, and `limits` and `retention` as written; a file that can't be read gives the defaults and `readable: false`.

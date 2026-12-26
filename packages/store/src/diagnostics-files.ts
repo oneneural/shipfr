@@ -37,6 +37,7 @@ export const DIAGNOSTICS_DATA_FILES: readonly {
 	{ name: "service/service.json", credential: true },
 	{ name: "service/service.lock", credential: false },
 	{ name: "service/service.log", credential: false },
+	{ name: `service/${STALE_LOCKS_FILE}`, credential: false },
 	{ name: "locks/", credential: false },
 	{ name: STALE_LOCKS_FILE, credential: false },
 	{ name: `${REVIEW_KEYS_FOLDER}/`, credential: false },

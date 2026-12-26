@@ -463,6 +463,17 @@ describe("a lock left unwritten", () => {
 	});
 });
 
+describe("the service lock of a service that was killed", spawns, () => {
+	it("goes to one service, whichever of 4 starts meets there: 200 rounds", async () => {
+		const dir = tempFolder();
+		const met = await meetAtDeadLocks("service", dir, 200);
+		expect(met.flatMap(({ failed }) => failed)).toStrictEqual([]);
+		// Every round has one service, and no two.
+		const had = met.flatMap(({ had }) => had).sort((a, b) => a - b);
+		expect(had).toStrictEqual(Array.from({ length: 200 }, (_, round) => round));
+	});
+});
+
 describe("two writes that meet at the lock of a killed one", spawns, () => {
 	const holder = { token: "h".repeat(43), actor: "agent-1", via: "cli" } as const;
 

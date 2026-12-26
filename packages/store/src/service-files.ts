@@ -24,6 +24,7 @@ import {
 import { errorCode, ioFailure } from "./io-failure.ts";
 import { type JudgedLock, judgeLock, type LockFrom } from "./lock.ts";
 import { type LockMachine, type Machine, parseLockMachine, thisMachine } from "./machine.ts";
+import { inTurn, isAbandoned, isPrompt, isStillOwn } from "./stale-locks.ts";
 import { makeDataFolder } from "./windows-acl.ts";
 
 /** Who holds the service lock: one running service, for its whole life. */
@@ -141,7 +142,10 @@ export interface ServiceFiles {
 	 * command calls, starts no process.
 	 */
 	examine(): Promise<ExaminedServiceFiles>;
-	/** Takes the lock for `lock.session` (O_EXCL), breaking one left by a process that is gone. */
+	/**
+	 * Takes the lock for `lock.session` (O_EXCL), breaking one left by a process that is gone. Of several processes that
+	 * meet at such a lock one gets it.
+	 */
 	claim(lock: ServiceLock): Promise<ServiceClaim>;
 	/** Writes the record atomically, mode 0600. */
 	writeRecord(record: ServiceRecord): Promise<void>;
@@ -172,9 +176,6 @@ export interface ServiceFiles {
 
 /** How long a replacement may take: longer than a stop waits for calls in flight (60 s) and a start for its answer. */
 export const HANDOVER_MS = 120_000;
-
-/** How long an unreadable lock file may exist before it counts as left by a crash. */
-const BROKEN_LOCK_MS = 5000;
 
 /**
  * The service's files under `<data folder>/service/`. The folder is created 0700 and checked on every claim (a
@@ -209,7 +210,7 @@ export function createServiceFiles(
 		const lockText = await readText(lockPath);
 		const lock = parseLock(lockText);
 		const unreadable = lockText !== null && lock === null;
-		const lockBroken = unreadable && (await olderThan(lockPath));
+		const lockBroken = unreadable && (await isAbandoned(lockPath));
 		let judged: JudgedLock | null = null;
 		if (lock !== null) {
 			const its = parseLockMachine(parseJson(lockText)?.machine);
@@ -239,6 +240,27 @@ export function createServiceFiles(
 		return true;
 	};
 
+	/**
+	 * Removes a lock its process left: the one of `session`, or with null one left unwritten. It is read again and removed
+	 * in a turn (`inTurn`), so never the lock another start has made in its place. False when nothing was removed: it is
+	 * another's by now, another process has the turn, or the system refused.
+	 */
+	const dropLock = async (session: string | null): Promise<boolean> => {
+		const turn = await inTurn(folder, async () => {
+			const current = parseLock(await readText(lockPath));
+			const same =
+				session === null
+					? current === null && (await isAbandoned(lockPath))
+					: current?.session === session;
+			if (!same) return false;
+			return unlink(lockPath).then(
+				() => true,
+				() => false,
+			);
+		});
+		return turn.kind === "had" && turn.value;
+	};
+
 	return {
 		dataFolder,
 		folder,
@@ -260,18 +282,25 @@ export function createServiceFiles(
 			await ensureFolder(dataFolder, folder);
 			const me = await machine.load();
 			const written = me === null ? lock : { ...lock, machine: me };
-			for (let attempt = 0; attempt < 5; attempt += 1) {
-				if (await tryCreate(ops, lockPath, written, os, heldBoundMs)) return { claimed: true };
+			const until = Date.now() + heldBoundMs;
+			for (let attempt = 0; attempt < 5 || Date.now() < until; attempt += 1) {
+				const began = Date.now();
+				if (await tryCreate(ops, lockPath, written, os, heldBoundMs)) {
+					if (isPrompt(began, Date.now())) return { claimed: true };
+					// So slow that another start may have taken it for one left unwritten, and removed it.
+					const isOwn = async () => parseLock(await readText(lockPath))?.session === lock.session;
+					const own = await isStillOwn(folder, isOwn, { until: Date.now() + heldBoundMs });
+					if (own === true) return { claimed: true };
+					if (own === null) {
+						await unlinkIf(lockPath, lock.session, parseLock);
+						break;
+					}
+					continue;
+				}
 				const state = await examine();
-				if (state.lock !== null && state.lockDead) {
-					await unlinkIf(lockPath, state.lock.session, parseLock);
-					continue;
-				}
-				if (state.lock === null && state.lockBroken) {
-					await unlink(lockPath).catch(() => undefined);
-					continue;
-				}
-				return { claimed: false, holder: state.lock };
+				if (!state.lockDead && !state.lockBroken) return { claimed: false, holder: state.lock };
+				// Another start may be removing it: it is looked at again in a moment.
+				if (!(await dropLock(state.lock?.session ?? null))) await sleep(10);
 			}
 			return { claimed: false, holder: (await examine()).lock };
 		},
@@ -299,14 +328,7 @@ export function createServiceFiles(
 			const state = await examine();
 			const stale = staleFiles(state, { unreachable });
 			let removed = false;
-			if (stale.lock) {
-				if (state.lock !== null)
-					removed = (await unlinkIf(lockPath, state.lock.session, parseLock)) || removed;
-				else {
-					await unlink(lockPath).catch(() => undefined);
-					removed = true;
-				}
-			}
+			if (stale.lock) removed = await dropLock(state.lock?.session ?? null);
 			if (stale.record && state.record !== null) {
 				removed = (await unlinkIf(recordPath, state.record.session, parseRecord)) || removed;
 			}
@@ -468,7 +490,7 @@ async function readText(path: string): Promise<string | null> {
 	}
 }
 
-async function olderThan(path: string, ms: number = BROKEN_LOCK_MS): Promise<boolean> {
+async function olderThan(path: string, ms: number): Promise<boolean> {
 	try {
 		return Date.now() - (await stat(path)).mtimeMs > ms;
 	} catch {

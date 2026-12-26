@@ -1635,7 +1635,7 @@ Wrote the diagnostics to ~/dev/atlas/shipfr-diagnostics-20261208T104500Z.json (r
 
   shipfr       0.12.0, Node v26.13.1, linux x64, installed package
   settings     service on a port chosen at each start, 127.0.0.1 only; limits defaults; retention defaults
-  data_folder  ~/.local/share/shipfr: 8 of 15 known files; runtime schema 7, index schema 12, activity schema 6; credentials readable only by you
+  data_folder  ~/.local/share/shipfr: 8 of 17 known files; runtime schema 7, index schema 12, activity schema 6; credentials readable only by you
   service      running 0.12.0 on port 50445, 127.0.0.1 only, owner check enforced, up 2h 5m
   projects     1: ATL (12 issues, 1 diagnostic, index fresh)
   log          the last 3 lines

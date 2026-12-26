@@ -1,7 +1,7 @@
 import { spawn, spawnSync } from "node:child_process";
 import { existsSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { networkInterfaces } from "node:os";
-import { nodeFolderGuard } from "@shipfr/store";
+import { nodeFolderGuard, STALE_LOCKS_FILE } from "@shipfr/store";
 import { describe, expect, it } from "vitest";
 import {
 	bindTestPort,
@@ -375,7 +375,7 @@ describe("a service that went away", () => {
 		expect(stop.stdout).toBe(
 			"The ShipFR service is not running. Nothing to stop.\nRemoved the files a stopped service left behind.\n",
 		);
-		expect(readdirSync(serviceFiles(m).folder)).toStrictEqual(["service.log"]);
+		expect(readdirSync(serviceFiles(m).folder)).toStrictEqual(["service.log", STALE_LOCKS_FILE]);
 	});
 
 	it("a record pointing at a port nothing listens on, from a live pid (a reused pid), runs in-process", async () => {
