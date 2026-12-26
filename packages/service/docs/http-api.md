@@ -112,7 +112,7 @@ Every failure's `error.hint` names the next step: core's hint, or the code's own
 - A `Host` other than `127.0.0.1:<port>` or `localhost:<port>`, or with the network setting on, one of this machine's IPv4 addresses on the port (`reason: "host"`).
 - An `Origin` other than `http://127.0.0.1:<port>` or `http://localhost:<port>` (on a network address: other than `http://<that address>:<port>`), a request without the token whose `Sec-Fetch-Site` isn't `same-origin`, or a POST without the token that has no `Origin` or no JSON `Content-Type` (`reason: "origin"`).
 - With the network setting on, a peer that is neither this machine nor on a private network, whatever the `Host` (`reason: "peer"`), and a request for 127.0.0.1 or localhost from a peer that isn't loopback (`reason: "host"`).
-- With the network setting on, a browser's `checkHealth`, `home`, `workspace`, `addProject`, `mountDocs` or `unmountDocs` from a peer that isn't loopback, this machine's own network address included (`reason: "local_only"`, [below](#this-machine-only)).
+- With the network setting on, a browser's `checkHealth`, `home`, `workspace`, `addProject`, `mountDocs` or `unmountDocs` from a peer that isn't loopback, this machine's own network address included (`reason: "local_only"`, [below](#this-machine-only)), and any call from such a peer, a token's too, that names a folder or file of this machine ([below](#what-another-machine-may-send)).
 
 The body of every answer is an `Outcome`; clients read it and not the status.
 
@@ -148,6 +148,7 @@ The API's version is `1.3`: `API_VERSION` in `@shipfr/contracts`, a major and a 
 - **`@shipfr/client`** sends `ShipFR-API-Version: 1.3`, or an older service's own version (`apiVersion`), on the event stream and on every request but the status and the stop, which a service of any 1.x must answer so that an upgraded `shipfr` can restart it. ShipFR's own CLI and MCP work with any service of their API major ([the rule](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-26-a-service-of-another-version-ship-421)), and look in `API_SINCE` (`@shipfr/contracts`) for what an older one lacks. A change that adds a method, an input key or an input value adds it there.
 
 **1.3** adds no method: a page may call `issueContext` ([ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-26-the-browser-reads-an-issues-context-pack-ship-419)).
+A call from another machine no longer names a folder of this one ([what it may send](#what-another-machine-may-send)): a security fix, and the one exception to the promise below. Calls over 127.0.0.1 are as in 1.2.
 
 **1.2** adds one method, `projectHome`, a read ([ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-26-the-browser-reads-home-in-one-call-a-project-ship-4102)).
 
@@ -246,7 +247,7 @@ Read-only is not a sandbox: a program that runs as you can read the full token f
 
 A browser's `addProject`, `mountDocs` and `unmountDocs` reach the user's folders and registry, `checkHealth` shows its paths, PATH and file modes, and `home` and `workspace` the home's and the data folder's paths, so only a page on this machine's loopback may call them ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#browser-routes-added-amends-adr-0020)):
 
-- **Off loopback:** with the network setting on, a browser's call from any other peer, this machine's own network address included, is `403 service.refused`, `details.reason: "local_only"`, before its body is read (one that isn't JSON too), with the command to run instead as the hint (`shipfr project add <folder>`, `shipfr doc mount <folder>`, `shipfr doc unmount <key>`, `shipfr doctor`, `shipfr home`, `shipfr workspace`). Nothing is written. A token call is unchanged.
+- **Off loopback:** with the network setting on, a browser's call from any other peer, this machine's own network address included, is `403 service.refused`, `details.reason: "local_only"`, before its body is read (one that isn't JSON too), with the command to run instead as the hint (`shipfr project add <folder>`, `shipfr doc mount <folder>`, `shipfr doc unmount <key>`, `shipfr doctor`, `shipfr home`, `shipfr workspace`). Nothing is written. A token call is held only to [what another machine may send](#what-another-machine-may-send).
 - **No owner check, no writes:** where the service has no [owner check](#the-owner-check) (a UID or Windows account it can't tell), a browser's `addProject`, `mountDocs` and `unmountDocs` are `403 local_only` from loopback too, with the same hint: nothing can tell the page is the owner's.
 - **The page knows first:** `GET /v1/service` answers `local: true` over loopback (always, with the network setting off) on a service with an owner check, and `false` otherwise, so the web app shows the commands rather than its buttons. The web app reads `local_only` as that action's error, never as the whole app refused.
 - **Never `init`:** a browser's `addProject` with `init` is `invalid_input` (`details.field: "init"`), hint "Initialise a folder with `shipfr project add --init`." It registers a folder that holds `.shipfr/project.md`, and answers a copy's question with `copy` as the CLI does.
@@ -416,6 +417,24 @@ With `network` on in the data folder's `config.json` (`shipfr service set --netw
   a field named `path`, `folder`, `dir`, `root`, `checkout`, `cwd`, `worktree` or ending `_path`, `_folder`, `_dir` or `_root` whose value is an absolute path answers `""` (a project's folder, `git.common_dir`, `checkouts`, `home.path`, `data_folder`, `worktree_path`, `listAgents`' and `indexStatus`' files), and an absolute path in a `message`, `hint` or `fix` reads "a folder on the machine ShipFR runs on", or `<folder>` in a code span and in `undo`.
   A place with a space in it is replaced whole: the places the answer names, the data folder and the user's home (both passed in by `shipfr`), and when its words name a path that isn't exactly one of the answer's places or the data folder, those `listProjects` names; the rest are found by their shape. A route's thrown error is rewritten too.
   Paths relative to a project root are kept, and what a person or an agent wrote (bodies, titles, `frontmatter`, an execution entry's `facts` and `fields`) is never changed. A page on loopback and a token or read-token call from anywhere are answered as before.
+
+### What another machine may send
+
+With the network setting on, a call from a peer that isn't loopback, this machine's own network address included, names no place on this machine, whether a page or a token makes it. `fromOffMachine` (`off-machine.ts`) judges each method's input, and `GET /v1/image`'s, by its text before anything is looked up. Its table says for each field what happens:
+
+| Field | What happens |
+| --- | --- |
+| `cwd`, `scope.cwd` | Never used: core gets no caller's folder (`NO_CALLER_FOLDER`). A link's commit is then looked for in the project's own and bound checkouts only |
+| `project`, `scope.project`, `items[].project`, and `ref` where it names a project | A registered project's key or UID. Anything else, or no project where the method needs one, is one answer, `404 not_found.project`, the same words whatever is on the disk. `search` and `listActivity` need `all: true` to read every project |
+| A folder or file of this machine: `cwd` and `path` of `addProject`, `relocateProject`, `detachCheckout`, `bindRepository` and `setHome`, `folder` of an import, a claim, a start, a post or a submit, `bundle`, `file`, `backup`, and `checkout: true` | `403 service.refused`, `reason: "local_only"`. A start with no `folder` records no checkout; a told `workspace` is kept |
+| A path inside the project: `path`, `from`, `to`, `document`, `documents`, `add_documents`, `superseded_by`, `landing`, `exclude`, `paths`, `files`, `workflow`, `artifact` (a web address too) | Allowed when relative. An absolute path, a share, a drive, a backslash, a `..` or a name Windows keeps for a device is `400 invalid_input`, `details: { field, reason: "path" }`, the same on every system |
+| An image's `src` | The same, but it may climb with `..`, as documents write it: worked out from the text, and refused when it leaves the project |
+
+The answer never repeats what was sent. A field the table doesn't name is refused, and a test reads every method's schema and fails on one, so a new field is judged before it is let through.
+
+One answer does depend on a folder: `createProject` is `conflict.folder_exists` when the home has one of that name, or it would write over it.
+
+From loopback nothing is judged: a program there sends any folder, as before.
 
 Everything else (the token, the browser's routes, the headers, the body limit, and [the owner check](#the-owner-check) for a connection from this machine's own address) is as on 127.0.0.1. The traffic is plain HTTP.
 

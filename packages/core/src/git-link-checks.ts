@@ -4,6 +4,7 @@ import {
 	type GitLinkLocal,
 	type GitLinkView,
 	type IssueGitLinks,
+	NO_CALLER_FOLDER,
 	type Outcome,
 	type ProjectDetail,
 } from "@shipfr/contracts";
@@ -217,7 +218,7 @@ function localOf(commit: string, place: Place | undefined): GitLinkLocal {
  * The folder whose repository a link names (ADR 0028): the binding's checkout on this machine, else the project's
  * folder when its `origin` is the link's remote, else the caller's folder when its `origin` is. A link naming no
  * repository or remote (an execution's revision, a branch told by name) asks the project's only bound checkout on this
- * machine, else the caller's folder. Null when none is the link's.
+ * machine, else the caller's folder. Null when none is the link's. A caller on another machine has no folder here.
  */
 async function folderFor(
 	candidate: Candidate,
@@ -235,9 +236,10 @@ async function folderFor(
 	if (remote === null) {
 		if (candidate.repository !== null) return null;
 		const bound = repositories.filter((repository) => repository.local != null);
-		return bound.length === 1 && bound[0]?.local != null ? bound[0].local.path : cwd;
+		if (bound.length === 1 && bound[0]?.local != null) return bound[0].local.path;
+		return cwd === NO_CALLER_FOLDER ? null : cwd;
 	}
-	for (const folder of [project.path, cwd]) {
+	for (const folder of cwd === NO_CALLER_FOLDER ? [project.path] : [project.path, cwd]) {
 		if ((await originOf(folder)) === remote) return folder;
 	}
 	return null;

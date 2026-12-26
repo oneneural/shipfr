@@ -29,6 +29,7 @@ export {
 	LIST_PAGE_DEFAULT,
 	LIST_PAGE_MAX,
 	type ListIssuesInput,
+	NO_CALLER_FOLDER,
 	type Outcome,
 	type RelocateProjectInput,
 	type Scope,

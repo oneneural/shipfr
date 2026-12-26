@@ -584,20 +584,22 @@ describe("this machine's own browser routes (ADR 0034)", () => {
 		},
 	);
 
-	it("lets the token call them from anywhere the service answers, as before", async () => {
+	it("lets the token change mounts from anywhere the service answers, and add a folder from here only", async () => {
 		const { send, calls, withToken } = setup();
 		for (const [method, body] of writes) {
 			const response = await send(`${NETWORK}${API_ROUTES[method]}`, {
 				headers: withToken,
 				body: JSON.stringify(body),
 			});
-			expect(response.status, method).toBe(200);
+			// A folder a program on another machine names isn't on this one (SHIP-515).
+			if (method === "addProject") {
+				expect(await refusal(response)).toEqual({ status: 403, reason: "local_only" });
+			} else expect(response.status, method).toBe(200);
 		}
 		// A token call names its own actor.
-		expect(calls.map(([, input]) => (input as { actor: string }).actor)).toStrictEqual([
-			"mallory",
-			"mallory",
-			"mallory",
+		expect(calls.map(([method, input]) => [method, (input as { actor: string }).actor])).toEqual([
+			["mountDocs", "mallory"],
+			["unmountDocs", "mallory"],
 		]);
 	});
 

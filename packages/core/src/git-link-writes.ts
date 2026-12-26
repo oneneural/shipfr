@@ -12,6 +12,7 @@ import {
 	type GitLinkKind,
 	type GitLinkSource,
 	type GitLinkView,
+	NO_CALLER_FOLDER,
 	type Outcome,
 	type ProjectDetail,
 	PULL_REQUEST_STATES,
@@ -159,7 +160,11 @@ export async function addGitLink(
 		if (!read.ok) return read;
 		captured = read.value;
 		facts = captured.facts;
-	} else if (told.value.kind === "commit" && told.value.commit !== null) {
+	} else if (
+		told.value.kind === "commit" &&
+		told.value.commit !== null &&
+		folder !== NO_CALLER_FOLDER
+	) {
 		local = await findCommit(ports.git, folder, told.value.commit);
 	}
 	const warnings = captured?.warnings ?? [];
@@ -895,6 +900,13 @@ async function captureCheckout(
 	folder: string,
 	told: TargetFacts,
 ): Promise<Outcome<Captured>> {
+	if (folder === NO_CALLER_FOLDER) {
+		return failure(
+			"git_link.no_checkout",
+			"The caller has no folder on this machine, so there is no checkout to read; nothing was written.",
+			{ hint: "Name the branch with `branch`.", details: { reason: "not_a_work_tree" } },
+		);
+	}
 	const read = await git.checkout(folder, told.base);
 	if (read.kind === "none") {
 		return failure(

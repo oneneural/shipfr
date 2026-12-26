@@ -1,6 +1,6 @@
 # ADR 0022: The service can listen on the local network
 
-- **Status:** Accepted, 2026-12-05, as decision-60 asks (the founder, 2026-12-05). Signing in from another machine superseded 2026-12-05 by [ADR 0023](0023-the-board-opens-without-signing-in.md): the board opens there without signing in.
+- **Status:** Accepted, 2026-12-05, as decision-60 asks (the founder, 2026-12-05). Signing in from another machine superseded 2026-12-05 by [ADR 0023](0023-the-board-opens-without-signing-in.md): the board opens there without signing in. What a call from another machine may send narrowed 2026-12-26 by SHIP-515 ([below](#2026-12-26-another-machine-names-no-folder-of-this-one-ship-515)).
 - **Date:** 2026-12-05
 - **Task:** SHIP-318, in M3
 - **Deciders:** the maintainers
@@ -88,3 +88,21 @@ On a home server the founder wanted to open the board from other machines on the
 ## 2026-12-09: A page on the network is told no paths
 
 A page on another machine reads the board but is told no place on this machine: every folder, Git directory, home and data folder in its answers is `""`, and a path in a message reads as words. A token call is unchanged. [ADR 0034](0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#2026-12-09-a-page-on-the-network-is-told-no-paths) records the rule.
+
+## 2026-12-26: Another machine names no folder of this one (SHIP-515)
+
+The API was made for callers on this machine, so its inputs hold folders: the caller's own (`cwd`), a project named by its path, a file to import. A caller elsewhere has no folder here. One it names was still looked up, which reaches a place its sender chose, and the answer said what was there.
+
+**Decided:** a call from a peer that isn't loopback names its project by key or UID, and no place on this machine.
+
+- **Who:** pages and token calls alike, by the line [ADR 0034](0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#2026-12-09-a-page-on-the-network-is-told-no-paths) draws for `local_only`: this machine's own network address counts as elsewhere. The CLI and MCP call 127.0.0.1, and the web app names projects by UID, so none of them changes.
+- **Where:** once, in the service, on the checked input and before core is called (`packages/service/src/off-machine.ts`), and on the image route. It reads text only, so neither the answer nor its timing depends on the disk.
+- **What:** a table says for every text field of every method whether it is a caller's folder (dropped), a project's reference, a place here (refused), a path inside the project (refused when it could lead out of it, by one rule on every system) or plain text. A field in no table is refused, and a test over the schemas fails on it. [The HTTP API](../../packages/service/docs/http-api.md#what-another-machine-may-send) lists them.
+- **In core:** a `cwd` of `""` (`NO_CALLER_FOLDER`) is a caller with no folder: `resolveProject` then matches a key or a UID and stops, with one `not_found.project` for everything else, and Git is asked about no folder but the project's own. It is a value of `cwd`, not a second field, so a scope made from another (a bulk edit's items) keeps it.
+
+**Kept:**
+
+- An image's address may climb with `..`, since documents write `../assets/flow.png`. It is worked out from the text and refused when it leaves the project.
+- `createProject` answers `conflict.folder_exists` when the home has a folder of that name: without it, it would write over the folder. It is the one answer that depends on a folder, and tells it to someone who may create projects there.
+
+**Not chosen:** refusing any `cwd` but `/`, which breaks a program that sends its own folder beside a project's key for no gain; and leaving token calls as they were, since a token says who calls, not that the folder it names is on this machine.
