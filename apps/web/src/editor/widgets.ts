@@ -1,5 +1,5 @@
 import { type EditorView, WidgetType } from "@codemirror/view";
-import type { ImageAnswer } from "./lookups.ts";
+import type { DiagramAnswer, ImageAnswer } from "./lookups.ts";
 
 /** What is drawn in place of hidden marks, or beside the text. Each is made from the document and keeps no state. */
 
@@ -161,6 +161,43 @@ export class ImageWidget extends Drawn {
 			element("span", "lv-noimage-path", this.address),
 		);
 		return chip;
+	}
+}
+
+/** A diagram in place of its source, while the cursor is outside it. A click goes to the source. */
+export class DiagramWidget extends Drawn {
+	readonly svg: SVGElement;
+	constructor(svg: SVGElement) {
+		super();
+		this.svg = svg;
+	}
+	override eq(other: DiagramWidget): boolean {
+		return other.svg === this.svg;
+	}
+	override toDOM(): HTMLElement {
+		const box = element("span", "lv-diagram");
+		box.append(this.svg.cloneNode(true));
+		return box;
+	}
+}
+
+/** Why a diagram's source is shown and not its drawing. */
+export class DiagramFailedWidget extends Drawn {
+	readonly why: string;
+	constructor({ failed }: Extract<DiagramAnswer, { failed: string }>) {
+		super();
+		this.why = failed;
+	}
+	override eq(other: DiagramFailedWidget): boolean {
+		return other.why === this.why;
+	}
+	override toDOM(): HTMLElement {
+		const box = element("span", "lv-diagram-failed");
+		box.append(
+			element("span", "lv-diagram-failed-title", "Couldn't draw this diagram"),
+			element("span", "lv-diagram-failed-why", this.why),
+		);
+		return box;
 	}
 }
 

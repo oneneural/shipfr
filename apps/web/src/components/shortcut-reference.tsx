@@ -1,6 +1,6 @@
 import { Dialog } from "@base-ui/react/dialog";
 import { X } from "lucide-react";
-import { type ReactElement, useEffect, useRef } from "react";
+import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
 import {
 	SHORTCUT_GROUP_LABEL,
 	SHORTCUTS,
@@ -10,6 +10,8 @@ import {
 	shortcutSteps,
 	shortcutWords,
 } from "../commands.ts";
+import { whenKnown } from "../connection.ts";
+import type { EditorShortcut } from "../editor/shortcuts.ts";
 import { isPress } from "../keys.ts";
 import { cn } from "../lib/cn.ts";
 import { reference, useShortcuts } from "../shortcuts.ts";
@@ -61,6 +63,17 @@ export function ShortcutReference(): ReactElement {
 		}
 	}, [open]);
 	const onMac = mac();
+	// The document editor's own keys come with the editor's files: the first load doesn't carry them.
+	const [writing, setWriting] = useState<readonly EditorShortcut[] | "failed">([]);
+	useEffect(() => {
+		if (!open) return;
+		whenKnown()
+			.then(() => import("../editor/shortcuts.ts"))
+			.then(
+				({ EDITOR_SHORTCUTS }) => setWriting(EDITOR_SHORTCUTS),
+				() => setWriting("failed"),
+			);
+	}, [open]);
 	return (
 		<Dialog.Root open={open} onOpenChange={(next) => reference.set(next)}>
 			<Dialog.Portal>
@@ -96,40 +109,27 @@ export function ShortcutReference(): ReactElement {
 						className="grid min-h-0 flex-1 grid-cols-2 gap-x-8 gap-y-5 overflow-y-auto px-5 py-4 outline-none focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring max-sm:grid-cols-1"
 					>
 						{GROUPS.map((group) => (
-							<section
+							<Group
 								key={group}
-								aria-labelledby={`shortcuts-${group}`}
-								data-shortcut-group={group}
+								id={group}
+								label={SHORTCUT_GROUP_LABEL[group]}
+								entries={SHORTCUTS.filter((entry) => entry.group === group)}
+								mac={onMac}
 								className={cn(group === "list" && "row-span-2")}
-							>
-								<h3
-									id={`shortcuts-${group}`}
-									className="mb-1 font-medium text-muted-foreground text-xs"
-								>
-									{SHORTCUT_GROUP_LABEL[group]}
-								</h3>
-								<dl className="flex flex-col">
-									{SHORTCUTS.filter((entry) => entry.group === group).map((entry) => (
-										<div
-											key={entry.id}
-											data-shortcut-entry={entry.id}
-											className="flex min-h-8 items-center gap-3 border-b border-border/60 last:border-b-0"
-										>
-											<dt className="min-w-0 flex-1 truncate">{entry.title}</dt>
-											<dd className="flex shrink-0 items-center gap-1.5 text-muted-foreground text-xs">
-												{entry.keys.map((shortcut, index) => (
-													// biome-ignore lint/suspicious/noArrayIndexKey: an entry's keys never move.
-													<span key={index} className="flex items-center gap-1.5">
-														{index === 0 ? null : <span>or</span>}
-														<Keys shortcut={shortcut} mac={onMac} />
-													</span>
-												))}
-											</dd>
-										</div>
-									))}
-								</dl>
-							</section>
+							/>
 						))}
+						<Group
+							id="editor"
+							label="Writing in a document"
+							entries={writing === "failed" ? [] : writing}
+							mac={onMac}
+							className="col-span-full"
+							columns
+						>
+							{writing === "failed"
+								? "The editor's shortcuts couldn't be loaded. Reload the page to see them."
+								: `${onMac ? "⌘K" : "Ctrl K"} is a link's while text is selected or the cursor is in a link, and the command palette's everywhere else.`}
+						</Group>
 					</div>
 					<p className="shrink-0 border-t px-5 py-2.5 text-muted-foreground text-xs">
 						S, P, A and O act on the open issue (page or pane), else the selected one. Single keys
@@ -139,6 +139,61 @@ export function ShortcutReference(): ReactElement {
 				</Dialog.Popup>
 			</Dialog.Portal>
 		</Dialog.Root>
+	);
+}
+
+/** One group of the reference: its name, its entries with their keys, and a line about them. */
+function Group({
+	id,
+	label,
+	entries,
+	mac: onMac,
+	className,
+	columns = false,
+	children,
+}: {
+	id: string;
+	label: string;
+	entries: readonly Pick<EditorShortcut, "id" | "title" | "keys">[];
+	mac: boolean;
+	className?: string;
+	/** Its entries in the dialog's two columns. */
+	columns?: boolean;
+	children?: ReactNode;
+}): ReactElement {
+	return (
+		<section
+			aria-labelledby={`shortcuts-${id}`}
+			data-shortcut-group={id}
+			{...(className === undefined ? {} : { className })}
+		>
+			<h3 id={`shortcuts-${id}`} className="mb-1 font-medium text-muted-foreground text-xs">
+				{label}
+			</h3>
+			<dl className={cn("flex flex-col", columns && "block gap-x-8 sm:columns-2")}>
+				{entries.map((entry) => (
+					<div
+						key={entry.id}
+						data-shortcut-entry={entry.id}
+						className="flex min-h-8 break-inside-avoid items-center gap-3 border-b border-border/60 last:border-b-0"
+					>
+						<dt className="min-w-0 flex-1 truncate">{entry.title}</dt>
+						<dd className="flex shrink-0 items-center gap-1.5 text-muted-foreground text-xs">
+							{entry.keys.map((shortcut, index) => (
+								// biome-ignore lint/suspicious/noArrayIndexKey: an entry's keys never move.
+								<span key={index} className="flex items-center gap-1.5">
+									{index === 0 ? null : <span>or</span>}
+									<Keys shortcut={shortcut} mac={onMac} />
+								</span>
+							))}
+						</dd>
+					</div>
+				))}
+			</dl>
+			{children === undefined ? null : (
+				<p className="mt-2 text-muted-foreground text-xs">{children}</p>
+			)}
+		</section>
 	);
 }
 

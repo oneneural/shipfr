@@ -4,6 +4,11 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## Unreleased
 
+- Format a document without typing Markdown: select text for a toolbar, type `/` for a menu of blocks (headings, lists, a checklist, a quote, code, a divider, a table, a diagram), or use shortcuts such as ⌘B (Ctrl+B), all by keyboard. A command changes only the marks it writes and undoes in one step, and one that can't work where you are says why. The shortcuts help (`?`) lists the keys.
+- A Mermaid block draws its diagram while you edit, and shows its source when your cursor is in it. One that can't be drawn says why.
+- While you edit a document, ⌘K (Ctrl+K) adds a link when text is selected or your cursor is in a link. Everywhere else it opens the command palette, as before.
+- Fixed: in a file with Windows line endings (CRLF), the text after an HTML block no longer shows as raw HTML while you edit it.
+
 ## 0.13.0-beta.8 (2026-12-27)
 
 **Update soon** if you pull or clone projects that other people write to. The three fixes below are about what a file from someone else can do to what your agent reads, and to your other projects.

@@ -20,6 +20,7 @@ import {
 	type ViewUpdate,
 } from "@codemirror/view";
 import { draw, finding, type Span } from "./live-view.ts";
+import { NO_LOOKUPS } from "./lookups.ts";
 import { planned } from "./source.ts";
 
 /**
@@ -66,7 +67,7 @@ const shownTexts = new WeakMap<Text, Shown>();
 function shownText(state: EditorState): Shown {
 	const known = shownTexts.get(state.doc);
 	if (known !== undefined) return known;
-	const hidden = [...draw(state, { from: 0, to: state.doc.length }, "none").hidden];
+	const hidden = [...draw(state, { from: 0, to: state.doc.length }, "none", NO_LOOKUPS).hidden];
 	hidden.sort((a, b) => a.from - b.from || a.to - b.to);
 	const source = state.doc.toString();
 	const pieces: { at: number; from: number }[] = [];

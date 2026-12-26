@@ -36,3 +36,11 @@ A document was edited as plain source, with line numbers and every mark in view 
 - **A rich-text editor that rewrites the blocks a person touches.** It never shows a mark, and gives block dragging and real list elements. Rejected: a touched block comes back in the writer's style. With remark, 527 of the 6,163 blocks in this repo's docs came back changed with nothing edited, among them all 399 tables (SHIP-426, 2026-12-26).
 - **Keep the source editor and add a toolbar.** The least work and risk. Rejected: writing still looks like Markdown source.
 - **Show every mark on the cursor's line.** You always see what you edit. Rejected: the whole line moves each time the cursor enters it.
+
+## 2026-12-27: formatting commands (SHIP-224.2)
+
+The toolbar, the menu of blocks and the shortcuts write Markdown marks into the text, by the same promise:
+
+- **A command checks itself before it writes.** It reads the text it would give, and writes only when the words are the same and nothing but what was asked changed. Otherwise it does nothing and says why.
+- **Tested by a second parser.** A seeded test runs every command on the conformance files and the hard cases, and reads the result with micromark, which the reading view uses, not with the editor's own parser.
+- **`⌘K` (Ctrl+K) has two meanings while editing:** a link when text is selected or the cursor is in one, else the palette. The shortcuts help and the palette both say so.

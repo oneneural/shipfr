@@ -957,8 +957,14 @@ export function CommandPalette({
 							<span className="flex items-center gap-1.5">
 								<Kbd aria-hidden="true">Esc</Kbd> {list === null ? "Close" : "Back"}
 							</span>
-							<span className="ml-auto flex items-center gap-1.5">
-								<ShortcutKeys shortcut={PALETTE_SHORTCUT} /> Toggle
+							<span className="ml-auto flex min-w-0 items-center gap-1.5">
+								<ShortcutKeys shortcut={PALETTE_SHORTCUT} />
+								<span className="truncate">
+									{/* While a document is edited, the key has a second meaning there. */}
+									{open && document.querySelector("[data-doc-editor]") !== null
+										? "Toggle, or a link on selected text"
+										: "Toggle"}
+								</span>
 							</span>
 						</div>
 					</StatesContext.Provider>

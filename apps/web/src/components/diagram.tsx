@@ -32,7 +32,8 @@ function subscribeTheme(listener: () => void): () => void {
 	return () => observer.disconnect();
 }
 
-function useDarkTheme(): boolean {
+/** Whether the page is in the dark theme, as it switches. */
+export function useDarkTheme(): boolean {
 	return useSyncExternalStore(
 		subscribeTheme,
 		() => document.documentElement.classList.contains("dark"),

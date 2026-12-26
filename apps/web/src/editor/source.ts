@@ -43,6 +43,15 @@ export function lineText(state: EditorState, number: number): LineText {
 	};
 }
 
+/**
+ * Whether a line in the range has a lone CR in it. Markdown ends a line there and the editor doesn't, so a command
+ * would write its marks in the wrong place.
+ */
+export function hasLoneCr(state: EditorState, from: number, to: number): boolean {
+	const { doc } = state;
+	return /\r(?!\n|$)/.test(doc.sliceString(doc.lineAt(from).from, doc.lineAt(to).to));
+}
+
 export function lineTextAt(state: EditorState, pos: number): LineText {
 	return lineText(state, state.doc.lineAt(pos).number);
 }

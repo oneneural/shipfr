@@ -9,6 +9,7 @@ import type { EditorState } from "@codemirror/state";
 import {
 	Autolink,
 	type BlockContext,
+	type Element,
 	type LeafBlock,
 	type LeafBlockParser,
 	type Line,
@@ -131,10 +132,40 @@ const tables: MarkdownConfig = {
 	],
 };
 
+const TAG = /^<(?!(?:script|pre|style|textarea)(?:\s|>|$)|[!?])/i;
+
+/**
+ * A block of HTML that a blank line ends. The library's own parser takes only spaces and tabs for a blank line: not the
+ * CR of a CRLF, nor the marks of a quote, and then all the text after the block is HTML too.
+ */
+const html: MarkdownConfig = {
+	parseBlock: [
+		{
+			name: "HTMLToBlank",
+			before: "HTMLBlock",
+			parse(cx, line) {
+				if (line.next !== 60 || !TAG.test(line.text.slice(line.pos))) return false;
+				const first = parser.parse(line.text.slice(line.pos).trimEnd()).topNode.firstChild;
+				if (first?.name !== "HTMLBlock") return false;
+				const from = cx.lineStart + line.pos;
+				const marks: Element[] = [];
+				while (cx.nextLine()) {
+					// The library's own count of the lists and quotes this line goes on with.
+					if ((line as Line & { readonly depth: number }).depth < cx.depth) break;
+					if (line.text.slice(line.basePos).trim() === "") break;
+					marks.push(...line.markers);
+				}
+				cx.addElement(cx.elt("HTMLBlock", from, cx.prevLineEnd(), marks));
+				return true;
+			},
+		},
+	],
+};
+
 export const markdown = new LanguageSupport(
 	new Language(
 		defineLanguageFacet(),
-		parser.configure([tables, TaskList, Strikethrough, Autolink, frontmatter, wikiLinks]),
+		parser.configure([tables, html, TaskList, Strikethrough, Autolink, frontmatter, wikiLinks]),
 		[],
 		"markdown",
 	),
