@@ -25,6 +25,7 @@ import {
 	type ServiceHandover,
 	type ServiceLock,
 	type ServiceRecord,
+	STALE_LOCKS_FILE,
 	serviceLockFor,
 	staleFiles,
 	stoppedCleanly,
@@ -409,7 +410,7 @@ describe("stale service files", () => {
 		expect(await files.removeStale({ unreachable: false })).toBe(false);
 		expect(existsSync(files.lockPath) && existsSync(files.recordPath)).toBe(true);
 		expect(await files.removeStale({ unreachable: true })).toBe(true);
-		expect(readdirSync(files.folder)).toStrictEqual([]);
+		expect(readdirSync(files.folder)).toStrictEqual([STALE_LOCKS_FILE]);
 	});
 
 	it("are removed when their holder died", spawns, async () => {
@@ -418,7 +419,7 @@ describe("stale service files", () => {
 		await files.claim(dead);
 		await files.writeRecord(recordOf(dead));
 		expect(await files.removeStale({ unreachable: false })).toBe(true);
-		expect(readdirSync(files.folder)).toStrictEqual([]);
+		expect(readdirSync(files.folder)).toStrictEqual([STALE_LOCKS_FILE]);
 	});
 });
 

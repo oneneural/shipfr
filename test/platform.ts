@@ -20,6 +20,7 @@ export const PLATFORM_AREAS: readonly {
 			"packages/store/test/service-files.test.ts",
 			"packages/store/test/process.test.ts",
 			"packages/store/test/locks.test.ts",
+			"packages/store/test/dead-locks.test.ts",
 			"packages/store/test/lock-machine.test.ts",
 			"apps/shipfr/test/service-locks.test.ts",
 			"apps/shipfr/test/service-rename.test.ts",

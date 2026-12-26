@@ -121,10 +121,10 @@ The user's agent profiles ([ADR 0014](../../../docs/adr/0014-agent-profiles-exec
   A lock whose process is certainly gone is removed; any other is waited for (about 2 seconds), then `store.locked`, which is retryable.
   The lock polls and isn't first come, first served, so a writer that takes it again as soon as it lets go can keep another waiting for several of its writes: each time the lock changes hands (another token) the wait starts again, up to 10 times the timeout in all (about 20 seconds), so two agents posting checkpoints at once both get through, on a slow disk too.
   Only the token's owner removes a live lock.
-  Removing a stale lock is a single unlink on every system, never retried, and the holder is read again before each try: a retry could remove the lock another process had just made in place of a stale one.
+  Removing a stale lock is a single unlink on every system, never retried, [one process at a time](#removing-a-lock-left-behind).
   A stale lock that can't be removed (on Windows, another program holding it open) is waited for as a live one, then `store.locked` says its holder no longer runs.
   On Windows a lock another process is deleting stays until its last handle closes, and creating it meanwhile gives `EPERM`, `EACCES` or `EBUSY`: that is waited for as a live holder too, then `store.locked`, never `io.failure` (two agents taking turns meet it). Elsewhere those errors are a real refusal, `io.failure`.
-  Two processes that find the same stale lock at the same moment can still race in the moment between one's read and its unlink; one-shot CLI runs make that rare, and the service becomes the single writer.
+  A lock whose file can't be written whole (a full disk) is removed again, and the write is `io.failure` with nothing written.
 - **Letting go of the lock** (`releaseOwn`): the owner reads its token again, then unlinks the file. A read or an unlink refused with any error but "not there" is tried again with growing waits for up to 1 second (`HELD_FILE_BOUND_MS`), on every system.
   On Windows that is mostly another program with the file open; anywhere, a lock left with a process that still runs keeps every other writer out. The owner may retry, since nobody breaks a live process's lock.
   Still refused, the process remembers the token of the lock it left at that path, and its own next write there removes it, one write at a time. Until then another process gets `store.locked`; once the process ends, the lock is stale as any other.
@@ -161,7 +161,7 @@ So every call that changes a project's files goes through `createProjectFiles(ro
 
 - **`locks/<project-uid>.lock`** in the data folder, one per project, so nothing appears in the project or in `git status` (ADR 0001). `locks/` is created, mode 0700, by the first write; reads never create it.
 - Each write to a project's files holds its lock while core reads the files, decides and the store writes.
-  The lock file works like `config.lock`: O_EXCL, the owner's pid, host, token and [computer](#whose-lock-it-is), a holder certainly gone broken, any other waited for about 2 seconds (again for each new holder, about 20 seconds in all), then `store.locked` (retryable, exit 6), and let go of the same way.
+  The lock file works like `config.lock`: O_EXCL, the owner's pid, host, token and [computer](#whose-lock-it-is), a holder certainly gone broken [by one process at a time](#removing-a-lock-left-behind), any other waited for about 2 seconds (again for each new holder, about 20 seconds in all), then `store.locked` (retryable, exit 6), and let go of the same way.
 - **No process runs under it.** A write asks Git for the checkout's branch before it takes the lock, since Git may take seconds to answer and another writer gives a holder 2 ([ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md#2026-12-25-git-is-asked-before-the-project-lock-ship-401), [asking Git](#asking-git)). What an edit does while it holds the lock, in order, and why it must be there:
 
   | Under the lock | Why there |
@@ -216,6 +216,30 @@ Any other lock is left as it is, and the error (`store.locked`, or `service.unav
 
 Two limits stay. A clone with this computer's id that writes to this computer's own disk through a share looks like this computer before a restart.
 And on a network's disk, computers that share both the name and the id are told apart only by the pid, as before.
+
+### Removing a lock left behind
+
+A process killed while it holds a lock leaves it, and the next writers meet there, often several at once. A lock is read, then unlinked by its name, and nothing ties the two: another process could remove the same dead lock in between and make its own, which the unlink would then delete. So both happen in a turn (`inTurn`, `src/stale-locks.ts`), one process at a time:
+
+1. Open `stale-locks.sqlite`, an empty file beside the lock, and begin a SQLite transaction on it (`BEGIN IMMEDIATE`). If another has one, wait as for any lock and look again.
+2. Read the lock again. Only if it still holds the token of the dead process, unlink it, once.
+3. Close the file, which ends the transaction. Nothing was written.
+
+- **What is guaranteed:** after a process is killed, at any moment, two writers never hold its lock together. Nobody else removes the lock in a turn, since its own process is gone and every other needs the turn. Two writes of one process, such as the service's, keep each other out too.
+- **A turn is never left behind.** The system drops the transaction when its process ends, however it ends. The file holds no state, stays at 0 bytes and never gets a `-journal`, so finding it means nothing. It is made by the first turn in a folder, in `locks/`, in `service/` or, for `config.lock`, `agents.lock` and `review-keys.lock`, in the data folder, and it can be deleted while no ShipFR runs.
+- **What it costs.** A write that finds its lock free, or held by a running process, never opens the file. Removing a dead lock took 0.16 ms instead of 0.1 ms (Linux, 2026-12-26).
+- **Where no turn can be had,** such as a folder this user can't write or a disk without file locks, the dead lock stays and `store.locked` names it, as for one that can't be unlinked. It is never removed without a turn.
+- **A pid that is another program's by now** makes a dead lock look live, unless its `boot` says otherwise. It stays, and `store.locked` names the file to delete.
+
+**A lock left unwritten.** A lock is made, then written, so a kill or a full disk between the two leaves one that is empty or cut short, and a power cut can leave one of zeroes. It names nobody:
+
+- Under 5 s old it is a lock being made, and is waited for. Over 5 s old it is removed in a turn, where it is read and dated again.
+- A process may be stopped at that very moment for longer, by the computer's sleep. So one that took over 1 s to make its lock looks in a turn whether the lock is still its own, before it writes anything; if not, it waits as any other. It goes by the wall clock, as the file's age does, which runs on through a sleep.
+- A lock that is whole JSON but names no holder this ShipFR knows is never removed.
+
+**Beside an older ShipFR** (0.13.0-beta.4 and before) that still runs on the same data folder: each reads and respects the other's locks, and the older one takes no notice of `stale-locks.sqlite`.
+The older one still removes a dead lock without a turn. So for as long as one runs, it can delete the lock a newer one has just made in place of a dead one, though only when both meet there just after a process was killed.
+It also never removes an unwritten lock, and doesn't look again after a slow create.
 
 ## The runtime store, `runtime.sqlite`
 
@@ -601,7 +625,7 @@ For [the import](../../core/docs/import.md#the-import), core plans every byte an
 
 ## The service's files
 
-The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.md)) keeps three files in `service/`, and a fourth while one service replaces another, in the data folder:
+The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.md)) keeps three files in `service/`, and a fourth while one service replaces another, in the data folder (and the empty [`stale-locks.sqlite`](#removing-a-lock-left-behind) once a lock left there was removed):
 
 | File | Holds | Written |
 | --- | --- | --- |
@@ -615,7 +639,7 @@ The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.
 - **Reads never write:** every command reads `service.json` to find the service; neither it nor `service status` creates the folder or cleans anything.
 - **Stale files:** a lock whose process is [certainly gone](#whose-lock-it-is), one that can't be parsed and is over 5 s old, or a lock and record whose address nothing answers (the pid was reused) are left by a stopped service.
   Nothing answering, a refused connection and never a timeout, counts only for a lock written on this computer, in this process's network (`answersHere`), whatever its process table: another computer's or container's 127.0.0.1 is not this one's, so its files stay.
-  `service start` and `service stop` remove them, only after re-reading that they are still the same session's; a record without its session's lock goes too.
+  `service start` and `service stop` remove them, only after re-reading that they are still the same session's, and the lock [one process at a time](#removing-a-lock-left-behind), so of several starts that meet at a killed service's lock one gets it; a record without its session's lock goes too.
 - **One service per data folder:** a second start finds the lock held by a live service and reports that service.
 - **A lock that can't be judged from here** (another computer's, another container's, or an older one under another host name) is refused by `service start`, `status`, `stop` and `open` at once, with nothing removed, unless its service answers.
 - **A lock being written:** the lock is created with O_EXCL and then written and fsynced in place, not written to a temporary file and linked, so another process can find it empty or half-written for a moment.
@@ -627,7 +651,7 @@ The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.
 
 `createDiagnosticsFiles(dataFolder)` is what `shipfr diagnostics` reads here ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#diagnostics-on-request-ship-105-ship-201-call-7)). It writes nothing: the bundle goes where the person runs the command, never into the data folder.
 
-- **Known files:** `config.json`, `agents.json`, the three SQLite files, `review.key`, `browser.key`, `holders/`, `service/` and its three files, `locks/`, `review-keys/` and `backups/` (`DIAGNOSTICS_DATA_FILES`), each looked at with `lstat` (a link is reported as one, with no mode, never followed): its kind, mode, whether this user owns it, and a file's size.
+- **Known files:** `config.json`, `agents.json`, the three SQLite files, `review.key`, `browser.key`, `holders/`, `service/` and its files, `locks/`, `stale-locks.sqlite`, `review-keys/` and `backups/` (`DIAGNOSTICS_DATA_FILES`), each looked at with `lstat` (a link is reported as one, with no mode, never followed): its kind, mode, whether this user owns it, and a file's size.
   The credential store (`review.key`, `browser.key`, `holders/`, `service/service.json`) gives its mode and owner only: it is never opened, and its size isn't given.
 - **Schema versions:** the `user_version` of `runtime.sqlite`, `index.sqlite` and `activity.sqlite`, read from the file's header (byte 60) without opening it as a database, so no `-wal`, `-shm` or lock is made; a version still in the write-ahead log shows after its checkpoint. A missing file, or one that isn't SQLite, reads as null.
 - **Settings:** `config.json`'s `service` with its defaults, and `limits` and `retention` as written; a file that can't be read gives the defaults and `readable: false`.
