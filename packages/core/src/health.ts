@@ -115,7 +115,12 @@ export async function checkHealth(
 	);
 	checks.push(
 		...(await guard("data", ["folder", "registry", "stores"], {}, "The data folder", () =>
-			dataChecks(deps, snapshot, registryError),
+			dataChecks(
+				deps,
+				snapshot,
+				registryError,
+				registered.filter((p) => p.state === "invalid" && !projects.some((c) => c.path === p.path)),
+			),
 		)),
 	);
 	checks.push(
@@ -394,6 +399,8 @@ async function dataChecks(
 	deps: HealthDeps,
 	snapshot: RegistrySnapshot | null,
 	registryError: PortFailure | null,
+	/** The registered projects whose descriptor is invalid and that this report doesn't check. */
+	invalid: readonly ProjectDetail[],
 ): Promise<HealthCheck[]> {
 	const [folder, files] = await Promise.all([
 		deps.health.inspectFolder(),
@@ -436,7 +443,22 @@ async function dataChecks(
 				),
 			);
 		}
-		if (twice.length === 0) {
+		// The report is about another project, so a descriptor that can't be used is a warning here, naming its file.
+		for (const project of invalid) {
+			const found = descriptorProblem(project, pathsOf(deps.content));
+			checks.push(
+				check(
+					"data",
+					"registry",
+					"warn",
+					found.code,
+					`${registryPath} registers ${shown(project)}, whose descriptor is invalid: ${found.message}`,
+					found.fix,
+					{ path: registryPath, ...found.details },
+				),
+			);
+		}
+		if (twice.length === 0 && invalid.length === 0) {
 			checks.push(
 				check(
 					"data",
@@ -1388,16 +1410,36 @@ function stateCheck(project: ProjectDetail, paths: MachinePaths): HealthCheck {
 			details,
 		);
 	}
-	const where = first?.line === undefined ? "" : ` line ${first.line}`;
+	const found = descriptorProblem(project, paths);
 	return check(
 		"project",
 		"state",
 		"fail",
-		code,
-		`${name}'s descriptor is invalid: ${first?.message ?? "it doesn't parse"}`,
-		`Fix ${paths.join(project.path, DESCRIPTOR_FILE)}${where}; \`shipfr project show --project ${ref(project)}\` lists every problem.`,
-		details,
+		found.code,
+		`${name}'s descriptor is invalid: ${found.message}`,
+		found.fix,
+		found.details,
 	);
+}
+
+/** What is wrong with an invalid project's descriptor: its first error, and the file and line to fix. */
+function descriptorProblem(
+	project: ProjectDetail,
+	paths: MachinePaths,
+): Pick<HealthCheck, "message" | "details"> & { readonly code: HealthCode; readonly fix: string } {
+	const errors = project.diagnostics.filter((d) => d.severity === "error");
+	const first = errors[0];
+	const where = first?.line === undefined ? "" : ` line ${first.line}`;
+	return {
+		code: first?.code ?? "validation.failed",
+		message: first?.message ?? "it doesn't parse",
+		fix: `Fix ${paths.join(project.path, DESCRIPTOR_FILE)}${where}; \`shipfr project show --project ${ref(project)}\` lists every problem.`,
+		details: {
+			project: projectOf(project),
+			state: project.state,
+			diagnostics: countCodes(errors),
+		},
+	};
 }
 
 /** Each folder in the home holding the project's UID, but not its registered folder: a copy (`shipfr home`). */

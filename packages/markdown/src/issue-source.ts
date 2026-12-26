@@ -3,6 +3,7 @@ import { decodeUtf8 } from "./decode.ts";
 import { type SourceDiagnostic, sourceError } from "./diagnostic.ts";
 import { type FrontmatterBlock, findFrontmatter } from "./frontmatter.ts";
 import { positionAt } from "./lines.ts";
+import { plainData, YAML_OPTIONS } from "./plain-data.ts";
 
 /** An issue file read for editing: its text, where the frontmatter is, and the parsed YAML. */
 export interface IssueSource {
@@ -17,17 +18,6 @@ export interface IssueSource {
 export type ReadResult =
 	| { readonly ok: true; readonly source: IssueSource }
 	| { readonly ok: false; readonly diagnostics: readonly SourceDiagnostic[] };
-
-/** YAML 1.2 core schema, duplicate keys rejected, no custom tags, so nothing but plain data is ever built. */
-export const YAML_OPTIONS = {
-	version: "1.2",
-	schema: "core",
-	strict: true,
-	uniqueKeys: true,
-	prettyErrors: false,
-} as const;
-
-const MAX_ALIAS_COUNT = 100;
 
 export function readIssueSource(bytes: Uint8Array): ReadResult {
 	const decoded = decodeUtf8(bytes);
@@ -49,7 +39,8 @@ export function readIssueSource(bytes: Uint8Array): ReadResult {
 	}
 	const { block } = found;
 
-	const document = parseDocument(text.slice(block.start, block.end), YAML_OPTIONS);
+	const yaml = text.slice(block.start, block.end);
+	const document = parseDocument(yaml, YAML_OPTIONS);
 	if (document.errors.length > 0) {
 		const diagnostics = document.errors.map((error): SourceDiagnostic => {
 			const index = block.start + error.pos[0];
@@ -71,16 +62,15 @@ export function readIssueSource(bytes: Uint8Array): ReadResult {
 		return { ok: false, diagnostics: [sourceError("malformed.not_a_mapping", message, line)] };
 	}
 
-	let data: Record<string, unknown>;
-	try {
-		data = (document.toJS({ maxAliasCount: MAX_ALIAS_COUNT }) ?? {}) as Record<string, unknown>;
-	} catch (error) {
-		const message = `Frontmatter YAML: ${error instanceof Error ? error.message : String(error)}`;
-		const { line } = positionAt(text, block.start);
-		return { ok: false, diagnostics: [sourceError("malformed.yaml", message, line)] };
+	const read = plainData(document, yaml);
+	if (!read.ok) {
+		const message = `Frontmatter YAML: ${read.message}`;
+		const { line, column } = positionAt(text, block.start + (read.offset ?? 0));
+		const at = read.offset === null ? undefined : column;
+		return { ok: false, diagnostics: [sourceError("malformed.yaml", message, line, at)] };
 	}
 
-	return { ok: true, source: { text, block, document, root: contents, data } };
+	return { ok: true, source: { text, block, document, root: contents, data: read.data } };
 }
 
 /** The key written on the line at `index`, for naming it in a diagnostic. */

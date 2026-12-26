@@ -120,6 +120,7 @@ Failure:
   `previous_home_branch` (the home branch before, when it changed; else null) and `project`, the project at its new path.
 - Every project record (`ProjectSummary`, `ProjectDetail`) has `archived_at`: when the project was archived on this machine (UTC, to the second), or null ([below](#archiving-and-unregistering-a-project)).
   `project list` marks an archived project `archived` and dims it on a terminal, a project whose folder can't be read `unavailable` (`state` `missing`), and counts the archived ones in its summary; `project show` adds an `Archived` line.
+  An invalid project's problems are listed under its file (`~/dev/atlas/.shipfr/project.md`), and the project line other commands start with says ``invalid: fix .shipfr/project.md (`shipfr project check` says where)``.
 - Every project record (`ProjectSummary`, `ProjectDetail`) has `git`: `{ "common_dir", "home_branch" }` as the registry records them for a checkout in Git, or null.
 - `meta.warnings` holds diagnostics with severity `warning` that didn't stop the command, such as `registry.duplicate_key`, `schema.unsupported` when `project add` or `project relocate` takes a newer-schema project read-only, or `service.version_mismatch` when a running service is older than this `shipfr` or has another API major,
   so the command ran in-process (in text, one `warning:` line on stderr).

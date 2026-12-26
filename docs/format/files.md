@@ -28,6 +28,7 @@ The frontmatter is YAML 1.2, read with the core schema, as plain data: strings, 
 - **Tags:** a writer must not write YAML tags. A reader must read a tagged value as [tags](#tags) says.
 - **No duplicate keys:** a mapping with the same key twice is `malformed.duplicate_key`, an error, naming the key.
 - **Aliases are limited:** a reader may refuse frontmatter that expands many aliases. ShipFR allows 100 expansions and gives `malformed.yaml` beyond them.
+- **A value can't contain itself:** an alias inside the value its own anchor names isn't plain data, so it is `malformed.yaml`, at the alias.
 - **Any other YAML error** is `malformed.yaml`, an error.
 - **The frontmatter must be a mapping.** Anything else is `malformed.not_a_mapping`, an error. Empty frontmatter, or frontmatter of comments only, is an empty mapping.
 - **Only top-level keys are the file's keys.** A `status` nested under `extensions` is not the issue's status.

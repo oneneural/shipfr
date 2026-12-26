@@ -97,7 +97,7 @@ Every code a file can get, by the page that gives it. The Key column is the `key
 | `malformed.binary` | error | none | The file holds a NUL byte | [Files](files.md#reading-a-file) |
 | `malformed.encoding` | error | none | The file is not valid UTF-8 | [Files](files.md#reading-a-file) |
 | `malformed.unterminated_frontmatter` | error | none | The frontmatter has no closing `---` line | [Files](files.md#frontmatter) |
-| `malformed.yaml` | error | none | The frontmatter is not valid YAML, or expands too many aliases | [Files](files.md#yaml) |
+| `malformed.yaml` | error | none | The frontmatter is not valid YAML, expands too many aliases, or has a value that contains itself | [Files](files.md#yaml) |
 | `malformed.duplicate_key` | error | none | A mapping in the frontmatter has the same key twice | [Files](files.md#yaml) |
 | `malformed.not_a_mapping` | error | none | The frontmatter is not a mapping | [Files](files.md#yaml) |
 | `refused.no_frontmatter` | error | none | A file under `.shipfr/` doesn't start with `---` | [Files](files.md#frontmatter) |
