@@ -109,7 +109,7 @@ Runs the `service` commands:
 
 ### `src/browser.ts`
 
-Opens a link in the person's browser for `shipfr open`: the program in `BROWSER` if set, else `open` on macOS, `rundll32.exe url.dll,FileProtocolHandler` on Windows (from the system folder, never the `PATH`) and `xdg-open` elsewhere.
+Opens a link in the person's browser for `shipfr open`: the program in `BROWSER` if set (on Windows found on the `PATH` and started by its full path, never one from the working folder), else `open` on macOS, `rundll32.exe url.dll,FileProtocolHandler` on Windows (from the system folder, never the `PATH`) and `xdg-open` elsewhere.
 It starts it detached, with no shell and no console window, the link one argument (`browserCommand` builds it per platform).
 Tests pass their own `browser` in `AppIo`.
 

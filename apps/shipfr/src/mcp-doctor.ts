@@ -429,7 +429,11 @@ async function handshakeWith(
 	const transport = new StdioClientTransport({
 		...doctorCommand(os, found, agent, readOnly, deps.env),
 		cwd: deps.cwd,
-		env: definedOnly(deps.env),
+		// cmd finds `shipfr` on the PATH only (SHIP-497).
+		env: {
+			...definedOnly(deps.env),
+			...(os === "win32" ? { NoDefaultCurrentDirectoryInExePath: "1" } : {}),
+		},
 		stderr: "pipe",
 	});
 	let stderr = "";

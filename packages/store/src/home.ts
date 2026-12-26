@@ -1,11 +1,13 @@
 import { execFile } from "node:child_process";
 import type { Dirent } from "node:fs";
 import { mkdir, readdir, realpath, rmdir, stat } from "node:fs/promises";
+import { platform as osPlatform } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { HomeGit } from "@shipfr/contracts";
 import type { HomeFolders, HomeListing, HomeTarget } from "@shipfr/core";
 import { gitCantEnter, gitEnv, inFolder, shortCwd } from "./git.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
+import { findProgram } from "./programs.ts";
 
 export interface HomeFoldersOptions {
 	/** The environment: `SHIPFR_PROJECTS_HOME`, and what Git runs with (every `GIT_*` variable removed). */
@@ -30,7 +32,7 @@ export function createHomeFolders({
 	home,
 	timeoutMs = 5000,
 	command = "git",
-	platform = "linux",
+	platform = osPlatform(),
 }: HomeFoldersOptions): HomeFolders {
 	const override = env.SHIPFR_PROJECTS_HOME;
 	const clean = gitEnv(env);
@@ -64,15 +66,16 @@ export function createHomeFolders({
 		},
 
 		async status(path): Promise<HomeGit> {
-			if (gitCantEnter(path, platform) !== null) {
-				// Refused before Git runs: Git for Windows can't enter a folder this long.
+			const program = findProgram(command, env, platform);
+			if (program === null || gitCantEnter(path, platform) !== null) {
+				// Refused before Git runs: it isn't on the PATH, or Git for Windows can't enter a folder this long.
 				return (await isFolder(path))
 					? { state: "unavailable", branch: null, uncommitted: null }
 					: { state: "none", branch: null, uncommitted: null };
 			}
 			return new Promise((done) => {
 				execFile(
-					command,
+					program,
 					[
 						...inFolder(path),
 						"--no-optional-locks",

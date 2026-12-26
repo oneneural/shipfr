@@ -116,6 +116,7 @@ const PLATFORM_OTHERS: readonly {
 	readonly row: string;
 	readonly files: readonly string[];
 }[] = [
+	{ row: "programs ShipFR starts", files: ["packages/store/test/windows-programs.test.ts"] },
 	{ row: "opening the browser", files: ["apps/shipfr/test/browser.test.ts"] },
 	{ row: "MCP client entries", files: ["apps/shipfr/test/mcp-windows.test.ts"] },
 	{ row: "shell completion", files: ["packages/cli/test/completion-powershell.test.ts"] },

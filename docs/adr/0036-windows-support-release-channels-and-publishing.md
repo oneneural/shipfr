@@ -561,6 +561,14 @@ The founder no longer approves each version (decision-91, 2026-12-25). Releases 
 | Keep the staged publish and its approval | A last stop on npm, but each release waits for the founder | Replaced |
 | The tag rule alone, with no environment | One setting fewer, but a branch could still publish | Rejected |
 
+## 2026-12-26: Git and the browser are started by full path (SHIP-497)
+
+Given a bare program name, Windows looks in the working folder before the `PATH`. ShipFR starts Git in the root of the project's drive ([long paths](#long-paths-ship-197)), so a `git.exe` that another user put at a shared drive's root ran in place of the person's Git.
+
+- **Found on the `PATH`, started by full path.** `findProgram` (`packages/store/src/programs.ts`) looks for Git and `$BROWSER` in the `PATH`'s absolute folders, for an `.exe` or `.com`, each time one is started. An empty entry, `.` or a path without a drive depends on where the process runs, so it is passed over.
+- **None on the `PATH`:** Git is `unavailable`, and `$BROWSER` opens nothing. Neither is tried by name.
+- **Proven on Windows** by a stand-in `git.exe` at the root of a drive made with `subst` (`windows-programs.test.ts`), in the platform suite.
+
 ## Sources
 
 - SHIP-364's plan, the coordinator's go and the plan's calls answered in decision-77, 2026-12-09, in the tracker; decision-76 on Actions minutes.

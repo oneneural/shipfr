@@ -60,6 +60,7 @@ export {
 } from "./index-store.ts";
 export { elsewhere, isProcessAlive, type LockFrom } from "./lock.ts";
 export { createMachinePaths } from "./machine-paths.ts";
+export { findProgram } from "./programs.ts";
 export { createFileProjectLocks } from "./project-locks.ts";
 export {
 	createFileLimits,

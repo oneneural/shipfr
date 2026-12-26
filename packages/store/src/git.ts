@@ -1,5 +1,6 @@
 import { execFile } from "node:child_process";
 import { lstat, readFile, readlink, realpath, stat } from "node:fs/promises";
+import { platform as osPlatform } from "node:os";
 import { dirname, isAbsolute, join, parse, resolve } from "node:path";
 import type {
 	CheckoutRead,
@@ -11,6 +12,7 @@ import type {
 	PlacesRead,
 } from "@shipfr/core";
 import { errorCode } from "./io-failure.ts";
+import { findProgram } from "./programs.ts";
 
 export interface GitReaderOptions {
 	/** The environment Git runs with (for PATH and HOME); every `GIT_*` variable is removed from it. */
@@ -19,7 +21,10 @@ export interface GitReaderOptions {
 	readonly timeoutMs?: number;
 	/** The program to run; tests pass another. */
 	readonly command?: string;
-	/** The system Git runs on: on Windows a folder whose path is too long for Git to enter is refused (ADR 0036). */
+	/**
+	 * The system Git runs on, this one by default: on Windows Git is started by its full path (`findProgram`), and a
+	 * folder whose path is too long for Git to enter is refused (ADR 0036).
+	 */
 	readonly platform?: NodeJS.Platform;
 }
 
@@ -48,7 +53,7 @@ export function createGitReader({
 	env,
 	timeoutMs = 5000,
 	command = "git",
-	platform = "linux",
+	platform = osPlatform(),
 }: GitReaderOptions): GitReader {
 	const clean = gitEnv(env);
 
@@ -57,9 +62,12 @@ export function createGitReader({
 		if (!(await exists(folder))) return refused(`${folder} is not there`, true);
 		const tooLong = gitCantEnter(folder, platform);
 		if (tooLong !== null) return refused(tooLong, false);
+		// Looked up for each call: a service outlives a Git installed or moved meanwhile.
+		const program = findProgram(command, env, platform);
+		if (program === null) return refused(`${command} is not on the PATH`, true);
 		return new Promise((resolve) => {
 			const child = execFile(
-				command,
+				program,
 				[...inFolder(folder), "--no-optional-locks", "-c", "core.fsmonitor=false", ...args],
 				{
 					cwd: shortCwd(folder),
