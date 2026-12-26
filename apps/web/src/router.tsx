@@ -22,9 +22,11 @@ import { NewProjectDialog } from "./components/new-project.tsx";
 import { PausedNotice } from "./components/paused-notice.tsx";
 import { ArchivedNotice } from "./components/project-notice.tsx";
 import { SecretConfirmDialog } from "./components/secret-confirm.tsx";
+import { ServiceNotice } from "./components/service-notice.tsx";
 import { ShortcutHost } from "./components/shortcut-host.tsx";
 import { Sidebar } from "./components/sidebar.tsx";
 import { StatusBar } from "./components/status-bar.tsx";
+import { LeaveQuestion } from "./components/unsaved.tsx";
 import { ViewHeader } from "./components/view-header.tsx";
 import { docPageScrolls } from "./docs.ts";
 import { inboxParams } from "./inbox.ts";
@@ -104,7 +106,12 @@ function issuesLoad(
 	return ProjectIssues.preload();
 }
 
-/** The frame of wireframe 01: sidebar, main view and status bar; or, when the service can't be used, why. */
+/**
+ * The frame of wireframe 01: sidebar, main view and status bar; or, when no service has let this page read its
+ * projects, why. Once drawn it stays drawn: when the service goes away, or a read of the projects fails, a notice says
+ * so above the app, and everything open stays as it was, with what was typed in it (SHIP-517). This is the one place
+ * that decides it.
+ */
 function Shell(): ReactElement {
 	const projects = useQuery(projectsQuery);
 	const live = useLive();
@@ -115,10 +122,12 @@ function Shell(): ReactElement {
 	const opening = openIn.use();
 	const [opened, setOpened] = useState(false);
 	if (opening !== null && !opened) setOpened(true);
-	const access = projects.isError ? accessOf(projects.error) : null;
-	if (live.ended !== null) return <Unavailable reason={live.ended} />;
-	if (access === "refused" || access === "unreachable") return <Unavailable reason={access} />;
 	const list = projects.data?.projects;
+	if (list === undefined) {
+		const access = projects.isError ? accessOf(projects.error) : null;
+		if (live.away !== null) return <Unavailable reason={live.away} />;
+		if (access === "refused" || access === "unreachable") return <Unavailable reason={access} />;
+	}
 	// The project in view: the one the URL is in, or the one the search view is scoped to.
 	const ref = params.ref ?? searchProject;
 	const current = list !== undefined && ref !== undefined ? findProject(list, ref) : undefined;
@@ -127,15 +136,17 @@ function Shell(): ReactElement {
 	const archived = list?.filter(isArchived).length ?? 0;
 	return (
 		<div className="flex h-dvh flex-col">
+			<ServiceNotice live={live} />
 			<div className="flex min-h-0 flex-1">
 				<Sidebar projects={offered} current={current} archived={archived} />
 				{/* Focus that a shortcut's view change dropped lands here for a moment (`keepFocus`), never in the void. */}
 				<main className="flex min-w-0 flex-1 flex-col outline-none">
 					{current === undefined ? null : <PausedNotice key={current.uid} project={current} />}
 					{current === undefined ? null : <ArchivedNotice project={current} />}
-					{projects.isError ? (
+					{projects.isError && live.away === null ? (
 						<Problem message={projects.error.message} />
-					) : list === undefined ? null : (
+					) : null}
+					{list === undefined ? null : (
 						<Suspense fallback={null}>
 							<Outlet />
 						</Suspense>
@@ -149,6 +160,7 @@ function Shell(): ReactElement {
 			<AddFolderDialog />
 			<MountDocsDialog />
 			<SecretConfirmDialog />
+			<LeaveQuestion />
 			{opening === null && !opened ? null : (
 				<Suspense fallback={null}>
 					<OpenIn />

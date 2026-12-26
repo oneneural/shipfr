@@ -8,6 +8,7 @@ import {
 	useState,
 	useSyncExternalStore,
 } from "react";
+import { whenKnown } from "../connection.ts";
 import type { DiagramResult } from "../diagram-render.ts";
 
 /** Whether a `code` element's classes name a Mermaid fence (```mermaid, any case), drawn as a diagram. */
@@ -56,7 +57,8 @@ export function DiagramBlock({ text, source }: { text: string; source: ReactNode
 
 	useEffect(() => {
 		let live = true;
-		import("../diagram-render.ts")
+		whenKnown()
+			.then(() => import("../diagram-render.ts"))
 			.then(
 				(renderer) => renderer.drawDiagram(text, dark),
 				(): DiagramState => ({
