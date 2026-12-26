@@ -7,7 +7,13 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - Format a document without typing Markdown: select text for a toolbar, type `/` for a menu of blocks (headings, lists, a checklist, a quote, code, a divider, a table, a diagram), or use shortcuts such as ⌘B (Ctrl+B), all by keyboard. A command changes only the marks it writes and undoes in one step, and one that can't work where you are says why. The shortcuts help (`?`) lists the keys.
 - A Mermaid block draws its diagram while you edit, and shows its source when your cursor is in it. One that can't be drawn says why.
 - While you edit a document, ⌘K (Ctrl+K) adds a link when text is selected or your cursor is in a link. Everywhere else it opens the command palette, as before.
+- An issue in the web app starts with what needs you: a question your agent asks is right under the title, then the text and the criteria, each with its evidence. Plan, notes, Git links and evidence are one line each, say what waits for you, and open in place. Comments are at the end.
+- Press J or K in an open issue, or the two arrows at the top, to go to the next or previous issue of the list you came from, in its order and with its filter.
+- Answer a question from the keyboard: 1, 2 or 3 chooses, and Send says which answer goes out before you press it.
+- An issue's properties take one line each, and those it doesn't have wait under Add property. On a narrow screen and beside the list, the issue's text comes first and its properties open from a button.
 - Fixed: in a file with Windows line endings (CRLF), the text after an HTML block no longer shows as raw HTML while you edit it.
+- Fixed: while an issue loads, the web app no longer says that its epic, cycle or release isn't one of the project's.
+- Fixed: what you approve, answer, record or cancel in the web app is always what you read. When it changes while you decide, the page says so and sends nothing.
 
 ## 0.13.0-beta.8 (2026-12-27)
 
