@@ -20,6 +20,8 @@ Plans, notes and final summaries live in an issue's body as `##` sections ([ADR 
   When a heading follows right after, one blank line before it.
   `<date>` is today in UTC (`YYYY-MM-DD`, from the clock); `<who>` is the holder's agent profile, else the holder's actor, else `actor`.
   With none of them the append is `invalid_input` (`details.field` `actor`).
+  A text that starts with a block keeps it: `<date> <who>:` goes on a line of its own, then one blank line, then the text as given.
+  Such a block is a code fence, a heading, a list, a quote, a table, a rule, indented code, an HTML block, or a link or footnote definition (`startsWithBlock` in `@shipfr/markdown`). Any other text follows the name on the same line.
 - **`set`:** Every line after the heading, to the section's end, becomes one blank line, the text, and one blank line when a heading follows.
   The heading line is kept byte for byte.
   Setting the text the section already has writes nothing (`change: "unchanged"`).
@@ -35,6 +37,10 @@ New lines take the line break of their neighbours (a CRLF file stays CRLF), and 
 - **The text:** no NUL; the file it makes is at most `limits.document_bytes`, which the store checks at the write (`limit.exceeded`, [limits](limits.md)).
   Blank lines before it and line breaks after it are trimmed, and blank text is refused (`details.reason` `empty`).
   Text that would move a section's end is refused, with `details.line` in the text: a level-1 or level-2 heading outside fenced code (`heading_in_text`; use `###`, as the import's heading demotion does) or a fence left open (`unclosed_fence`).
+  An append's text is checked as its entry will be written, the date and name in front.
+- **The section:** a code block in the body that is never closed runs to the end of the file, over every heading after it.
+  When it runs through the section, or the section isn't found outside it, an append and a set are refused: `invalid_input` with `details` `field: "section"`, `reason: "unclosed_fence"`, `where: "issue"`, `file` and the fence's `line` in the file (`openFenceIn`, by the rule that bounds sections).
+  A section that ends before the block is written as usual.
 - **Alone:** not with `body`, `criteria` or `task_item` in the same edit (`details.field` `section`). Frontmatter fields may go with it.
 - **Revision:** an append is made on the file as read under the project lock, so it needs no `expected_revision`, and checks one when given. A set replaces the section's text, so it needs one on every surface ([ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#a-guard-on-every-write-ship-194-call-9)): without it, `invalid_input` with `details: { field: "expected_revision", reason: "revision_required" }` and a hint naming `shipfr issue show <id>`, nothing written.
 - **No fence:** sections are open on a claimed issue, as the rest of the body is.

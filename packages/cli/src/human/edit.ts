@@ -86,7 +86,10 @@ export function issueNote(result: IssueEdit, ctx: HumanContext): string {
 		if (result.change === "unchanged") {
 			lines.push(`${name}'s ${edit.section} already has this text. Nothing written.`);
 		} else if (edit.mode === "append") {
-			const first = (edit.entry ?? "").split("\n")[0] ?? "";
+			const [date = "", gap, text] = (edit.entry ?? "").split("\n");
+			// A date line of its own, before a text that starts with a block, is shown with the text's first line.
+			const first =
+				gap === "" && date.endsWith(":") && text !== undefined ? `${date} ${text}` : date;
 			lines.push(`${name}: entry appended to ${where}.`, "", `  ${style.dim(first)}`);
 		} else {
 			lines.push(`${name}: text set in ${where}.`);

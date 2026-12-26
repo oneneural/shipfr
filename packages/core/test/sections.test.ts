@@ -367,3 +367,161 @@ describe("the plan's revision (ADR 0026, SHIP-329.1)", () => {
 		expect(ok(await shipfr.show()).issue.plan?.revision).toBe(OLD);
 	});
 });
+
+// SHIP-541: an entry's text keeps its block, whatever its first line is.
+describe("issue sections: an entry whose text starts with a block", () => {
+	const NOTES_ABOVE = [
+		"## Notes",
+		"",
+		"## Acceptance criteria",
+		"",
+		"- [ ] AC-1 The export keeps every row",
+		"- [ ] AC-2 The import works",
+		"",
+		"## Summary",
+		"",
+		"Kept.",
+		"",
+	].join("\n");
+	const texts: readonly [string, string][] = [
+		["a fence", "```bash\npnpm test\n```"],
+		["a tilde fence", "~~~\npnpm test\n~~~"],
+		["a heading", "### Result\n\nGreen."],
+		["a list", "- one\n- two"],
+		["a numbered list", "1. one\n2. two"],
+		["a quote", "> said\n> so"],
+		["a table", "| a | b |\n| --- | --- |\n| 1 | 2 |"],
+		["indented code", "    pnpm test\n    pnpm build"],
+	];
+	for (const [what, text] of texts) {
+		it(`puts the date on a line of its own before ${what}, and hides nothing`, async () => {
+			const shipfr = atlas(withBody(NOTES_ABOVE));
+			const before = shipfr.text();
+			const result = ok(await shipfr.section({ name: "notes", mode: "append", text: `${text}\n` }));
+			const entry = `2026-11-29 dana:\n\n${text}`;
+			expect(result.section).toMatchObject({ section: "Notes", created: false, entry });
+			expect(shipfr.text()).toBe(before.replace("## Notes\n\n", `## Notes\n\n${entry}\n\n`));
+			const { issue } = ok(await shipfr.show());
+			expect(issue.criteria?.acceptance_criteria).toMatchObject({ checked: 0, total: 2 });
+		});
+	}
+
+	it("keeps CRLF line breaks", async () => {
+		const shipfr = atlas(withBody(NOTES_ABOVE).replaceAll("\n", "\r\n"));
+		ok(await shipfr.section({ name: "notes", mode: "append", text: "```\nx\n```" }));
+		expect(shipfr.text()).toContain(
+			"## Notes\r\n\r\n2026-11-29 dana:\r\n\r\n```\r\nx\r\n```\r\n\r\n## Acc",
+		);
+		expect(/[^\r]\n/.test(shipfr.text())).toBe(false);
+	});
+
+	it("is written once with an idempotency key", async () => {
+		const shipfr = atlas(withBody(NOTES_ABOVE));
+		const ask = { name: "notes", mode: "append", text: "```\nonce\n```" } as const;
+		const first = ok(await shipfr.section(ask, { actor: "dana", idempotency_key: "note-1" }));
+		expect(ok(await shipfr.section(ask, { actor: "dana", idempotency_key: "note-1" }))).toEqual(
+			first,
+		);
+		expect(shipfr.text().match(/once/g)).toHaveLength(1);
+	});
+
+	it("writes other text as before: the date in front of it, a later fence as it is", async () => {
+		const shipfr = atlas(withBody(NOTES_ABOVE));
+		const text = "Ran:\n```bash\npnpm test\n```";
+		const before = shipfr.text();
+		ok(await shipfr.section({ name: "notes", mode: "append", text }));
+		expect(shipfr.text()).toBe(
+			before.replace("## Notes\n\n", `## Notes\n\n2026-11-29 dana: ${text}\n\n`),
+		);
+	});
+
+	it("sets a text as it is, with no date", async () => {
+		const shipfr = atlas(withBody(NOTES_ABOVE));
+		ok(await shipfr.section({ name: "notes", mode: "set", text: "```\nx\n```" }));
+		expect(shipfr.text()).toContain("## Notes\n\n```\nx\n```\n\n## Acceptance criteria\n");
+	});
+
+	it("checks the lines as they will be written, and names the line of the text given", async () => {
+		const shipfr = atlas(withBody(NOTES_ABOVE));
+		const before = shipfr.text();
+		const append = async (text: string) =>
+			error(await shipfr.section({ name: "notes", mode: "append", text })).details;
+		expect(await append("```\ncode")).toMatchObject({ reason: "unclosed_fence", line: 1 });
+		expect(await append("- one\n\n## Two")).toMatchObject({ reason: "heading_in_text", line: 3 });
+		// Code in a line opens no block behind the date, so the ``` that follows it does.
+		expect(await append("```sh `x`\ncode\n```")).toMatchObject({
+			reason: "unclosed_fence",
+			line: 3,
+		});
+		expect(shipfr.text()).toBe(before);
+		ok(await shipfr.section({ name: "notes", mode: "append", text: "```pnpm test``` passes" }));
+		expect(ok(await shipfr.show()).issue.criteria?.acceptance_criteria.total).toBe(2);
+	});
+});
+
+// SHIP-541: a section that holds a code block that never closes runs to the end of the file.
+describe("issue sections: a code block that is never closed", () => {
+	const OPEN = [
+		"## Implementation Plan",
+		"",
+		"2026-11-28 dana: ```",
+		"npm test",
+		"```",
+		"",
+		"## Implementation Notes",
+		"",
+		"The token cache is the risky part.",
+		"",
+	].join("\n");
+	/** The file line of the fence left open: the body's fifth line. */
+	const lineIn = (text: string): number => text.split("\n").lastIndexOf("```") + 1;
+
+	for (const mode of ["append", "set"] as const) {
+		for (const name of ["plan", "notes", "summary"]) {
+			it(`refuses to ${mode} ${name} into or behind it, naming its line, and writes nothing`, async () => {
+				const shipfr = atlas(withBody(OPEN));
+				const before = shipfr.text();
+				const refused = error(await shipfr.section({ name, mode, text: "New." }));
+				const line = lineIn(before);
+				expect(refused).toMatchObject({
+					code: "invalid_input",
+					details: {
+						reason: "unclosed_fence",
+						where: "issue",
+						file: `.shipfr/issues/${FILE}`,
+						line,
+					},
+				});
+				expect(refused.message).toContain(`line ${line}`);
+				expect(refused.hint).toContain("```");
+				expect(shipfr.text()).toBe(before);
+			});
+		}
+	}
+
+	it("writes a section that ends before it as usual", async () => {
+		const body = `## Notes\n\nOne.\n\n${OPEN}`;
+		const shipfr = atlas(withBody(body));
+		const before = shipfr.text();
+		ok(await shipfr.section({ name: "notes", mode: "append", text: "Two." }));
+		expect(shipfr.text()).toBe(before.replace("One.\n", "One.\n\n2026-11-29 dana: Two.\n"));
+	});
+
+	it("takes the write once the block is closed", async () => {
+		const shipfr = atlas(withBody(OPEN.replace("dana: ```\n", "dana:\n\n```\n")));
+		ok(await shipfr.section({ name: "plan", mode: "set", text: "New." }));
+		expect(shipfr.text()).toContain("## Implementation Plan\n\nNew.\n\n## Implementation Notes\n");
+		expect(shipfr.text()).toContain("The token cache is the risky part.");
+	});
+
+	it("names a stale revision first", async () => {
+		const shipfr = atlas(withBody(OPEN));
+		const stale = error(
+			await shipfr.section(
+				{ name: "plan", mode: "set", text: "New." },
+				{ actor: "dana", expected_revision: `sha256:${"0".repeat(64)}` },
+			),
+		);
+		expect(stale.code).toBe("conflict.stale_revision");
+	});
+});

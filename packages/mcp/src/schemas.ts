@@ -1502,10 +1502,10 @@ export const issueSectionSchema = exact<IssueSectionArgs>()(
 		mode: z
 			.enum(["append", "set"])
 			.describe(
-				"append adds a dated entry, \"YYYY-MM-DD <your agent profile>: <text>\", after the section's text; set replaces the section's whole text. A missing section is added at the end of the body either way.",
+				"append adds a dated entry, \"YYYY-MM-DD <your agent profile>: <text>\", after the section's text (a text that starts with a block, such as a code fence or a list, goes under that line); set replaces the section's whole text. A missing section is added at the end of the body either way.",
 			),
 		text: text.describe(
-			"Markdown. Use ### or lower for headings inside it; a level-1 or level-2 heading, or a code fence left open, is invalid_input (details.reason heading_in_text or unclosed_fence).",
+			"Markdown. Use ### or lower for headings inside it; a level-1 or level-2 heading, or a code fence left open, is invalid_input (details.reason heading_in_text or unclosed_fence; unclosed_fence with details.where issue: the issue's body has a code block that is never closed at details.line, to close first).",
 		),
 		expected_revision: text
 			.describe(

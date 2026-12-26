@@ -699,21 +699,12 @@ async function editOne(
 						author === null
 							? null
 							: { who: author, date: ports.clock.now().toISOString().slice(0, 10) },
-						found.value.bodyLine ?? 1,
+						{ shown, file: detail.file, bodyLine: found.value.bodyLine ?? 1 },
 					);
-					if (planned === null) {
-						return failure(
-							"edit.refused",
-							`${shown} (${detail.file}) can't have its ${values.section.heading} section written by changing only its lines, so nothing was written.`,
-							{
-								hint: "Look for an unclosed code block (```) in the body, and fix it in an editor.",
-								details: { file: detail.file },
-							},
-						);
-					}
-					lines = planned.lines;
-					criteriaBody = planned.body;
-					sectionEdit = planned.edit;
+					if (!planned.ok) return planned;
+					lines = planned.value.lines;
+					criteriaBody = planned.value.body;
+					sectionEdit = planned.value.edit;
 				}
 				const changes = changesOf(
 					values,

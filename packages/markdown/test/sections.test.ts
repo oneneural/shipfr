@@ -1,10 +1,12 @@
 import { describe, expect, it } from "vitest";
 import {
 	applyBodyLines,
+	openFenceIn,
 	planSection,
 	readSections,
 	type SectionWrite,
 	sectionTextProblem,
+	startsWithBlock,
 } from "../src/index.ts";
 
 const notes = (mode: "append" | "set", lines: readonly string[]): SectionWrite => ({
@@ -165,5 +167,66 @@ describe("sectionTextProblem", () => {
 
 	it("finds a fence left open", () => {
 		expect(sectionTextProblem(["a", "~~~", "b"])).toEqual({ reason: "unclosed_fence", line: 2 });
+	});
+});
+
+// SHIP-541: words put before a block's first line on that line take the block away.
+describe("startsWithBlock", () => {
+	const blocks: readonly [string, string][] = [
+		["a backtick fence", "```bash\npnpm test\n```"],
+		["a tilde fence", "~~~\nx\n~~~"],
+		["an indented fence", "   ```\nx\n   ```"],
+		["a heading", "### Steps"],
+		["a bullet list", "- one\n- two"],
+		["a one-item list", "* one"],
+		["a task list", "- [ ] one"],
+		["a numbered list", "1. one\n2. two"],
+		["a numbered list with )", "3) one"],
+		["a quote", "> said"],
+		["a thematic break", "---\nafter"],
+		["code indented by spaces", "    code"],
+		["code indented by a tab", "\tcode"],
+		["an HTML block", "<details>\n<summary>Log</summary>"],
+		["an HTML comment", "<!-- note -->"],
+		["a link definition", "[docs]: https://example.com"],
+		["a footnote definition", "[^1]: More than one word."],
+		["a table", "| a | b |\n| --- | :-: |\n| 1 | 2 |"],
+		["a table without outer pipes", "a | b\n--- | ---\n1 | 2"],
+		["a table with an escaped pipe", "| a \\| b |\n| --- |"],
+		["a one-column table", "| a |\n| - |"],
+	];
+	for (const [what, text] of blocks) {
+		it(`is true for ${what}`, () => expect(startsWithBlock(text.split("\n"))).toBe(true));
+	}
+
+	const plain: readonly [string, string][] = [
+		["a sentence", "Built it."],
+		["a sentence before a fence", "Ran:\n```\nx\n```"],
+		["a sentence over a line of dashes", "Built it.\n---\nMore."],
+		["code in a line", "```npm test``` passes"],
+		["bold text", "**Result:** green"],
+		["a number that starts no list", "2026 was fine. 3.5 too"],
+		["a hashtag or an issue number", "#541 is fixed"],
+		["an address in angle brackets", "<https://example.com> has it"],
+		["an inline tag", "<b>Done</b> today"],
+		["a pipe without a table", "a | b\nc | d"],
+		["a delimiter row of another width", "a | b\n---|---|---"],
+		["a wiki link", "[[sign-in]] says so"],
+		["up to three spaces", "   Built it."],
+	];
+	for (const [what, text] of plain) {
+		it(`is false for ${what}`, () => expect(startsWithBlock(text.split("\n"))).toBe(false));
+	}
+});
+
+describe("openFenceIn", () => {
+	it("gives the line of the fence that is never closed, by the rule that bounds sections", () => {
+		expect(openFenceIn("## A\n\n```\nx\n```\n\n~~~sh\ny\n```\n")).toEqual({ line: 7, mark: "~~~" });
+		expect(openFenceIn("a\r\n````\r\n```\r\n")).toEqual({ line: 2, mark: "````" });
+	});
+
+	it("is null when every fence closes, or there is none", () => {
+		expect(openFenceIn("## A\n\n```\nx\n```\n")).toBeNull();
+		expect(openFenceIn("")).toBeNull();
 	});
 });

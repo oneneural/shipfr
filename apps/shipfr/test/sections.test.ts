@@ -2,11 +2,12 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import { createServiceClient } from "@shipfr/client";
 import type { Envelope, IssueEdit, IssueList, IssueShow } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { failed, machine, revisionIn, success } from "./harness.ts";
-import { bin, startService } from "./service-harness.ts";
+import { bin, shipfr, startService } from "./service-harness.ts";
 
 // SHIP-282.8 (ADR 0017, Issue body sections): plans, notes and summaries from the CLI and MCP, and list filters,
 // the binary as people run it.
@@ -300,6 +301,139 @@ describe("MCP issue_section", () => {
 		});
 		expect(data(set).section).toMatchObject({ section: "Plan", created: true, entry: null });
 		expect(readFileSync(file, "utf8")).toBe(`${before}\n${entry}\n\n## Plan\n\nThe plan.\n`);
+	});
+});
+
+// SHIP-541: through the built binary, MCP and the HTTP API, on a workflow whose Review asks for checked criteria.
+describe("a code block in a note", () => {
+	const BLOCK = "```bash\npnpm test\n```";
+	const CRITERIA =
+		"## Acceptance criteria\n\n- [ ] AC-1 It keeps every row\n- [ ] AC-2 It imports\n";
+
+	/** A project on the software workflow, and its commands from the built binary as `dana`, each text from a file. */
+	async function gated() {
+		const { m, atlas } = await registered();
+		const descriptor = join(atlas, ".shipfr", "project.md");
+		writeFileSync(
+			descriptor,
+			readFileSync(descriptor, "utf8").replace(/^key:/m, "workflow: software\nkey:"),
+		);
+		const run = <T>(args: readonly string[], text?: string): Envelope<T> => {
+			const file = join(m.root, "text.md");
+			if (text !== undefined) writeFileSync(file, text);
+			const body = text === undefined ? [] : ["--body-file", file];
+			const ran = shipfr([...args, ...body, "--json"], atlas, m, { SHIPFR_ACTOR: "dana" });
+			return JSON.parse(ran.stdout) as Envelope<T>;
+		};
+		/** An issue with this body, claimed and in progress: its ID and its file. */
+		const issue = (body: string): { id: string; file: string } => {
+			const made = data(
+				run<IssueShow>(["issue", "create", "--title", "Rows", "--status", "ready"], body),
+			).issue;
+			const id = made.id ?? "";
+			data(run(["issue", "claim", id]));
+			data(run(["issue", "move", id, "--to", "in_progress"]));
+			return { id, file: join(atlas, made.file) };
+		};
+		return { m, atlas, run, issue };
+	}
+
+	it("keeps the criteria in force whatever the note starts with, over the CLI, MCP and HTTP", async () => {
+		const { m, atlas, run, issue } = await gated();
+		const body = `## Notes\n\n${CRITERIA}\n## Summary\n\nKept.\n`;
+		const [plain, late, cli, mcpIssue, http] = [1, 2, 3, 4, 5].map(() => issue(body)) as [
+			ReturnType<typeof issue>,
+			ReturnType<typeof issue>,
+			ReturnType<typeof issue>,
+			ReturnType<typeof issue>,
+			ReturnType<typeof issue>,
+		];
+		const service = await startService(m);
+		const { token } = JSON.parse(readFileSync(join(m.data, "service", "service.json"), "utf8")) as {
+			token: string;
+		};
+		const agent = await mcp(m, atlas, "dana");
+
+		const note = (id: string, text: string) => data(run<IssueEdit>(["issue", "note", id], text));
+		note(plain.id, "A plain note.");
+		note(late.id, `Ran:\n${BLOCK}`);
+		const written = [
+			note(cli.id, BLOCK),
+			data(
+				await tool<IssueEdit>(agent, "issue_section", {
+					ref: mcpIssue.id,
+					section: "notes",
+					mode: "append",
+					text: BLOCK,
+				}),
+			),
+		].map((edit) => edit.section?.entry);
+		const sent = await createServiceClient({ address: service.address, token }).editIssue({
+			scope: { cwd: atlas },
+			ref: http.id,
+			section: { name: "notes", mode: "append", text: BLOCK },
+			actor: "dana",
+		});
+		if (!sent.ok) throw new Error(sent.error.message);
+		written.push(sent.value.section?.entry);
+
+		for (const entry of written) expect(entry).toMatch(/^\d{4}-\d{2}-\d{2} dana:\n\n```bash\n/);
+		for (const { id, file } of [plain, late, cli, mcpIssue, http]) {
+			const shown = data(run<IssueShow>(["issue", "show", id])).issue;
+			expect(shown.criteria?.acceptance_criteria).toMatchObject({ checked: 0, total: 2 });
+			const moved = run(["issue", "move", id, "--to", "review"]);
+			expect(moved.ok ? null : moved.error).toMatchObject({
+				code: "workflow.transition_refused",
+				details: {
+					reasons: [{ message: "AC-1 is not checked" }, { message: "AC-2 is not checked" }],
+				},
+			});
+			expect(readFileSync(file, "utf8")).toContain(`\n\n${CRITERIA}\n## Summary\n\nKept.\n`);
+		}
+	});
+
+	it("refuses to write a section whose code block never closes, over the CLI, MCP and HTTP", async () => {
+		const { m, atlas, run, issue } = await gated();
+		const { id, file } = issue(
+			"## Plan\n\n2026-12-20 dana: ```\nnpm test\n```\n\n## Notes\n\nThe cache is risky.\n",
+		);
+		const before = readFileSync(file, "utf8");
+		const revision = data(run<IssueShow>(["issue", "show", id])).issue.revision ?? "";
+		const service = await startService(m);
+		const { token } = JSON.parse(readFileSync(join(m.data, "service", "service.json"), "utf8")) as {
+			token: string;
+		};
+		const agent = await mcp(m, atlas, "dana");
+		const api = createServiceClient({ address: service.address, token });
+		const line = before.split("\n").indexOf("```") + 1;
+		const refusal = {
+			code: "invalid_input",
+			message: expect.stringContaining(`line ${line} of `),
+			details: { reason: "unclosed_fence", where: "issue", line },
+		};
+		for (const mode of ["append", "set"] as const) {
+			const set = mode === "set" ? { expected_revision: revision } : {};
+			const flags = mode === "set" ? ["--set", "--expected-revision", revision] : [];
+			const answers = [
+				run<IssueEdit>(["issue", "note", id, "--section", "plan", ...flags], "New."),
+				await tool<IssueEdit>(agent, "issue_section", {
+					ref: id,
+					section: "plan",
+					mode,
+					text: "New.",
+					...set,
+				}),
+				await api.editIssue({
+					scope: { cwd: atlas },
+					ref: id,
+					section: { name: "plan", mode, text: "New." },
+					actor: "dana",
+					...set,
+				}),
+			];
+			for (const answer of answers) expect(answer.ok ? null : answer.error).toMatchObject(refusal);
+			expect(readFileSync(file, "utf8")).toBe(before);
+		}
 	});
 });
 

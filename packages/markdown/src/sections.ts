@@ -1,3 +1,4 @@
+import { fromMarkdown } from "mdast-util-from-markdown";
 import { type BodyLineEdit, bodyLines } from "./body-lines.ts";
 
 /** One `##` section of a body (ADR 0017): its heading's line and the line after its last, counted from 0. */
@@ -24,17 +25,9 @@ export function readSections(body: string): BodySection[] {
 	let open: { title: string; heading: number; end: number } | null = null;
 	let fence: string | null = null;
 	lines.forEach((line, i) => {
-		const opener = FENCE.exec(line)?.[1];
-		if (fence !== null) {
-			if (opener !== undefined && opener[0] === fence[0] && opener.length >= fence.length) {
-				if (line.slice(line.indexOf(opener) + opener.length).trim() === "") fence = null;
-			}
-			return;
-		}
-		if (opener !== undefined) {
-			fence = opener;
-			return;
-		}
+		const inside = fence !== null;
+		fence = fenceAfter(fence, line);
+		if (inside || fence !== null) return;
 		if (!ENDING_HEADING.test(line)) return;
 		if (open !== null) open.end = i;
 		open = null;
@@ -44,6 +37,43 @@ export function readSections(body: string): BodySection[] {
 		sections.push(open);
 	});
 	return sections;
+}
+
+/** The marker of the fence open after a line, given the one open before it: null for none. */
+function fenceAfter(fence: string | null, line: string): string | null {
+	const marker = FENCE.exec(line)?.[1];
+	if (marker === undefined) return fence;
+	if (fence === null) return marker;
+	const closes =
+		marker[0] === fence[0] &&
+		marker.length >= fence.length &&
+		line.slice(line.indexOf(marker) + marker.length).trim() === "";
+	return closes ? null : fence;
+}
+
+/** A fence that is never closed: its 1-based line and its marker, such as three backticks. */
+export interface OpenFence {
+	readonly line: number;
+	readonly mark: string;
+}
+
+/**
+ * The fence a body opens and never closes, by the rule that bounds its sections (`readSections`): every line after it
+ * is code, so no section starts or ends there. Null when every fence closes.
+ */
+export function openFenceIn(body: string): OpenFence | null {
+	return openFenceOf(bodyLines(body).map((line) => body.slice(line.start, line.end)));
+}
+
+function openFenceOf(lines: readonly string[]): OpenFence | null {
+	let fence: string | null = null;
+	let line = 0;
+	lines.forEach((text, i) => {
+		const before = fence;
+		fence = fenceAfter(fence, text);
+		if (before === null && fence !== null) line = i + 1;
+	});
+	return fence === null ? null : { line, mark: fence };
 }
 
 /** A heading's text as compared: closing `#`s and surrounding spaces removed, in lowercase. */
@@ -63,26 +93,49 @@ function titleOf(text: string): string {
 export function sectionTextProblem(
 	lines: readonly string[],
 ): { readonly reason: "heading_in_text" | "unclosed_fence"; readonly line: number } | null {
-	let fence: { mark: string; line: number } | null = null;
+	let fence: string | null = null;
 	for (const [i, line] of lines.entries()) {
-		const opener = FENCE.exec(line)?.[1];
-		if (fence !== null) {
-			if (
-				opener !== undefined &&
-				opener[0] === fence.mark[0] &&
-				opener.length >= fence.mark.length
-			) {
-				if (line.slice(line.indexOf(opener) + opener.length).trim() === "") fence = null;
-			}
-			continue;
-		}
-		if (opener !== undefined) {
-			fence = { mark: opener, line: i + 1 };
-			continue;
-		}
+		const inside = fence !== null;
+		fence = fenceAfter(fence, line);
+		if (inside || fence !== null) continue;
 		if (ENDING_HEADING.test(line)) return { reason: "heading_in_text", line: i + 1 };
 	}
-	return fence === null ? null : { reason: "unclosed_fence", line: fence.line };
+	const open = openFenceOf(lines);
+	return open === null ? null : { reason: "unclosed_fence", line: open.line };
+}
+
+/** A footnote's definition (GFM), which CommonMark alone reads as text. */
+const FOOTNOTE = /^ {0,3}\[\^[^\]\s]+\]:/;
+
+/**
+ * Whether a text's first line starts a block that needs the start of its line: a fence, a heading, a list, a quote, a
+ * thematic break, indented code, an HTML block, a link or footnote definition, or a table. Words put before it on that
+ * line would take the block away, and a fence's closing line would then open one. False for a paragraph.
+ */
+export function startsWithBlock(lines: readonly string[]): boolean {
+	const [first = "", second = ""] = lines;
+	const block = fromMarkdown(first).children[0];
+	if (block !== undefined && block.type !== "paragraph") return true;
+	return FOOTNOTE.test(first) || isTableHead(first, second);
+}
+
+/** Whether two lines are a table's header and its delimiter row (GFM): as many cells in both. */
+function isTableHead(header: string, delimiter: string): boolean {
+	// Dashes alone under a line make it a heading, not a table.
+	if (!/[|:]/.test(delimiter)) return false;
+	const cells = cellsOf(delimiter);
+	return cells.every((cell) => /^:?-+:?$/.test(cell)) && cells.length === cellsOf(header).length;
+}
+
+/** A table row's cells: split at each `|` that isn't escaped, the outer ones left out. */
+function cellsOf(row: string): string[] {
+	const cells = row
+		.trim()
+		.split(/(?<!\\)\|/)
+		.map((cell) => cell.trim());
+	if (cells.length > 1 && cells[0] === "") cells.shift();
+	if (cells.length > 1 && cells.at(-1) === "") cells.pop();
+	return cells;
 }
 
 export interface SectionWrite {

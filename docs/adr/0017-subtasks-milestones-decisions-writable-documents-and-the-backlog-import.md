@@ -886,3 +886,13 @@ Setting a body section replaces every line of it, so a set (`issue note --set`, 
 ## 2026-12-25: Milestones keep a manual order (SHIP-347.1)
 
 "No order key. Milestones list by ID" above no longer holds. A milestone may have a `rank`, set by `shipfr milestone rank` or MCP's `milestone_rank`, and milestones list in that order; one never ranked sorts at the number in its ID. The rules are [ADR 0018](0018-manual-order.md#2026-12-25-milestones-keep-a-manual-order-ship-3471)'s.
+
+## 2026-12-26: An entry keeps its first block, and an open code block is refused (SHIP-541)
+
+The entry `<date> <who>: <text>` above took the start of its line from the text. A code block there came apart: its closing fence opened a new block, which hid every section after it, the acceptance criteria among them.
+
+- **An entry whose text starts with a block** (a code fence, a heading, a list, a quote, a table, a rule, indented code, an HTML block, a link or footnote definition) is `<date> <who>:` on a line of its own, a blank line, and the text. Any other entry is written as before.
+- **A section that a never closed code block runs through** can't be appended to or set, and neither can one that isn't found outside the block: `invalid_input` with `details.reason` `unclosed_fence` and the fence's line, as [`doc append`](0027-connected-documents.md#append-under-a-heading) answers. A set would have replaced every line to the end of the file.
+- **A new issue's criteria** and an imported issue's are refused the same way when the body given would hide them.
+
+The file format is unchanged: an entry is free Markdown, and nothing reads its date line. The rules as built: [packages/core/docs/sections.md](../../packages/core/docs/sections.md).
