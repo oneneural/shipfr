@@ -115,7 +115,7 @@ export default defineConfig({
 		assetsInlineLimit: 0,
 		sourcemap: false,
 		// The entry holds the frame (React, the router, the query cache, Base UI, the sidebar and palette); each screen,
-		// the open issue with its Markdown renderer, the source editor and the diagram renderer (mermaid, about 3.6 MB)
+		// the open issue with its Markdown renderer, the document editor and the diagram renderer (mermaid, about 3.6 MB)
 		// are chunks loaded when first shown (src/lazy.ts). `firstLoadBudget` fails the build past this size.
 		chunkSizeWarningLimit: 900,
 	},

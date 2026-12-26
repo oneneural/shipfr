@@ -4,6 +4,10 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## Unreleased
 
+- Write documents without the Markdown marks in the way: Edit now shows headings, lists, checklists, links, code and images as they read, and only the mark your cursor touches shows. The file stays your own Markdown, and only what you type changes. Enter starts a paragraph, Shift+Enter a line, and Tab moves a list item ([docs in the web app](https://shipfr.dev/docs/docs-and-decisions/#docs-in-the-web-app)).
+- Find in a document you edit (⌘F, or Ctrl+F) reaches all of it, not only the part on screen, and `:12` goes to line 12.
+- Fixed: in a document you edit, ⌘↵ (Ctrl+Enter) no longer deletes the selected text when the first selected line is blank.
+
 ## 0.13.0-beta.6 (2026-12-26)
 
 **At this upgrade,** if you have 0.13.0-beta.5, your agents keep working. Run `npm install -g @oneneural/shipfr`, and leave them and your open pages as they are:
