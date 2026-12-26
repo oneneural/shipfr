@@ -35,7 +35,10 @@ export interface ServiceClientOptions {
 	 * own, which it then answers. The caller sends that service only what it has (`apiMinorFor`).
 	 */
 	readonly apiVersion?: string;
-	/** Defaults to the global `fetch`. */
+	/**
+	 * Defaults to the global `fetch`, a browser's. A program on Node gives one that goes straight to the service: Node's
+	 * own sends the token and the body to the environment's proxy when it is told to use one (SHIP-513).
+	 */
 	readonly fetch?: typeof fetch;
 	/** How long to wait for an answer before giving up with `service.unavailable`. Default 30 s. */
 	readonly timeoutMs?: number;

@@ -1,6 +1,6 @@
 # ADR 0003: One local service per user
 
-- **Status:** Accepted, 2026-11-30. Amended 2026-12-08 by ADR 0033 ([the owner, checked on each connection](#2026-12-08-the-owner-checked-on-each-connection-adr-0033)). Amended 2026-12-09 by ADR 0036 ([the service on Windows](#2026-12-09-the-service-on-windows-adr-0036)).
+- **Status:** Accepted, 2026-11-30. Amended 2026-12-08 by ADR 0033 ([the owner, checked on each connection](#2026-12-08-the-owner-checked-on-each-connection-adr-0033)). Amended 2026-12-09 by ADR 0036 ([the service on Windows](#2026-12-09-the-service-on-windows-adr-0036)). Amended 2026-12-26 by SHIP-513 ([no proxy](#2026-12-26-calls-to-the-service-never-go-through-a-proxy-ship-513)).
 - **Date:** 2026-11-30
 - **Task:** SHIP-10.2, the Agents slice (SHIP-10)
 - **Deciders:** the maintainers
@@ -71,3 +71,16 @@ A lock was stale only when its host name was this computer's and its pid was gon
 - **Windows is refused, with the message** ([ADR 0036](0036-windows-support-release-channels-and-publishing.md#2026-12-24-a-lock-after-a-rename-on-windows-ship-399)).
 
 Not seen on a Mac: a restart with a rename. The likely cause of the lock left without a record is a shutdown that ends the service between removing its record and its lock, while it closes its file watchers.
+
+## 2026-12-26: Calls to the service never go through a proxy (SHIP-513)
+
+Node can be told to use the environment's proxy (`NODE_USE_ENV_PROXY`, `--use-env-proxy`), as a company may set for a whole machine. Its global `fetch` and `node:http`'s own agent then send every call there, one to 127.0.0.1 too unless `NO_PROXY` covers it. The proxy can't reach this machine's loopback, so commands failed, and what they carried had left the machine.
+
+**Decided:** every call `shipfr` makes to its service goes through one `fetch` of its own (`apps/shipfr/src/local-client.ts`), over `node:http` with an agent made without a proxy.
+
+- **Why it is certain:** Node gives a proxy to its global agent and its global dispatcher only, or to an agent made with `proxyEnv`. No variable or option reaches another agent. Measured on Node 24.16.0 and 26.13.1, with both ways to turn it on and both cases of the names.
+- **What is kept:** connections are reused, so a command's second request needs no second [owner check](0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md), and a free one is let go a second before the service would. The event stream, time limits, aborts and the errors for a refused or lost connection are as before, and a short command takes the same time.
+- **`@shipfr/client`** still imports no `node:*`: it takes the `fetch` it uses. The web app gives none and gets the browser's.
+- **Guards:** a test runs the CLI and an MCP session against a stand-in proxy that must see no connection, the smoke test does so with the installed package on both Nodes, and another test fails on a source file of the app that calls the service another way.
+
+**Not chosen:** `fetch` with a dispatcher of its own, which needs `undici` as a dependency beside the one inside each Node; and adding 127.0.0.1 to `NO_PROXY`, which changes the environment of the programs `shipfr` starts.

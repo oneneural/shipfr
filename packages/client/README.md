@@ -6,7 +6,7 @@ The typed client for the local ShipFR service: `ShipfrApi` over `fetch`, so a ca
 
 ## How it fits
 
-- **Uses** `@shipfr/contracts` and the global `fetch`, nothing else, so it runs in a browser too. **Used by** `apps/web`, and by `apps/shipfr` for the CLI and MCP.
+- **Uses** `@shipfr/contracts` and a `fetch`, nothing else, so it runs in a browser too. **Used by** `apps/web`, with the browser's `fetch`, and by `apps/shipfr` for the CLI and MCP, which gives its own: the global one of Node can send a call to a proxy ([ADR 0003](../../docs/adr/0003-one-local-service-per-user.md#2026-12-26-calls-to-the-service-never-go-through-a-proxy-ship-513)).
 - **Owns** the request for each method, turning transport failures into outcomes, and the event subscription with its SSE parser.
 - **Never** reads the service's record (the app does, through the store), retries a request (only the read-only event stream reconnects), or imports `node:*`.
 
@@ -15,7 +15,8 @@ The typed client for the local ShipFR service: `ShipfrApi` over `fetch`, so a ca
 ```ts
 import { createServiceClient, neverSent } from "@shipfr/client";
 
-const client = createServiceClient({ address, token }); // the web app gives `address: ""` and no token
+// In Node, give a `fetch` that asks no proxy, as apps/shipfr's createLocalClient does; the web app gives `address: ""` only.
+const client = createServiceClient({ address, token, fetch });
 const outcome = await client.listProjects();
 if (neverSent(outcome)) {
 	// nothing listens at the address, so nothing happened: the call may run another way

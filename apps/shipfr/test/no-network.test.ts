@@ -20,6 +20,8 @@ import { browser, js, shows } from "./web-harness.ts";
 
 /** The guard every process loads, as a file URL: Node on Windows takes no `D:\` path for `--import`. */
 const guard = new URL("./network-guard.ts", import.meta.url).href;
+/** What every call of this app to its service goes through, over node:http and not `fetch` (SHIP-513). */
+const ownFetch = new URL("../src/local-client.ts", import.meta.url).href;
 const ATLAS_UID = "019b3fa1-2ce8-7000-8000-000000000001";
 
 const REMOTE = `![pixel](https://example.com/pixel.png) ![logo][logo]
@@ -83,11 +85,12 @@ function ok(run: { code: number | null; stdout: string; stderr: string }, what: 
 }
 
 describe("no outbound requests (SHIP-13.7)", () => {
-	it("the guard catches fetch, http, https, net, tls, DNS and UDP, and lets loopback through", () => {
+	it("the guard catches this app's own calls, fetch, http, https, net, tls, DNS and UDP, and lets loopback through", () => {
 		const log = join(machine().root, "guard.log");
 		const script = `
 			import http from "node:http"; import https from "node:https"; import net from "node:net";
 			import tls from "node:tls"; import dns from "node:dns"; import dgram from "node:dgram";
+			import { localFetch } from ${JSON.stringify(ownFetch)};
 			const failed = (start) => new Promise((done) => { const t = setTimeout(() => done("timeout"), 3000);
 				start((code) => { clearTimeout(t); done(code); }); });
 			const out = [];
@@ -100,8 +103,10 @@ describe("no outbound requests (SHIP-13.7)", () => {
 			out.push(await dns.promises.resolve4("example.org").then(() => "ok", (e) => e.code));
 			out.push(await failed((done) => { const s = dgram.createSocket("udp4");
 				s.send("x", 53, "192.0.2.3", (e) => { s.close(); done(e?.code); }); }));
+			out.push(await localFetch("http://192.0.2.4/").then(() => "ok", (e) => e.code));
 			const server = http.createServer((_, res) => res.end("here")).listen(0, "127.0.0.1", async () => {
 				out.push(await (await fetch("http://localhost:" + server.address().port + "/")).text());
+				out.push(await (await localFetch("http://127.0.0.1:" + server.address().port + "/")).text());
 				server.close(); console.log(JSON.stringify(out)); });`;
 		const run = spawnSync(process.execPath, ["--input-type=module", "-e", script], {
 			env: childEnv({
@@ -115,9 +120,9 @@ describe("no outbound requests (SHIP-13.7)", () => {
 		expect(run.stderr).toBe("");
 		// Each way out fails at once, refused or not found (https looks the name up first or not), and loopback answers.
 		const out = JSON.parse(run.stdout) as string[];
-		expect(out).toHaveLength(9);
-		for (const code of out.slice(0, 8)) expect(["ECONNREFUSED", "ENOTFOUND"]).toContain(code);
-		expect(out[8]).toBe("here");
+		expect(out).toHaveLength(11);
+		for (const code of out.slice(0, 9)) expect(["ECONNREFUSED", "ENOTFOUND"]).toContain(code);
+		expect(out.slice(9)).toStrictEqual(["here", "here"]);
 		const { attempts } = guardLog(log);
 		for (const target of [
 			"tcp 192.0.2.1:80",
@@ -125,6 +130,7 @@ describe("no outbound requests (SHIP-13.7)", () => {
 			"dns.lookup example.com",
 			"dns.resolve4 example.org",
 			"udp 192.0.2.3",
+			"tcp 192.0.2.4:80",
 		])
 			expect(attempts.some((line) => line.endsWith(target))).toBe(true);
 		// https.get to example.com and dns.lookup of it: two attempts at that name.

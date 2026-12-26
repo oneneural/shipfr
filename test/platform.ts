@@ -81,6 +81,8 @@ export const PLATFORM_AREAS: readonly {
 		files: [
 			"packages/client/test/client.test.ts",
 			"packages/client/test/subscribe.test.ts",
+			"apps/shipfr/test/local-client.test.ts",
+			"apps/shipfr/test/no-proxy.test.ts",
 			"packages/service/test/events.test.ts",
 			"apps/shipfr/test/events.test.ts",
 			"apps/shipfr/test/mcp.test.ts",

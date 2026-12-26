@@ -2,7 +2,7 @@ import { type SpawnOptions, spawn } from "node:child_process";
 import { homedir, platform } from "node:os";
 import { resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
-import { createServiceClient, neverSent } from "@shipfr/client";
+import { neverSent } from "@shipfr/client";
 import {
 	API_VERSION,
 	type Diagnostic,
@@ -45,6 +45,7 @@ import {
 	type ServiceSettingsFile,
 	staleFiles,
 } from "@shipfr/store";
+import { createLocalClient } from "./local-client.ts";
 import { fitOf, type KeptOlder, olderWarning, type RunningService } from "./older-service.ts";
 
 export interface ServiceControlDeps {
@@ -184,7 +185,7 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 		}
 		const token = tokenOf(record);
 		if (token === undefined) return { kind: "no_read_token", record };
-		const client = createServiceClient({
+		const client = createLocalClient({
 			address: record.address,
 			token,
 			timeoutMs: PROBE_TIMEOUT_MS,
@@ -263,7 +264,7 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 
 	/** Asks the service of `record` to stop, and waits until its process has exited. */
 	const stopService = async (record: ServiceRecord): Promise<Outcome<ServiceStop>> => {
-		const client = createServiceClient({
+		const client = createLocalClient({
 			address: record.address,
 			token: record.token,
 			timeoutMs: WAIT_MS,
@@ -294,7 +295,7 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 		if (record.api_version === undefined) return { why: "earlier_release" };
 		if (record.started?.background !== true) return { why: "not_ours" };
 		if (restarted.has(record.version)) return { why: "came_back" };
-		const claims = await createServiceClient({
+		const claims = await createLocalClient({
 			address: record.address,
 			token: record.token,
 			apiVersion: sharedApiVersion(API_VERSION, api_version ?? API_VERSION),
@@ -643,7 +644,7 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 				}
 				const token = tokenOf(record);
 				if (token === undefined) return noRead(record);
-				const client = createServiceClient({
+				const client = createLocalClient({
 					address: record.address,
 					token,
 					apiVersion: sharedApiVersion(API_VERSION, api_version ?? API_VERSION),

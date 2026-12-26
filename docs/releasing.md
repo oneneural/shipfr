@@ -426,6 +426,7 @@ Then, in this order, against the installed package:
     - It starts the service from the installed binary on port 4390, and checks a second start, the status, and the folder and file modes.
     - It runs `issue list` and an `issue edit` through it (counted by the service) and the claim race (5 rounds).
     - It opens the event stream (403 from another site's page, 401 with a wrong token) and sees `ready`, then one `issue.edited` event for an edit (from `shipfr`) and one for a line appended to the file outside ShipFR (`external`).
+    - With Node told to use the environment's proxy, three ways, `issue list` still reaches the service, and a stand-in proxy sees no connection.
     - It mounts `docs` through the service (one `project.edited`) and sees one `document.changed` for a line appended to a document outside ShipFR.
     - `diagnostics` writes one file only its owner can read (0600), never over another, and `doctor` runs beside the service and finds it.
     - It stops the service: the pid is gone when the command returns, and the stream ends with `stopped`. No record or lock is left, and commands run in-process again.

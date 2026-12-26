@@ -1,5 +1,5 @@
 import { setTimeout as delay } from "node:timers/promises";
-import { answerLost, createServiceClient, neverSent } from "@shipfr/client";
+import { answerLost, neverSent } from "@shipfr/client";
 import {
 	API_VERSION,
 	type LogSink,
@@ -9,6 +9,7 @@ import {
 } from "@shipfr/contracts";
 import { sharedApiVersion } from "@shipfr/core";
 import type { ServiceFiles, ServiceRecord } from "@shipfr/store";
+import { createLocalClient } from "./local-client.ts";
 import {
 	fitOf,
 	type KeptOlder,
@@ -104,7 +105,7 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 					record.version === deps.version;
 				const token = running ? tokenOf(record, deps) : undefined;
 				if (!running || token === undefined) return local.checkHealth(input);
-				const outcome = await createServiceClient({
+				const outcome = await createLocalClient({
 					address: record.address,
 					token,
 					...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
@@ -194,7 +195,7 @@ export function serviceApi(deps: McpApiDeps): McpApi {
 	};
 
 	const clientOf = (record: ServiceRecord, token: string, apiVersion?: string) =>
-		createServiceClient({
+		createLocalClient({
 			address: record.address,
 			token,
 			...(apiVersion === undefined ? {} : { apiVersion }),
