@@ -56,6 +56,12 @@ for (const [name, body] of [...bodies]) {
 	}
 }
 
+/** The bodies in twenty groups, a test each: drawing them all takes a second alone, and too long on a loaded machine. */
+const GROUPS = Array.from({ length: 20 }, (_, group) => ({
+	group: group + 1,
+	some: [...bodies].filter((_body, at) => at % 20 === group),
+}));
+
 const allParts = (body: string): PartLines[] => {
 	const { description, parts } = issueParts(body);
 	return [...(description === null ? [] : [description]), ...parts.values()];
@@ -109,26 +115,30 @@ describe("an issue's body in parts (SHIP-433.2)", () => {
 		}
 	});
 
-	it("draws every word once: the parts together say what the whole body says", () => {
-		for (const [name, body] of bodies) {
-			const whole = words(html(body));
-			const parts = allParts(body);
-			const shown = parts.map((part) => html(body, part));
-			const lines = linesOf(body);
-			const headings = parts.flatMap((part) =>
-				part.without.flatMap((at) => {
-					const line = lines[at] ?? "";
-					// The page draws it: unless it was no heading to Markdown (in a comment), so another part shows it.
-					return /<!--|<details|``` a/.test(body) &&
-						shown.some((each) => each.includes(line.slice(3)))
-						? []
-						: words(html(line));
-				}),
-			);
-			const drawn = [...shown.flatMap(words), ...headings].sort();
-			if (drawn.join(" ") !== whole.join(" ")) expect(drawn, name).toStrictEqual(whole);
-		}
-	});
+	it.each(GROUPS)(
+		"draws every word once, in parts as in the whole body (group $group)",
+		({ some }) => {
+			expect(some.length).toBeGreaterThan(0);
+			for (const [name, body] of some) {
+				const whole = words(html(body));
+				const parts = allParts(body);
+				const shown = parts.map((part) => html(body, part));
+				const lines = linesOf(body);
+				const headings = parts.flatMap((part) =>
+					part.without.flatMap((at) => {
+						const line = lines[at] ?? "";
+						// The page draws it: unless it was no heading to Markdown (in a comment), so another part shows it.
+						return /<!--|<details|``` a/.test(body) &&
+							shown.some((each) => each.includes(line.slice(3)))
+							? []
+							: words(html(line));
+					}),
+				);
+				const drawn = [...shown.flatMap(words), ...headings].sort();
+				if (drawn.join(" ") !== whole.join(" ")) expect(drawn, name).toStrictEqual(whole);
+			}
+		},
+	);
 
 	it("takes the plan core writes to and leaves a second one in the description", () => {
 		const names = (body: string): Record<string, string> =>
