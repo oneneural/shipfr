@@ -344,14 +344,11 @@ export function IssueDetailPanel({
 						{shown?.issue.id == null || gone ? null : (
 							<OpenInButton project={project} issue={issueRef} name={heading} />
 						)}
-						<Button
-							variant="outline"
-							size="sm"
-							onClick={onClose}
-							aria-label="Close the issue (Escape)"
-						>
-							Close
-							<Kbd>Esc</Kbd>
+						<Button variant="outline" size="sm" onClick={onClose} aria-keyshortcuts="Escape">
+							<span>
+								Close<span className="sr-only"> the issue</span>
+							</span>
+							<Kbd aria-hidden="true">Esc</Kbd>
 						</Button>
 					</div>
 				</div>

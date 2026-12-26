@@ -25,14 +25,18 @@ export function OpenInButton({ project, issue, name }: OpenInProps): ReactElemen
 			size="sm"
 			data-open-in={issue}
 			aria-haspopup="menu"
-			aria-label={`Open in a tool: ${name}`}
+			aria-keyshortcuts="O"
 			onClick={(event) => openIn.set({ project, issue, anchor: event.currentTarget })}
 			title={`Open ${name} in a tool`}
 			className="data-popup-open:bg-muted max-sm:w-7 max-sm:px-0"
 		>
 			<ExternalLink strokeWidth={1.5} aria-hidden="true" />
-			<span className="max-sm:hidden">Open in</span>
-			<Kbd className="max-sm:hidden">O</Kbd>
+			<span className="max-sm:sr-only">
+				Open in<span className="sr-only"> a tool: {name}</span>
+			</span>
+			<Kbd aria-hidden="true" className="max-sm:hidden">
+				O
+			</Kbd>
 		</Button>
 	);
 }

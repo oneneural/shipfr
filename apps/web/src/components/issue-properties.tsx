@@ -148,33 +148,7 @@ export function IssueProperties({
 					)}
 					<FieldExtras editing={editing} field="status" issue={issue} />
 				</Property>
-				{issue.blocked ? (
-					// ADR 0012: the type, note, next action and who acts next; none of them mean anything while not blocked.
-					<>
-						<Property label="Blocked">
-							<span className="flex flex-col py-1">
-								<span className="text-destructive">
-									{issue.blocked_type === null
-										? "Type unspecified"
-										: BLOCKED_TYPE_LABEL[issue.blocked_type]}
-								</span>
-								{issue.blocked_reason === null ? null : (
-									<span className="break-words">{issue.blocked_reason}</span>
-								)}
-							</span>
-						</Property>
-						{issue.blocked_next_action === null ? null : (
-							<Property label="Next action">
-								<span className="block break-words py-1">{issue.blocked_next_action}</span>
-							</Property>
-						)}
-						{issue.blocked_owner === null ? null : (
-							<Property label="Next by">
-								<Plain>{issue.blocked_owner}</Plain>
-							</Property>
-						)}
-					</>
-				) : null}
+				<BlockedLines issue={issue} />
 				<Property label="Priority">
 					{editing === null ? (
 						<Plain>
@@ -616,7 +590,9 @@ export function PropertyChips({
 	editing: Editing | null;
 }): ReactElement {
 	const states = useStates();
+	const [open, setOpen] = useState(false);
 	const issue = shown?.issue;
+	const waitsOn = shown?.kind === "full" ? shown.blockers : [];
 	return (
 		<section
 			aria-label="Properties"
@@ -655,7 +631,7 @@ export function PropertyChips({
 					/>
 				</div>
 			)}
-			<Popover>
+			<Popover open={open} onOpenChange={setOpen}>
 				<PopoverTrigger
 					render={
 						<Button variant="ghost" size="sm" data-properties-open="" disabled={shown === null} />
@@ -672,18 +648,77 @@ export function PropertyChips({
 					<IssueProperties shown={shown} project={project} final={final} editing={editing} />
 				</PopoverContent>
 			</Popover>
-			{issue === undefined ? null : (
-				<div className="w-full empty:hidden">
-					{(["status", "priority", "assignee"] as const).map((field) => (
-						<FieldExtras key={field} editing={editing} field={field} issue={issue} />
-					))}
-				</div>
+			{/* What needs the person is never only behind Properties: a block, and why an edit didn't land. */}
+			{issue === undefined || open ? null : (
+				<>
+					{issue.blocked || waitsOn.length > 0 ? (
+						<dl data-property-blocked="" className="flex w-full flex-col">
+							<BlockedLines issue={issue} />
+							{waitsOn.length === 0 ? null : (
+								<Property label="Waits on">
+									<IssueLinks issues={waitsOn} project={project} kind="blocked-by" />
+								</Property>
+							)}
+						</dl>
+					) : null}
+					<div className="w-full empty:hidden">
+						{EDITABLE.map((field) => (
+							<FieldExtras key={field} editing={editing} field={field} issue={issue} />
+						))}
+						{editing?.linking?.notice == null ? null : (
+							<LinkNoticeView notice={editing.linking.notice} onDismiss={editing.linking.dismiss} />
+						)}
+					</div>
+				</>
 			)}
 		</section>
 	);
 }
 
+/** Every field edited here, but for the title, which says so itself. */
+const EDITABLE = [
+	"status",
+	"priority",
+	"assignee",
+	"delegate",
+	"labels",
+	"epic",
+	"cycle",
+	"release",
+] as const;
+
 const CHIP = "inline-flex h-7 max-w-48 items-center gap-1.5 truncate rounded-sm border px-2.5";
+
+/** ADR 0012: the type, note, next action and who acts next; none of them mean anything while it isn't blocked. */
+function BlockedLines({ issue }: { issue: Shown["issue"] }): ReactElement | null {
+	if (!issue.blocked) return null;
+	return (
+		<>
+			<Property label="Blocked">
+				<span className="flex flex-col py-1">
+					<span className="text-destructive">
+						{issue.blocked_type === null
+							? "Type unspecified"
+							: BLOCKED_TYPE_LABEL[issue.blocked_type]}
+					</span>
+					{issue.blocked_reason === null ? null : (
+						<span className="break-words">{issue.blocked_reason}</span>
+					)}
+				</span>
+			</Property>
+			{issue.blocked_next_action === null ? null : (
+				<Property label="Next action">
+					<span className="block break-words py-1">{issue.blocked_next_action}</span>
+				</Property>
+			)}
+			{issue.blocked_owner === null ? null : (
+				<Property label="Next by">
+					<Plain>{issue.blocked_owner}</Plain>
+				</Property>
+			)}
+		</>
+	);
+}
 
 /** The properties an issue doesn't have yet; picking one shows its line, open to be filled. */
 function AddProperty({
@@ -696,10 +731,15 @@ function AddProperty({
 	onAdd: (field: Addable) => void;
 }): ReactElement {
 	const picked = useRef<Addable | null>(null);
+	/** Whether the menu closes for a pick: the menu asks where focus goes after `picked` was taken. */
+	const forPick = useRef(false);
 	return (
 		<Menu
+			onOpenChange={(open) => {
+				if (open) forPick.current = false;
+			}}
 			onOpenChangeComplete={(open) => {
-				// Once the menu gave focus back, so the picker that opens next keeps it.
+				// Once the menu is gone, so the picker that opens next keeps focus.
 				const field = picked.current;
 				picked.current = null;
 				if (!open && field !== null) onAdd(field);
@@ -713,13 +753,15 @@ function AddProperty({
 				<Plus className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
 				Add property
 			</MenuTrigger>
-			<MenuContent className="min-w-44">
+			{/* After a pick, focus is the new line's to take: given back to the button first, it would close that line. */}
+			<MenuContent className="min-w-44" finalFocus={() => !forPick.current}>
 				{addable.map((field) => (
 					<MenuItem
 						key={field}
 						data-add-property-option={field}
 						onClick={() => {
 							picked.current = field;
+							forPick.current = true;
 						}}
 					>
 						{ADDABLE_LABEL[field]}
