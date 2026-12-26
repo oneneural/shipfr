@@ -1,4 +1,6 @@
 import { NO_CALLER_FOLDER, type ShipfrApi } from "@shipfr/contracts";
+import type { z } from "zod";
+import { INPUT_SCHEMAS } from "./schemas.ts";
 
 // What a call from another machine may send (ADR 0022): its project by key or UID, and paths inside that project. A
 // folder it names is a place on a machine it isn't on, so none is looked up or opened: Windows would sign in to the
@@ -263,13 +265,61 @@ const COMMON: ReadonlyMap<string, FieldKind> = new Map([
 ]);
 
 /**
- * What happens to a field, by its place in the input (`scope.cwd`, `items[].project`, `map{}` for a mapping's keys and
- * values); undefined for one no table names.
+ * What a table says of a free text field, by its place in the input (`scope.cwd`, `items[].project`, `map{}` for a
+ * mapping's keys and values); undefined for one no table names. A field with fixed words needs no entry (`fixedWords`).
  */
 export function fieldKind(method: Method, field: string): FieldKind | undefined {
 	const own = Object.hasOwn(FIELDS, method) ? FIELDS[method] : undefined;
 	if (own !== undefined && Object.hasOwn(own, field)) return own[field];
 	return COMMON.get(field) ?? (TEXT.has(field) ? "text" : undefined);
+}
+
+/** The parts of a schema that hold others, and an enum's words. */
+interface Def {
+	readonly type: string;
+	readonly innerType?: z.ZodType;
+	readonly shape?: Readonly<Record<string, z.ZodType>>;
+	readonly element?: z.ZodType;
+	readonly options?: readonly z.ZodType[];
+	readonly entries?: Readonly<Record<string, string | number>>;
+}
+
+/** Schemas whose value is never text. */
+const NO_TEXT: ReadonlySet<string> = new Set(["boolean", "number", "null"]);
+
+/**
+ * The words each field of a schema takes, where it takes no others, by its place in the input. A field that is an enum
+ * in one form of the input and free text in another isn't fixed, and nor is one of a type not known here.
+ */
+export function fixedWordsOf(schema: z.ZodType): ReadonlyMap<string, ReadonlySet<string>> {
+	const words = new Map<string, Set<string>>();
+	const free = new Set<string>();
+	const walk = (part: z.ZodType, at: string): void => {
+		const def = part._zod.def as unknown as Def;
+		if (def.innerType !== undefined) walk(def.innerType, at);
+		else if (def.shape !== undefined) {
+			for (const [key, value] of Object.entries(def.shape)) {
+				walk(value, at === "" ? key : `${at}.${key}`);
+			}
+		} else if (def.element !== undefined) walk(def.element, `${at}[]`);
+		else if (def.options !== undefined) for (const option of def.options) walk(option, at);
+		else if (def.type === "enum" && def.entries !== undefined) {
+			const known = words.get(at) ?? new Set();
+			for (const word of Object.values(def.entries)) known.add(String(word));
+			words.set(at, known);
+		} else if (!NO_TEXT.has(def.type)) free.add(at);
+	};
+	walk(schema, "");
+	return new Map([...words].filter(([at]) => !free.has(at)));
+}
+
+const FIXED: ReadonlyMap<string, ReadonlyMap<string, ReadonlySet<string>>> = new Map(
+	Object.entries(INPUT_SCHEMAS).map(([method, schema]) => [method, fixedWordsOf(schema)]),
+);
+
+/** The words a method's field takes, when its schema takes no others: none of them can name a place. */
+export function fixedWords(method: Method, field: string): ReadonlySet<string> | undefined {
+	return FIXED.get(method)?.get(field);
 }
 
 /** A call from another machine as core may have it, or the first field that refuses it. */
@@ -280,7 +330,8 @@ export type FromOffMachine =
 /**
  * Judges a method's checked input as sent from another machine, by its text alone: the caller's folder becomes none, and
  * the first field that names a place on this machine, or a path that could lead out of its project, refuses the call. A
- * field no table names is refused like a place: a new one is looked at before it is let through.
+ * field no table names passes only with one of the words its schema fixes, such as an outcome. Free text there is refused
+ * like a place: a new field is looked at before it is let through.
  */
 export function fromOffMachine(method: Method, input: unknown): FromOffMachine {
 	let refused: { refused: "place" | "path"; field: string } | undefined;
@@ -303,8 +354,11 @@ export function fromOffMachine(method: Method, input: unknown): FromOffMachine {
 			case "address":
 				if (!WEB.test(value) && addressLeadsOut(value)) refuse("path", field);
 				return value;
-			default:
+			case "place":
 				refuse("place", field);
+				return value;
+			default:
+				if (fixedWords(method, field)?.has(value) !== true) refuse("place", field);
 				return value;
 		}
 	};
