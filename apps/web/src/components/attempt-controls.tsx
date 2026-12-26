@@ -385,7 +385,7 @@ function ControlDialog({
 }
 
 const FIELD =
-	"min-h-20 w-full rounded-sm border border-input bg-background px-2.5 py-1.5 text-sm outline-none transition-colors duration-100 placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring/40";
+	"min-h-20 w-full rounded-sm border border-field bg-background px-2.5 py-1.5 text-sm outline-none transition-colors duration-100 placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring/40";
 
 function ControlForm({
 	projectUid,

@@ -565,7 +565,7 @@ function PickerPopover({
 								// What was typed waits here while no service would get it.
 								if (!isAway() && onEnter()) change(false);
 							}}
-							className="mb-1 h-8 w-full rounded-sm border border-input bg-background px-2 text-sm outline-none focus-visible:border-ring"
+							className="mb-1 h-8 w-full rounded-sm border border-field bg-background px-2 text-sm outline-none focus-visible:border-ring"
 						/>
 						<div className="flex max-h-64 flex-col overflow-y-auto">
 							{children(() => change(false))}

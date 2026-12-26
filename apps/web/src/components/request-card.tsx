@@ -31,7 +31,7 @@ import { Button } from "./ui/button.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "./ui/menu.tsx";
 
 const FIELD =
-	"rounded-sm border border-input bg-background px-2 py-1 text-sm focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 focus-visible:outline-solid";
+	"rounded-sm border border-field bg-background px-2 py-1 text-sm focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 focus-visible:outline-solid";
 
 /** What the card is doing: nothing, a decision's option chosen (Send shows), or a withdrawal being written. */
 type Step =

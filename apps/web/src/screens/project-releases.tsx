@@ -29,9 +29,9 @@ import { releaseQuery, releasesQuery } from "../api.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
 import { EditableTitle } from "../components/edit-fields.tsx";
 import { EmptyButtons, EmptyState } from "../components/empty-state.tsx";
+import { PLAN_ROWS, PlanIssueRow } from "../components/issue-row.tsx";
 import { type IssueRefs, Markdown } from "../components/markdown.tsx";
 import { MilestoneProgressBar } from "../components/milestone-progress.tsx";
-import { PriorityIcon } from "../components/priority-icon.tsx";
 import { Problems } from "../components/problems.tsx";
 import { StatusIcon } from "../components/status-icon.tsx";
 import { Button } from "../components/ui/button.tsx";
@@ -107,23 +107,28 @@ function ReleaseList({ project }: { project: ProjectSummary }): ReactElement {
 	const sections = useMemo(() => releaseSections(releases ?? []), [releases]);
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
-			<ViewHeader trail={[name, "Releases"]} title="Releases">
-				{releases === undefined ? null : (
-					<span className="text-muted-foreground text-sm tabular-nums">{releases.length}</span>
-				)}
-				{writable(project) ? (
-					<Button
-						variant="outline"
-						size="sm"
-						className="ml-auto"
-						data-new-release=""
-						onClick={() => newRelease.set(project.uid)}
-					>
-						<Plus strokeWidth={1.5} aria-hidden="true" />
-						New release
-					</Button>
-				) : null}
-			</ViewHeader>
+			<ViewHeader
+				trail={[name]}
+				title="Releases"
+				note={
+					releases === undefined ? null : (
+						<span className="text-muted-foreground text-sm tabular-nums">{releases.length}</span>
+					)
+				}
+				action={
+					writable(project) ? (
+						<Button
+							variant="outline"
+							size="sm"
+							data-new-release=""
+							onClick={() => newRelease.set(project.uid)}
+						>
+							<Plus strokeWidth={1.5} aria-hidden="true" />
+							New release
+						</Button>
+					) : null
+				}
+			/>
 			{list.isError ? (
 				<div role="alert" className="px-6 py-6">
 					<p className="font-medium">ShipFR couldn't list the releases of {name}.</p>
@@ -347,29 +352,21 @@ function ReleasePage({
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
-			<div className="flex h-12 shrink-0 items-center border-b px-6">
-				<nav aria-label="Breadcrumb" className="min-w-0">
-					<ol className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-sm">
-						<li>{name}</li>
-						<li className="flex items-center gap-1.5">
-							<span aria-hidden="true">/</span>
-							<Link
-								to="/projects/$ref/releases"
-								params={{ ref }}
-								className="rounded-sm transition-colors duration-100 ease-out hover:text-foreground"
-							>
-								Releases
-							</Link>
-						</li>
-						<li className="flex min-w-0 items-center gap-1.5">
-							<span aria-hidden="true">/</span>
-							<span aria-current="page" className="truncate font-mono text-[13px] text-foreground">
-								{heading}
-							</span>
-						</li>
-					</ol>
-				</nav>
-			</div>
+			<ViewHeader
+				heading={false}
+				trail={[
+					name,
+					<Link
+						key="releases"
+						to="/projects/$ref/releases"
+						params={{ ref }}
+						className="rounded-sm transition-colors duration-100 ease-out hover:text-foreground"
+					>
+						Releases
+					</Link>,
+				]}
+				title={heading}
+			/>
 			<div className="min-h-0 flex-1 overflow-y-auto">
 				{gone ? (
 					<p className="px-8 py-6 text-muted-foreground">
@@ -598,10 +595,10 @@ function ReleaseContent({
 											{group.issues.length}
 										</span>
 									</h2>
-									<ul>
+									<ul className={PLAN_ROWS}>
 										{group.issues.map((issue) => (
 											<li key={issue.file}>
-												<IssueLine issue={issue} project={ref} />
+												<PlanIssueRow issue={issue} project={ref} data="data-release-issue" />
 											</li>
 										))}
 									</ul>
@@ -725,14 +722,14 @@ function ShippedList({
 			{shipped.length === 0 ? (
 				<p className="text-muted-foreground">This release shipped no issues.</p>
 			) : (
-				<ul>
+				<ul className={PLAN_ROWS}>
 					{shipped.map((entry) => {
 						if (entry.issue === null) {
 							return (
 								<li
 									key={entry.uid}
 									data-shipped-gone={entry.uid}
-									className="flex h-9 items-center gap-2 border-b border-border/60 px-2 text-muted-foreground text-sm"
+									className="flex h-9 items-center gap-2 border-b border-border/60 px-4 text-muted-foreground text-sm"
 								>
 									<AlertTriangle
 										className="size-3.5 shrink-0 text-status-progress"
@@ -750,10 +747,10 @@ function ShippedList({
 						const reopened = category !== "done" && category !== "canceled";
 						return (
 							<li key={entry.uid}>
-								<IssueLine
+								<PlanIssueRow
 									issue={entry.issue}
 									project={project}
-									data="shipped"
+									data="data-shipped-issue"
 									note={reopened ? "Reopened" : null}
 								/>
 							</li>
@@ -1033,7 +1030,7 @@ function ReleaseBody({
 							setDraft(null);
 						}
 					}}
-					className="min-h-40 w-full resize-y rounded-sm border border-input bg-background p-2.5 font-mono text-[13px] leading-5 outline-none focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring/40"
+					className="min-h-40 w-full resize-y rounded-sm border border-field bg-background p-2.5 font-mono text-[13px] leading-5 outline-none focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring/40"
 				/>
 				<div className="flex items-center justify-end gap-2">
 					<Button variant="ghost" size="sm" onClick={() => setDraft(null)}>
@@ -1082,61 +1079,8 @@ function refusalText(error: ShipfrError): string {
 	return error.message;
 }
 
-/** An issue of the release: status, ID, title, priority and assignee (or a note), opening the issue's page. */
-function IssueLine({
-	issue,
-	project,
-	data = "release",
-	note = null,
-}: {
-	issue: IssueSummary;
-	project: string;
-	/** Which list it is in: its planned issues or its shipped ones. */
-	data?: "release" | "shipped";
-	/** A word in place of the assignee, such as Reopened. */
-	note?: string | null;
-}): ReactElement {
-	const content = (
-		<>
-			<StatusIcon status={issue.status} blocked={issue.blocked} />
-			<span className="truncate font-mono text-muted-foreground text-xs">{issue.id ?? "-"}</span>
-			<span className={cn("truncate", issue.title === null && "text-muted-foreground")}>
-				{issue.title ?? fileName(issue.file)}
-			</span>
-			<PriorityIcon priority={issue.priority} />
-			{note === null ? (
-				<span
-					className={cn("truncate text-xs", issue.assignee === null && "text-muted-foreground")}
-				>
-					{issue.assignee ?? "Unassigned"}
-				</span>
-			) : (
-				<span data-reopened="" className="truncate text-status-progress text-xs">
-					{note}
-				</span>
-			)}
-		</>
-	);
-	const grid =
-		"grid h-9 grid-cols-[16px_88px_minmax(0,1fr)_16px_104px] items-center gap-x-3 rounded-sm border-b border-border/60 px-2 text-sm";
-	const target = issue.id ?? issue.uid;
-	const attribute =
-		data === "shipped" ? { "data-shipped-issue": target } : { "data-release-issue": target };
-	if (target === null) return <div className={grid}>{content}</div>;
-	return (
-		<Link
-			to="/projects/$ref/issues/$issue"
-			params={{ ref: project, issue: target }}
-			{...attribute}
-			className={cn(grid, "transition-colors duration-100 ease-out hover:bg-muted/60")}
-		>
-			{content}
-		</Link>
-	);
-}
-
 const INPUT =
-	"h-8 w-full rounded-sm border border-input bg-background px-2.5 text-sm outline-none transition-colors duration-100 placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring/40 aria-invalid:border-destructive";
+	"h-8 w-full rounded-sm border border-field bg-background px-2.5 text-sm outline-none transition-colors duration-100 placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring/40 aria-invalid:border-destructive";
 
 /** The release page's dialogs and the new-release one: one look, titled, closed by Esc or its X. */
 function ReleaseDialog({

@@ -147,7 +147,7 @@ export function QuickCreate({
 							close();
 						}
 					}}
-					className="h-8 min-w-0 flex-1 rounded-sm border border-input bg-background px-2 text-sm outline-none focus-visible:border-ring"
+					className="h-8 min-w-0 flex-1 rounded-sm border border-field bg-background px-2 text-sm outline-none focus-visible:border-ring"
 				/>
 				<Button size="sm" onClick={() => void create()} disabled={busy || title.trim() === ""}>
 					Create

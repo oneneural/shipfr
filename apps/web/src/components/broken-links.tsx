@@ -34,7 +34,7 @@ export function BrokenLinksEntry({
 			aria-current={current ? "page" : undefined}
 			className={cn(
 				"mb-3 flex h-7 items-center gap-2 rounded-sm px-2 text-[13px] transition-colors duration-100 ease-out hover:bg-muted/70",
-				current ? "bg-muted font-medium text-foreground" : "text-foreground/85",
+				current ? "item-highlight font-medium text-foreground" : "text-foreground/85",
 			)}
 		>
 			<Unlink

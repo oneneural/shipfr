@@ -18,7 +18,7 @@ The `web` project covers the pure parts:
 - the shortcut map's reading, `src/keys.ts`;
 - the settings screen's words and commands, `src/settings.ts`;
 - the first-paint script, `public/theme.js`;
-- the theme's text colours against every surface in both themes, and the highlight bar at 3:1, `src/styles.css` (`contrast.test.ts`);
+- the theme's text colours against every surface in both themes, and the highlight bar and a text field's border at 3:1, `src/styles.css` (`contrast.test.ts`);
 - the Markdown rendering's safety, highlighting and extras: `src/components/markdown.tsx`, `src/components/markdown-extras.ts` and `src/components/highlight.ts`.
 
 ## The browser tests
@@ -49,6 +49,7 @@ They cover:
 - the inbox: requests from the CLI listed, a decision, a question and a withdrawal written as the local user from the web and read back by the CLI, a second page following live, For you and Resolved, an answer someone else beat, the plan to review, the issue's Requests panel, the sidebar's count, G then N and the palette, with axe in light, dark and at 820 px (`web-inbox`);
 - cancel and retry: a cancel from the Agent work panel written as the local user from the web, acknowledged by an MCP runner and done when it releases, shown live without a reload; a retry from the palette, started by the runner with the control as its dispatch key, and the attempts chain with the retry of e1 and e1 kept, on the panel and the record page; a runner that takes cancel only shown unable to retry, with no Retry in the palette; a withdrawal; no Retry, with a line saying why, on an issue held by another claim or canceled, live; with axe in light, dark, and light and dark at 820 px (`web-controls`);
 - smaller windows: the list, the pane and the shortcut bar at 1280 and 768 px with nothing wrapped, overflowing or scrolling sideways, and the sidebar collapsed with `[` and kept across a reload (`web-responsive`);
+- the look the pages share: the one issue row on every page that lists issues, wide and folded, the empty assignee cell, the bar on the selected row and on one sidebar entry, one 48 px header line a page with the project's name first, and a text field's border (`web-approved-look`);
 - the shortcut map: the reference, the G chords, ⌘⇧P, S, P and A on a selected issue and on an open one (the page loaded directly and the pane, in turn, with a task-list box focused), the priority menu's type-ahead, B, and keys never firing while typing or in a menu or dialog (`web-shortcuts`);
 - search, with its keys and the index's state, and with axe in light and dark;
 - docs: the tree and its keys, a document and its links, a hostile document and paths outside a mount; `web-doc-live` follows a document's file on disk; `web-doc-edit` edits a document's source and `web-doc-edit-live` edits one that changes on disk;

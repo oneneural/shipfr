@@ -740,7 +740,7 @@ function CopyPrompt({ text, onCopied }: { text: string; onCopied?: () => void })
 						aria-label="Prompt"
 						value={text}
 						rows={6}
-						className="w-full rounded-sm border border-input bg-background p-2 font-mono text-xs"
+						className="w-full rounded-sm border border-field bg-background p-2 font-mono text-xs"
 					/>
 				</>
 			) : null}

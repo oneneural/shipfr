@@ -253,7 +253,7 @@ function Project(): ReactElement | null {
 	if (project === undefined) {
 		return (
 			<>
-				<ViewHeader trail={["Workspace", ref]} title="No such project" />
+				<ViewHeader trail={["Workspace"]} title="No such project" />
 				<div className="px-6 py-6 text-muted-foreground">
 					No registered project is called {ref}.{" "}
 					<Link to="/projects" className="text-foreground underline underline-offset-4">

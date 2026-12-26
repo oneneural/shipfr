@@ -204,7 +204,7 @@ function ProjectsHeading(): ReactElement {
 				aria-keyshortcuts={ariaKeys("go.projects")}
 				title={titled("All projects", "go.projects")}
 				activeOptions={{ exact: true }}
-				className="flex h-7 flex-1 items-center rounded-sm px-2 font-medium text-muted-foreground text-xs outline-none transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-[status=active]:bg-muted data-[status=active]:text-foreground"
+				className="flex h-7 flex-1 items-center rounded-sm px-2 font-medium text-muted-foreground text-xs outline-none transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-[status=active]:item-highlight data-[status=active]:text-foreground"
 			>
 				Projects
 			</Link>
@@ -249,7 +249,7 @@ function SettingsLink({
 				aria-current={active ? "page" : undefined}
 				className={cn(
 					"flex h-7 w-full items-center gap-2 rounded-sm px-2 text-muted-foreground text-xs outline-none transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-2 rail:justify-center",
-					active && "bg-muted text-foreground",
+					active && "item-highlight text-foreground",
 				)}
 			>
 				<Settings className="size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
@@ -323,8 +323,9 @@ function ProjectLink({
 			data-location={project.location}
 			className={cn(
 				"group flex h-8 items-center gap-2 rounded-sm px-2 text-sm transition-colors duration-100 ease-out rail:justify-center",
+				// Its view under it has the bar; the rail shows no views, so there the project has it.
 				current
-					? "bg-muted font-medium text-foreground"
+					? "bg-muted font-medium text-foreground rail:item-highlight"
 					: "text-foreground/85 hover:bg-muted/70 hover:text-foreground",
 			)}
 		>
@@ -440,7 +441,7 @@ function ProjectViews({ project }: { project: ProjectListItem }): ReactElement {
 		[list.data],
 	);
 	const style = (active: boolean): string =>
-		cn(VIEW_LINK, active ? "bg-muted font-medium text-foreground" : "text-foreground/85");
+		cn(VIEW_LINK, active ? "item-highlight font-medium text-foreground" : "text-foreground/85");
 	return (
 		<ul className="mt-px flex flex-col gap-px pl-5 rail:hidden">
 			<li>
@@ -771,7 +772,7 @@ function SearchLink({ current }: { current: ProjectListItem | undefined }): Reac
 			activeOptions={{ includeSearch: false }}
 			aria-keyshortcuts={ariaKeys("go.search")}
 			title={titled("Search", "go.search")}
-			className="flex h-8 items-center gap-2 rounded-sm px-2 text-foreground/85 text-sm transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground data-[status=active]:bg-muted data-[status=active]:font-medium data-[status=active]:text-foreground rail:justify-center"
+			className="flex h-8 items-center gap-2 rounded-sm px-2 text-foreground/85 text-sm transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground data-[status=active]:item-highlight data-[status=active]:font-medium data-[status=active]:text-foreground rail:justify-center"
 		>
 			<Search
 				className="size-4 shrink-0 text-muted-foreground"
@@ -835,7 +836,7 @@ function WorkspaceLink({
 			aria-keyshortcuts={ariaKeys(id)}
 			title={titled(label, id)}
 			data-workspace-link={id}
-			className="group flex h-8 items-center gap-2 rounded-sm px-2 text-foreground/85 text-sm transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground data-[status=active]:bg-muted data-[status=active]:font-medium data-[status=active]:text-foreground rail:justify-center"
+			className="group flex h-8 items-center gap-2 rounded-sm px-2 text-foreground/85 text-sm transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground data-[status=active]:item-highlight data-[status=active]:font-medium data-[status=active]:text-foreground rail:justify-center"
 		>
 			{icon}
 			<span className="flex-1 rail:sr-only">{label}</span>

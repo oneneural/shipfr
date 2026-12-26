@@ -4,7 +4,8 @@ import { describe, expect, it } from "vitest";
 // SHIP-149: the theme's text colours meet WCAG 2.2 AA (4.5:1) on every surface they sit on, in light and in dark
 // (DESIGN.md, Colors). axe checks what the browser tests show; this checks the tokens themselves, so a colour only some
 // data brings up (an amber warning, a green Done) can't fall below it unseen. SHIP-149.2: the bar that marks the item
-// the arrows reach in a menu, picker or the palette is at least 3:1 (1.4.11) on what it sits on.
+// the arrows reach in a menu, picker or the palette is at least 3:1 (1.4.11) on what it sits on. SHIP-433.1: the same
+// bar marks a list's selected row and the sidebar's current entry, and a text field's border is at least 3:1 too.
 
 const css = readFileSync(new URL("../src/styles.css", import.meta.url), "utf8");
 
@@ -96,8 +97,8 @@ describe("the theme's text colours (SHIP-149)", () => {
 			const values = theme(which);
 			const below: string[] = [];
 			const bar = values.get("highlight");
-			// The popover and the palette's dialog, the item's own muted fill, and the search page's background.
-			for (const surface of ["popover", "muted", "background"]) {
+			// The popover and the palette's dialog, the item's own muted fill, a list's background, and the sidebar's.
+			for (const surface of ["popover", "muted", "background", "sidebar"]) {
 				const bg = values.get(surface);
 				if (bar === undefined || bg === undefined) {
 					below.push(`highlight on ${surface}: not an oklch token`);
@@ -105,6 +106,25 @@ describe("the theme's text colours (SHIP-149)", () => {
 				}
 				const ratio = contrast(bar, bg);
 				if (ratio < 3) below.push(`highlight on ${surface}: ${ratio.toFixed(2)}`);
+			}
+			expect(below).toStrictEqual([]);
+		},
+	);
+
+	it.each(["light", "dark"] as const)(
+		"leave a text field's border at least 3:1 on what it sits on in %s (SHIP-433.1)",
+		(which) => {
+			const values = theme(which);
+			const below: string[] = [];
+			const field = values.get("field");
+			for (const surface of ["background", "card", "popover"]) {
+				const bg = values.get(surface);
+				if (field === undefined || bg === undefined) {
+					below.push(`field on ${surface}: not an oklch token`);
+					continue;
+				}
+				const ratio = contrast(field, bg);
+				if (ratio < 3) below.push(`field on ${surface}: ${ratio.toFixed(2)}`);
 			}
 			expect(below).toStrictEqual([]);
 		},

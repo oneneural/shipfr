@@ -14,6 +14,7 @@ import {
 	useState,
 } from "react";
 import { projectsQuery, SEARCH_VIEW_LIMIT, searchQuery } from "../api.ts";
+import { IssueRow } from "../components/issue-row.tsx";
 import { SearchFilterMenu } from "../components/search-filter.tsx";
 import { StatusIcon } from "../components/status-icon.tsx";
 import { Button } from "../components/ui/button.tsx";
@@ -61,7 +62,7 @@ export function SearchView({ params }: { params: SearchParams }): ReactElement |
 	if (params.project !== undefined && scope === undefined) {
 		return (
 			<>
-				<ViewHeader trail={["Workspace", "Search"]} title="No such project" />
+				<ViewHeader trail={["Workspace"]} title="No such project" />
 				<div className="px-6 py-6 text-muted-foreground">
 					No registered project is called {params.project}.{" "}
 					<Link
@@ -217,21 +218,22 @@ function Search({
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
 			<ViewHeader
-				trail={[scope === null ? "Workspace" : projectName(scope), "Search"]}
+				trail={[scope === null ? "Workspace" : projectName(scope)]}
 				title="Search"
-			>
-				<ScopeMenu
-					projects={projects}
-					scope={scope}
-					onChoose={(ref) =>
-						void navigate({
-							to: "/search",
-							search: urlOf(text, ref === ALL ? undefined : ref, params),
-						})
-					}
-				/>
-			</ViewHeader>
-			<div className="flex h-12 shrink-0 items-center gap-3 border-b px-6">
+				action={
+					<ScopeMenu
+						projects={projects}
+						scope={scope}
+						onChoose={(ref) =>
+							void navigate({
+								to: "/search",
+								search: urlOf(text, ref === ALL ? undefined : ref, params),
+							})
+						}
+					/>
+				}
+			/>
+			<div className="flex h-12 shrink-0 items-center gap-3 border-b px-4">
 				<SearchIcon
 					className="size-4 shrink-0 text-muted-foreground"
 					strokeWidth={1.5}
@@ -264,10 +266,10 @@ function Search({
 					to open
 				</span>
 			</div>
-			<div className="flex min-h-11 shrink-0 items-center border-b px-6 py-2">
+			<div className="flex min-h-11 shrink-0 items-center border-b px-4 py-2">
 				<SearchFilterMenu params={params} result={result} onChange={changeFilters} />
 			</div>
-			<div className="min-h-0 flex-1 overflow-y-auto pb-4">
+			<div className="@container min-h-0 flex-1 overflow-y-auto pb-4">
 				{!asking ? (
 					<Hint>
 						Search the titles, text and labels of issues and documents in {scopeName}. An exact ID
@@ -332,7 +334,7 @@ function Search({
 							>
 								<div
 									id={`${ids}-${group.kind}`}
-									className="flex h-9 items-center gap-2 px-6 pt-2 font-medium text-sm"
+									className="flex h-9 items-center gap-2 px-4 pt-2 font-medium text-sm"
 								>
 									{group.label}
 									<span
@@ -366,11 +368,11 @@ function Search({
 							</div>
 						))}
 						{result.total > result.hits.length ? (
-							<p className="px-6 pt-3 text-muted-foreground text-xs tabular-nums">
+							<p className="px-4 pt-3 text-muted-foreground text-xs tabular-nums">
 								Showing the first {SEARCH_VIEW_LIMIT} of {result.total}. Add a word to narrow it.
 							</p>
 						) : null}
-						<div className="px-6 pt-3 text-muted-foreground text-xs">
+						<div className="px-4 pt-3 text-muted-foreground text-xs">
 							<KindsLeftOut result={result} />
 							<LeftOut result={result} archived={withArchived} onArchived={setWithArchived} />
 						</div>
@@ -479,22 +481,72 @@ function HitRow({
 				? hit.id
 				: hit.path;
 	const parts = snippetParts(hit.snippet, hit.highlights);
-	return (
-		<a
-			id={id}
-			href={hitHref(hit)}
-			role="option"
-			aria-selected={active}
-			tabIndex={-1}
-			data-hit={name}
-			data-active={active ? "" : undefined}
-			onClick={onOpen}
-			className={cn(
-				"mx-2 flex flex-col gap-0.5 rounded-sm px-4 py-1.5 outline-none transition-colors duration-100 ease-out hover:bg-muted/70 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:-outline-offset-2 aria-selected:item-highlight aria-selected:hover:bg-muted",
+	const link = {
+		id,
+		href: hitHref(hit),
+		role: "option",
+		"aria-selected": active,
+		tabIndex: -1,
+		"data-hit": name,
+		"data-active": active ? "" : undefined,
+		onClick: onOpen,
+	} as const;
+	const title = (
+		<>
+			{hit.title ?? <span className="text-muted-foreground">Untitled</span>}
+			{hit.heading === null ? null : (
+				<span className="text-muted-foreground" data-hit-heading="">
+					{" "}
+					› {hit.heading}
+				</span>
 			)}
+			{hit.kind === "comment" && hit.actor !== null ? (
+				<span className="text-muted-foreground"> · {hit.actor}</span>
+			) : null}
+		</>
+	);
+	const archived = hit.archived ? (
+		<span
+			className="flex shrink-0 items-center gap-1 text-muted-foreground text-xs"
+			data-hit-archived=""
+			title="Its project is archived: readable, never written"
 		>
-			<span className="flex min-w-0 items-center gap-3 text-sm">
-				{hit.kind === "issue" ? (
+			<Archive className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+			Archived
+		</span>
+	) : hit.kind === "document" && hit.archived_at !== null ? (
+		<span
+			className="flex shrink-0 items-center gap-1 text-muted-foreground text-xs"
+			data-hit-archived-document={hit.archived_at}
+			title={`This document was archived on ${hit.archived_at}: it stays where it is, readable and writable`}
+		>
+			<Archive className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+			Archived
+		</span>
+	) : null;
+	const snippet =
+		parts.length === 0 ? null : (
+			<span className="min-w-0 truncate text-muted-foreground text-xs" data-snippet="">
+				{parts.map((part, i) =>
+					part.marked ? (
+						// biome-ignore lint/suspicious/noArrayIndexKey: the parts of one snippet never move.
+						<mark key={i} className="rounded-[2px] bg-primary/25 font-semibold text-foreground">
+							{part.text}
+						</mark>
+					) : (
+						// biome-ignore lint/suspicious/noArrayIndexKey: the parts of one snippet never move.
+						<span key={i}>{part.text}</span>
+					),
+				)}
+			</span>
+		);
+	if (hit.kind === "issue") {
+		return (
+			<IssueRow
+				columns="found"
+				selected={active}
+				link={<a {...link} />}
+				icon={
 					<StatusIcon
 						status={hit.status}
 						state={
@@ -503,58 +555,39 @@ function HitRow({
 								: { label: hit.status_label, category: hit.status_category }
 						}
 					/>
-				) : hit.kind === "comment" ? (
-					<MessageSquare
+				}
+				id={name}
+				title={title}
+				{...(archived === null ? {} : { beside: archived })}
+				project={{ key: hit.project.key, name: projectName(hit.project) }}
+				{...(snippet === null ? {} : { below: snippet })}
+			/>
+		);
+	}
+	const Icon = hit.kind === "comment" ? MessageSquare : FileText;
+	return (
+		<a
+			{...link}
+			className="flex flex-col gap-0.5 border-b border-border/60 px-4 py-1.5 outline-none transition-colors duration-100 ease-out hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:-outline-offset-2 aria-selected:item-highlight aria-selected:hover:bg-muted"
+		>
+			<span className="flex min-w-0 items-center gap-3 text-sm">
+				<span className="flex w-4 shrink-0">
+					<Icon
 						className="size-3.5 shrink-0 text-muted-foreground"
 						strokeWidth={1.5}
-						aria-label="Comment"
+						aria-label={hit.kind === "comment" ? "Comment" : "Document"}
 					/>
-				) : (
-					<FileText
-						className="size-3.5 shrink-0 text-muted-foreground"
-						strokeWidth={1.5}
-						aria-label="Document"
-					/>
-				)}
+				</span>
 				<span
 					className={cn(
 						"shrink-0 font-mono text-muted-foreground text-xs tabular-nums",
-						hit.kind === "document" && "max-w-[50%] truncate",
+						hit.kind === "document" ? "max-w-[50%] truncate" : "min-w-20",
 					)}
 				>
 					{name}
 				</span>
-				<span className="min-w-0 flex-1 truncate">
-					{hit.title ?? <span className="text-muted-foreground">Untitled</span>}
-					{hit.heading === null ? null : (
-						<span className="text-muted-foreground" data-hit-heading="">
-							{" "}
-							› {hit.heading}
-						</span>
-					)}
-					{hit.kind === "comment" && hit.actor !== null ? (
-						<span className="text-muted-foreground"> · {hit.actor}</span>
-					) : null}
-				</span>
-				{hit.archived ? (
-					<span
-						className="flex shrink-0 items-center gap-1 text-muted-foreground text-xs"
-						data-hit-archived=""
-						title="Its project is archived: readable, never written"
-					>
-						<Archive className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-						Archived
-					</span>
-				) : hit.kind === "document" && hit.archived_at !== null ? (
-					<span
-						className="flex shrink-0 items-center gap-1 text-muted-foreground text-xs"
-						data-hit-archived-document={hit.archived_at}
-						title={`This document was archived on ${hit.archived_at}: it stays where it is, readable and writable`}
-					>
-						<Archive className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-						Archived
-					</span>
-				) : null}
+				<span className="min-w-0 flex-1 truncate">{title}</span>
+				{archived}
 				<span
 					className="shrink-0 font-mono text-muted-foreground text-xs"
 					title={projectName(hit.project)}
@@ -562,21 +595,7 @@ function HitRow({
 					{hit.project.key ?? projectName(hit.project)}
 				</span>
 			</span>
-			{parts.length === 0 ? null : (
-				<span className="truncate pl-[26px] text-muted-foreground text-xs" data-snippet="">
-					{parts.map((part, i) =>
-						part.marked ? (
-							// biome-ignore lint/suspicious/noArrayIndexKey: the parts of one snippet never move.
-							<mark key={i} className="rounded-[2px] bg-primary/25 font-semibold text-foreground">
-								{part.text}
-							</mark>
-						) : (
-							// biome-ignore lint/suspicious/noArrayIndexKey: the parts of one snippet never move.
-							<span key={i}>{part.text}</span>
-						),
-					)}
-				</span>
-			)}
+			{snippet === null ? null : <span className="flex min-w-0 pl-7">{snippet}</span>}
 		</a>
 	);
 }
@@ -597,10 +616,12 @@ function ScopeMenu({
 }): ReactElement {
 	return (
 		<Menu>
-			<MenuTrigger className="ml-auto flex h-7 items-center gap-1.5 rounded-sm border border-input bg-background px-2.5 text-sm outline-none transition-colors duration-100 hover:bg-muted focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-2 data-popup-open:bg-muted">
+			<MenuTrigger className="flex h-7 items-center gap-1.5 rounded-sm border border-input bg-background px-2.5 text-sm outline-none transition-colors duration-100 hover:bg-muted focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring focus-visible:outline-offset-2 data-popup-open:bg-muted">
 				<span className="sr-only">Search </span>
 				<span className="text-muted-foreground">In</span>{" "}
-				<span className="font-medium">{scope === null ? "All projects" : projectName(scope)}</span>
+				<span className="max-w-40 truncate font-medium">
+					{scope === null ? "All projects" : projectName(scope)}
+				</span>
 				<ChevronDown
 					className="size-4 text-muted-foreground"
 					strokeWidth={1.5}
@@ -630,7 +651,7 @@ function ScopeMenu({
 
 function Hint({ children, role }: { children: ReactNode; role?: "status" }): ReactElement {
 	return (
-		<p role={role} className="max-w-[72ch] px-6 py-6 text-muted-foreground text-sm">
+		<p role={role} className="max-w-[72ch] px-4 py-6 text-muted-foreground text-sm">
 			{children}
 		</p>
 	);
@@ -638,7 +659,7 @@ function Hint({ children, role }: { children: ReactNode; role?: "status" }): Rea
 
 function ResultsSkeleton(): ReactElement {
 	return (
-		<div aria-hidden="true" className="px-6 pt-4">
+		<div aria-hidden="true" className="px-4 pt-4">
 			{[0, 1, 2, 3, 4].map((row) => (
 				<div key={row} className="flex flex-col gap-2 py-2.5">
 					<div className="h-3 w-2/5 rounded-sm bg-muted" />

@@ -55,7 +55,7 @@ export function ExecutionPage({
 	const loading = useDelayed(query.isPending, 150);
 	const first = query.data?.pages[0];
 	const now = useNow(30_000);
-	const trail = ["Workspace", projectName(project), "Agents", first?.execution.id ?? ref];
+	const trail = [projectName(project), "Agents"];
 	if (query.isError) {
 		return (
 			<>

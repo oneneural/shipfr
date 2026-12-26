@@ -8,6 +8,9 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - Fixed: `shipfr issue note --set`, and `issue_section` over MCP, no longer delete the sections after one that holds a code block that is never closed. Such a write, and a note there, is refused with the line of the block, so you can close it first.
 - Fixed: criteria can't be hidden by the text above them. `shipfr issue create` with criteria, or in a project with a Definition of Done, refuses a body whose code block is never closed, and an import reports such an issue before it writes anything. `shipfr release changelog` closes a code block that a release's notes leave open, so the older releases stay readable.
 - Fixed: the board opened from another machine on your network does again what it does on your own: approve a plan or ask for changes, record evidence, withdraw a control, drag an issue or a milestone, link a branch or a pull request, save a view, search by kind and filter Activity. In 0.13.0-beta.5 these were refused there with "names a place on the machine ShipFR runs on". A program of yours that calls the API from another machine can send these fields again too ([what it may send](packages/service/docs/http-api.md#what-another-machine-may-send)).
+- An issue looks the same wherever the web app lists it: one row on Issues, Home, My work, Overview, search and a milestone's, epic's, cycle's and release's page. In a narrow window, or beside a wide issue pane, the row folds onto two lines, so you can read its title; before, titles were cut to a few letters or gone.
+- The web app shows where you are: a green bar marks the selected row and the current page in the sidebar. Text fields have a border you can see, and an issue with no assignee leaves the cell empty.
+- Every page of the web app has one header line in place of two, and a project's page starts with the project's name.
 
 ## 0.13.0-beta.5 (2026-12-26)
 

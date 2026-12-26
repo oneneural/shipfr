@@ -128,7 +128,7 @@ export function AppendHere({
 							void append();
 						}
 					}}
-					className="min-h-24 w-full resize-y rounded-sm border border-input bg-background px-2 py-1.5 font-mono text-[13px] leading-5 outline-none focus-visible:border-ring"
+					className="min-h-24 w-full resize-y rounded-sm border border-field bg-background px-2 py-1.5 font-mono text-[13px] leading-5 outline-none focus-visible:border-ring"
 				/>
 				{refusal === null ? null : (
 					<p role="alert" data-append-refusal="" className="text-destructive text-xs">

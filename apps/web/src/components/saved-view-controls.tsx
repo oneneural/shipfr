@@ -125,7 +125,7 @@ function NameDialog({
 						value={name}
 						maxLength={200}
 						onChange={(event) => setName(event.target.value)}
-						className="w-full rounded-sm border border-input bg-background px-2 py-1.5 text-sm outline-none focus-visible:border-ring"
+						className="w-full rounded-sm border border-field bg-background px-2 py-1.5 text-sm outline-none focus-visible:border-ring"
 					/>
 					{refusal === null ? null : <ViewRefusal said={refusal} />}
 					<div className="flex justify-end gap-2">
@@ -314,6 +314,7 @@ export function SavedViewActions({
 				<>
 					<Button
 						size="sm"
+						data-header-wrap=""
 						data-view-save-changes=""
 						disabled={saving}
 						onClick={() => void saveChanges()}
@@ -329,7 +330,7 @@ export function SavedViewActions({
 				</>
 			) : null}
 			{refusal === null ? null : (
-				<div className="flex basis-full items-center gap-2">
+				<div data-header-wrap="" className="flex basis-full items-center gap-2">
 					<ViewRefusal said={refusal} />
 					{stale ? (
 						<Button

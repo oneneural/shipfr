@@ -12,13 +12,13 @@ import { type ReactElement, useEffect, useId, useMemo, useRef, useState } from "
 import { milestoneQuery, milestonesQuery } from "../api.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
 import { EmptyState } from "../components/empty-state.tsx";
+import { PLAN_ROWS, PlanIssueRow } from "../components/issue-row.tsx";
 import { type HintSpec, KeyHints } from "../components/key-hints.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { CurrentMark, MilestoneIcon } from "../components/milestone-mark.tsx";
 import { MilestoneMoveMenu } from "../components/milestone-move-menu.tsx";
 import { MilestoneProgressBar } from "../components/milestone-progress.tsx";
 import { OrderNotice } from "../components/order-notice.tsx";
-import { PriorityIcon } from "../components/priority-icon.tsx";
 import { Problems } from "../components/problems.tsx";
 import { DropLine, dropLine, useRowDrag } from "../components/row-drag.tsx";
 import { StatusIcon } from "../components/status-icon.tsx";
@@ -83,11 +83,15 @@ function MilestoneList({ project }: { project: ProjectSummary }): ReactElement {
 	const milestones = list.data?.milestones;
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
-			<ViewHeader trail={[name, "Milestones"]} title="Milestones">
-				{milestones === undefined ? null : (
-					<span className="text-muted-foreground text-sm tabular-nums">{milestones.length}</span>
-				)}
-			</ViewHeader>
+			<ViewHeader
+				trail={[name]}
+				title="Milestones"
+				note={
+					milestones === undefined ? null : (
+						<span className="text-muted-foreground text-sm tabular-nums">{milestones.length}</span>
+					)
+				}
+			/>
 			{list.isError ? (
 				<div role="alert" className="px-6 py-6">
 					<p className="font-medium">ShipFR couldn't list the milestones of {name}.</p>
@@ -499,29 +503,21 @@ function MilestonePage({
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
-			<div className="flex h-12 shrink-0 items-center border-b px-6">
-				<nav aria-label="Breadcrumb" className="min-w-0">
-					<ol className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-sm">
-						<li>{name}</li>
-						<li className="flex items-center gap-1.5">
-							<span aria-hidden="true">/</span>
-							<Link
-								to="/projects/$ref/milestones"
-								params={{ ref }}
-								className="rounded-sm transition-colors duration-100 ease-out hover:text-foreground"
-							>
-								Milestones
-							</Link>
-						</li>
-						<li className="flex min-w-0 items-center gap-1.5">
-							<span aria-hidden="true">/</span>
-							<span aria-current="page" className="truncate font-mono text-[13px] text-foreground">
-								{heading}
-							</span>
-						</li>
-					</ol>
-				</nav>
-			</div>
+			<ViewHeader
+				heading={false}
+				trail={[
+					name,
+					<Link
+						key="milestones"
+						to="/projects/$ref/milestones"
+						params={{ ref }}
+						className="rounded-sm transition-colors duration-100 ease-out hover:text-foreground"
+					>
+						Milestones
+					</Link>,
+				]}
+				title={heading}
+			/>
 			<div className="min-h-0 flex-1 overflow-y-auto">
 				{gone ? (
 					<p className="px-8 py-6 text-muted-foreground">
@@ -644,10 +640,10 @@ function MilestoneContent({
 										{group.issues.length}
 									</span>
 								</h2>
-								<ul>
+								<ul className={PLAN_ROWS}>
 									{group.issues.map((issue) => (
 										<li key={issue.file}>
-											<IssueLine issue={issue} project={project} />
+											<PlanIssueRow issue={issue} project={project} data="data-milestone-issue" />
 										</li>
 									))}
 								</ul>
@@ -663,36 +659,5 @@ function MilestoneContent({
 				</p>
 			)}
 		</article>
-	);
-}
-
-/** An issue of the milestone: status, ID, title, priority and assignee, opening the issue's page. */
-function IssueLine({ issue, project }: { issue: IssueSummary; project: string }): ReactElement {
-	const content = (
-		<>
-			<StatusIcon status={issue.status} blocked={issue.blocked} />
-			<span className="truncate font-mono text-muted-foreground text-xs">{issue.id ?? "-"}</span>
-			<span className={cn("truncate", issue.title === null && "text-muted-foreground")}>
-				{issue.title ?? fileName(issue.file)}
-			</span>
-			<PriorityIcon priority={issue.priority} />
-			<span className={cn("truncate text-xs", issue.assignee === null && "text-muted-foreground")}>
-				{issue.assignee ?? "Unassigned"}
-			</span>
-		</>
-	);
-	const grid =
-		"grid h-9 grid-cols-[16px_88px_minmax(0,1fr)_16px_104px] items-center gap-x-3 rounded-sm border-b border-border/60 px-2 text-sm";
-	const target = issue.id ?? issue.uid;
-	if (target === null) return <div className={grid}>{content}</div>;
-	return (
-		<Link
-			to="/projects/$ref/issues/$issue"
-			params={{ ref: project, issue: target }}
-			data-milestone-issue={target}
-			className={cn(grid, "transition-colors duration-100 ease-out hover:bg-muted/60")}
-		>
-			{content}
-		</Link>
 	);
 }

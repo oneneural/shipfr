@@ -93,14 +93,9 @@ export function ActivityView({
 	return (
 		<>
 			<ViewHeader
-				trail={
-					project === null
-						? ["Workspace", "Activity"]
-						: ["Workspace", projectName(project), "Activity"]
-				}
+				trail={[project === null ? "Workspace" : projectName(project)]}
 				title={<span data-view-title="">Activity</span>}
 			>
-				<div className="flex-1" />
 				<Filters project={project} projects={projects} params={params} names={names} />
 			</ViewHeader>
 			<div className="min-h-0 flex-1 overflow-y-auto px-6 pt-4 pb-8" data-activity-view="">
@@ -200,7 +195,7 @@ export function ActivityView({
 }
 
 const CONTROL =
-	"h-7 rounded-sm border bg-background px-2 text-sm outline-none focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 focus-visible:outline-solid";
+	"h-7 rounded-sm border border-field bg-background px-2 text-sm outline-none focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 focus-visible:outline-solid";
 
 /** The project (which page), the person or agent, and the kind; the last two are the URL's search values. */
 function Filters({
@@ -239,7 +234,7 @@ function Filters({
 				<span className="sr-only @min-[640px]/header:not-sr-only">Project</span>
 				<select
 					data-activity-project=""
-					className={CONTROL}
+					className={cn(CONTROL, "max-w-44")}
 					value={project === null ? "" : project.uid}
 					onChange={(event) => {
 						const chosen = projects.find((each) => each.uid === event.target.value);
