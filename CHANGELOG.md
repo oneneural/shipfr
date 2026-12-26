@@ -26,6 +26,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - Fixed: on Windows ShipFR starts Git, and a browser named in `BROWSER`, only from a folder on your `PATH`. A `git.exe` at the root of the project's drive could run in its place.
 - Fixed: on Windows, what you save in your editor while ShipFR writes the same file is kept. ShipFR waits up to a second for a program that has the file open, and then wrote over what you had saved meanwhile. The edit now ends in a conflict, and a removal, a move or an undone import leaves the file as you saved it.
 - Fixed: a new issue or document can always be edited. If a virus scanner had the new file open as it was made on Windows, or ShipFR was killed at that moment, every later edit could fail with "has 2 hard links". ShipFR now waits for the program, and the next edit of a file left that way repairs it. A hard link you made yourself is still left alone, and the error says how to find it.
+- Fixed: `shipfr` and `shipfr mcp start` always call the ShipFR service on your machine directly, never through a proxy. Where Node was set to use your company's proxy, issue text and the service's token went to it, and commands failed while the service ran. Update if you use ShipFR behind a proxy.
 
 ## 0.13.0-beta.4 (2026-12-26)
 

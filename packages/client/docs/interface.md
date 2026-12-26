@@ -4,7 +4,7 @@ What `@shipfr/client` exports.
 
 - `createServiceClient({ address, token?, fetch?, timeoutMs? })`: a `ServiceClient`, every `ShipfrApi` method plus `status()`, `webKey()` (the web app's sealing key, [ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#the-browsers-private-preferences-are-sealed-call-3)) and `stop()`.
   With a token it sends `Authorization: Bearer`; without one (the web app, `address: ""` for its own origin) it sends none, and the service answers it only on the browser's routes, from its own pages ([ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)).
-  It calls `fetch` as a plain function, as a browser requires.
+  It calls `fetch` as a plain function, as a browser requires. The default is the global one, which is the web app's; a program on Node gives one that asks no proxy, since Node's global `fetch` may use the environment's (`apps/shipfr/src/local-client.ts`).
   Every request, and the event stream, says the API version the client was written for: `ShipFR-API-Version: 1.1` (`API_VERSION` in `@shipfr/contracts`). A service that doesn't serve it answers `api.version_unsupported` (422) without running the request ([versions](../../service/docs/http-api.md#versions)).
   `status()` and `stop()` say none, so a newer `shipfr` still sees a service from before an upgrade and stops it.
   Each sends its input to its route ([the HTTP API](../../service/docs/http-api.md)) and returns the service's `Outcome` unchanged.

@@ -1,6 +1,8 @@
 import { Socket } from "node:net";
 import { afterEach, describe, expect, it, vi } from "vitest";
+import { DEAD_PORT } from "../../../test/ports.ts";
 import { main } from "../src/compose.ts";
+import { localFetch } from "../src/local-client.ts";
 import { machine, snapshot, VERSION } from "./harness.ts";
 
 // `shipfr feedback` (SHIP-366) from a project's folder, as bin.ts runs it: the link names the ShipFR, OS and Node
@@ -65,5 +67,8 @@ describe("shipfr feedback", () => {
 		for (const privateValue of [m.root, "atlas", "ATL", "dana"]) {
 			expect(url).not.toContain(privateValue);
 		}
+		// The watch on sockets does see this app's own way to its service, had feedback used it.
+		await expect(localFetch(`http://127.0.0.1:${DEAD_PORT}/`)).rejects.toThrow("opened a socket");
+		expect(connected).toHaveBeenCalledOnce();
 	});
 });

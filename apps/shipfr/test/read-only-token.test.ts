@@ -1,3 +1,5 @@
+import { subscribe, unsubscribe } from "node:diagnostics_channel";
+import type { ClientRequest } from "node:http";
 import { PassThrough } from "node:stream";
 import { SERVICE_STATUS_ROUTE } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
@@ -9,7 +11,8 @@ import { bin, portTaken, serviceFiles, until } from "./service-harness.ts";
 
 // ADR 0035: a read-only CLI or MCP session sends the service its read token and never its token, on every request:
 // the calls, the checks that a service it starts answers, `service status`, `service start` and `open`. Each runs in
-// this process, so every request it sends goes through this file's `fetch`, which notes the credential each carries.
+// this process, so every request it sends, over node:http (src/local-client.ts) or a `fetch`, is noted here with the
+// credential it carries.
 
 type M = ReturnType<typeof machine>;
 
@@ -22,6 +25,16 @@ interface Sent {
 async function recorded(run: () => Promise<void>): Promise<readonly Sent[]> {
 	const real = globalThis.fetch;
 	const sent: Sent[] = [];
+	const overHttp = (message: unknown): void => {
+		const { request } = message as { request: ClientRequest };
+		const authorization = request.getHeader("authorization");
+		const { pathname } = new URL(request.path, "http://127.0.0.1");
+		sent.push({
+			path: pathname,
+			authorization: authorization === undefined ? null : String(authorization),
+		});
+	};
+	subscribe("http.client.request.start", overHttp);
 	globalThis.fetch = ((input: string | URL | Request, init?: RequestInit) => {
 		const url = input instanceof Request ? input.url : String(input);
 		const headers = new Headers(input instanceof Request ? input.headers : init?.headers);
@@ -31,6 +44,7 @@ async function recorded(run: () => Promise<void>): Promise<readonly Sent[]> {
 	try {
 		await run();
 	} finally {
+		unsubscribe("http.client.request.start", overHttp);
 		globalThis.fetch = real;
 	}
 	return sent;

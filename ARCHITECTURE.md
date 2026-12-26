@@ -72,7 +72,7 @@ shipfr/
 │   ├── core/       every rule, over ports
 │   ├── store/      files, locks, atomic writes, the write journal, node:sqlite index and runtime store
 │   ├── service/    the local service on Hono: HTTP API, token, browser checks, event stream, web assets
-│   ├── client/     ShipfrApi over fetch, and the event subscription
+│   ├── client/     ShipfrApi over a fetch it is given, and the event subscription
 │   ├── mcp/        the MCP server's tools over ShipfrApi
 │   └── cli/        commands on Commander, human output, --json and exit codes
 ├── docs/adr/       architecture decision records

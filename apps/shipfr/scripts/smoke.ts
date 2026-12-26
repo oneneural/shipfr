@@ -28,7 +28,7 @@ import {
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
-import { connect } from "node:net";
+import { type AddressInfo, connect, createServer } from "node:net";
 import { tmpdir } from "node:os";
 import { basename, delimiter, dirname, join, relative, sep } from "node:path";
 import process from "node:process";
@@ -476,9 +476,13 @@ function cmdShim(args: readonly string[], cwd: string): Run {
 }
 
 /** Runs `shipfr` without waiting for it, so several can run at once. */
-function shipfrAsync(args: readonly string[], cwd: string): Promise<Run> {
+function shipfrAsync(
+	args: readonly string[],
+	cwd: string,
+	env: Record<string, string> = shipfrEnv,
+): Promise<Run> {
 	return new Promise((done) => {
-		const child = spawn(launcher().file, [...launcher().args, ...args], { cwd, env: shipfrEnv });
+		const child = spawn(launcher().file, [...launcher().args, ...args], { cwd, env });
 		let stdout = "";
 		let stderr = "";
 		child.stdout.setEncoding("utf8").on("data", (chunk: string) => {
@@ -2294,11 +2298,42 @@ try {
 		"doctor runs in the CLI's process beside the service, finding the project and the service",
 		doctorRun,
 	);
-	// The event stream: an edit through the service arrives as one event, and the stop ends the stream.
 	const evRecord = JSON.parse(readFileSync(join(serviceFolder, "service.json"), "utf8")) as {
 		address: string;
 		token: string;
 	};
+	// A call to the service goes straight to it when Node is told to use the environment's proxy (SHIP-513).
+	let proxied = 0;
+	const standIn = createServer((socket) => {
+		proxied += 1;
+		socket.resume(); // Read to its end, or the socket stays open and so does the stand-in.
+		socket.on("error", () => undefined).end("HTTP/1.1 502 Bad Gateway\r\n\r\n");
+	});
+	await new Promise<void>((done) => standIn.listen(0, "127.0.0.1", done));
+	const proxy = `http://127.0.0.1:${(standIn.address() as AddressInfo).port}`;
+	for (const proxyEnv of [
+		{ NODE_USE_ENV_PROXY: "1", HTTP_PROXY: proxy, HTTPS_PROXY: proxy, ALL_PROXY: proxy },
+		{ NODE_USE_ENV_PROXY: "1", http_proxy: proxy, no_proxy: "example.com" },
+		{ NODE_OPTIONS: "--use-env-proxy", HTTP_PROXY: proxy },
+	]) {
+		// First that the stand-in sees a call which does go there: Node's own fetch, told to use it the same way.
+		const seen = await new Promise<number>((done) => {
+			const script = `fetch("${evRecord.address}/").catch(() => {}).finally(() => process.exit())`;
+			const env = { ...shipfrEnv, ...proxyEnv };
+			spawn(process.execPath, ["-e", script], { env, stdio: "ignore" }).on("close", () =>
+				done(proxied),
+			);
+		});
+		proxied = 0;
+		const run = await shipfrAsync(["issue", "list", "--json"], work, { ...shipfrEnv, ...proxyEnv });
+		check(
+			seen > 0 && run.code === 0 && envelopeOf(run)?.ok === true && proxied === 0,
+			`a command reaches the service, and nothing the proxy that ${Object.keys(proxyEnv).join(", ")} name`,
+			run,
+		);
+	}
+	await new Promise((done) => standIn.close(done));
+	// The event stream: an edit through the service arrives as one event, and the stop ends the stream.
 	const evStream = await fetch(`${evRecord.address}/v1/events`, {
 		headers: { authorization: `Bearer ${evRecord.token}` },
 	});

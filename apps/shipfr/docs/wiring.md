@@ -60,6 +60,10 @@ Tests can also pass:
 - `service: "off"`, to run in-process while a service runs;
 - `watch`, for the service's watching: a folder watcher that fails, a hold inside each reconcile's lock, a sweep interval.
 
+### `src/local-client.ts`
+
+Every client this app makes for the local service: `createLocalClient`, over a `fetch` of its own on `node:http` whose agent asks no proxy, whatever the environment and Node's options say ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.md#2026-12-26-calls-to-the-service-never-go-through-a-proxy-ship-513)). It keeps its connections for the next call. A test fails on another source file here that calls the service its own way.
+
 ### `src/routed-api.ts`
 
 The `ShipfrApi` the CLI gets.

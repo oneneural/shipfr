@@ -1,7 +1,8 @@
-import { closedUnanswered, createServiceClient, neverSent } from "@shipfr/client";
+import { closedUnanswered, neverSent } from "@shipfr/client";
 import { API_VERSION, type Diagnostic, type Outcome, type ShipfrApi } from "@shipfr/contracts";
 import { sharedApiVersion } from "@shipfr/core";
 import { type ServiceFiles, stoppedCleanly } from "@shipfr/store";
+import { createLocalClient } from "./local-client.ts";
 import {
 	fitOf,
 	lacks,
@@ -205,7 +206,7 @@ async function discover(
 		return { kind: "in-process" };
 	}
 	const clientOf = (apiVersion?: string) =>
-		createServiceClient({
+		createLocalClient({
 			address: record.address,
 			token: record.token,
 			...(apiVersion === undefined ? {} : { apiVersion }),
