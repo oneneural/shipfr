@@ -564,6 +564,7 @@ export type {
 	BacklogImportReport,
 	BacklogImportResult,
 	BacklogImportSource,
+	BacklogSkippedEntry,
 	ImportBacklogInput,
 	ImportCheckCount,
 	ImportCheckKind,

@@ -30,6 +30,13 @@ shipfr import backlog-md backlog --verify
 - `--apply` imports once, all or nothing, with the source revision the dry run printed.
 - `--verify` checks both levels: the project against the plan, and the source as read.
 
+Your open, finished, archived and draft tasks, milestones, documents and decisions all come in.
+A finished task that Backlog.md moved to `completed/` becomes an issue with the status it has there, and an archived one is Canceled.
+
+What the import doesn't read, such as pictures, your own notes or `archive/docs/`, is listed under **Not read** in every step.
+While that holds a Markdown file, `--verify` finds a difference, so it never says that nothing was lost when something was left out.
+Move a document you want from `archive/docs/` to `docs/` before the import, and keep the rest before you delete the old folder.
+
 `import backlog` still works as an alias.
 Into a project you already use, the import adds records only: a taken ID gets the project's next number, nothing is written over, and `--apply` also takes the `--plan-revision` the dry run prints ([Import into a project in use](#import-into-a-project-in-use)).
 The import runs on ADR 0019's pipeline: a reader turns the folder into bundle records, then one shared planner, apply and check take them ([core's import notes](https://github.com/oneneural/shipfr/blob/main/packages/core/docs/import.md)).

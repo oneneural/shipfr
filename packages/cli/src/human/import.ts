@@ -3,6 +3,7 @@ import type {
 	BacklogImportCheck,
 	BacklogImportReport,
 	BacklogImportResult,
+	BacklogSkippedEntry,
 	BundleCheck,
 	BundleImportApplied,
 	BundleImportCheck,
@@ -60,6 +61,7 @@ const KIND_LABEL: Readonly<Record<ImportCountKind | ImportCheckKind | "workflow"
 	workflow: "workflow",
 	config: "config",
 	origin: "origin",
+	file: "file",
 };
 
 /** What differs between the importers in what they print: the source's name and rows, and the command to run again. */
@@ -80,6 +82,8 @@ interface ImportView {
 	readonly imported: (total: (...kinds: ImportCountKind[]) => number) => string;
 	/** The check's sentence when nothing differs. */
 	readonly equal: string;
+	/** What the source holds that the import doesn't read, each with why (Backlog.md's; a file reader has its own row). */
+	readonly unread: readonly BacklogSkippedEntry[];
 	/** The command that runs a mode again for the same source and project, from any folder. */
 	readonly again: (flags: string) => string;
 }
@@ -108,6 +112,8 @@ function backlogView(result: BacklogImportResult, ctx: HumanContext, config = fa
 		imported: (total) =>
 			`${count(total("task", "archived_task", "draft"), "issue")}, ${count(total("milestone", "archived_milestone"), "milestone")}, ${count(total("document"), "document")}, ${count(total("decision"), "decision")}`,
 		equal: "every task, milestone, document and decision maps back to its source.",
+		// A service that predates the list sends none.
+		unread: result.source.skipped ?? [],
 		again: (flags) => again(result, flags, ctx),
 	};
 }
@@ -158,6 +164,7 @@ function bundleView(
 			reader === "bundle"
 				? "every issue, milestone, document and comment is what the import makes of the bundle."
 				: `every issue and milestone is what the import makes of ${sourceName(reader)}.`,
+		unread: [],
 		again: (flags) => {
 			const name = config === null ? "" : config.path.slice(config.path.lastIndexOf("/") + 1, -3);
 			return `shipfr import ${reader} ${commandPath(source.path, ctx.home)} --project ${projectWord(result.project, ctx)}${name === source.name || name === "" ? "" : ` --name ${shWord(name)}`} ${flags}`;
@@ -288,6 +295,40 @@ function projectWord(
 	return project.key === null ? commandPath(project.path, ctx.home) : shWord(project.key);
 }
 
+/** What the source holds that wasn't read: each entry, how much it holds and why; nothing when all of it was. */
+function unreadLines(view: ImportView, ctx: HumanContext): string[] {
+	const { style } = ctx;
+	if (view.unread.length === 0) return [];
+	return [
+		"",
+		style.bold(`Not read (${entries(view.unread.length)}): nothing of these is imported`),
+		...columns([
+			["ENTRY", "FILES", "MARKDOWN", "WHY"],
+			...view.unread.map((entry) => [
+				entry.path,
+				entry.files === null ? "?" : String(entry.files),
+				entry.markdown === null ? "?" : String(entry.markdown),
+				entry.reason,
+			]),
+		]).map((line, i) => `  ${i === 0 ? style.dim(line) : style.warning(line)}`),
+	];
+}
+
+function entries(n: number): string {
+	return count(n, "entry", "entries");
+}
+
+/** The last word on what was left out, so that nobody deletes the source for a list further up. */
+function unreadNote(view: ImportView, ctx: HumanContext): string[] {
+	const n = view.unread.length;
+	if (n === 0) return [];
+	return [
+		ctx.style.warning(
+			`${entries(n)} of the source ${n === 1 ? "was" : "were"} not imported (Not read, above): keep what you need of ${n === 1 ? "it" : "them"} before you delete the source.`,
+		),
+	];
+}
+
 /** `--apply`: what was written, and how to check it. */
 function importApplied(
 	applied: BacklogImportApplied | BundleImportApplied,
@@ -325,7 +366,9 @@ function importApplied(
 			],
 			style,
 		),
+		...unreadLines(view, ctx),
 		"",
+		...unreadNote(view, ctx),
 		`Check that nothing was lost: ${view.again("--verify")}`,
 	];
 	return `${lines.join("\n")}\n`;
@@ -404,6 +447,7 @@ function importCheck(
 			]).map((line, i) => `  ${i === 0 ? style.dim(line) : line}`),
 		);
 	}
+	lines.push(...unreadLines(view, ctx));
 	const lossy = "lossy" in check ? (check.lossy ?? []) : [];
 	for (const item of lossy) {
 		lines.push(
@@ -420,6 +464,7 @@ function importCheck(
 			: style.error(
 					`${count(check.differences.length, "difference")}: each names the record, the field and both values.`,
 				),
+		...unreadNote(view, ctx),
 	);
 	return `${lines.join("\n")}\n`;
 }
@@ -516,6 +561,7 @@ function importReport(
 					`  ${l.item.padEnd(18)} ${count(l.records, "record").padEnd(12)} ${l.message}${l.values === undefined ? "" : ` (${l.values.join(", ")})`}`,
 			),
 		),
+		...unreadLines(view, ctx),
 		...(inUse
 			? section(
 					"IDs (kept, or the project's next)",
@@ -580,6 +626,7 @@ function importReport(
 			),
 		),
 		"",
+		...unreadNote(view, ctx),
 		...(report.valid
 			? [
 					style.ok("Every planned record passes ShipFR's checks."),

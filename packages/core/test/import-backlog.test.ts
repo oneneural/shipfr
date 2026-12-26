@@ -9,6 +9,7 @@ import {
 	type ShipfrError,
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
+import { kindOf } from "../src/backlog-source.ts";
 import { planImport } from "../src/import-backlog.ts";
 import { type BacklogFile, createShipfr } from "../src/index.ts";
 import {
@@ -1241,5 +1242,104 @@ describe("Backlog.md 1.57 folders", () => {
 			["SHIP-1", "priority"],
 			["SHIP-5", "body"],
 		]);
+	});
+});
+
+// SHIP-582: a project imported by a version that didn't read `completed/`, whose recorded revision has no `completed/`.
+describe("the check of an import that left completed/ out", () => {
+	const checkOf = (refused: ShipfrError): BacklogImportCheck =>
+		refused.details?.report as BacklogImportCheck;
+	const source = {
+		"config.yml": CONFIG,
+		"tasks/ship-3 - Ship.md": task("SHIP-3", ["dependencies: [SHIP-1]"]),
+		"tasks/ship-4 - Other.md": task("SHIP-4"),
+	};
+	const completed = {
+		"completed/ship-1 - Pay.md": task("SHIP-1"),
+		"completed/ship-2 - Choose.md": task("SHIP-2"),
+	};
+	const files = (texts: Record<string, string>): BacklogFile[] =>
+		Object.entries(texts).map(([path, text]) => ({
+			path,
+			bytes: encoder.encode(text),
+			modifiedAt: MTIME,
+		}));
+
+	it("names each task left out, and doesn't say that the source changed", async () => {
+		// Imported as that version did: from the folder without what it didn't read.
+		const { api, backlog } = setup(source);
+		const revision = value(await run(api)).source.revision;
+		value(
+			await api.importBacklog({
+				scope: { cwd: ROOT },
+				folder: SOURCE,
+				mode: "apply",
+				source_revision: revision,
+			}),
+		);
+		backlog.folders.set(SOURCE, files({ ...source, ...completed }));
+		const refused = error(
+			await api.importBacklog({ scope: { cwd: ROOT }, folder: SOURCE, mode: "verify" }),
+		);
+		expect(refused.code).toBe("import.differences");
+		const { differences } = checkOf(refused);
+		expect(differences.map((d) => d.field)).not.toContain("source_revision");
+		expect(
+			differences.filter((d) => d.field === "record").map((d) => [d.record, d.source]),
+		).toStrictEqual([
+			["SHIP-1", "completed/ship-1 - Pay.md"],
+			["SHIP-2", "completed/ship-2 - Choose.md"],
+		]);
+		// The link the import couldn't make then is named too, on the issue that lacks it.
+		expect(differences.filter((d) => d.record === "SHIP-3").map((d) => d.field)).toStrictEqual([
+			"blocked_by",
+			"extensions.backlog.dependencies",
+		]);
+		expect(differences.filter((d) => d.record === "SHIP-4")).toStrictEqual([]);
+
+		// A source changed in any other way is still said to have.
+		backlog.folders.set(
+			SOURCE,
+			files({ ...source, ...completed, "tasks/ship-4 - Other.md": task("SHIP-4", ["type: bug"]) }),
+		);
+		const changed = checkOf(
+			error(await api.importBacklog({ scope: { cwd: ROOT }, folder: SOURCE, mode: "verify" })),
+		);
+		expect(changed.differences.map((d) => d.field)).toContain("source_revision");
+	});
+
+	it("can't find nothing lost while the folder holds Markdown it didn't read, or may", async () => {
+		const { api, backlog } = setup({
+			"config.yml": CONFIG,
+			"tasks/ship-4 - Other.md": task("SHIP-4"),
+		});
+		value(
+			await api.importBacklog({
+				scope: { cwd: ROOT },
+				folder: SOURCE,
+				mode: "apply",
+				source_revision: value(await run(api)).source.revision,
+			}),
+		);
+		const verify = () =>
+			api.importBacklog({ scope: { cwd: ROOT }, folder: SOURCE, mode: "verify" });
+		backlog.unread = [{ path: "plan.png", reason: "why", files: 1, markdown: 0 }];
+		expect((value(await verify()) as BacklogImportCheck).source.skipped).toStrictEqual(
+			backlog.unread,
+		);
+		for (const markdown of [1, null]) {
+			backlog.unread = [{ path: "notes/", reason: "why", files: markdown, markdown }];
+			const { differences } = checkOf(error(await verify()));
+			expect(differences.map((d) => [d.kind, d.source])).toStrictEqual([["file", "notes/"]]);
+		}
+	});
+});
+
+describe("kindOf", () => {
+	it("knows a folder of records by its own path, so one that can't be read refuses the import", () => {
+		expect(
+			["tasks", "completed", "archive/tasks", "docs", "docs/guides"].map(kindOf),
+		).toStrictEqual(["task", "task", "archived_task", "document", "document"]);
+		expect(["archive", "assets", "README.md"].map(kindOf)).toStrictEqual([null, null, null]);
 	});
 });

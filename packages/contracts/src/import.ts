@@ -52,6 +52,22 @@ export interface ImportSourceSummary {
 	readonly revision: string;
 	/** How many files were read. */
 	readonly files: number;
+	/**
+	 * What the folder holds that the import doesn't read, by path (SHIP-582): nothing of it is imported. Absent only in
+	 * the answer of a service that predates it.
+	 */
+	readonly skipped?: readonly BacklogSkippedEntry[];
+}
+
+/** A file or folder of a Backlog.md folder the import doesn't read, relative to the source folder, and why. */
+export interface BacklogSkippedEntry {
+	/** A folder's path ends in `/`; it stands for everything under it. */
+	readonly path: string;
+	readonly reason: string;
+	/** How many files it holds; 1 for a file. Null when that can't be told (a link to a folder, one that can't be read). */
+	readonly files: number | null;
+	/** How many of them are Markdown (`.md` or `.markdown`, in any case); null when that can't be told. */
+	readonly markdown: number | null;
 }
 
 /**
@@ -89,8 +105,11 @@ export interface BacklogImportApplied {
  */
 export type ImportCheckLevel = "bundle" | "source";
 
-/** What one compared item is: a source record, the descriptor's settings, or the origin. */
-export type ImportCheckKind = ImportRecordKind | "config" | "origin";
+/**
+ * What one compared item is: a source record, the descriptor's settings, the origin, or a `file` or folder of the source
+ * that holds Markdown and isn't read (SHIP-582).
+ */
+export type ImportCheckKind = ImportRecordKind | "config" | "origin" | "file";
 
 /**
  * One difference `--verify` found. At level `bundle`, between what the import makes of a bundle record and the
@@ -102,7 +121,7 @@ export interface ImportDifference {
 	/** Which level of the check found it (ADR 0019): `bundle` (the project against the bundle) or `source`. */
 	readonly level: ImportCheckLevel;
 	readonly kind: ImportCheckKind;
-	/** The record's Backlog.md ID; null for the origin and settings. */
+	/** The record's Backlog.md ID; for a `file`, its path; null for the origin and settings. */
 	readonly record: string | null;
 	/** The source file, relative to the source folder; null when the record is only in the project. */
 	readonly source: string | null;
@@ -195,6 +214,8 @@ export type ImportLossyItem =
 	| "document_type"
 	/** An archived task becomes Canceled (or an archived milestone done), flagged in the extension. */
 	| "archived"
+	/** A task of `completed/` keeps its own status; the folder it was in is not kept (SHIP-582). */
+	| "completed"
 	/** A draft becomes Backlog, flagged in the extension. */
 	| "draft"
 	/** Config settings with no meaning in ShipFR, which are not kept. */

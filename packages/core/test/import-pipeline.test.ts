@@ -287,6 +287,7 @@ describe("the backlog-md reader", () => {
 			folder: "/work/backlog",
 			revision: `sha256:${"1".repeat(64)}`,
 			files: source.length,
+			skipped: [],
 			configPath: "config.yml",
 			config: config.config,
 			records,

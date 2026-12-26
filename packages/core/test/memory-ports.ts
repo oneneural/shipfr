@@ -2,6 +2,7 @@ import { createHash, createHmac } from "node:crypto";
 import { posix } from "node:path";
 import {
 	type AgentProfile,
+	type BacklogSkippedEntry,
 	type Change,
 	DEFAULT_LIMITS,
 	type EditIssueInput,
@@ -3472,12 +3473,21 @@ export class MemoryIndex implements SearchIndex {
 	}
 }
 
+const revisionOfFiles = (files: readonly BacklogFile[]): string =>
+	revisionOf(
+		encoder.encode(
+			files.map((file) => `${file.path}\n${new TextDecoder().decode(file.bytes)}`).join("\0"),
+		),
+	);
+
 /**
  * Backlog.md folders in memory, by the path given (relative paths resolved against the base with `/`). Counts reads,
  * so a test can tell a folder was read, and never changes a file.
  */
 export class MemoryBacklog implements BacklogReader {
 	readonly folders = new Map<string, BacklogFile[]>();
+	/** What every folder says it holds and doesn't read. */
+	unread: BacklogSkippedEntry[] = [];
 	reads = 0;
 
 	async readBacklogFolder(base: string, path: string): Promise<BacklogFolderRead> {
@@ -3499,12 +3509,12 @@ export class MemoryBacklog implements BacklogReader {
 			config: beside ? "../backlog.config.yml" : "config.yml",
 			files: sorted,
 			skipped: [],
+			unread: this.unread,
+			revisionWithoutCompleted: sorted.some((file) => file.path.startsWith("completed/"))
+				? revisionOfFiles(sorted.filter((file) => !file.path.startsWith("completed/")))
+				: null,
 			// A SHA-256 over every path and its bytes, as the store's is (not the same bytes hashed).
-			revision: revisionOf(
-				encoder.encode(
-					sorted.map((file) => `${file.path}\n${new TextDecoder().decode(file.bytes)}`).join("\0"),
-				),
-			),
+			revision: revisionOfFiles(sorted),
 		};
 	}
 }

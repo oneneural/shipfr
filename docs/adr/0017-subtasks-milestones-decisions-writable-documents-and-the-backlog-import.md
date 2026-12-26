@@ -896,3 +896,14 @@ The entry `<date> <who>: <text>` above took the start of its line from the text.
 - **A new issue's criteria** and an imported issue's are refused the same way when the body given would hide them.
 
 The file format is unchanged: an entry is free Markdown, and nothing reads its date line. The rules as built: [packages/core/docs/sections.md](../../packages/core/docs/sections.md).
+
+## 2026-12-26: Finished tasks, and what the import doesn't read (SHIP-582)
+
+The mapping above left out one folder of tasks and said nothing of what it didn't read, so a check could find no difference while records were missing. As built since:
+
+- **`completed/` is read,** in `tasks/`'s way. Backlog.md moves a task of its last status there (`task archive`, `cleanup`) without changing the file. Each becomes an issue with its own status, dates, fields and links; it is not Canceled, as an archived one is, and nothing is flagged in the extension. The folder is a lossy item, `completed`, which names each of its tasks that is not finished by its status.
+- **One ID in `tasks/` and `completed/`** refuses both records (`import.duplicate_id`), naming the other file.
+- **Whatever else the folder holds is named** in `source.skipped` of the dry run, the import and the check, with why and how many Markdown files it holds. That includes `archive/docs/` and `archive/decisions/`, which Backlog.md 2 writes and this mapping has no place for: move a file of theirs to `docs/` or `decisions/` to import it.
+- **Zero differences still prove that nothing was lost:** each entry left out that holds Markdown, or may, is a difference of the check (`kind` `file`).
+- **A record whose name ends in `.MD`** is read as one, in any folder.
+- **The source's revision** covers `completed/`, so a folder with files there has another revision than before; one without keeps its revision. The check takes the revision without `completed/` for the same source, so in a project imported earlier it names the tasks left out and doesn't say that the source changed.

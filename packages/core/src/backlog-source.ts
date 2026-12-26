@@ -53,6 +53,9 @@ export interface BacklogConfig {
 	readonly definitionOfDone: readonly string[];
 }
 
+/** Backlog.md's folder of finished tasks. */
+export const COMPLETED_FOLDER = "completed/";
+
 /** Which folder a file is in, and what its records are. `docs/` is read with its subfolders. */
 const FOLDERS: readonly {
 	readonly prefix: string;
@@ -64,6 +67,8 @@ const FOLDERS: readonly {
 	{ prefix: "archive/drafts/", kind: "draft", archived: true, deep: false },
 	{ prefix: "archive/milestones/", kind: "archived_milestone", archived: true, deep: false },
 	{ prefix: "tasks/", kind: "task", archived: false, deep: false },
+	// Where Backlog.md moves a finished task: a task like any other, with its own status (SHIP-582).
+	{ prefix: COMPLETED_FOLDER, kind: "task", archived: false, deep: false },
 	{ prefix: "drafts/", kind: "draft", archived: false, deep: false },
 	{ prefix: "milestones/", kind: "milestone", archived: false, deep: false },
 	{ prefix: "docs/", kind: "document", archived: false, deep: true },
@@ -74,9 +79,9 @@ export const CONFIG_FILE = "config.yml";
 /** Backlog.md 1.57's config, at the project's root beside the backlog folder (SHIP-290). */
 export const ROOT_CONFIG_FILE = "backlog.config.yml";
 
-/** The kind of record a file of the source holds, by its folder; null outside the folders the import reads. */
+/** The kind of record a file of the source holds, by its folder, or such a folder holds; null outside them. */
 export function kindOf(path: string): ImportRecordKind | null {
-	return folderOf(path)?.kind ?? null;
+	return (folderOf(path) ?? folderOf(`${path}/`))?.kind ?? null;
 }
 
 function folderOf(path: string): (typeof FOLDERS)[number] | undefined {
@@ -150,7 +155,7 @@ export function readSourceRecords(files: readonly BacklogFile[]): {
 	const problems: SourceProblem[] = [];
 	for (const file of files) {
 		const folder = folderOf(file.path);
-		if (folder === undefined || !file.path.endsWith(".md")) continue;
+		if (folder === undefined || !file.path.toLowerCase().endsWith(".md")) continue;
 		const { kind, archived } = folder;
 		const parsed = parseSource(file.bytes);
 		if (!parsed.ok) {

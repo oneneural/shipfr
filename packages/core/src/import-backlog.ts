@@ -33,6 +33,8 @@ export interface ImportReaders {
 /** A plan, with the bundle it was made from (the check maps the bundle back to the source). */
 export interface PlannedImport extends ImportPlan {
 	readonly read: BacklogBundle;
+	/** The source's revision as an import that didn't read `completed/` recorded it (SHIP-582); null when it is the same. */
+	readonly revisionWithoutCompleted: string | null;
 }
 
 /**
@@ -64,6 +66,7 @@ export async function planImport(
 		folder: folder.folder,
 		revision: folder.revision,
 		files: folder.files.length,
+		skipped: folder.unread,
 		configPath: folder.config,
 		config,
 		records,
@@ -71,7 +74,11 @@ export async function planImport(
 	});
 	const target = await readTarget(readers.content, project, read.bundle.mapping.namespace);
 	if (!target.ok) return target;
-	return success({ ...planBundleImport(read.bundle, target.value), read });
+	return success({
+		...planBundleImport(read.bundle, target.value),
+		read,
+		revisionWithoutCompleted: folder.revisionWithoutCompleted,
+	});
 }
 
 /** What the project holds now, as the planner needs it. */

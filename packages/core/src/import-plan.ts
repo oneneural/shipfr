@@ -314,6 +314,8 @@ const LOSSY_MESSAGES: Readonly<Record<ImportLossyItem, string>> = {
 	modified_files: "modified_files is kept in the extension.",
 	document_type: "A document's type is kept in the extension.",
 	archived: "Archived tasks become Canceled (archived milestones done), flagged in the extension.",
+	completed:
+		"Tasks of completed/ become issues with the status they have there; the folder itself is not kept.",
 	draft: "Drafts become Backlog, flagged in the extension.",
 	config_settings: "Config settings with no meaning in ShipFR are not kept.",
 	default_status:
@@ -361,6 +363,7 @@ const LOSSY_ORDER: readonly ImportLossyItem[] = [
 	"modified_files",
 	"document_type",
 	"archived",
+	"completed",
 	"draft",
 	"id_key",
 	"renumbered",
@@ -1371,7 +1374,27 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 			item === "file_name" && place !== undefined
 				? "File names follow ShipFR's <id>-<slug>.md."
 				: LOSSY_MESSAGES[item];
-		lossy.push({ item, message, records });
+		// A task of `completed/` that isn't finished by its status imports as it says, and a person should know which.
+		const open =
+			item !== "completed"
+				? []
+				: issueEntries.flatMap(({ record, category, lossy: items }) =>
+						record?.kind === "issue" &&
+						items.has(item) &&
+						category !== null &&
+						category !== "done" &&
+						category !== "canceled"
+							? [`${record.id} (${record.status})`]
+							: [],
+					);
+		lossy.push({
+			item,
+			message:
+				open.length === 0
+					? message
+					: `${message} Not finished by their status: ${open.join(", ")}.`,
+			records,
+		});
 	}
 	lossy.push(...source.configLossy);
 	const plannedPaths = new Set(ordered.map((entry) => entry.path));

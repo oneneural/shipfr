@@ -891,10 +891,13 @@ It never writes, creates, locks or changes a time in the source; the tests compa
 - The folder is resolved to its real path; a missing one is `missing`.
 - Its config, as Backlog.md finds it: `backlog.config.yml` in the folder's parent (Backlog.md 1.57), given in `files` as `../backlog.config.yml`, else `config.yml` inside; `config` names which.
   A folder with neither is `not_backlog`, unless it holds `backlog.config.yml` itself: then it is a project's root, `root` with that file, and core reads the backlog folder it names.
-- It reads the config and the `.md` files directly in `tasks/`, `archive/tasks/`, `drafts/`, `archive/drafts/`, `milestones/`, `archive/milestones/` and `decisions/`, and in `docs/` with its subfolders.
-  Other folders (`completed/`, subfolders of `tasks/`), other files and names starting with `.` are not read.
+- It reads the config and the `.md` files directly in `tasks/`, `completed/` (where Backlog.md moves a finished task), `archive/tasks/`, `drafts/`, `archive/drafts/`, `milestones/`, `archive/milestones/` and `decisions/`, and in `docs/` with its subfolders.
+- **Everything else is named, never dropped in silence:** `unread` lists each other file or folder with its `path` (a folder's ends in `/` and stands for all it holds), `reason`, `files` and `markdown`, how many files and Markdown files (`.md`, `.markdown`, any case) it holds.
+  That is another folder (`archive/docs/`, `archive/decisions/`), a subfolder of a flat folder, a file that isn't `.md`, a name starting with `.`, a link outside the folders read, and a `config.yml` that `backlog.config.yml` overrides.
+  The counts are null where they can't be told: a link to a folder, or a folder that can't be read. An empty folder and an empty hidden file (`.gitkeep`) are left out, and `.git` is named without looking inside.
 - Each file is opened read-only with `O_NOFOLLOW`, at most `limits.document_bytes`. A symbolic link, a file too large or one that can't be read is listed in `skipped` with its reason, and core refuses its record.
 - The revision is `sha256:` and the SHA-256 over, for each file read sorted by path, its path, a line feed, the hexadecimal SHA-256 of its bytes and a line feed. A byte changed anywhere in the files read changes it.
+  `revisionWithoutCompleted` is the same over the files outside `completed/`, which an import recorded before `completed/` was read; null when `completed/` holds no `.md` file.
 
 ## Reading an import bundle
 

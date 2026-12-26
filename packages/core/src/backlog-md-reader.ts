@@ -1,4 +1,5 @@
 import {
+	type BacklogSkippedEntry,
 	type BundleDocument,
 	type BundleIssue,
 	type BundleMilestone,
@@ -23,7 +24,12 @@ import {
 	type NestedValue,
 	restoreBacklogBody,
 } from "@shipfr/markdown";
-import type { BacklogConfig, SourceProblem, SourceRecord } from "./backlog-source.ts";
+import {
+	type BacklogConfig,
+	COMPLETED_FOLDER,
+	type SourceProblem,
+	type SourceRecord,
+} from "./backlog-source.ts";
 import {
 	type BundleEntry,
 	type FieldRow,
@@ -51,6 +57,8 @@ export interface BacklogSource {
 	readonly folder: string;
 	readonly revision: string;
 	readonly files: number;
+	/** What the folder holds that isn't read (SHIP-582). */
+	readonly skipped: readonly BacklogSkippedEntry[];
 	/** The config's path relative to the folder: `config.yml` or `../backlog.config.yml`. */
 	readonly configPath: string;
 	readonly config: BacklogConfig;
@@ -250,8 +258,8 @@ export function readBacklogBundle(source: BacklogSource): BacklogBundle {
 	);
 	const documents = records.filter((r) => r.kind === "document");
 	const decisions = records.filter((r) => r.kind === "decision");
-	// The IDs two records share, case ignored: each refused.
-	const duplicated = new Set<SourceRecord>();
+	// The IDs two records share, case ignored: each refused, naming the other's file.
+	const duplicated = new Map<SourceRecord, string>();
 	for (const [group, norm] of [
 		[tasks, (id: string) => id.toUpperCase()],
 		[milestones, (id: string) => id.toLowerCase()],
@@ -261,7 +269,12 @@ export function readBacklogBundle(source: BacklogSource): BacklogBundle {
 		const seen = new Map<string, SourceRecord[]>();
 		for (const record of group)
 			seen.set(norm(record.id), [...(seen.get(norm(record.id)) ?? []), record]);
-		for (const same of seen.values()) if (same.length > 1) for (const r of same) duplicated.add(r);
+		for (const same of seen.values())
+			if (same.length > 1) {
+				for (const r of same) {
+					duplicated.set(r, same.flatMap((o) => (o === r ? [] : [o.path])).join(", "));
+				}
+			}
 	}
 	const taskById = new Map(tasks.map((r) => [r.id.toUpperCase(), r]));
 	const milestoneById = new Map(milestones.map((r) => [r.id.toLowerCase(), r]));
@@ -286,7 +299,7 @@ export function readBacklogBundle(source: BacklogSource): BacklogBundle {
 							{
 								code: "import.duplicate_id",
 								severity: "error",
-								message: `Another ${from.kind.replace("_", " ")} of the source has the ID ${from.id}; neither is imported until one is changed.`,
+								message: `Another ${from.kind.replace("_", " ")} of the source has the ID ${from.id} (${duplicated.get(from)}); neither is imported until one is changed.`,
 								key: "id",
 							},
 						]
@@ -400,6 +413,7 @@ export function readBacklogBundle(source: BacklogSource): BacklogBundle {
 			facts.notes.push({ slot: "draft_state" });
 		} else {
 			facts.row("status", "status", "exact");
+			if (record.path.startsWith(COMPLETED_FOLDER)) facts.lossy.add("completed");
 		}
 		if (draft) ext.set("draft", true);
 		ext.slot("status");
@@ -653,6 +667,7 @@ function sourceFacts(source: BacklogSource): ReadBundle["source"] {
 			folder: source.folder,
 			revision: source.revision,
 			files: source.files,
+			skipped: source.skipped,
 			config: source.configPath,
 			project_name: config.projectName,
 			task_prefix: config.taskPrefix,

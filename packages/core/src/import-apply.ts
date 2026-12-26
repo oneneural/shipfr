@@ -170,6 +170,7 @@ async function apply(
 			folder: report.source.folder,
 			revision: report.source.revision,
 			files: report.source.files,
+			skipped: report.source.skipped ?? [],
 		},
 		origin: applied.value.origin,
 		resumed: applied.value.resumed,

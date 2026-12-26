@@ -977,11 +977,13 @@ No mode, two modes, `--apply` without `--source-revision` or `--source-revision`
 
 ### The dry run
 
-- The data is `BacklogImportReport`: `project`; `source` (`folder`, `revision`, `files`, `project_name`, `task_prefix`); `counts`, one per kind (`task`, `archived_task`, `draft`, `milestone`, `archived_milestone`, `document`, `decision`) with `total` and the count per Backlog.md status;
+- The data is `BacklogImportReport`: `project`; `source` (`folder`, `revision`, `files`, `skipped`, `config`, `project_name`, `task_prefix`); `counts`, one per kind (`task`, `archived_task`, `draft`, `milestone`, `archived_milestone`, `document`, `decision`) with `total` and the count per Backlog.md status;
   `statuses`, each `from` with its state `to` (null when no state has it); `workflow`, the workflow file the import writes, or null; `files`, every file it would write in the order it writes them, each with `path`, `kind`, `id`, `uid`, `source`, `status`, `modified_at` and its `lossy` items;
   `fields`, every source field with where it goes, how many records have it and `kept` (`exact`, `changed`, `extension`); `lossy`, what is not kept byte for byte; `collisions` with the project (`issue_id`, `milestone_id`, `document_path`, `record_id`, `workflow_file`);
   `unresolved` parents, milestones and dependencies; `references`, each workspace path in `references` or `documentation` and whether it `resolves` to a document; `invalid`, each refused or invalid record with its diagnostics; `finished_milestones`; `empty_target`; and `valid`.
 - Text output prints the same in that order, then every file, then whether every planned record passes ShipFR's checks, and for an empty target the command that imports it: `Import it: shipfr import backlog-md ~/backlog --project ATL --apply --source-revision sha256:…`.
+- `source.skipped`, in all three steps, lists what the folder holds that the import doesn't read, each with `path` (a folder's ends in `/`), `reason`, `files` and `markdown` (how many files and Markdown files it holds; null when that can't be told).
+  Text output lists them under `Not read (2 entries): nothing of these is imported`, and says again at the end to keep what you need of them before you delete the source.
 - A record that would be refused or written invalid is `import.records_invalid` (exit 5), and a status no state has `import.unmapped_status` (exit 5); both print the whole report first and carry it in `details.report`.
   After a finished import the dry run is `conflict.already_imported` (exit 4), as the import is, with the finish time in its message and `details.origin`, and prints no import line.
   A folder that is missing or has no config (neither `config.yml` inside nor `backlog.config.yml` beside it), whose config doesn't parse, or that is not the folder a `backlog.config.yml` beside it names, is `import.source_invalid` (exit 5).
@@ -991,7 +993,7 @@ No mode, two modes, `--apply` without `--source-revision` or `--source-revision`
 `--apply --source-revision <revision>` writes what the dry run reported for that revision, under the project lock, all or nothing.
 
 - The data is `BacklogImportApplied`:
-  `project`, `source` (`folder`, `revision`, `files`), `origin` (`source_revision`, `started_at`, `completed_at`, as recorded in the descriptor's `extensions.backlog.import`), `resumed`, `counts` and `files` (as the dry run's), `workflow`, and `written`, the files this run wrote.
+  `project`, `source` (`folder`, `revision`, `files`, `skipped`), `origin` (`source_revision`, `started_at`, `completed_at`, as recorded in the descriptor's `extensions.backlog.import`), `resumed`, `counts` and `files` (as the dry run's), `workflow`, and `written`, the files this run wrote.
   Text output says what was imported, the source, the target, the workflow, the files written and when it finished, then the command that checks it.
 - It runs once, adding records only. A planned path or UID the project has, or `extensions.backlog`, is `conflict.project_not_empty`, and one already imported is `conflict.already_imported` (exit 4).
   A project in use (issues, milestones or comments besides the import's own) needs `--plan-revision`, which the dry run prints in its last line then. Without it the import is `conflict.project_not_empty`; with one that no longer matches, because the project changed since the dry run, it is `conflict.target_changed` (exit 4).
@@ -1012,6 +1014,8 @@ Level `source` maps the records the reader made back to Backlog.md form and comp
   Each difference has `level`, `kind`, `record` (the Backlog.md ID), `source` (the source file), `path` (the project file, null at level `source`), `field`, `expected`, `actual` and, for a body, the first differing `line` of the expected body.
   At level `bundle`, `field` is a frontmatter key in ShipFR's terms (`status`, `blocked_by`, `extensions.backlog.ordinal`), `body`, `folder`, `record` for a record on one side only, or an origin or config key; `expected` is what the import writes and `actual` what the file holds.
   At level `source`, `field` is the Backlog.md key, `expected` the source's value and `actual` the bundle's mapped back.
+  An entry of `source.skipped` that holds Markdown, or may, is a difference too: `kind` `file`, `record` and `source` its path, `field` `record`. One with no Markdown is listed and is no difference.
+- In a project imported by 0.13.0-beta.6 or earlier, which didn't read Backlog.md's `completed/`, each finished task left out is a difference with `field` `record`.
 - Text output lists the levels and the counts per kind, then each difference (level, record, field, both values cut to 60 characters, file), and `No differences: every task, milestone, document and decision maps back to its source.` when there are none.
 - Any difference is `import.differences` (exit 5), with the check in `details.report`; text output prints it first. Edits made after the import show here too.
 

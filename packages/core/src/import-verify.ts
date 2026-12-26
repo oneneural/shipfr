@@ -1,5 +1,6 @@
 import {
 	type BacklogImportCheck,
+	type BacklogSkippedEntry,
 	COMMENTS_FOLDER,
 	type ImportBacklogInput,
 	type ImportCheckCount,
@@ -63,7 +64,7 @@ export async function verifyBacklogImport(
 ): Promise<Outcome<BacklogImportCheck>> {
 	const planned = await planImport(readers, project, input, cwd);
 	if (!planned.ok) return planned;
-	const { read, namespace } = planned.value;
+	const { read, namespace, revisionWithoutCompleted } = planned.value;
 	const { source } = read.bundle;
 	const { content } = readers;
 	const target = await readTarget(content, project, namespace);
@@ -78,6 +79,9 @@ export async function verifyBacklogImport(
 		own: new Set(planned.value.writes.map((w) => w.path)),
 		namespace,
 		origin,
+		// An import that didn't read `completed/` yet recorded the revision without it: the source is the same one, and
+		// each task it left out is a difference of its own (SHIP-582).
+		formerRevision: revisionWithoutCompleted,
 		originFile: ".shipfr/project.md",
 		what: "Backlog.md",
 		kinds: KINDS,
@@ -88,7 +92,7 @@ export async function verifyBacklogImport(
 		problemMessage: (file) =>
 			`${file} can't be read as a Backlog.md record, so nothing of it was imported.`,
 		// Level 2: the bundle against the source.
-		level2: checkBacklogBundle(read),
+		level2: [...checkBacklogBundle(read), ...unreadMarkdown(source.summary.skipped ?? [])],
 	});
 	const check: BacklogImportCheck = {
 		mode: "verify",
@@ -97,6 +101,7 @@ export async function verifyBacklogImport(
 			folder: source.summary.folder,
 			revision: source.summary.revision,
 			files: source.summary.files,
+			skipped: source.summary.skipped ?? [],
 		},
 		origin,
 		levels: ["bundle", "source"],
@@ -105,6 +110,27 @@ export async function verifyBacklogImport(
 		equal: compared.differences.length === 0,
 	};
 	return checked(check);
+}
+
+/** Each part of the source that isn't read and holds Markdown, or may: a check that skipped it can't find nothing lost. */
+function unreadMarkdown(skipped: readonly BacklogSkippedEntry[]): ImportDifference[] {
+	return skipped.flatMap(({ path, reason, markdown }): ImportDifference[] =>
+		markdown === 0
+			? []
+			: [
+					{
+						level: "source",
+						kind: "file",
+						record: path,
+						source: path,
+						path: null,
+						field: "record",
+						expected: null,
+						actual: null,
+						message: `${path} was not read: ${reason}. ${markdown === null ? "It may hold Markdown" : `${markdown} Markdown ${markdown === 1 ? "file" : "files"}`}, and nothing of it was imported.`,
+					},
+				],
+	);
 }
 
 /** The check's answer: success when equal, else `import.differences` with the check in `details.report`. */
@@ -134,6 +160,8 @@ export interface CompareInput {
 	readonly own: ReadonlySet<string>;
 	readonly namespace: string;
 	readonly origin: ImportOrigin | null;
+	/** Another revision the origin may record for this same source. */
+	readonly formerRevision?: string | null;
 	/** The file that records the origin, relative to the project root. */
 	readonly originFile: string;
 	/** The source as messages name it. */
@@ -215,7 +243,10 @@ export async function compareImport(
 				`The import started at ${origin.started_at} never finished; run --apply again to resume it.`,
 			);
 		}
-		if (origin.source_revision !== source.summary.revision) {
+		if (
+			origin.source_revision !== source.summary.revision &&
+			origin.source_revision !== input.formerRevision
+		) {
 			originDiff(
 				"source_revision",
 				source.summary.revision,
