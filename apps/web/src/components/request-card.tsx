@@ -11,9 +11,10 @@ import type {
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, CircleHelp, Ellipsis, ListChecks } from "lucide-react";
-import { type KeyboardEvent, type ReactElement, useId, useRef, useState } from "react";
+import { type KeyboardEvent, type ReactElement, useEffect, useId, useRef, useState } from "react";
 import { NO_FOLDER, service } from "../api.ts";
 import { newKey } from "../edits.ts";
+import { useHeldSubject } from "../form-revision.ts";
 import {
 	answeredBy,
 	askedBy,
@@ -41,8 +42,13 @@ type Step =
 	| { readonly kind: "chosen"; readonly option: string }
 	| { readonly kind: "withdrawing" };
 
+/** Said when the request changed after it was read: nothing was sent. */
+const REQUEST_CHANGED = requestProblem({ code: "conflict.stale_revision", message: "" });
+
 /** Typed answers not yet sent, by project and request, for as long as the page is open. */
 const drafts = new Map<string, string>();
+/** The request each typed answer was typed for: its revision then. */
+const draftsOf = new Map<string, string>();
 
 /** A field's text, kept in `drafts` and held as unsaved until it is sent or emptied: no screen change drops it. */
 function useDraft(key: string, what: string): [string, (text: string) => void] {
@@ -103,6 +109,36 @@ export function RequestCard({
 	const pending = request.state === "pending";
 	const answerable = pending && writable && request.valid && request.revision !== null;
 	const ref = request.uid ?? request.id;
+	// What an answer is about (SHIP-566): the request as it was read when an option was chosen or the typing began.
+	const subject = useHeldSubject(
+		request.revision,
+		answer === "" ? null : (draftsOf.get(draftKey) ?? null),
+	);
+	const change = (next: string): void => {
+		if (next === "") {
+			subject.release();
+			draftsOf.delete(draftKey);
+		} else if (subject.held === null) {
+			subject.hold();
+			if (request.revision !== null) draftsOf.set(draftKey, request.revision);
+		}
+		setAnswer(next);
+	};
+	const card = useRef<HTMLElement>(null);
+	/** Whether focus is in the card: what had it may go with a dropped choice. */
+	const focused = useRef(false);
+	if (pending && subject.moved && !sending && step.kind !== "idle") {
+		// It changed under the choice: what was chosen may say something else now, so nothing is sent.
+		subject.release();
+		setStep({ kind: "idle" });
+		setProblem(REQUEST_CHANGED);
+	}
+	// Send went with the choice and took focus along: the card keeps it, so the keyboard goes on from here.
+	useEffect(() => {
+		if (problem !== REQUEST_CHANGED || !focused.current) return;
+		if (document.activeElement === document.body) card.current?.focus({ preventScroll: true });
+	}, [problem]);
+	const said = problem ?? (pending && subject.moved && !sending ? REQUEST_CHANGED : null);
 
 	const resolve = async (
 		write: (input: {
@@ -112,13 +148,21 @@ export function RequestCard({
 			idempotency_key: string;
 		}) => Promise<Outcome<RequestResolve>>,
 	): Promise<void> => {
-		if (request.revision === null) return;
+		// A typed answer goes only with the request it was typed for: this press says that it changed, the next sends.
+		const revision = subject.held ?? request.revision;
+		if (request.revision === null || revision === null || sending) return;
+		if (revision !== request.revision) {
+			subject.hold();
+			draftsOf.set(draftKey, request.revision);
+			setProblem(REQUEST_CHANGED);
+			return;
+		}
 		setSending(true);
 		setProblem(null);
 		const base = {
 			scope: { cwd: NO_FOLDER, project: project.uid },
 			id: ref,
-			request_revision: request.revision,
+			request_revision: revision,
 			idempotency_key: newKey(),
 		};
 		let outcome = await write(base);
@@ -130,10 +174,16 @@ export function RequestCard({
 		if (!outcome.ok) {
 			const refused = requestProblem(outcome.error);
 			setProblem(refused);
+			if (outcome.error.code === "conflict.stale_revision") {
+				subject.release();
+				setStep({ kind: "idle" });
+			}
 			if (refused.lost) onRefused?.(refused.text);
 			return;
 		}
+		subject.release();
 		setStep({ kind: "idle" });
+		draftsOf.delete(draftKey);
 		setAnswer("");
 		setReason("");
 	};
@@ -159,6 +209,7 @@ export function RequestCard({
 	};
 
 	const choose = (option: string): void => {
+		subject.hold();
 		setStep({ kind: "chosen", option });
 		setProblem(null);
 		// Send takes the focus, so Enter confirms the choice.
@@ -176,6 +227,7 @@ export function RequestCard({
 		}
 		event.stopPropagation();
 		if (step.kind === "withdrawing") setReason("");
+		subject.release();
 		setStep({ kind: "idle" });
 		setProblem(null);
 	};
@@ -191,9 +243,17 @@ export function RequestCard({
 				data-request={request.id}
 				data-request-state={request.state}
 				data-request-kind={request.kind ?? ""}
+				ref={card}
+				tabIndex={-1}
+				onFocus={() => {
+					focused.current = true;
+				}}
+				onBlur={() => {
+					focused.current = false;
+				}}
 				onKeyDown={cancelOnEscape}
 				// The inbox's rows reach the page's edges; the issue page's sit in its column.
-				className={cn("flex flex-col gap-2 py-3 text-sm", showIssue && "px-6")}
+				className={cn("flex flex-col gap-2 py-3 text-sm outline-none", showIssue && "px-6")}
 			>
 				<div className="flex items-start gap-3">
 					<Icon
@@ -282,6 +342,7 @@ export function RequestCard({
 								<MenuItem
 									data-request-withdraw=""
 									onClick={() => {
+										subject.hold();
 										setStep({ kind: "withdrawing" });
 										setProblem(null);
 										requestAnimationFrame(() => reasonField.current?.focus());
@@ -327,6 +388,7 @@ export function RequestCard({
 							variant="ghost"
 							type="button"
 							onClick={() => {
+								subject.release();
 								setReason("");
 								setStep({ kind: "idle" });
 							}}
@@ -368,6 +430,7 @@ export function RequestCard({
 									size="sm"
 									variant="ghost"
 									onClick={() => {
+										subject.release();
 										setStep({ kind: "idle" });
 										setProblem(null);
 									}}
@@ -394,7 +457,7 @@ export function RequestCard({
 							rows={1}
 							value={answer}
 							placeholder="Write an answer"
-							onChange={(event) => setAnswer(event.target.value)}
+							onChange={(event) => change(event.target.value)}
 							onKeyDown={(event) => {
 								// ⌘ Enter or Ctrl Enter sends; Enter alone starts a new line.
 								if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
@@ -417,7 +480,7 @@ export function RequestCard({
 						</Button>
 					</form>
 				) : null}
-				{problem === null ? null : (
+				{said === null ? null : (
 					<div
 						role="alert"
 						data-request-problem=""
@@ -430,9 +493,9 @@ export function RequestCard({
 						/>
 						<div className="flex min-w-0 flex-1 flex-col gap-0.5">
 							<p>
-								<CodedText text={problem.text} />
+								<CodedText text={said.text} />
 							</p>
-							{problem.hint === null ? null : <Hint text={problem.hint} />}
+							{said.hint === null ? null : <Hint text={said.hint} />}
 						</div>
 					</div>
 				)}

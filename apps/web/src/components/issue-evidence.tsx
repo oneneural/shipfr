@@ -37,6 +37,7 @@ export function IssueEvidencePanel({
 	projectUid,
 	issueRef,
 	evidence,
+	plan,
 	unreadable,
 	writable,
 }: {
@@ -44,6 +45,8 @@ export function IssueEvidencePanel({
 	/** The issue as the URL names it: the key its reads are cached under. */
 	issueRef: string;
 	evidence: IssueEvidence;
+	/** The plan's revision, which a record is bound to; null without a plan. */
+	plan: string | null;
 	/** Why `.shipfr/evidence/` can't be read, when it can't. */
 	unreadable: string | undefined;
 	/** Whether the page may write (a project that is paused or archived may not). */
@@ -86,6 +89,7 @@ export function IssueEvidencePanel({
 						projectUid={projectUid}
 						issueRef={issueRef}
 						criteria={live}
+						plan={plan}
 						onDone={() => setObserving(false)}
 					/>
 				) : (
@@ -224,15 +228,19 @@ function ObservationForm({
 	projectUid,
 	issueRef,
 	criteria,
+	plan,
 	onDone,
 }: {
 	projectUid: string;
 	issueRef: string;
 	criteria: readonly CriterionEvidence[];
+	plan: string | null;
 	onDone: () => void;
 }): ReactElement {
 	const queryClient = useQueryClient();
-	const [chosen, setChosen] = useState<readonly string[]>([]);
+	/** The criteria picked, each with its words as they were read when it was picked. */
+	const [picked, setPicked] = useState<ReadonlyMap<string, string>>(new Map());
+	const [seenPlan, setSeenPlan] = useState(plan);
 	const [outcome, setOutcome] = useState<EvidenceOutcome>("passed");
 	const [source, setSource] = useState("");
 	const [notes, setNotes] = useState("");
@@ -241,9 +249,44 @@ function ObservationForm({
 	const id = useId();
 	useUnsaved(typedIn("Observation", fieldsText({ "What you looked at": source, Notes: notes })));
 
+	const chosen = [...picked.keys()];
+	/**
+	 * Drops the picks that `now` no longer says as they were read, and says so (SHIP-566); true when there were any. A
+	 * record is bound to the plan too, so another plan drops them all.
+	 */
+	const dropMoved = (now: readonly CriterionEvidence[], planNow: string | null): boolean => {
+		const words = new Map(now.map((criterion) => [criterion.id, criterion.text]));
+		const kept =
+			planNow === seenPlan ? [...picked].filter(([id, text]) => words.get(id) === text) : [];
+		const plansDiffer = planNow !== seenPlan;
+		if (plansDiffer) setSeenPlan(planNow);
+		if (kept.length === picked.size) return false;
+		const gone = chosen.filter((id) => !kept.some(([keep]) => keep === id));
+		setPicked(new Map(kept));
+		setProblem(
+			`${plansDiffer ? "The plan" : gone.join(", ")} changed since you opened this, so nothing was recorded. Read ${plansDiffer ? "it" : "what it asks"} now, then pick the criteria you checked again.`,
+		);
+		return true;
+	};
+	if (!sending) dropMoved(criteria, plan);
+
 	const send = async (): Promise<void> => {
 		setSending(true);
 		setProblem(null);
+		// The service takes no revision for a record, so the issue is read once more: only what was read is recorded.
+		const now = await queryClient
+			.fetchQuery({ ...issueQuery(projectUid, issueRef), staleTime: 0 })
+			.catch(() => null);
+		if (now === null) {
+			setSending(false);
+			setProblem("ShipFR couldn't read the issue again, so nothing was recorded. Try again.");
+			return;
+		}
+		const asked = (now.evidence?.criteria ?? []).filter((criterion) => !criterion.removed);
+		if (dropMoved(asked, now.issue.plan?.revision ?? null)) {
+			setSending(false);
+			return;
+		}
 		const input: AddEvidenceInput = {
 			scope: { cwd: NO_FOLDER, project: projectUid },
 			ref: issueRef,
@@ -285,12 +328,15 @@ function ObservationForm({
 						<input
 							type="checkbox"
 							data-evidence-pick={criterion.id}
-							checked={chosen.includes(criterion.id)}
+							checked={picked.has(criterion.id)}
 							onChange={(event) => {
 								const on = event.currentTarget.checked;
-								setChosen((now) =>
-									on ? [...now, criterion.id] : now.filter((one) => one !== criterion.id),
-								);
+								setPicked((now) => {
+									const next = new Map(now);
+									if (on) next.set(criterion.id, criterion.text ?? "");
+									else next.delete(criterion.id);
+									return next;
+								});
 							}}
 							className="translate-y-0.5 accent-status-done"
 						/>

@@ -620,6 +620,7 @@ export function IssueBody({
 					projectUid={projectUid}
 					issueRef={issueRef}
 					evidence={shown.evidence ?? { criteria: [], records: [] }}
+					plan={full?.plan?.revision ?? null}
 					unreadable={shown.evidenceUnreadable}
 					writable={writable}
 				/>

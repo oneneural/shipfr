@@ -36,6 +36,34 @@ export function revisionRefused(
 	return { current: state.current, stale: state.current };
 }
 
+/** What a choice or an open form is about: a plan's or a request's revision, an attempt, the criteria as read. */
+export interface HeldSubject {
+	/** The subject as it was when the choice was made; null while nothing is held. */
+	readonly held: string | null;
+	/** Whether the page shows another subject now than the one held: what was chosen was about something else. */
+	readonly moved: boolean;
+	/** Holds the subject shown now: a choice is made, or a form opens. */
+	readonly hold: () => void;
+	/** Lets it go: sent, cancelled or dropped. */
+	readonly release: () => void;
+}
+
+/**
+ * Keeps what a person chose about (SHIP-566): the subject is taken when the choice is made or the form opens, and that
+ * one is sent. The page follows its files live, so when `shown` moves on meanwhile the caller drops the choice and says
+ * so, rather than sending it about something the person hasn't read. `before` is what a draft kept from earlier on the
+ * page was about.
+ */
+export function useHeldSubject(shown: string | null, before: string | null = null): HeldSubject {
+	const [held, setHeld] = useState<string | null>(before);
+	return {
+		held,
+		moved: held !== null && held !== shown,
+		hold: () => setHeld(shown),
+		release: () => setHeld(null),
+	};
+}
+
 /** The revision a form writes under, and how it moves on. */
 export interface FormRevision {
 	/** The revision the person saw: the one shown when the form opened, or the newer one shown after a refusal. */
