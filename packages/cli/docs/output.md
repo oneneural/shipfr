@@ -2054,7 +2054,7 @@ Not an error: `issue ask --wait` or `request show --wait` ran out of time with t
 
 ## Changes by version
 
-**New after v0.13.0-beta.4, a page reads the context pack** ([ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-26-the-browser-reads-an-issues-context-pack-ship-419)): `POST /v1/issueContext` answers a page with a pack to share, and `API_VERSION` is `1.3`. In that pack only: `IssueContext.shared`, and `not_shared` as an omission's `reason` and an `instructions` state. `shipfr context` and `issue_context` answer as before.
+**New in v0.13.0-beta.5, a page reads the context pack** ([ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-26-the-browser-reads-an-issues-context-pack-ship-419)): `POST /v1/issueContext` answers a page with a pack to share, and `API_VERSION` is `1.3`. In that pack only: `IssueContext.shared`, and `not_shared` as an omission's `reason` and an `instructions` state. `shipfr context` and `issue_context` answer as before.
 
 **New in v0.13.0-beta.4, Home in one read** ([ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-26-the-browser-reads-home-in-one-call-a-project-ship-4102)): `projectHome` on `ShipfrApi` (`POST /v1/projectHome`; no command or MCP tool), `ProjectHomeInput`, `ProjectHome` and `PROJECT_HOME_ROWS`, and `API_VERSION` `1.2`.
 

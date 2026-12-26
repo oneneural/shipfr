@@ -164,7 +164,7 @@ A call from another machine no longer names a folder of this one ([what it may s
 | A new error code, in an existing category | Changing a code's category, a status, or what a key means |
 | A wider input: a new enum value, a looser bound | Changing the envelope (`Outcome`) |
 
-A client branches on the error's category, which every failure carries as `error.category` (from the first release after 0.13.0-beta.4), and treats an unknown code as its category, an unknown output key as absent and an unknown event kind as "something changed" ([events](#events)).
+A client branches on the error's category, which every failure carries as `error.category` (from 0.13.0-beta.5), and treats an unknown code as its category, an unknown output key as absent and an unknown event kind as "something changed" ([events](#events)).
 A breaking change is a new major at `/v2/`, served beside `/v1/` for at least one shipfr minor release; the CHANGELOG names the date `/v1/` ends.
 
 **How the promise is tested.** `test/fixtures/api/requests-1.0/` holds a file of fixed requests for each method, with what the API version that added it answered each (1.0 for all but `rankMilestone` and `projectHome`), and `seed.json`, the requests that set up the project they act on.

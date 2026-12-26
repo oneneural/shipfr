@@ -49,7 +49,7 @@ shipfr --version
 Each release is also on the [releases page](https://github.com/oneneural/shipfr/releases) as a tarball with its SHA-256, the same bytes npm holds, for an install you check yourself or one without the registry:
 
 ```bash
-VERSION=0.13.0-beta.4
+VERSION=0.13.0-beta.5
 URL=https://github.com/oneneural/shipfr/releases/download/v$VERSION
 curl -fLO "$URL/shipfr-$VERSION.tgz" -O "$URL/shipfr-$VERSION.tgz.sha256"
 shasum -a 256 -c "shipfr-$VERSION.tgz.sha256"   # optional: check the download
