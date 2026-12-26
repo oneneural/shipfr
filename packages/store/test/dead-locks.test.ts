@@ -477,17 +477,27 @@ describe("the service lock of a service that was killed", spawns, () => {
 describe("two writes that meet at the lock of a killed one", spawns, () => {
 	const holder = { token: "h".repeat(43), actor: "agent-1", via: "cli" } as const;
 
+	// Windows deletes no folder while a database in it is open.
+	const opened: { close(): void }[] = [];
+	afterEach(() => {
+		for (const store of opened.splice(0)) store.close();
+	});
+
 	/** The API over the real files of `data`, as the app wires it. */
 	function api(data: string, home: string, locks: LockOptions = {}, fileOps?: FileOps): ShipfrApi {
 		const limits = createFileLimits(data);
+		const runtime = createFileRuntimeStore(data);
+		const index = createFileSearchIndex(data);
+		const activity = createFileActivityStore(data);
+		opened.push(runtime, index, activity);
 		return createShipfr({
 			backlog: createBacklogReader(),
 			bundle: createBundleReader(),
-			runtime: createFileRuntimeStore(data),
+			runtime,
 			credentials: { live: () => [] },
 			limits,
-			index: createFileSearchIndex(data),
-			activity: createFileActivityStore(data),
+			index,
+			activity,
 			content: createFileContentStore({ limits, ...(fileOps === undefined ? {} : { fileOps }) }),
 			retention: createFileRetention(data),
 			settings: createSettingsFile(data),
