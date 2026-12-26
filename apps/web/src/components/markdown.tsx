@@ -52,6 +52,7 @@ import {
 	imageAddressOf,
 	imageUrl,
 } from "../images.ts";
+import type { IssueParts, PartLines } from "../issue-sections.ts";
 import { cn } from "../lib/cn.ts";
 import { ApiError } from "../state.ts";
 import { StatesContext, statusLabel } from "../statuses.ts";
@@ -62,6 +63,7 @@ import {
 	CALLOUT_PROPERTY,
 	type CalloutKind,
 	calloutOf,
+	drawPart,
 	groupDetails,
 	ISSUE_REF_PROPERTY,
 	linkIssueRefs,
@@ -814,6 +816,13 @@ export interface BoxTicking {
 	tick(line: number, checked: boolean, id: string | null): void;
 }
 
+/** A part of an issue's body to draw: which lines, of which body, and what it is called. */
+export interface BodyPartOf {
+	readonly of: IssueParts;
+	readonly lines: PartLines;
+	readonly name: string;
+}
+
 /** How text is set: an issue body in the app's dense UI size, or a document at the guide's reading size (15 / 26). */
 export type MarkdownVariant = "issue" | "document";
 
@@ -848,7 +857,11 @@ const HEADINGS: Readonly<Record<MarkdownVariant, readonly string[]>> = {
 const BodyContext = createContext<{
 	readonly criteria: BodyCriteria | undefined;
 	readonly ticking: BoxTicking | undefined;
-}>({ criteria: undefined, ticking: undefined });
+	readonly mark: CriterionMark | undefined;
+}>({ criteria: undefined, ticking: undefined, mark: undefined });
+
+/** What a criterion's row says at its end: the mark of its evidence (SHIP-433.2). Set, the criteria draw as rows. */
+export type CriterionMark = (item: BodyCriterion) => ReactNode;
 
 function markdownComponents(variant: MarkdownVariant, docLinks: DocLinks | undefined): Components {
 	const h = HEADINGS[variant];
@@ -906,12 +919,12 @@ function markdownComponents(variant: MarkdownVariant, docLinks: DocLinks | undef
 			);
 		},
 		li: ({ node, className, children, ...props }) => {
-			const { criteria, ticking } = useContext(BodyContext);
+			const { criteria, ticking, mark } = useContext(BodyContext);
 			const line = node?.position?.start.line;
 			const item = line === undefined ? undefined : criteria?.items.get(line);
 			if (item !== undefined) {
 				return (
-					<CriterionItem item={item} ticking={ticking}>
+					<CriterionItem item={item} ticking={ticking} mark={mark}>
 						{children}
 					</CriterionItem>
 				);
@@ -963,16 +976,19 @@ function markdownComponents(variant: MarkdownVariant, docLinks: DocLinks | undef
 
 const SHARED: Components = {
 	img: ({ node: _node, src, alt }) => <MarkdownImage src={src} alt={alt} />,
-	ul: ({ node: _node, className, ...props }) => (
-		<ul
-			className={
-				className === "contains-task-list"
-					? "my-2 flex flex-col gap-1.5"
-					: "my-2 flex list-disc flex-col gap-1 pl-5 marker:text-muted-foreground"
-			}
-			{...props}
-		/>
-	),
+	ul: ({ node: _node, className, ...props }) => {
+		const rows = useContext(BodyContext).mark !== undefined;
+		return (
+			<ul
+				className={
+					className === "contains-task-list"
+						? cn("my-2 flex flex-col", rows ? "[&>li:not([data-criterion])]:my-1" : "gap-1.5")
+						: "my-2 flex list-disc flex-col gap-1 pl-5 marker:text-muted-foreground"
+				}
+				{...props}
+			/>
+		);
+	},
 	ol: ({ node: _node, ...props }) => (
 		<ol
 			className="my-2 flex list-decimal flex-col gap-1 pl-5 marker:text-muted-foreground"
@@ -1268,10 +1284,12 @@ function TaskItem({
 function CriterionItem({
 	item,
 	ticking,
+	mark,
 	children,
 }: {
 	item: BodyCriterion;
 	ticking: BoxTicking | undefined;
+	mark: CriterionMark | undefined;
 	children: ReactNode;
 }): ReactElement {
 	const rest = withoutBoxAndId(children, item, { leading: true });
@@ -1282,7 +1300,12 @@ function CriterionItem({
 			data-line={item.line}
 			data-checked={item.checked ? "true" : "false"}
 			data-removed={item.removed ? "true" : "false"}
-			className="relative flex items-baseline gap-2 pl-6 [&>p]:my-0"
+			className={cn(
+				"relative flex items-baseline gap-2 pl-6 [&>p]:my-0",
+				// A row of its own, its mark at the end; under 560 px the mark goes under the text.
+				mark !== undefined &&
+					"border-b border-border/60 py-1.5 leading-6 @max-[560px]:flex-wrap [&>span:first-child]:top-[11px]",
+			)}
 		>
 			<TaskBox
 				checked={item.checked}
@@ -1297,12 +1320,21 @@ function CriterionItem({
 			{item.id === null ? null : (
 				<span className="shrink-0 font-mono text-[12px] text-muted-foreground">{item.id}</span>
 			)}
-			<span className={cn("min-w-0", item.removed && "text-muted-foreground")}>{rest}</span>
+			<span
+				className={cn(
+					"min-w-0",
+					mark !== undefined && "flex-1",
+					item.removed && "text-muted-foreground",
+				)}
+			>
+				{rest}
+			</span>
 			{item.removed ? (
 				<span className="shrink-0 rounded-sm border px-1 text-muted-foreground text-xs leading-4">
 					Removed
 				</span>
 			) : null}
+			{mark?.(item)}
 		</li>
 	);
 }
@@ -1323,6 +1355,8 @@ export function Markdown({
 	docLinks,
 	criteria,
 	ticking,
+	mark,
+	part,
 	issueRefs,
 	images,
 	appending,
@@ -1335,6 +1369,10 @@ export function Markdown({
 	criteria?: BodyCriteria | null;
 	/** Lets the reader tick the body's task-list boxes (SHIP-271.8); without it they are read-only. */
 	ticking?: BoxTicking;
+	/** What each criterion's row ends with; without it the criteria are a plain list. */
+	mark?: CriterionMark | undefined;
+	/** Draws only this part of an issue's body (`issue-sections.ts`); `text` stays the whole body. */
+	part?: BodyPartOf | undefined;
 	/** The registered projects' issue IDs, shown as links with their status (SHIP-273.5); without it, plain text. */
 	issueRefs?: IssueRefs | undefined;
 	/** Where the body's local images resolve (SHIP-305.3); without it, every image is a chip. */
@@ -1359,14 +1397,22 @@ export function Markdown({
 	const keys = site === undefined ? issueRefs?.keys : staticKeys;
 	const records = site === undefined ? issueRefs?.records : staticRecords;
 	const components = useMemo(() => markdownComponents(variant, docLinks), [variant, docLinks]);
-	const body = useMemo(() => ({ criteria: placed, ticking }), [placed, ticking]);
+	const body = useMemo(() => ({ criteria: placed, ticking, mark }), [placed, ticking, mark]);
+	const whole = part?.of;
+	const lines = part?.lines;
 	const appendable = appending !== undefined;
 	const remark = useMemo((): Pluggable[] => {
 		const plugins = [...(appendable ? [markBodyHeadings] : []), ...REMARK];
 		if (keys !== undefined) plugins.push([linkIssueRefs, keys, records]);
 		if (placed !== undefined) plugins.push([markCriteriaHeadings, placed]);
+		if (whole !== undefined && lines !== undefined) plugins.push([drawPart, whole, lines]);
 		return plugins;
-	}, [keys, records, placed, appendable]);
+	}, [keys, records, placed, appendable, whole, lines]);
+	// The same footnote may be in two parts of a page: each part's own IDs.
+	const footnotes = useMemo(
+		() => (part === undefined ? undefined : { clobberPrefix: `${part.name}-` }),
+		[part],
+	);
 	return (
 		<div
 			className={cn(
@@ -1382,6 +1428,7 @@ export function Markdown({
 								<ReactMarkdown
 									remarkPlugins={remark}
 									rehypePlugins={REHYPE}
+									remarkRehypeOptions={footnotes}
 									components={components}
 									urlTransform={keepUrl}
 								>

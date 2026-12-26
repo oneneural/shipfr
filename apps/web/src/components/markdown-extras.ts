@@ -3,6 +3,7 @@ import {
 	wikiLinkFromMarkdown,
 	wikiLinkSyntax,
 } from "@shipfr/markdown/wiki-links";
+import { type IssueParts, type PartLines, startsIn } from "../issue-sections.ts";
 
 /**
  * The render-only extras over GitHub-flavoured Markdown (SHIP-273.5): issue IDs as links, wiki links, GitHub's
@@ -287,6 +288,7 @@ export function groupDetails() {
 				open.push({
 					node: {
 						type: "details",
+						...(child.position === undefined ? {} : { position: child.position }),
 						data: { hName: "details", hProperties: opening[1] === undefined ? {} : { open: true } },
 					},
 					source: [child],
@@ -354,12 +356,22 @@ export function slugify(text: string, seen: Map<string, number>): string {
 	return count === undefined ? base : `${base}-${count + 1}`;
 }
 
-/** Gives each heading an ID from its slug (`md-<slug>`), which its anchor link scrolls to. */
+/** A heading's ID, once it has one. */
+function headingId(node: MdNode): string | null {
+	const id = node.data?.hProperties?.id;
+	return typeof id === "string" ? id : null;
+}
+
+/**
+ * Gives each heading an ID from its slug (`md-<slug>`), which its anchor link scrolls to. One that has an ID keeps it:
+ * a part of a body was numbered with the whole body.
+ */
 export function anchorHeadings() {
 	return (tree: MdNode): void => {
 		const seen = new Map<string, number>();
 		const visit = (node: MdNode): void => {
 			if (node.type === "heading") {
+				if (headingId(node) !== null) return;
 				const slug = slugify(plainText(node), seen);
 				if (slug !== "") withProperties(node, { id: `${HEADING_ID_PREFIX}${slug}` });
 				return;
@@ -404,6 +416,10 @@ export function wikiLinks(this: unknown) {
 	data.micromarkExtensions.push(wikiLinkSyntax);
 	data.fromMarkdownExtensions ??= [];
 	data.fromMarkdownExtensions.push(wikiLinkFromMarkdown);
+	return linkWikiLinks;
+}
+
+function linkWikiLinks(tree: MdNode): void {
 	const visit = (node: MdNode, inLink: boolean): void => {
 		for (const child of node.children ?? []) {
 			if (child.type !== "wikiLink") {
@@ -426,5 +442,68 @@ export function wikiLinks(this: unknown) {
 			};
 		}
 	};
-	return (tree: MdNode): void => visit(tree, false);
+	visit(tree, false);
+}
+
+// A part of a body -------------------------------------------------------------------------------------------------
+
+/** Each body's tree, parsed once and shared by the parts drawn from it. */
+const trees = new WeakMap<IssueParts, MdNode>();
+
+/** Definitions are read wherever they stand, and draw nothing of their own. */
+const DEFINITIONS = new Set(["definition", "footnoteDefinition"]);
+
+/**
+ * Draws one part of an issue's body (SHIP-433.2). The whole body is parsed, once for all its parts, and each part keeps
+ * the blocks that start on its lines: the same blocks, headings' IDs and task-list lines as the body drawn whole. Every
+ * link and footnote definition goes along, so one defined in another part still works.
+ */
+export function drawPart(this: unknown, body: IssueParts, part: PartLines) {
+	const processor = this as { parser?: (document: string, file: unknown) => MdNode };
+	const parse = processor.parser;
+	if (parse === undefined) return;
+	processor.parser = (document, file) => {
+		let tree = trees.get(body);
+		if (tree === undefined) {
+			// A lone CR ends a line to Markdown and none to core, whose lines these are.
+			tree = parse(document.replace(/\r(?!\n)/g, " "), file);
+			// What reads the body as a whole, in the order the plugins run.
+			linkWikiLinks(tree);
+			groupDetails()(tree);
+			markCallouts()(tree);
+			anchorHeadings()(tree);
+			trees.set(body, tree);
+		}
+		return partOf(tree, part);
+	};
+}
+
+function partOf(tree: MdNode, part: PartLines): MdNode {
+	const definitions: MdNode[] = [];
+	const collect = (node: MdNode): void => {
+		if (DEFINITIONS.has(node.type)) definitions.push(node);
+		for (const child of node.children ?? []) collect(child);
+	};
+	collect(tree);
+	const own = (tree.children ?? []).filter(
+		(node) => node.position !== undefined && startsIn(part, node.position.start.line - 1),
+	);
+	// The plugins change the nodes, and the first definition of a name counts: all of them, in the body's order, first.
+	return structuredClone({
+		type: tree.type,
+		children: [...definitions, ...own.filter((node) => !DEFINITIONS.has(node.type))],
+	});
+}
+
+/** The part of a body whose heading has this ID, once some part of the body is drawn; null when none has. */
+export function headingLine(body: IssueParts, id: string): number | null {
+	const find = (node: MdNode): boolean =>
+		(node.type === "heading" && headingId(node) === id) || (node.children ?? []).some(find);
+	const found = trees.get(body)?.children?.find(find);
+	return found?.position === undefined ? null : found.position.start.line - 1;
+}
+
+/** Whether a body's text was read: `headingLine` knows its headings. */
+export function isParsed(body: IssueParts): boolean {
+	return trees.has(body);
 }
