@@ -329,9 +329,10 @@ export function pathCheck(found: ShipfrOnPath, shell: FixShell = "sh"): HealthCh
 }
 
 /**
- * `install/mcp`: Claude Code's and Codex's entries for ShipFR, read only. An entry that runs something else warns;
- * so does having none in either client. One configured client is enough: few people use both. On Windows Claude Code's
- * entry is the person's own local one, through `cmd /c` (ADR 0036, call 11), so its fix is Claude Code's command.
+ * `install/mcp`: Claude Code's and Codex's entries for ShipFR, read only. An entry that runs something else warns; so
+ * do an older ShipFR's on Windows, and having none in either client. One configured client is enough: few people use
+ * both. On Windows Claude Code's entry is the person's own local one, through `cmd /c` (ADR 0036, call 11), so its fix
+ * is Claude Code's command.
  */
 function mcpCheck(clients: readonly McpClientRead[], shell: FixShell): HealthCheck {
 	const details = {
@@ -381,7 +382,7 @@ function mcpCheck(clients: readonly McpClientRead[], shell: FixShell): HealthChe
 function notConfigured(clients: readonly McpClientRead[], shell: FixShell): string {
 	const local = clients.find((c) => c.client === "claude-code")?.details.local_command;
 	if (shell === "powershell" && Array.isArray(local) && local.every((w) => typeof w === "string")) {
-		// Its words are plain (`claude`, `--`, `cmd`, `/c`, flags), as `mcp doctor`'s hint gives them.
+		// Its words are plain (`claude`, `--`, flags, cmd's path), as `mcp doctor`'s hint gives them.
 		return `Run \`${local.join(" ")}\` in the project, or \`shipfr mcp setup codex --write\``;
 	}
 	return "Run `shipfr mcp setup claude-code --write` or `shipfr mcp setup codex --write`";

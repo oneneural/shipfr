@@ -24,6 +24,7 @@ import { childEnv } from "../../../test/child-env.ts";
 import { shipfrShim } from "../../../test/shipfr-shim.ts";
 import { type McpDoctorDeps, mcpDoctor } from "../src/mcp-doctor.ts";
 import { machine, snapshot } from "./harness.ts";
+import { CLAUDE_LOCAL, throughCmd } from "./windows-entry.ts";
 
 // `mcp doctor`'s checks (ADR 0015), each failure on its own, with `shipfr` on a temporary PATH: a shim that runs a
 // scripted MCP server (`fake-mcp-entry.ts`), or one that exits or hangs. The real binary's run is in mcp-setup.test.
@@ -133,16 +134,20 @@ const scripted = (mode: string) => ({ FAKE_MCP: mode, FAKE_MCP_UID: UID });
 /** The entry that starts ShipFR's server on this system: through `cmd /c` on Windows (ADR 0036, call 11). */
 function starts(command: string, ...flags: string[]): McpEntry {
 	const args = ["mcp", "start", ...flags];
-	return WINDOWS ? { command: "cmd", args: ["/c", command, ...args] } : { command, args };
+	return WINDOWS ? throughCmd(command, ...flags) : { command, args };
 }
 
 /** Codex's `config.toml` with this one entry. */
-const codexToml = (name: string, { command, args }: McpEntry): string =>
-	`[mcp_servers.${name}]\ncommand = ${JSON.stringify(command)}\nargs = ${JSON.stringify(args)}\n`;
+const codexToml = (name: string, { command, args, env = {} }: McpEntry): string =>
+	`[mcp_servers.${name}]\ncommand = ${JSON.stringify(command)}\nargs = ${JSON.stringify(args)}\n\n[mcp_servers.${name}.env]\n${Object.entries(
+		env,
+	)
+		.map(([key, value]) => `${key} = ${JSON.stringify(value)}\n`)
+		.join("")}`;
 
 /** The fix when Claude Code has no entry: setup, or on Windows its own command for a local entry through cmd. */
 const CLAUDE_SETUP = WINDOWS
-	? "Run `claude mcp add --scope local shipfr -- cmd /c shipfr mcp start` here to add your own entry; `shipfr mcp setup claude-code` prints it."
+	? `Run \`${CLAUDE_LOCAL.join(" ")}\` here to add your own entry; \`shipfr mcp setup claude-code\` prints it.`
 	: "Run `shipfr mcp setup claude-code --write`.";
 
 function failed(
@@ -598,16 +603,13 @@ describe("mcp doctor --client", () => {
 			const file = client === "codex" ? join(codexHome, "config.toml") : join(root, ".mcp.json");
 			const claude = join(m.home, ".claude.json");
 			const write = (flags: string[], env: Record<string, string> = {}) => {
-				const entry = starts("shipfr", ...flags);
+				const started = starts("shipfr", ...flags);
+				const entry = { ...started, env: { ...started.env, ...env } };
 				if (client === "claude-code") {
-					writeFileSync(file, JSON.stringify({ mcpServers: { shipfr: { ...entry, env } } }));
+					writeFileSync(file, JSON.stringify({ mcpServers: { shipfr: entry } }));
 					return;
 				}
-				const table = Object.entries(env).map(([k, v]) => `${k} = ${JSON.stringify(v)}\n`);
-				writeFileSync(
-					file,
-					`${codexToml("shipfr", entry)}\n[mcp_servers.shipfr.env]\n${table.join("")}`,
-				);
+				writeFileSync(file, codexToml("shipfr", entry));
 			};
 			const run = (
 				input: { agent?: string; read_only?: boolean } = {},

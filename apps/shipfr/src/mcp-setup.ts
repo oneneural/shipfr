@@ -1,4 +1,4 @@
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
 	type BindingRoute,
 	type Diagnostic,
@@ -19,6 +19,17 @@ import {
 	readClientConfig,
 	writeClientEntry,
 } from "@shipfr/store";
+import { claudeCodeFolders, readMcpClient } from "./mcp-clients.ts";
+import {
+	type ClaudeOwnScope,
+	claudeLocalCommand,
+	claudeRemoveCommand,
+	codexConfigPath,
+	envOptions,
+	mcpEntry,
+	startsThroughCmd,
+	windowsEntry,
+} from "./mcp-entry.ts";
 
 export interface McpSetupDeps {
 	readonly api: ShipfrApi;
@@ -34,50 +45,12 @@ const FORMAT: Readonly<Record<McpClientName, ClientConfigFormat>> = {
 	codex: "toml",
 };
 
-/**
- * The entry ShipFR's MCP server is started by: `shipfr mcp start`, then `--read-only` for a read-only server (ADR 0035:
- * the flag, never the variable, so an older ShipFR refuses the entry instead of writing), then `--agent <name>`.
- */
-function mcpEntry(agent: string | undefined, readOnly: boolean): McpEntry {
-	return {
-		command: "shipfr",
-		args: [
-			"mcp",
-			"start",
-			...(readOnly ? ["--read-only"] : []),
-			...(agent === undefined ? [] : ["--agent", agent]),
-		],
-	};
-}
-
-/**
- * The same entry for one Windows machine: `cmd /c shipfr mcp start` (ADR 0036, call 11). npm installs `shipfr.cmd`,
- * which a client that starts its server without a shell can't run, so cmd finds and runs it. Never written into a
- * file shared through a project, which teammates on macOS and Linux read too.
- */
-export function windowsEntry(entry: McpEntry): McpEntry {
-	return { command: "cmd", args: ["/c", entry.command, ...entry.args] };
-}
-
 /** The client's own command that adds the entry, for a person to run. */
 function clientCommand(client: McpClientName, name: string, entry: McpEntry): string[] {
 	const run = ["--", entry.command, ...entry.args];
 	return client === "claude-code"
 		? ["claude", "mcp", "add", "--scope", "project", name, ...run]
-		: ["codex", "mcp", "add", name, ...run];
-}
-
-/** Claude Code's own command that adds a machine-local entry: its local scope, for this project on this machine. */
-export function claudeLocalCommand(name: string, entry: McpEntry): string[] {
-	return ["claude", "mcp", "add", "--scope", "local", name, "--", entry.command, ...entry.args];
-}
-
-/** Codex's own file: `$CODEX_HOME/config.toml`, or `~/.codex/config.toml` when `CODEX_HOME` is unset. */
-export function codexConfigPath(env: McpSetupDeps["env"], home: string): string {
-	const codexHome = env.CODEX_HOME;
-	return codexHome !== undefined && codexHome !== ""
-		? join(codexHome, "config.toml")
-		: join(home, ".codex", "config.toml");
+		: ["codex", "mcp", "add", name, ...envOptions(entry), ...run];
 }
 
 /**
@@ -85,7 +58,8 @@ export function codexConfigPath(env: McpSetupDeps["env"], home: string): string 
  * entry to that file and nothing else. Claude Code's file is the project's `.mcp.json` (never `~/.claude.json`);
  * Codex's is the user's own `config.toml`, for every folder. On Windows (ADR 0036, call 11) the shared `.mcp.json`
  * keeps `shipfr mcp start`, and the result names Claude Code's command for the person's own local entry through
- * `cmd /c`; Codex's file is the user's own, so it gets that entry itself.
+ * `cmd /c`; Codex's file is the user's own, so it gets that entry itself. When Claude Code holds an older ShipFR's
+ * entry of that name, the command that removes it comes too, and the new one keeps its scope (SHIP-518).
  */
 export async function mcpSetup(
 	deps: McpSetupDeps,
@@ -127,11 +101,15 @@ export async function mcpSetup(
 	}
 	const shared = mcpEntry(input.agent, input.read_only === true);
 	const windows = deps.platform === "win32";
-	const entry = windows && client === "codex" ? windowsEntry(shared) : shared;
+	const entry = windows && client === "codex" ? windowsEntry(shared, deps.env) : shared;
+	// An entry an older ShipFR wrote for Windows is ShipFR's own, so `--write` renews it without `--replace`.
+	const isOlder = (current: McpEntry): boolean =>
+		entry !== shared && startsThroughCmd(current, shared);
 	const warnings: Diagnostic[] = [];
 	let path: string;
 	let worktree: string | undefined;
 	let binding: BindingRoute | undefined;
+	let older: ClaudeOwnScope | null = null;
 	if (client === "claude-code") {
 		// The project's own file: outside a project this is the scope error any command gives.
 		const project = await deps.api.showProject(input.scope);
@@ -143,6 +121,16 @@ export async function mcpSetup(
 		// server for that repository (ADR 0016).
 		const bound = (project.value.repositories ?? []).find((r) => r.key === binding?.key);
 		if (bound?.local != null) path = join(bound.local.path, ".mcp.json");
+		if (windows) {
+			const root = binding?.root ?? worktree ?? project.value.path;
+			const folders = claudeCodeFolders(input.scope.cwd ?? root, {
+				root,
+				written: dirname(path),
+				checkout: binding === undefined ? "registered" : "bound",
+			});
+			const read = await readMcpClient(deps, client, folders);
+			if (read.older !== undefined && read.details.name === name) older = read.older;
+		}
 		if (input.agent !== undefined) {
 			warnings.push({
 				code: "setup.agent_shared",
@@ -165,7 +153,7 @@ export async function mcpSetup(
 	const format = FORMAT[client];
 	const read = await readClientConfig(path, format);
 	if (!read.ok) return read;
-	const { state, current } = entryState(read.value, name, entry);
+	const { state, current } = entryState(read.value, name, entry, isOlder);
 	let write: McpSetup["write"] = null;
 	if (input.write === true) {
 		const written = await writeClientEntry({
@@ -174,6 +162,7 @@ export async function mcpSetup(
 			name,
 			entry,
 			replace: input.replace === true,
+			isOlder,
 		});
 		if (!written.ok) return written;
 		write = written.value;
@@ -186,7 +175,10 @@ export async function mcpSetup(
 			entry,
 			client_command: clientCommand(client, name, entry),
 			local_command:
-				windows && client === "claude-code" ? claudeLocalCommand(name, windowsEntry(shared)) : null,
+				windows && client === "claude-code"
+					? claudeLocalCommand(name, windowsEntry(shared, deps.env), older ?? "local")
+					: null,
+			remove_command: older === null ? null : claudeRemoveCommand(name, older),
 			config: {
 				path,
 				scope: client === "claude-code" ? "project" : "user",

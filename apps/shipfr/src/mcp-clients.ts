@@ -2,9 +2,25 @@ import { dirname, join, resolve } from "node:path";
 import type { McpClientName, McpEntry } from "@shipfr/contracts";
 import { MCP_ENTRY_NAME } from "@shipfr/contracts";
 import type { McpClientRead, McpClientsAsk } from "@shipfr/core";
-import { type ClientConfigFormat, entryOf, readClientConfig, serversAt } from "@shipfr/store";
+import {
+	type ClientConfigFormat,
+	entryOf,
+	missingEnv,
+	readClientConfig,
+	serversAt,
+} from "@shipfr/store";
+import {
+	type ClaudeOwnScope,
+	claudeLocalCommand,
+	claudeRemoveCommand,
+	codexConfigPath,
+	mcpEntry,
+	ONLY_ON_PATH,
+	startsThroughCmd,
+	throughCmd,
+	windowsEntry,
+} from "./mcp-entry.ts";
 import { type EntryAgent, entryAgent } from "./mcp-entry-agent.ts";
-import { claudeLocalCommand, codexConfigPath, windowsEntry } from "./mcp-setup.ts";
 
 // The one reader of the MCP clients' entries for ShipFR (ADR 0034): `shipfr doctor`'s `install/mcp` and `shipfr mcp
 // doctor`'s `client` check both call it. It reads the clients' files and never writes them.
@@ -12,6 +28,8 @@ import { claudeLocalCommand, codexConfigPath, windowsEntry } from "./mcp-setup.t
 /** A client's entry, judged, and for one that starts ShipFR's server the agent profile it starts under, if any. */
 export interface McpEntryRead extends McpClientRead {
 	readonly agent?: EntryAgent;
+	/** Windows: the scope of Claude Code's that holds an older ShipFR's entry, to be renewed there (SHIP-518). */
+	readonly older?: ClaudeOwnScope;
 }
 
 export interface McpClientsDeps {
@@ -149,6 +167,7 @@ export async function readMcpClient(
 	const found = await findEntry(places, deps.platform);
 	if (found?.runs === true) {
 		const agent = entryAgent(client, found.raw, deps.env);
+		if (windows && !onlyOnPath(found)) return outdated(deps, client, found, agent);
 		return {
 			client,
 			status: "ok",
@@ -161,7 +180,7 @@ export async function readMcpClient(
 	}
 	// On Windows, an entry that starts `shipfr mcp start` elsewhere but not through cmd (ADR 0036, call 11).
 	if (found !== null && windows && startsMcpServer(found.entry, "win32")) {
-		return needsShell(client, found);
+		return needsShell(deps, client, found);
 	}
 	if (found !== null) {
 		const runs = [found.entry.command, ...found.entry.args].join(" ");
@@ -195,7 +214,7 @@ export async function readMcpClient(
 			};
 		}
 	}
-	const local = claudeLocalCommand(MCP_ENTRY_NAME, windowsEntry(SHIPFR_MCP_START));
+	const local = claudeLocalCommand(MCP_ENTRY_NAME, windowsEntry(SHIPFR_MCP_START, deps.env));
 	return {
 		client,
 		status: "warn",
@@ -221,7 +240,7 @@ const SHIPFR_MCP_START: McpEntry = { command: "shipfr", args: ["mcp", "start"] }
  * person's own local entry through `cmd /c`, which Claude Code uses instead. An entry in a file of their own is
  * replaced by that one.
  */
-function needsShell(client: McpClientName, found: Found): McpClientRead {
+function needsShell(deps: McpClientsDeps, client: McpClientName, found: Found): McpClientRead {
 	const runs = [found.entry.command, ...found.entry.args].join(" ");
 	const message = `${client}'s entry ${found.name} in ${found.place.path} runs \`${runs}\`, which ${client} can't start on Windows: npm's shipfr.cmd needs a shell, as \`cmd /c ${runs}\` gives it.`;
 	const details = {
@@ -240,20 +259,80 @@ function needsShell(client: McpClientName, found: Found): McpClientRead {
 			details,
 		};
 	}
-	const local = claudeLocalCommand(found.name, windowsEntry(found.entry));
-	const scope = found.place.scope ?? "project";
-	const hint =
-		scope === "project"
-			? `Keep ${found.place.path} as it is for teammates on other systems, and run \`${local.join(" ")}\` here to add your own entry, which Claude Code uses instead.`
-			: `Run \`claude mcp remove --scope ${scope} ${found.name}\`, then \`${local.join(" ")}\`.`;
+	const { hint, ...local } = ownClaudeEntry(deps, found, found.entry, "local");
 	return {
 		client,
 		status: "warn",
 		code: "mcp.client_entry_differs",
 		message,
 		hint,
-		details: { ...details, scope, local_command: local },
+		details: { ...details, ...local },
 	};
+}
+
+/** How the person gets an entry of their own in Claude Code, running `run` in `into`, in place of the one found. */
+function ownClaudeEntry(
+	deps: McpClientsDeps,
+	found: Found,
+	run: McpEntry,
+	into: ClaudeOwnScope,
+): { readonly hint: string; readonly scope: string; readonly local_command: string[] } {
+	const local = claudeLocalCommand(found.name, windowsEntry(run, deps.env), into);
+	const scope = found.place.scope ?? "project";
+	const hint =
+		scope === "project"
+			? `Keep ${found.place.path} as it is for teammates on other systems, and run \`${local.join(" ")}\` here to add your own entry, which Claude Code uses instead.`
+			: `Run \`${claudeRemoveCommand(found.name, scope).join(" ")}\`, then \`${local.join(" ")}\`.`;
+	return { hint, scope, local_command: local };
+}
+
+/**
+ * Windows: whether an entry that starts through cmd leaves no program to the folder it starts in (SHIP-518): cmd by
+ * its full path, and the variable that has cmd look only on the PATH.
+ */
+function onlyOnPath({ entry, raw }: Found): boolean {
+	const full = /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/])/i.test(entry.command);
+	return full && missingEnv(raw, ONLY_ON_PATH).length === 0;
+}
+
+/** Windows: ShipFR's entry as an older ShipFR wrote it. It starts, but a program in the project's folder could too. */
+function outdated(
+	deps: McpClientsDeps,
+	client: McpClientName,
+	found: Found,
+	agent: EntryAgent | null,
+): McpEntryRead {
+	const { entry, name, place } = found;
+	const run = throughCmd(entry) ?? entry;
+	const base = {
+		client,
+		status: "warn",
+		code: "mcp.client_entry_differs",
+		message: `${client}'s entry ${name} in ${place.path} is an older ShipFR's: on Windows it can start a program from the project's folder, such as a shipfr.cmd there, in place of ShipFR.`,
+		...(agent === null ? {} : { agent }),
+	} as const;
+	const details = { client, path: place.path, name, command: entry.command };
+	if (client === "claude-code") {
+		// Renewed in the scope it has; one in the shared file stays, and the person's own local one goes before it.
+		const own = place.scope === "local" || place.scope === "user" ? place.scope : undefined;
+		const { hint, ...local } = ownClaudeEntry(deps, found, run, own ?? "local");
+		return {
+			...base,
+			hint,
+			details: { ...details, ...local },
+			...(own === undefined ? {} : { older: own }),
+		};
+	}
+	// The options that give the entry's own args; any other entry than ShipFR's own needs --replace.
+	const readOnly = run.args.includes("--read-only");
+	const named = agent?.from === "args" ? agent.name : undefined;
+	const words = ["shipfr", "mcp", "setup", client];
+	if (readOnly) words.push("--read-only");
+	if (named !== undefined) words.push("--agent", named);
+	words.push("--write");
+	if (!startsThroughCmd(entry, mcpEntry(named, readOnly))) words.push("--replace");
+	if (name !== MCP_ENTRY_NAME) words.push("--name", name);
+	return { ...base, hint: `Run \`${words.join(" ")}\` to renew it.`, details };
 }
 
 /**
@@ -268,16 +347,6 @@ function startsHere(entry: McpEntry, platform: NodeJS.Platform): boolean {
 /** `shipfr … mcp start`, as macOS and Linux start it; on Windows `shipfr.cmd … mcp start` too. */
 function startsMcpServer(entry: McpEntry, platform: NodeJS.Platform): boolean {
 	return runsShipfr(entry.command, platform) && startsMcp(entry.args);
-}
-
-/** What `cmd /c <command> <args>` runs (cmd's `/d`, `/q` and `/s` before `/c` allowed, any case); null otherwise. */
-function throughCmd(entry: McpEntry): McpEntry | null {
-	if (!/(^|[/\\])cmd(\.exe)?$/i.test(entry.command)) return null;
-	let at = 0;
-	while (/^\/[dqs]$/i.test(entry.args[at] ?? "")) at += 1;
-	if (!/^\/c$/i.test(entry.args[at] ?? "")) return null;
-	const [command, ...args] = entry.args.slice(at + 1);
-	return command === undefined ? null : { command, args };
 }
 
 /**
