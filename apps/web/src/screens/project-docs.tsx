@@ -767,7 +767,6 @@ function DocumentView({
 				removed={gone}
 				onClose={() => setEditing(false)}
 				docLinks={docLinks}
-				issueRefs={issueRefs}
 				images={images}
 			/>
 		);

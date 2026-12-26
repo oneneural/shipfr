@@ -87,6 +87,34 @@ function visit(node: HastNode, parent: HastNode | null): void {
 	for (const child of node.children ?? []) visit(child, node);
 }
 
+/** A piece of code and the classes that colour it, as places in the code. In order, and none overlaps another. */
+interface ColouredSpan {
+	readonly from: number;
+	readonly to: number;
+	readonly className: string;
+}
+
+/** The coloured pieces of some code, for the editor; none for a language we don't highlight. */
+export function codeSpans(language: string, code: string): ColouredSpan[] {
+	const name = language.split(/\s/)[0]?.toLowerCase() ?? "";
+	if (!lowlight.registered(name)) return [];
+	const spans: ColouredSpan[] = [];
+	let at = 0;
+	const read = (node: HastNode, classes: string): void => {
+		if (node.type === "text") {
+			const to = at + (node.value ?? "").length;
+			if (classes !== "" && to > at) spans.push({ from: at, to, className: classes });
+			at = to;
+			return;
+		}
+		const own = node.properties?.className;
+		const all = Array.isArray(own) ? `${classes} ${own.join(" ")}`.trim() : classes;
+		for (const child of node.children ?? []) read(child, all);
+	};
+	read(lowlight.highlight(name, code) as HastNode, "");
+	return spans;
+}
+
 /**
  * A rehype plugin: highlights each fenced code block (`pre > code.language-x`) in a pinned language, as `span`s with
  * highlight.js's token classes, which styles.css colours from the theme's tokens. Text stays text: the grammars only

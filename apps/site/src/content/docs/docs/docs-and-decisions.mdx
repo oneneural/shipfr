@@ -100,7 +100,10 @@ It lists every broken or ambiguous link to a document in the project, by file an
 <Screenshot name="doc" alt="A mounted document in the web app, with the issues that link to it and its table of contents" />
 
 - A long document has a table of contents beside it, and a link to `other.md#section` or `#section` lands on that heading.
-- Edit (or E) opens a document's Markdown source, frontmatter included. ⌘S saves exactly what you typed, keeping the file's line endings.
+- Edit (or E) opens a document to write in, looking as it reads. The Markdown marks are hidden, and the one your cursor touches shows. Tables, frontmatter and raw HTML show as they are in the file.
+- Enter starts a new paragraph and Shift+Enter a new line. In a list, Enter adds an item, Tab and Shift+Tab move it in and out, and ⌘↵ checks a checklist item.
+- ⌘F finds text anywhere in the document, hidden marks included. Type `:12` to go to line 12, as a broken link names it.
+- ⌘S saves exactly what you typed, keeping the rest of the file and its line endings as they were.
 - If the file changes on disk while you edit, your text is kept and the editor offers theirs.
 - A mount with `editable: false` stays read-only and says so.
 
