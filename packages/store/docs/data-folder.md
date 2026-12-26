@@ -43,11 +43,12 @@ Node's compile cache is kept outside it, in the platform's cache folder ([below]
 - **`git`** (optional, [ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md)): `common_dir` is the real path of the repository's common Git directory, `branch` the full ref of the home branch.
   `project add` writes it from the branch checked out (none outside Git or on a detached HEAD); `project relocate` rewrites it, or removes it when the folder is no longer in a repository; the first write or claim on an entry without it records it.
   `schema_version` stays 1: an older ShipFR keeps the key but doesn't pause.
-  A `git` that isn't an object with an absolute `common_dir` and a `refs/` branch is `store.registry_invalid`.
+  A `git` that isn't an object with a string `common_dir` and `branch` is `store.registry_invalid`.
+  One whose `common_dir` isn't absolute or whose `branch` isn't under `refs/` is a Git answer an earlier ShipFR misread: it reads as no Git record, so the other projects keep working, the next write leaves it out, and the project's own next write records Git again. A binding whose `common_dir` isn't absolute is left out the same way, until `project bind` makes it again.
 - **`bindings`** (optional, [ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md#the-binding-format)): this machine's halves of the project's repository bindings, a list of `{ "key", "common_dir", "path" }`:
   the descriptor item's key, the real path of the repository's common Git directory, and the real path of the work tree `project bind` ran in.
   `project bind` and `project unbind` set only this key (removed when the last one goes), under the registry lock taken inside the project lock; a binding they keep keeps its unknown keys, and moving the entry keeps it.
-  A `bindings` that isn't a list of objects with a string `key` and absolute `common_dir` and `path` is `store.registry_invalid`. v0.9 keeps it without reading it.
+  A `bindings` that isn't a list of objects with a string `key` and `common_dir` and an absolute `path` is `store.registry_invalid`. v0.9 keeps it without reading it.
 - **`checkouts`** (optional, [ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md)): the folders attached as other checkouts of the project, a list of `{ "path", "added_at" }` sorted by path: the folder's real path and when it was attached (UTC, to the second).
   `project add --attach` and `project detach` set only this key (removed when the last one goes), under the registry lock (`kind: "checkouts"`); a checkout they keep keeps its unknown keys.
   `project relocate` run in an attached checkout sets it and moves the entry's `path` in the same write (`move: true`): the old path becomes a checkout.
@@ -55,6 +56,7 @@ Node's compile cache is kept outside it, in the platform's cache folder ([below]
   A `checkouts` that isn't a list of objects with an absolute `path` and a string `added_at` is `store.registry_invalid`.
 - **Machine paths** (an entry's `path`, `git.common_dir`, a binding's and a checkout's, `home`) are what the system's own realpath gives. On Windows that is the native form, such as `C:\Users\dana\dev\atlas` or `\\server\share\atlas`: the drive letter upper-cased, short 8.3 names expanded, junctions and `subst` drives resolved to the folder they lead to. Core compares them by the platform's rules (`createMachinePaths`, given from `bin.ts`): on Windows in any case and with either separator, on macOS and Linux exactly ([ADR 0036](../../../docs/adr/0036-windows-support-release-channels-and-publishing.md#machine-paths-on-windows-ship-197-call-7)).
 - A missing file is an empty registry. A file that isn't valid JSON, has no valid `schema_version`, a newer one, or a malformed entry is `store.registry_invalid` and is never overwritten.
+  Every write reads its own text back first: one ShipFR couldn't read again is refused as `internal`, and the file stays as it was.
 - Keys this version doesn't know, at the top level or in an entry, are kept when ShipFR writes the file, so preferences can join later.
 - **`home`** (top level, [ADR 0016](../../../docs/adr/0016-the-shipfr-home-and-repository-bindings.md)): the ShipFR home's absolute path, written by `shipfr home set` under the registry lock (every entry and unknown key kept).
   `SHIPFR_PROJECTS_HOME` overrides it, and `~/ShipFR` is the home when neither is set.
@@ -692,9 +694,12 @@ Every `shipfr` process, a command, the service or the MCP server, starts by turn
 ## Asking Git
 
 `createGitReader` answers which work tree, repository and branch a folder is in, for [ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md):
-one `git --no-optional-locks -c core.fsmonitor=false rev-parse --path-format=absolute --git-common-dir --show-toplevel --symbolic-full-name HEAD` in the folder, with every `GIT_*` variable removed from the environment and a 5-second limit.
+one `git --no-optional-locks -c core.fsmonitor=false rev-parse --git-common-dir --show-toplevel --symbolic-full-name HEAD` in the folder, with every `GIT_*` variable removed from the environment and a 5-second limit.
 Every Git call names its folder with `-C <folder> -c core.longpaths=true` and starts in the folder's root (`/`, `C:\`), so no process starts in a long folder ([ADR 0036](../../../docs/adr/0036-windows-support-release-channels-and-publishing.md#long-paths-ship-197)). Git for Windows enters `-C`'s folder before it reads `core.longpaths`, so on Windows a call in a folder whose path passes 247 characters is refused before Git runs, naming the path, and the folder reads as Git `unavailable`. A folder that isn't there is `none` without running Git, and Git runs with `LC_ALL=C`, so the few messages ShipFR reads are English; `cannot change to` (a folder removed meanwhile) reads as a folder that doesn't exist.
-A detached HEAD asks once more for its commit, an unborn branch for its ref (`git symbolic-ref -q HEAD`).
+A detached HEAD asks once more for its commit.
+Git's answer is taken by its lines only when it is three of them and the last is a ref. For anything else (a path with a line break in it, a ref named HEAD, for which Git prints no ref, or an unborn branch) each value is asked for on its own: `rev-parse --git-common-dir`, `rev-parse --show-toplevel` and `symbolic-ref -q HEAD`.
+Git may name its folder relative to the one asked about: `--path-format=absolute` needs Git 2.31, and an older one prints the option back as if it were an answer. An answer that is no path or no ref is `unavailable`, so it is never recorded.
+**The oldest supported Git is 2.31** (`diff-tree --diff-merges=first-parent`, `rev-parse --end-of-options` from 2.30). Where a folder is needs only 2.15 (`--no-optional-locks`), so a project registers and works with those too; reading a commit or a given base for a Git link may fail. Before 2.15 Git reads as `unavailable`.
 Paths come back as real paths.
 A folder outside a work tree (or a bare repository, or a folder that doesn't exist) is `none`; no `git` binary, a timeout or any other failure is `unavailable`.
 It only reads: no lock, no index refresh, no hook.

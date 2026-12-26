@@ -11,6 +11,8 @@ Needs Node 24.16 or later, on macOS, Linux or Windows 10 and 11 on x64. WSL coun
 Windows is supported from version `0.13.0-beta.2`: an earlier one installs there, but isn't supported.
 ShipFR is tested on all three, and every release is installed and run end to end on each before it is published.
 
+Git is optional. With it, use Git 2.31 or later (March 2021): `git --version` prints yours. An older Git still registers a project and tells its branch, down to 2.15, but linking commits and branches to an issue may not work.
+
 - **Untested:** Windows on ARM.
 - **Not supported:** a project on a network drive, on a FAT32 or exFAT volume, or in a folder OneDrive syncs. FAT32 and exFAT have no hard links, which ShipFR makes a new file with; a network drive may not report a file's changes; and OneDrive may leave a placeholder where a file was.
 
