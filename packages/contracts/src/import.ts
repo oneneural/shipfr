@@ -26,6 +26,12 @@ export interface ImportBacklogInput extends SecretAllowance {
 	 * empty (SHIP-293.3).
 	 */
 	readonly plan_revision?: string;
+	/**
+	 * Only the finished tasks an earlier import left out (SHIP-582): with `dry_run` or `apply`, plans the tasks of the
+	 * source's `completed/` folder that the project doesn't have, for a project imported before that folder was read.
+	 * Writes no file that is there. `apply` then needs `plan_revision` too.
+	 */
+	readonly completed?: boolean;
 	/** Who imports, for `apply`, named in its change event and the activity log, never written to a file (ADR 0024). */
 	readonly actor?: string;
 }
@@ -52,6 +58,22 @@ export interface ImportSourceSummary {
 	readonly revision: string;
 	/** How many files were read. */
 	readonly files: number;
+	/**
+	 * What the folder holds that the import doesn't read, by path (SHIP-582): nothing of it is imported. Absent only in
+	 * the answer of a service that predates it.
+	 */
+	readonly skipped?: readonly BacklogSkippedEntry[];
+}
+
+/** A file or folder of a Backlog.md folder the import doesn't read, relative to the source folder, and why. */
+export interface BacklogSkippedEntry {
+	/** A folder's path ends in `/`; it stands for everything under it. */
+	readonly path: string;
+	readonly reason: string;
+	/** How many files it holds; 1 for a file. Null when that can't be told (a link to a folder, one that can't be read). */
+	readonly files: number | null;
+	/** How many of them are Markdown (`.md` or `.markdown`, in any case); null when that can't be told. */
+	readonly markdown: number | null;
 }
 
 /**
@@ -80,6 +102,41 @@ export interface BacklogImportApplied {
 	readonly files: readonly ImportPlannedFile[];
 	/** How many files this run wrote; on a resume, the rest were already there with the planned bytes. */
 	readonly written: number;
+	/** With `completed`: what the added tasks leave to do by hand. */
+	readonly completed?: BacklogCompletedAddition;
+}
+
+/** What the dry run and the import say besides the plan when they add only the finished tasks left out (SHIP-582). */
+export interface BacklogCompletedAddition {
+	/**
+	 * The source has neither the revision the import recorded nor that revision with `completed/` left out: it changed
+	 * since, so whether that import read `completed/` can't be told.
+	 */
+	readonly source_changed: boolean;
+	/** How many tasks of `completed/` the project has already; none of them is written. */
+	readonly present: number;
+	/** Tasks of `completed/` that can't be brought in, since another file of the source has the same ID. */
+	readonly left_out: readonly BacklogSharedId[];
+	/** Links from issues the project had to tasks of `completed/`: no existing issue is edited, so a person makes them. */
+	readonly links: readonly BacklogMissingLink[];
+}
+
+/** A task of `completed/` whose ID other files of the source have too. */
+export interface BacklogSharedId {
+	readonly record: string;
+	readonly source: string;
+	readonly others: readonly string[];
+}
+
+/** A link the source has from an issue the project holds to a task of `completed/`, and the issue doesn't. */
+export interface BacklogMissingLink {
+	readonly record: string;
+	/** The issue that lacks it, by its ID. */
+	readonly issue: string;
+	readonly field: "parent" | "blocked_by";
+	readonly target: string;
+	/** The ID the finished task has, or gets, in the project. */
+	readonly target_issue: string;
 }
 
 /**
@@ -89,8 +146,11 @@ export interface BacklogImportApplied {
  */
 export type ImportCheckLevel = "bundle" | "source";
 
-/** What one compared item is: a source record, the descriptor's settings, or the origin. */
-export type ImportCheckKind = ImportRecordKind | "config" | "origin";
+/**
+ * What one compared item is: a source record, the descriptor's settings, the origin, or a `file` or folder of the source
+ * that holds Markdown and isn't read (SHIP-582).
+ */
+export type ImportCheckKind = ImportRecordKind | "config" | "origin" | "file";
 
 /**
  * One difference `--verify` found. At level `bundle`, between what the import makes of a bundle record and the
@@ -102,7 +162,7 @@ export interface ImportDifference {
 	/** Which level of the check found it (ADR 0019): `bundle` (the project against the bundle) or `source`. */
 	readonly level: ImportCheckLevel;
 	readonly kind: ImportCheckKind;
-	/** The record's Backlog.md ID; null for the origin and settings. */
+	/** The record's Backlog.md ID; for a `file`, its path; null for the origin and settings. */
 	readonly record: string | null;
 	/** The source file, relative to the source folder; null when the record is only in the project. */
 	readonly source: string | null;
@@ -195,6 +255,8 @@ export type ImportLossyItem =
 	| "document_type"
 	/** An archived task becomes Canceled (or an archived milestone done), flagged in the extension. */
 	| "archived"
+	/** A task of `completed/` keeps its own status; the folder it was in is not kept (SHIP-582). */
+	| "completed"
 	/** A draft becomes Backlog, flagged in the extension. */
 	| "draft"
 	/** Config settings with no meaning in ShipFR, which are not kept. */
@@ -389,4 +451,7 @@ export interface BacklogImportSource extends ImportSourceSummary {
 }
 
 /** What the Backlog.md dry run found. */
-export type BacklogImportReport = ImportReport<BacklogImportSource>;
+export interface BacklogImportReport extends ImportReport<BacklogImportSource> {
+	/** With `completed`: what the plan of only the finished tasks says besides. */
+	readonly completed?: BacklogCompletedAddition;
+}

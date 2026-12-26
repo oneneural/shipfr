@@ -2,6 +2,7 @@ import type {
 	ActivityEntry,
 	ActivityKind,
 	AgentProfile,
+	BacklogSkippedEntry,
 	BackupRow,
 	Change,
 	ChangeOrigin,
@@ -507,6 +508,8 @@ export interface NewIssueFile {
  */
 export interface PreparedFile {
 	readonly bytes: Uint8Array;
+	/** The modification time the file has from the moment it is there (ISO 8601); the time of the write when omitted. */
+	readonly modifiedAt?: string;
 }
 
 /** The descriptor's new bytes core made (the import's origin, ADR 0017), and the revision it must still have. */
@@ -2383,8 +2386,18 @@ export type BacklogFolderRead =
 			readonly files: readonly BacklogFile[];
 			/** Entries left out: a symbolic link, or anything that is not a regular file or folder. */
 			readonly skipped: readonly { readonly path: string; readonly reason: string }[];
+			/**
+			 * Everything else in the folder, sorted by path: a file of another kind or place, or a folder the import has no
+			 * use for, which stands for all it holds (SHIP-582). An empty folder and an empty hidden file are left out.
+			 */
+			readonly unread: readonly BacklogSkippedEntry[];
 			/** `sha256:` over each file's path and SHA-256, sorted by path (ADR 0017, Repeat rules). */
 			readonly revision: string;
+			/**
+			 * The revision as it was before the import read `completed/` (SHIP-582), which an earlier import recorded; null
+			 * when `completed/` holds no Markdown file, and the two are the same.
+			 */
+			readonly revisionWithoutCompleted: string | null;
 	  }
 	| { readonly kind: "missing" }
 	| { readonly kind: "not_backlog" }
@@ -2397,9 +2410,10 @@ export type BacklogFolderRead =
 
 /**
  * Reads a Backlog.md folder for the import (ADR 0017): its config (`backlog.config.yml` beside it, or `config.yml`
- * inside) and the Markdown files of `tasks/`,
+ * inside) and the Markdown files of `tasks/`, `completed/`,
  * `archive/tasks/`, `drafts/`, `archive/drafts/`, `milestones/`, `archive/milestones/`, `docs/` (with its subfolders)
- * and `decisions/`. Opens every file read-only, follows no symbolic link and writes nothing.
+ * and `decisions/`, and names whatever else the folder holds. Opens every file read-only, follows no symbolic link and
+ * writes nothing.
  */
 export interface BacklogReader {
 	/**

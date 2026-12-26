@@ -141,6 +141,17 @@ describe("a service of another release", () => {
 		expect([found.sent, found.ran]).toStrictEqual([[], ["rankMilestone"]]);
 	});
 
+	it("sends an import from Backlog.md only to one of API 1.4, in every mode (SHIP-582)", async () => {
+		for (const mode of ["dry_run", "apply", "verify"]) {
+			const call = (api: ShipfrApi) => api.importBacklog({ mode, folder: "/b" } as never);
+			const before = await beside({ version: "0.0.0-a", api_version: "1.3" }, call);
+			expect([before.sent, before.ran]).toStrictEqual([[], ["importBacklog"]]);
+			expect(before.outcome).toMatchObject({ warnings: warned });
+			const now = await beside({ api_version: "1.4" }, call);
+			expect([now.sent, now.ran]).toStrictEqual([[`${API_ROUTES.importBacklog} 1.4`], []]);
+		}
+	});
+
 	it("asks one whose record doesn't say its API, and never calls one that has none", async () => {
 		const call = (api: ShipfrApi) => api.collectDiagnostics();
 		const some = await beside({ version: "0.0.0-a" }, call, { api_version: "1.1" });

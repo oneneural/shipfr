@@ -30,10 +30,17 @@ export interface ImportReaders {
 	readonly backlog: BacklogReader;
 }
 
-/** A plan, with the bundle it was made from (the check maps the bundle back to the source). */
-export interface PlannedImport extends ImportPlan {
+/** A Backlog.md folder read into its bundle, and the project it goes into, as both are now. */
+export interface BacklogImportRead {
 	readonly read: BacklogBundle;
+	/** The project as the plan was made against it. */
+	readonly target: ImportTarget;
+	/** The source's revision as an import that didn't read `completed/` recorded it (SHIP-582); null when it is the same. */
+	readonly revisionWithoutCompleted: string | null;
 }
+
+/** A plan, with the bundle it was made from (the check maps the bundle back to the source). */
+export interface PlannedImport extends ImportPlan, BacklogImportRead {}
 
 /**
  * Plans the Backlog.md import into a project (ADR 0019's pipeline): the `backlog-md` reader turns the folder into
@@ -46,6 +53,18 @@ export async function planImport(
 	input: Pick<ImportBacklogInput, "folder">,
 	cwd: string,
 ): Promise<Outcome<PlannedImport>> {
+	const read = await readImport(readers, project, input, cwd);
+	if (!read.ok) return read;
+	return success({ ...planBundleImport(read.value.read.bundle, read.value.target), ...read.value });
+}
+
+/** Reads what a plan is made from: the source, through the `backlog-md` reader, and the project. Writes nothing. */
+export async function readImport(
+	readers: ImportReaders,
+	project: ProjectDetail,
+	input: Pick<ImportBacklogInput, "folder">,
+	cwd: string,
+): Promise<Outcome<BacklogImportRead>> {
 	const readable = checkProjectReadable(project);
 	if (!readable.ok) return readable;
 	if (project.key === null) {
@@ -64,6 +83,7 @@ export async function planImport(
 		folder: folder.folder,
 		revision: folder.revision,
 		files: folder.files.length,
+		skipped: folder.unread,
 		configPath: folder.config,
 		config,
 		records,
@@ -71,7 +91,11 @@ export async function planImport(
 	});
 	const target = await readTarget(readers.content, project, read.bundle.mapping.namespace);
 	if (!target.ok) return target;
-	return success({ ...planBundleImport(read.bundle, target.value), read });
+	return success({
+		read,
+		target: target.value,
+		revisionWithoutCompleted: folder.revisionWithoutCompleted,
+	});
 }
 
 /** What the project holds now, as the planner needs it. */
@@ -117,6 +141,8 @@ export async function readTarget(
 			id: typeof file.rawId === "string" ? file.rawId : file.detail.id,
 			path: `.shipfr/issues/${file.name}`,
 			uid: file.detail.uid,
+			parent_uid: file.detail.parent_uid ?? null,
+			blocked_by: file.detail.blocked_by,
 		})),
 		milestones: milestones.value.map((file) => ({
 			id: typeof file.rawId === "string" ? file.rawId : file.fields.id,

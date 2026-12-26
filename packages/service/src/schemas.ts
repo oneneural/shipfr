@@ -1305,6 +1305,7 @@ const importBacklog = exact<ImportBacklogInput>()(
 		mode: z.enum(["dry_run", "apply", "verify"]),
 		source_revision: text.exactOptional(),
 		plan_revision: text.exactOptional(),
+		completed: z.boolean().exactOptional(),
 		actor: text.exactOptional(),
 	}),
 );

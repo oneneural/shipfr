@@ -92,6 +92,7 @@ import {
 	initBundleImport,
 	verifyBundleImport,
 } from "./import-bundle.ts";
+import { applyLeftOut, leftOutDryRun } from "./import-left-out.ts";
 import { verifyBacklogImport } from "./import-verify.ts";
 import { indexStatus, rebuildIndex } from "./index-admin.ts";
 import { listIssues, showIssue } from "./issues.ts";
@@ -1269,7 +1270,7 @@ function buildShipfr(ports: Ports): Shipfr {
 				switch (input.mode) {
 					case "dry_run":
 						return inProject(scope, "read", (project) =>
-							importBacklogDryRun(
+							(input.completed === true ? leftOutDryRun : importBacklogDryRun)(
 								{ content: reader.content, backlog: ports.backlog },
 								project,
 								input,
@@ -1277,6 +1278,13 @@ function buildShipfr(ports: Ports): Shipfr {
 							),
 						);
 					case "verify":
+						if (input.completed === true) {
+							return failure(
+								"invalid_input",
+								"The check compares the whole import: `completed` goes with the dry run or the import.",
+								{ details: { field: "completed" } },
+							);
+						}
 						return inProject(scope, "read", (project) =>
 							verifyBacklogImport(
 								{ content: reader.content, backlog: ports.backlog },
@@ -1287,7 +1295,14 @@ function buildShipfr(ports: Ports): Shipfr {
 						);
 					case "apply":
 						return inProject(scope, "write", (project) =>
-							as(actor, (by) => applyBacklogImport(by, project, input, scope.cwd)),
+							as(actor, (by) =>
+								(input.completed === true ? applyLeftOut : applyBacklogImport)(
+									by,
+									project,
+									input,
+									scope.cwd,
+								),
+							),
 						);
 					default:
 						return failure("invalid_input", "Choose the dry run, the import or the check.", {

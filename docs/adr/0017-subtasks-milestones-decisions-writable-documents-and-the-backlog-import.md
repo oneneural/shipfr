@@ -896,3 +896,27 @@ The entry `<date> <who>: <text>` above took the start of its line from the text.
 - **A new issue's criteria** and an imported issue's are refused the same way when the body given would hide them.
 
 The file format is unchanged: an entry is free Markdown, and nothing reads its date line. The rules as built: [packages/core/docs/sections.md](../../packages/core/docs/sections.md).
+
+## 2026-12-26: Finished tasks, and what the import doesn't read (SHIP-582)
+
+The mapping above left out one folder of tasks and said nothing of what it didn't read, so a check could find no difference while records were missing. As built since:
+
+- **`completed/` is read,** in `tasks/`'s way. Backlog.md moves a task of its last status there (`task archive`, `cleanup`) without changing the file. Each becomes an issue with its own status, dates, fields and links; it is not Canceled, as an archived one is, and nothing is flagged in the extension. The folder is a lossy item, `completed`, which names each of its tasks that is not finished by its status.
+- **One ID in `tasks/` and `completed/`** refuses both records (`import.duplicate_id`), naming the other file.
+- **Whatever else the folder holds is named** in `source.skipped` of the dry run, the import and the check, with why and how many Markdown files it holds. That includes `archive/docs/` and `archive/decisions/`, which Backlog.md 2 writes and this mapping has no place for: move a file of theirs to `docs/` or `decisions/` to import it.
+- **Zero differences still prove that nothing was lost:** each entry left out that holds Markdown, or may, is a difference of the check (`kind` `file`).
+- **A record whose name ends in `.MD`** is read as one, in any folder.
+- **The source's revision** covers `completed/`, so a folder with files there has another revision than before; one without keeps its revision. The check takes the revision without `completed/` for the same source, so in a project imported earlier it names the tasks left out and doesn't say that the source changed.
+
+## 2026-12-26: The finished tasks an earlier import left out (SHIP-582)
+
+The import runs once, so a project imported before `completed/` was read had no way to get those tasks. `--completed` is that way, and the one exception to running once. As built:
+
+- **Only `completed/`.** No import before read that folder, so none of its tasks can have been removed from the project on purpose. For any other missing record that can't be known, so this is no general top-up.
+- **The reason ends with the fix.** Once the recorded revision covers `completed/`, the command is refused (`conflict.already_imported`): a task that isn't there was removed. When the source changed since the import, the recorded revision fits neither form, and the dry run says so before it lists anything.
+- **It writes new issue files only.** No existing issue is edited or renumbered, and the descriptor keeps the origin of the import, so the file format doesn't change. A link from an existing issue to an added task is reported with the command that makes it.
+- **An added task keeps its number,** or takes the next free one when an issue has it.
+- **An ID in `completed/` and in another folder** is named with both files and not brought in. Both records would have one UID (call 2), so the check doesn't take the other's issue for it.
+- **A killed run is finished by the same command,** and leaves the same files and times as one that wasn't killed.
+- **An older service that still runs isn't asked.** It would leave the tasks out and find nothing missing. So the dry run, the import and the check all need a service of API 1.4, and the CLI runs them itself beside an older one ([ADR 0035](0035-read-only-agents-and-a-versioned-http-api.md#2026-12-26-clients-agree-by-api-version-and-a-migration-only-adds-ship-421)).
+- **A limit:** the project doesn't record this run, so a task added this way and removed later is listed again. The dry run says so when some of the tasks are there already.

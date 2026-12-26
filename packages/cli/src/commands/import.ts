@@ -34,6 +34,10 @@ export function registerImport(cli: Runner, program: Command): void {
 		)
 		.option("--verify", "compare every imported record with the source and list each difference")
 		.option(
+			"--completed",
+			"with --dry-run or --apply: add only the tasks of completed/ that an import by ShipFR 0.13.0-beta.6 or earlier left out; no file that is there is written",
+		)
+		.option(
 			"--source-revision <revision>",
 			"with --apply: the source revision the dry run printed; a source changed since is refused",
 		)
@@ -48,6 +52,7 @@ export function registerImport(cli: Runner, program: Command): void {
 				dryRun?: true;
 				apply?: true;
 				verify?: true;
+				completed?: true;
 				sourceRevision?: string;
 				planRevision?: string;
 			}>();
@@ -73,6 +78,16 @@ export function registerImport(cli: Runner, program: Command): void {
 					"--apply needs --source-revision: run import backlog-md --dry-run first and give the revision it prints.",
 				);
 			}
+			if (options.completed === true && mode === "verify") {
+				return cli.usage(
+					"--completed goes with --dry-run or --apply; --verify always checks the whole import.",
+				);
+			}
+			if (options.completed === true && mode === "apply" && options.planRevision === undefined) {
+				return cli.usage(
+					"--completed --apply needs --plan-revision too: run --completed --dry-run first and run the command it prints.",
+				);
+			}
 			const outcome = await cli.io.api.importBacklog({
 				scope: scopeOf(cli.io.cwd, options.project),
 				folder,
@@ -81,6 +96,7 @@ export function registerImport(cli: Runner, program: Command): void {
 					? {}
 					: { source_revision: options.sourceRevision }),
 				...(options.planRevision === undefined ? {} : { plan_revision: options.planRevision }),
+				...(options.completed === true ? { completed: true } : {}),
 				...(mode === "apply" ? byActor(cli) : {}),
 			});
 			// A refused plan or a failed check still prints the whole report, then the error; --json carries it in

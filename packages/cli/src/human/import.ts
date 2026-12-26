@@ -1,8 +1,10 @@
 import type {
+	BacklogCompletedAddition,
 	BacklogImportApplied,
 	BacklogImportCheck,
 	BacklogImportReport,
 	BacklogImportResult,
+	BacklogSkippedEntry,
 	BundleCheck,
 	BundleImportApplied,
 	BundleImportCheck,
@@ -60,6 +62,7 @@ const KIND_LABEL: Readonly<Record<ImportCountKind | ImportCheckKind | "workflow"
 	workflow: "workflow",
 	config: "config",
 	origin: "origin",
+	file: "file",
 };
 
 /** What differs between the importers in what they print: the source's name and rows, and the command to run again. */
@@ -80,6 +83,8 @@ interface ImportView {
 	readonly imported: (total: (...kinds: ImportCountKind[]) => number) => string;
 	/** The check's sentence when nothing differs. */
 	readonly equal: string;
+	/** What the source holds that the import doesn't read, each with why (Backlog.md's; a file reader has its own row). */
+	readonly unread: readonly BacklogSkippedEntry[];
 	/** The command that runs a mode again for the same source and project, from any folder. */
 	readonly again: (flags: string) => string;
 }
@@ -108,6 +113,8 @@ function backlogView(result: BacklogImportResult, ctx: HumanContext, config = fa
 		imported: (total) =>
 			`${count(total("task", "archived_task", "draft"), "issue")}, ${count(total("milestone", "archived_milestone"), "milestone")}, ${count(total("document"), "document")}, ${count(total("decision"), "decision")}`,
 		equal: "every task, milestone, document and decision maps back to its source.",
+		// A service that predates the list sends none.
+		unread: result.source.skipped ?? [],
 		again: (flags) => again(result, flags, ctx),
 	};
 }
@@ -158,6 +165,7 @@ function bundleView(
 			reader === "bundle"
 				? "every issue, milestone, document and comment is what the import makes of the bundle."
 				: `every issue and milestone is what the import makes of ${sourceName(reader)}.`,
+		unread: [],
 		again: (flags) => {
 			const name = config === null ? "" : config.path.slice(config.path.lastIndexOf("/") + 1, -3);
 			return `shipfr import ${reader} ${commandPath(source.path, ctx.home)} --project ${projectWord(result.project, ctx)}${name === source.name || name === "" ? "" : ` --name ${shWord(name)}`} ${flags}`;
@@ -170,12 +178,195 @@ export function importResult(given: BacklogImportResult, ctx: HumanContext): str
 	const result = printable(given);
 	switch (result.mode) {
 		case "dry_run":
-			return importReport(result, ctx, backlogView(result, ctx, true));
+			return result.completed === undefined
+				? importReport(result, ctx, backlogView(result, ctx, true))
+				: completedReport(result, result.completed, ctx);
 		case "apply":
-			return importApplied(result, ctx, backlogView(result, ctx));
+			return result.completed === undefined
+				? importApplied(result, ctx, backlogView(result, ctx))
+				: completedApplied(result, result.completed, ctx);
 		default:
 			return importCheck(result, ctx, backlogView(result, ctx));
 	}
+}
+
+/** `--completed --dry-run`: only the finished tasks an import left out. What may be wrong comes before what it adds. */
+function completedReport(
+	report: BacklogImportReport,
+	completed: BacklogCompletedAddition,
+	ctx: HumanContext,
+): string {
+	const { style } = ctx;
+	const view = backlogView(report, ctx);
+	const table = (head: readonly string[], rows: readonly (readonly string[])[]): string[] =>
+		columns([head, ...rows]).map((line, i) => `  ${i === 0 ? style.dim(line) : line}`);
+	const section = (title: string, lines: readonly string[]): string[] =>
+		lines.length === 0 ? [] : ["", style.bold(title), ...lines];
+	const ids = new Map(report.ids.map((id) => [id.to, id.record]));
+	const n = report.files.length;
+	const unmapped = report.statuses.filter((s) => s.to === null).map((s) => s.from);
+	const ready = report.valid && report.collisions.length === 0;
+	const lines = [
+		style.bold(
+			`Dry run: finished tasks left out of ${shown(report.project.key, "(no key)")}'s import from Backlog.md. Nothing was written.`,
+		),
+		"",
+		...labelled(
+			[
+				...view.source,
+				[
+					"Target",
+					`${shown(report.project.key, "(no key)")}  ${shown(report.project.name, "(no name)")}  ${tilde(report.project.path, ctx.home)}`,
+				],
+			],
+			style,
+		),
+		...(completed.source_changed
+			? [
+					"",
+					style.warning(
+						"The source changed since the import, so ShipFR can't tell whether that import read completed/. If it did, a task listed below was imported then and removed from the project since: adding it brings it back.",
+					),
+				]
+			: []),
+		...(completed.present > 0 && n > 0
+			? [
+					"",
+					style.warning(
+						`${count(completed.present, "task")} of completed/ ${completed.present === 1 ? "is" : "are"} in the project already. If you added the rest before and removed a task listed below since, adding it brings it back.`,
+					),
+				]
+			: []),
+		...(unmapped.length === 0
+			? []
+			: [
+					"",
+					style.error(
+						`No state of the project's workflow has the label ${unmapped.map((s) => JSON.stringify(s)).join(", ")}, so nothing can be added.`,
+					),
+				]),
+		...section(
+			"Not brought in: another file of the source has the same ID",
+			completed.left_out.length === 0
+				? []
+				: table(
+						["TASK", "FILE", "ALSO IN"],
+						completed.left_out.map((l) => [l.record, l.source, l.others.join(", ")]),
+					),
+		),
+		...section(
+			`To add (${n}), each with the status it has in Backlog.md`,
+			n === 0
+				? []
+				: table(
+						["TASK", "ID", "STATUS", "FILE"],
+						report.files.map((f) => [
+							ids.get(f.id ?? "") ?? "-",
+							f.lossy.includes("renumbered")
+								? style.warning(`${f.id} (its number is taken)`)
+								: (f.id ?? "-"),
+							f.status ?? "-",
+							f.path,
+						]),
+					),
+		),
+		...section(
+			"Unresolved links (kept in extensions.backlog)",
+			report.unresolved.length === 0
+				? []
+				: table(
+						["TASK", "FIELD", "VALUE"],
+						report.unresolved.map((u) => [u.record, u.field, u.value]),
+					),
+		),
+		...section(
+			"In the way",
+			report.collisions.length === 0
+				? []
+				: table(
+						["PLANNED", "EXISTING"],
+						report.collisions.map((c) => [c.path, c.existing]),
+					),
+		),
+		...section(
+			"Refused or invalid records",
+			report.invalid.flatMap((r) => [
+				`  ${style.error(shown(r.record, "(no id)"))}  ${r.source ?? r.path ?? ""}`,
+				indentLines(diagnosticLines(r.diagnostics, ctx)),
+			]),
+		),
+		...linkLines(completed, report.project, ctx, n > 0),
+		"",
+		...(n === 0 && ready
+			? [style.ok("Every finished task that can be brought in is in the project: nothing to add.")]
+			: ready
+				? [
+						"This writes no existing file and changes no issue's number.",
+						`Add ${n === 1 ? "it" : "them"}: ${view.again(`--completed ${view.apply} --plan-revision ${report.plan_revision}`)}`,
+					]
+				: [style.error("Nothing can be added until what is named above is fixed.")]),
+	];
+	return `${lines.join("\n")}\n`;
+}
+
+/** `--completed --apply`: what was added, and the links left to a person. */
+function completedApplied(
+	applied: BacklogImportApplied,
+	completed: BacklogCompletedAddition,
+	ctx: HumanContext,
+): string {
+	const { style } = ctx;
+	const view = backlogView(applied, ctx);
+	const lines = [
+		style.ok(
+			`Added ${count(applied.written, "finished task")} from Backlog.md to ${shown(applied.project.key, "(no key)")}. No existing file was changed.`,
+		),
+		...applied.files.map((file) => `  ${file.path}`),
+		...(completed.left_out.length === 0
+			? []
+			: [
+					"",
+					style.warning("Not brought in: another file of the source has the same ID"),
+					...completed.left_out.map(
+						(l) => `  ${l.record}  ${l.source}  (also ${l.others.join(", ")})`,
+					),
+				]),
+		...linkLines(completed, applied.project, ctx, false),
+		"",
+		`Check the whole import: ${view.again("--verify")}`,
+	];
+	return `${lines.join("\n")}\n`;
+}
+
+/** The links from issues that were there to finished tasks, as the commands that make them: no issue is edited here. */
+function linkLines(
+	completed: BacklogCompletedAddition,
+	project: BacklogImportReport["project"],
+	ctx: HumanContext,
+	later: boolean,
+): string[] {
+	if (completed.links.length === 0) return [];
+	const { style } = ctx;
+	const blockers = new Map<string, string[]>();
+	const parents: string[] = [];
+	const to = `--project ${projectWord(project, ctx)}`;
+	for (const link of completed.links) {
+		if (link.field === "parent") {
+			parents.push(
+				`shipfr issue edit ${shWord(link.issue)} --parent ${shWord(link.target_issue)} ${to}`,
+			);
+		} else blockers.set(link.issue, [...(blockers.get(link.issue) ?? []), link.target_issue]);
+	}
+	return [
+		"",
+		style.bold(
+			`Links from existing issues (${completed.links.length}): no issue is edited, so make these yourself${later ? " once the tasks are added" : ""}`,
+		),
+		...parents.map((line) => `  ${line}`),
+		...[...blockers].map(
+			([issue, on]) => `  shipfr issue dep add ${shWord(issue)} ${on.map(shWord).join(" ")} ${to}`,
+		),
+	];
 }
 
 /** `import bundle`, or `import csv|json` (SHIP-293.4), whichever mode ran. */
@@ -288,6 +479,40 @@ function projectWord(
 	return project.key === null ? commandPath(project.path, ctx.home) : shWord(project.key);
 }
 
+/** What the source holds that wasn't read: each entry, how much it holds and why; nothing when all of it was. */
+function unreadLines(view: ImportView, ctx: HumanContext): string[] {
+	const { style } = ctx;
+	if (view.unread.length === 0) return [];
+	return [
+		"",
+		style.bold(`Not read (${entries(view.unread.length)}): nothing of these is imported`),
+		...columns([
+			["ENTRY", "FILES", "MARKDOWN", "WHY"],
+			...view.unread.map((entry) => [
+				entry.path,
+				entry.files === null ? "?" : String(entry.files),
+				entry.markdown === null ? "?" : String(entry.markdown),
+				entry.reason,
+			]),
+		]).map((line, i) => `  ${i === 0 ? style.dim(line) : style.warning(line)}`),
+	];
+}
+
+function entries(n: number): string {
+	return count(n, "entry", "entries");
+}
+
+/** The last word on what was left out, so that nobody deletes the source for a list further up. */
+function unreadNote(view: ImportView, ctx: HumanContext): string[] {
+	const n = view.unread.length;
+	if (n === 0) return [];
+	return [
+		ctx.style.warning(
+			`${entries(n)} of the source ${n === 1 ? "was" : "were"} not imported (Not read, above): keep what you need of ${n === 1 ? "it" : "them"} before you delete the source.`,
+		),
+	];
+}
+
 /** `--apply`: what was written, and how to check it. */
 function importApplied(
 	applied: BacklogImportApplied | BundleImportApplied,
@@ -325,7 +550,9 @@ function importApplied(
 			],
 			style,
 		),
+		...unreadLines(view, ctx),
 		"",
+		...unreadNote(view, ctx),
 		`Check that nothing was lost: ${view.again("--verify")}`,
 	];
 	return `${lines.join("\n")}\n`;
@@ -404,6 +631,7 @@ function importCheck(
 			]).map((line, i) => `  ${i === 0 ? style.dim(line) : line}`),
 		);
 	}
+	lines.push(...unreadLines(view, ctx));
 	const lossy = "lossy" in check ? (check.lossy ?? []) : [];
 	for (const item of lossy) {
 		lines.push(
@@ -420,6 +648,7 @@ function importCheck(
 			: style.error(
 					`${count(check.differences.length, "difference")}: each names the record, the field and both values.`,
 				),
+		...unreadNote(view, ctx),
 	);
 	return `${lines.join("\n")}\n`;
 }
@@ -516,6 +745,7 @@ function importReport(
 					`  ${l.item.padEnd(18)} ${count(l.records, "record").padEnd(12)} ${l.message}${l.values === undefined ? "" : ` (${l.values.join(", ")})`}`,
 			),
 		),
+		...unreadLines(view, ctx),
 		...(inUse
 			? section(
 					"IDs (kept, or the project's next)",
@@ -580,6 +810,7 @@ function importReport(
 			),
 		),
 		"",
+		...unreadNote(view, ctx),
 		...(report.valid
 			? [
 					style.ok("Every planned record passes ShipFR's checks."),

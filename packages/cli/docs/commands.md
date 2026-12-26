@@ -347,6 +347,8 @@ The aliases `doc edit` and `import backlog`, and `mcp start`, which MCP clients 
   Runs in this process; never replaces a folder; no selection is `invalid_input` (exit 2), a secret in a page `content.secret` (exit 5) unless `--allow-secret`.
 - `shipfr import backlog-md <folder> --verify`: checks the import in two levels: the project against what the import makes of the source, and the source as read against the Backlog.md files, every value and body byte; lists each difference and exits 5 on any (`import.differences`).
   Writes nothing.
+- `shipfr import backlog-md <folder> --completed --dry-run|--apply`: adds only the finished tasks (`completed/`) that an import by 0.13.0-beta.6 or earlier left out, and writes no existing file ([output](output.md#finished-tasks-an-earlier-import-left-out)).
+  `--apply` needs both revisions the dry run prints. Exits 4 when that import read `completed/`.
 
 ## Backups
 
@@ -416,7 +418,7 @@ The aliases `doc edit` and `import backlog`, and `mcp start`, which MCP clients 
 ## Through the service
 
 While a service runs, every other command goes through it and prints exactly what it prints in-process; when it can't be reached before a request is sent, the command runs in-process.
-A newer service is used as it is. An older one is used too, with a `service.version_mismatch` warning, and a command it lacks runs in-process; no command but `open` and `service start` replaces it ([the rule](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-26-a-service-of-another-version-ship-421)).
+A newer service is used as it is. An older one is used too, with a `service.version_mismatch` warning, and a command it lacks or would answer wrongly runs in-process; no command but `open` and `service start` replaces it ([the rule](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-26-a-service-of-another-version-ship-421)).
 A service of another API major is not used: the command runs in-process with the same warning.
 `SHIPFR_SERVICE_IDLE_MS` sets the service's idle exit (default 30 minutes).
 

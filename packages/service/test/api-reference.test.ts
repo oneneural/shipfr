@@ -120,11 +120,12 @@ describe("the API reference (ADR 0035)", () => {
 	it("fails on a released fixture missing, emptied, or changed anywhere, its components included", () => {
 		const versions = read(join(fixtures, "versions.json")) as unknown as RecordedVersion[];
 		const bytes = readFileSync(join(fixtures, "v1.0.json"));
-		// Once API 1.3 is current, 1.0's to 1.2's fixtures must be there.
-		expect(fixtureProblems(versions, new Map(), "1.3")).toStrictEqual([
+		// Once API 1.4 is current, 1.0's to 1.3's fixtures must be there.
+		expect(fixtureProblems(versions, new Map(), "1.4")).toStrictEqual([
 			"v1.0.json: missing",
 			"v1.1.json: missing",
 			"v1.2.json: missing",
+			"v1.3.json: missing",
 		]);
 		const first = versions.filter((entry) => entry.version === "1.0");
 		expect(fixtureProblems(first, new Map([["1.0", Buffer.from("{}\n")]]))).toStrictEqual([

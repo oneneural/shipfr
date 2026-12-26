@@ -27,7 +27,7 @@ It runs on [ADR 0019](../../../docs/adr/0019-importing-from-any-source.md)'s pip
 `name-uid.ts`: `nameUid(namespace, name)`, a UUIDv5 (RFC 9562) with SHA-1 written in TypeScript, since core imports no `node:*`.
 
 The store's `createBacklogReader` is the port's adapter:
-it reads the config and the folders' `.md` files read-only, never through a symbolic link (a link is reported as skipped and its record refused), and names the source's revision ([data folder](../../store/docs/data-folder.md#reading-a-backlogmd-folder)).
+it reads the config and the folders' `.md` files read-only, never through a symbolic link (a link is reported as skipped and its record refused), names whatever else the folder holds, and gives the source's revision ([data folder](../../store/docs/data-folder.md#reading-a-backlogmd-folder)).
 
 ## Where the config is
 
@@ -62,6 +62,9 @@ The report's `source.config` says which file the settings came from.
   Archived tasks are Canceled and drafts the first backlog state, flagged in `extensions.backlog`.
 - **Checks:** each planned file is read back and checked by ShipFR's own rules (`validateIssue` with the workflow's states, `validateWorkflow`, `viewMilestone` and `checkMilestoneSet` as `milestone list` reads milestones ([milestones](milestones.md)), the document record keys).
   A failing record is listed with its diagnostics.
+- **Finished tasks** (`completed/`, where Backlog.md moves them) are tasks like any other: their own status, dates, fields and links. The folder isn't kept (the lossy item `completed`, whose message names each such task whose state is neither done nor canceled).
+  An ID in both `tasks/` and `completed/` refuses both records (`import.duplicate_id`, naming the other file), as Backlog.md itself can't tell them apart.
+- **What isn't read** is the report's `source.skipped`: every other file and folder of the source, with its reason and how many Markdown files it holds. The dry run and the import report it and still succeed; the check doesn't let Markdown go ([below](#the-check)).
 - **Links** (parent, milestone, dependencies) resolve to the plan's UIDs; one that names no record is kept in `extensions.backlog` and listed as unresolved.
   `references` and `documentation` entries that are paths say whether they name a document of the project; a path links only when it is relative, has no `.` or `..` segment and is inside a mount (ADR 0019's 2026-12-05 amendment).
 - **Collisions:** an issue or milestone ID, a planned path (`path`: an issue, milestone or comment file; `document_path`), a workflow file, or a planned UID (`uid`, except on a resume) the project already has. The dry run reports collisions and still succeeds; the import refuses them.
@@ -75,7 +78,7 @@ The report's `source.config` says which file the settings came from.
 
 ## The report
 
-`BacklogImportReport` (`@shipfr/contracts`): `project`, `source` (folder, revision, file count, `config`, `project_name`, `task_prefix`), `counts` per kind and Backlog.md status, `statuses` (each source status and its state), `workflow` (the file it writes, or null),
+`BacklogImportReport` (`@shipfr/contracts`): `project`, `source` (folder, revision, file count, `skipped`, `config`, `project_name`, `task_prefix`), `counts` per kind and Backlog.md status, `statuses` (each source status and its state), `workflow` (the file it writes, or null),
 `files` (path, kind, ID, UID, source, status, modification time and lossy items), `fields` (each source field, where it goes, how many records have it, and whether it is kept `exact`, `changed` or in the `extension`), `lossy` (what is not kept byte for byte, with ADR 0017's wording), `collisions`,
 `unresolved`, `references`, `invalid` (each refused or invalid record with its diagnostics), `finished_milestones` (milestones whose issues are all finished: they import open), `empty_target` and `valid`.
 
@@ -101,6 +104,22 @@ On a resume the descriptor already names the workflow, so the plan maps statuses
 
 **One batch.** The service's reconciler takes the import's change as its own write of the whole project: what is there now is the new baseline, so the file events the writes raise publish nothing more (`reconcile.ts`).
 
+## The finished tasks an earlier import left out
+
+`completed: true` (`shipfr import backlog-md <folder> --completed`, `import-left-out.ts`) adds only the tasks of `completed/` that a project doesn't have, for a project imported before that folder was read.
+It writes no file that is there, the descriptor included, so the recorded origin stays the first import's.
+
+- **Refused** in this order: a project that can't be written, archived or not; no finished import (`invalid_input`, `details.reason` `no_import` or `import_unfinished`); and a recorded revision that covers `completed/` (`conflict.already_imported`), since nothing was left out then and a task that isn't there was removed.
+- **A recorded revision that fits neither** the source nor the source without `completed/` means that the source changed since. Whether the import read `completed/` can't be told, so the plan goes on with `completed.source_changed` true, which text output says before the list.
+- **What it plans** (`PlanChoice` of `planBundleImport`): the tasks of `completed/` whose UID isn't in the project. The other records only give links their target, and a link to one the project no longer has is `unresolved` and kept in the extension.
+  The statuses map onto the project's workflow by label; one it has no state for is `import.unmapped_status`.
+- **An ID another file has too** is in `completed.left_out` with both files, and isn't planned. It doesn't stop the others.
+- **IDs** (`idsOf`): a task keeps its number, under the number its parent has in the project. When any file has that number it takes the next free one. No existing issue changes.
+- **Links from existing issues** to these tasks are in `completed.links`, since those issues aren't edited: `parent` only where the issue has none.
+- **`plan_revision`** covers all of these tasks, those that are there too, and is required with `apply`. So a run killed part-way is finished by the same command, and an issue that took a planned number in between is `conflict.target_changed`.
+- **Each file** is created whole with its modification time already set (`PreparedFile.modifiedAt`), through the journal. A run that fails removes the files it wrote.
+- **What it can't tell:** the origin doesn't change, so a task that was added this way and removed later is listed again. When some are there already, `completed.present` counts them and text output says so.
+
 ## The check
 
 `--verify` reads the source and the project and writes nothing. It runs ADR 0019's two levels, and `BacklogImportCheck` says which ran (`levels`) and which found each difference (`level`).
@@ -111,12 +130,18 @@ On a resume the descriptor already names the workflow, so the plan maps statuses
   A difference is in ShipFR's terms: `field` `status`, expected `todo` (what the import writes), actual `done` (what the file holds).
 - **Level 2, `source`, the reader's:** each bundle record is mapped back to Backlog.md form, frontmatter from the record and its `fields` (a list absent equals an empty one, one string a list of one) and the body with Backlog.md's marker lines put back where the source had them,
   `AC-n` and `DOD-n` back to `#n` and headings moved back up (two levels in the sections `headings_down_two` names), and compared with the source file, every value and body byte, with the folder it came from.
-  A source file that can't be read as a record is a difference of its own.
+  A source file that can't be read as a record is a difference of its own, and so is each entry of `source.skipped` that holds Markdown, or may (`kind` `file`).
+  Entries with no Markdown (a picture) are listed in `source.skipped` and are no difference.
 
 Zero differences at both prove the project kept the source.
 `counts` gives, per kind, the records compared and those differing at either level.
 Any difference fails with `import.differences` (`validation_failed`, exit 5), the check in `details.report`.
 Edits made after the import show as level-1 differences.
+
+**A project imported before `completed/` was read** (up to 0.13.0-beta.6) records the source's revision without that folder.
+The check takes that revision for the same source (`formerRevision`), so it doesn't say that the source changed; it names each finished task the project lacks, and each link to one that an imported issue lacks.
+Once a person makes such a link, it counts as equal: at the end of `blocked_by`, and with the name the import kept in `extensions.backlog` while it named no record.
+A task of `completed/` whose ID another file has too is never counted as imported, although the UID made from that ID is in the project: that is the other file's.
 
 To make the check exact, the reader keeps a source value in `extensions.backlog` whenever the mapping back would not give it:
 `parent_task_id`, `milestone` or `dependencies` written another way than the resolved link, and the planner keeps the status of archived tasks, drafts and any task whose state is labelled otherwise, a key it replaced (`id`) and a priority it mapped.

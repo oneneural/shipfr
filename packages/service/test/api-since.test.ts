@@ -75,7 +75,15 @@ describe("what each API minor added", () => {
 				}
 			}
 		}
-		expect(API_SINCE).toStrictEqual(added);
+		// A changed answer isn't in a reference: the table alone says it, for a method the older minors have.
+		const shown = Object.entries(API_SINCE).map(([method, { answer, ...rest }]) => {
+			if (answer !== undefined) {
+				expect(answer).toBeGreaterThan(rest.method ?? 0);
+				expect(answer).toBeLessThanOrEqual(minorOf(API_VERSION));
+			}
+			return [method, rest];
+		});
+		expect(Object.fromEntries(shown)).toStrictEqual(added);
 	});
 
 	it("finds a key added deep in a list and a value added to an enum", () => {
@@ -99,6 +107,14 @@ describe("the minor a call needs", () => {
 		expect(apiMinorFor("projectHome", { scope: { cwd: "/a" } })).toBe(2);
 		expect(apiMinorFor("rankMilestone", {})).toBe(1);
 		expect(apiMinorFor("showIssue", { ref: "ATL-1" })).toBe(0);
+	});
+
+	it("is the answer's for every import from Backlog.md, whatever the input sends (SHIP-582)", () => {
+		for (const mode of ["dry_run", "apply", "verify"]) {
+			expect(apiMinorFor("importBacklog", { mode, folder: "/a" })).toBe(4);
+		}
+		expect(apiMinorFor("importBacklog", undefined)).toBe(4);
+		expect(apiMinorFor("importBundle", { mode: "dry_run" })).toBe(0);
 	});
 
 	it("is a sent key's or value's when that is later, wherever it is, and only when it is sent", () => {

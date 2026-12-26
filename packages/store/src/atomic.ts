@@ -144,19 +144,30 @@ export async function replaceFile(
  * longer holds the linked file: on macOS a file that was ever hard-linked gives no watch event when it is deleted
  * (SHIP-11.6), so the file left in place must be one that never was. When that rename fails, or someone changed the
  * name first, the linked file stays (complete) and the copy is removed.
+ *
+ * `prepare` runs on each temporary file once it is written, so what it sets (a modification time) is there from the
+ * moment the name is.
  */
 export async function createFile(
 	path: string,
 	bytes: Uint8Array,
 	ops: FileOps = nodeFileOps,
 	temps: readonly [claim: string, copy: string] = [tempPath(path), tempPath(path)],
+	prepare?: (temp: string) => Promise<void>,
 ): Promise<boolean> {
-	const claim = await writeTemp(temps[0], bytes, ops, undefined);
+	const written: string[] = [];
+	const write = async (temp: string): Promise<string> => {
+		written.push(await writeTemp(temp, bytes, ops, undefined));
+		await prepare?.(temp);
+		return temp;
+	};
+	let claim: string;
 	let copy: string;
 	try {
-		copy = await writeTemp(temps[1], bytes, ops, undefined);
+		claim = await write(temps[0]);
+		copy = await write(temps[1]);
 	} catch (error) {
-		await ops.unlink(claim).catch(() => undefined);
+		for (const temp of written) await ops.unlink(temp).catch(() => undefined);
 		throw error;
 	}
 	// The clean-up after the link: the file is complete either way, but the claim's name left behind is a second hard

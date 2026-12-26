@@ -559,11 +559,15 @@ export {
 	type ShowImageInput,
 } from "./images.ts";
 export type {
+	BacklogCompletedAddition,
 	BacklogImportApplied,
 	BacklogImportCheck,
 	BacklogImportReport,
 	BacklogImportResult,
 	BacklogImportSource,
+	BacklogMissingLink,
+	BacklogSharedId,
+	BacklogSkippedEntry,
 	ImportBacklogInput,
 	ImportCheckCount,
 	ImportCheckKind,

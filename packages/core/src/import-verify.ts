@@ -1,5 +1,6 @@
 import {
 	type BacklogImportCheck,
+	type BacklogSkippedEntry,
 	COMMENTS_FOLDER,
 	type ImportBacklogInput,
 	type ImportCheckCount,
@@ -15,6 +16,7 @@ import { collectDocuments, readDocumentFile, resolveMounts } from "./docs.ts";
 import { ownsProjectUid } from "./forks.ts";
 import { readOrigin } from "./import-apply.ts";
 import { planImport, readTarget } from "./import-backlog.ts";
+import { type FinishedTasks, finishedTasks, leftOutHint } from "./import-left-out.ts";
 import {
 	type ImportTarget,
 	planBundleImport,
@@ -63,7 +65,7 @@ export async function verifyBacklogImport(
 ): Promise<Outcome<BacklogImportCheck>> {
 	const planned = await planImport(readers, project, input, cwd);
 	if (!planned.ok) return planned;
-	const { read, namespace } = planned.value;
+	const { read, namespace, revisionWithoutCompleted } = planned.value;
 	const { source } = read.bundle;
 	const { content } = readers;
 	const target = await readTarget(content, project, namespace);
@@ -78,6 +80,13 @@ export async function verifyBacklogImport(
 		own: new Set(planned.value.writes.map((w) => w.path)),
 		namespace,
 		origin,
+		// An import that didn't read `completed/` yet recorded the revision without it: the source is the same one, and
+		// each task it left out is a difference of its own (SHIP-582).
+		formerRevision: revisionWithoutCompleted,
+		// Once the recorded revision covers `completed/`, every task was imported alike.
+		...(origin === null || origin.source_revision === source.summary.revision
+			? {}
+			: { finished: finishedTasks(read.bundle, target.value) }),
 		originFile: ".shipfr/project.md",
 		what: "Backlog.md",
 		kinds: KINDS,
@@ -88,7 +97,7 @@ export async function verifyBacklogImport(
 		problemMessage: (file) =>
 			`${file} can't be read as a Backlog.md record, so nothing of it was imported.`,
 		// Level 2: the bundle against the source.
-		level2: checkBacklogBundle(read),
+		level2: [...checkBacklogBundle(read), ...unreadMarkdown(source.summary.skipped ?? [])],
 	});
 	const check: BacklogImportCheck = {
 		mode: "verify",
@@ -97,6 +106,7 @@ export async function verifyBacklogImport(
 			folder: source.summary.folder,
 			revision: source.summary.revision,
 			files: source.summary.files,
+			skipped: source.summary.skipped ?? [],
 		},
 		origin,
 		levels: ["bundle", "source"],
@@ -104,12 +114,34 @@ export async function verifyBacklogImport(
 		differences: compared.differences,
 		equal: compared.differences.length === 0,
 	};
-	return checked(check);
+	return checked(check, leftOutHint(planned.value, origin));
+}
+
+/** Each part of the source that isn't read and holds Markdown, or may: a check that skipped it can't find nothing lost. */
+function unreadMarkdown(skipped: readonly BacklogSkippedEntry[]): ImportDifference[] {
+	return skipped.flatMap(({ path, reason, markdown }): ImportDifference[] =>
+		markdown === 0
+			? []
+			: [
+					{
+						level: "source",
+						kind: "file",
+						record: path,
+						source: path,
+						path: null,
+						field: "record",
+						expected: null,
+						actual: null,
+						message: `${path} was not read: ${reason}. ${markdown === null ? "It may hold Markdown" : `${markdown} Markdown ${markdown === 1 ? "file" : "files"}`}, and nothing of it was imported.`,
+					},
+				],
+	);
 }
 
 /** The check's answer: success when equal, else `import.differences` with the check in `details.report`. */
 export function checked<T extends { readonly differences: readonly ImportDifference[] }>(
 	check: T,
+	leftOut: string | null = null,
 ): Outcome<T> {
 	const { differences } = check;
 	if (differences.length > 0) {
@@ -117,7 +149,7 @@ export function checked<T extends { readonly differences: readonly ImportDiffere
 			"import.differences",
 			`${differences.length} ${differences.length === 1 ? "difference" : "differences"} between the source and what the import made of it.`,
 			{
-				hint: "Each difference names the record, the field, both values and the level that found it: bundle (the project against what the import makes of the source) or source (the source as the reader read it). Edits made after the import show here too.",
+				hint: `Each difference names the record, the field, both values and the level that found it: bundle (the project against what the import makes of the source) or source (the source as the reader read it). Edits made after the import show here too.${leftOut === null ? "" : ` ${leftOut}`}`,
 				details: { report: check },
 			},
 		);
@@ -134,6 +166,10 @@ export interface CompareInput {
 	readonly own: ReadonlySet<string>;
 	readonly namespace: string;
 	readonly origin: ImportOrigin | null;
+	/** Another revision the origin may record for this same source. */
+	readonly formerRevision?: string | null;
+	/** The tasks of Backlog.md's `completed/`, when the import may not have read them (SHIP-582). */
+	readonly finished?: FinishedTasks;
 	/** The file that records the origin, relative to the project root. */
 	readonly originFile: string;
 	/** The source as messages name it. */
@@ -163,13 +199,18 @@ export async function compareImport(
 	const { source } = input.bundle;
 	const { namespace, origin } = input;
 	// The plan as the import made it: without the documents the import itself wrote, which it found no paths of.
-	const plan = planBundleImport(input.bundle, {
-		...input.target,
-		documents: {
-			paths: new Set([...input.target.documents.paths].filter((path) => !input.own.has(path))),
-			ids: input.target.documents.ids,
+	const { finished } = input;
+	const plan = planBundleImport(
+		input.bundle,
+		{
+			...input.target,
+			documents: {
+				paths: new Set([...input.target.documents.paths].filter((path) => !input.own.has(path))),
+				ids: input.target.documents.ids,
+			},
 		},
-	});
+		finished === undefined ? {} : { ids: finished.ids },
+	);
 	const differences: ImportDifference[] = [];
 	const differ = (difference: ImportDifference): void => {
 		differences.push(difference);
@@ -215,7 +256,10 @@ export async function compareImport(
 				`The import started at ${origin.started_at} never finished; run --apply again to resume it.`,
 			);
 		}
-		if (origin.source_revision !== source.summary.revision) {
+		if (
+			origin.source_revision !== source.summary.revision &&
+			origin.source_revision !== input.formerRevision
+		) {
 			originDiff(
 				"source_revision",
 				source.summary.revision,
@@ -278,6 +322,19 @@ export async function compareImport(
 				message,
 				...(line === undefined ? {} : { line }),
 			});
+		// The file under this UID is the other one's: this task isn't in the project, whatever that file says.
+		const shared = finished?.shared.get(entry.record);
+		if (shared !== undefined) {
+			at(
+				"record",
+				entry.record.id,
+				null,
+				null,
+				`${shared.source} has the ID of ${shared.others.join(", ")}, so it was not brought in; only one record of an ID can be.`,
+			);
+			differing.add(recordKey);
+			continue;
+		}
 		let imported: Imported | undefined;
 		if (entry.uid !== null) {
 			imported = (
@@ -331,6 +388,7 @@ export async function compareImport(
 		}
 
 		// Every frontmatter value: the extension's keys one by one, other namespaces left alone.
+		const copies = finished?.copies.get(entry.record);
 		for (const key of [...new Set([...Object.keys(want.data), ...Object.keys(imported.data)])]) {
 			if (key === "extensions") continue;
 			const expected = want.data[key];
@@ -341,7 +399,9 @@ export async function compareImport(
 				expected === project.uid &&
 				typeof actual === "string" &&
 				ownsProjectUid(project, actual);
-			if (!carried && !same(expected, actual)) {
+			// A link to a finished task, made by hand after the import left it out, is at the end of the list.
+			const linked = key === "blocked_by" && copies !== undefined && sameMembers(expected, actual);
+			if (!carried && !linked && !same(expected, actual)) {
 				at(
 					key,
 					expected,
@@ -358,6 +418,10 @@ export async function compareImport(
 		const wantExt = objectAt(want.data, ["extensions", own]);
 		const haveExt = objectAt(imported.data, ["extensions", own]);
 		for (const key of [...new Set([...Object.keys(wantExt), ...Object.keys(haveExt)])]) {
+			// The name of a finished task the import kept, since it named no record then: the link itself is compared above.
+			const names = copies?.get(key);
+			if (names !== undefined && wantExt[key] === undefined && sameNames(names, haveExt[key]))
+				continue;
 			if (!same(wantExt[key], haveExt[key])) {
 				at(
 					`extensions.${own}.${key}`,
@@ -504,6 +568,22 @@ function objectAt(
 	return typeof at === "object" && at !== null && !Array.isArray(at)
 		? (at as Record<string, unknown>)
 		: {};
+}
+
+/** Two lists with the same members, in any order. */
+function sameMembers(a: unknown, b: unknown): boolean {
+	return (
+		Array.isArray(a) &&
+		Array.isArray(b) &&
+		a.length === b.length &&
+		same([...a].map(String).sort(), [...b].map(String).sort())
+	);
+}
+
+/** The source's own IDs, in its order; case and spaces ignored, as Backlog.md reads them. */
+function sameNames(names: readonly string[], kept: unknown): boolean {
+	const plain = (name: unknown): string => String(name).trim().toUpperCase();
+	return same(names.map(plain), (Array.isArray(kept) ? kept : [kept]).map(plain));
 }
 
 function emptyAsAbsent(value: unknown): unknown {

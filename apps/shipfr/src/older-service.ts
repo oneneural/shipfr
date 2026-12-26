@@ -44,7 +44,7 @@ export async function fitOf(
 	return { ok: true, value: { record, fit, api_version: api }, warnings: [] };
 }
 
-/** Whether the service's API lacks what this call needs: its method, or a key or value it sends. */
+/** Whether the service's API lacks what this call needs: its method, a right answer, or a key or value it sends. */
 export function lacks(
 	service: Pick<RunningService, "api_version">,
 	method: keyof ShipfrApi,
@@ -124,10 +124,10 @@ export function olderWarning(
 	);
 }
 
-/** The warning on a call the CLI ran itself, because the older service has no such call. */
+/** The warning on a call the CLI ran itself, because the older service can't run it, or not rightly. */
 export function ranHereWarning(service: RunningService, version: string): Diagnostic {
 	return warning(
-		`The running ShipFR service is version ${service.record.version} and doesn't have this command yet (this shipfr is ${version}), so it ran in-process.`,
+		`The running ShipFR service is version ${service.record.version} and this command needs a newer one (this shipfr is ${version}), so it ran in-process.`,
 		{ why: "command" },
 	);
 }

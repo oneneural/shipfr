@@ -343,7 +343,7 @@ describe("shipfr's commands and an older service", () => {
 		const ref = created.data.milestone.id;
 		const ranked = json(shipfr(["milestone", "rank", ref, "--top", "--json"], project, m));
 		expect(ranked.ok).toBe(true);
-		expect(warningsOf(ranked)[0]).toContain("doesn't have this command yet");
+		expect(warningsOf(ranked)[0]).toContain("this command needs a newer one");
 		expect(recordOf(m).pid).toBe(old.pid);
 	});
 });

@@ -30,6 +30,38 @@ shipfr import backlog-md backlog --verify
 - `--apply` imports once, all or nothing, with the source revision the dry run printed.
 - `--verify` checks both levels: the project against the plan, and the source as read.
 
+Your open, finished, archived and draft tasks, milestones, documents and decisions all come in.
+A finished task that Backlog.md moved to `completed/` becomes an issue with the status it has there, and an archived one is Canceled.
+
+What the import doesn't read, such as pictures, your own notes or `archive/docs/`, is listed under **Not read** in every step.
+While that holds a Markdown file, `--verify` finds a difference, so it never says that nothing was lost when something was left out.
+Move a document you want from `archive/docs/` to `docs/` before the import, and keep the rest before you delete the old folder.
+A `README.md` of your own in the folder counts too: move it out of the folder, and `--verify` finds no difference.
+
+One task ID in two files, such as `tasks/` and `completed/`, stops the import, and the dry run names both. Delete or renumber the wrong one in Backlog.md, then run the dry run again.
+
+### If you imported with 0.13.0-beta.6 or earlier
+
+Those versions left out the finished tasks in Backlog.md's `completed/` folder, and `--verify` didn't say so.
+**Before you delete the old folder,** look whether it has a `completed/` with files in it. If it does, update ShipFR and run:
+
+```sh
+shipfr import backlog-md backlog --verify
+shipfr import backlog-md backlog --completed --dry-run
+```
+
+- `--verify` names each task that is missing.
+- A ShipFR service still running from before the update can stay: these commands don't go through it.
+- `--completed --dry-run` lists the tasks it would add and prints the command that adds them. No existing file is changed, so your later edits stay.
+- A task keeps its number, or takes the next free one if an issue you made since has it.
+- An existing issue that waits for a finished task, or is its subtask, isn't edited. The dry run prints the command that makes each link.
+- Read the list first if you removed one of these tasks after adding it, or if the old folder changed since the import: the dry run says when a task it lists may be one you removed.
+
+**If you deleted the old folder,** ShipFR has no copy of those tasks. Get the folder back from Git or a backup, anywhere on your machine, and give its path in place of `backlog`.
+In a repository that had it, `git log --diff-filter=D --oneline -- backlog/config.yml` finds the commit that deleted it, and `git restore --source=<commit>~1 -- backlog` brings the folder back.
+
+### Good to know
+
 `import backlog` still works as an alias.
 Into a project you already use, the import adds records only: a taken ID gets the project's next number, nothing is written over, and `--apply` also takes the `--plan-revision` the dry run prints ([Import into a project in use](#import-into-a-project-in-use)).
 The import runs on ADR 0019's pipeline: a reader turns the folder into bundle records, then one shared planner, apply and check take them ([core's import notes](https://github.com/oneneural/shipfr/blob/main/packages/core/docs/import.md)).

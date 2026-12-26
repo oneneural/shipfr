@@ -434,6 +434,7 @@ describe("a yes or no, or a number", () => {
 			"checkout",
 			"claim",
 			"claimed",
+			"completed",
 			"dry_run",
 			"evidence",
 			"executions",
