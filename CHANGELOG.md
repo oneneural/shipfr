@@ -9,6 +9,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - An older service is replaced by itself once no agent holds a claim, by the next agent session, `shipfr open` or `shipfr service start`. It keeps its port and settings, and its log says what it replaced. ShipFR never restarts a service you run yourself with `--foreground` or a program such as systemd.
 - `shipfr service start` and `shipfr service status` name both versions when the running service is another one, and `service start` says why it left it and how to change it.
 - Fixed: `shipfr` exits with an error when the service answers one it doesn't know. With a newer service running, a failure whose code came after your `shipfr` printed its message and exited 0, so a script took it for a success; over MCP it had no `category`. The service now sends each error's category, and an unknown code exits by it ([exit codes](packages/cli/docs/output.md#error-codes-and-exit-codes)).
+- Fixed: a diagram is whole when your system's reduced motion setting is on. Flowcharts, and class, state, entity relationship, mindmap, timeline and other diagrams, lost their right side or bottom, or came out at the wrong size.
 
 ## 0.13.0-beta.4 (2026-12-26)
 

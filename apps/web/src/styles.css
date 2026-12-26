@@ -248,6 +248,15 @@
 			/* biome-ignore lint/complexity/noImportantStyles: as above. */
 			scroll-behavior: auto !important;
 		}
+		/*
+		 * None at all where Mermaid draws (its scratch element, diagram-render.ts): it places a node and measures it in
+		 * the same frame, and even a 0.01 ms transition still gives the old place there, which cut the diagram (SHIP-483).
+		 */
+		[id^="dmd-diagram-"],
+		[id^="dmd-diagram-"] * {
+			/* biome-ignore lint/complexity/noImportantStyles: it has to win over the rule above. */
+			transition: none !important;
+		}
 	}
 }
 
