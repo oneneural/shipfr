@@ -158,6 +158,7 @@ export function IssuePlanReview({
 				{plan === null ? null : (
 					<span
 						className="font-mono font-normal text-[12px] text-muted-foreground"
+						data-plan-revision={plan.revision}
 						title={plan.revision}
 					>
 						{short(plan.revision)}

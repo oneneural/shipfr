@@ -133,9 +133,9 @@ export function ShortcutReference(): ReactElement {
 						</Group>
 					</div>
 					<p className="shrink-0 border-t px-5 py-2.5 text-muted-foreground text-xs">
-						S, P, A and O act on the open issue (page or pane), else the selected one. Single keys
-						never act while you type in a field, a menu or a dialog. G chords take the second key
-						within a second.
+						J and K also go on from an open issue, through the list you came from. S, P, A and O act
+						on the open issue (page or pane), else the selected one. Single keys never act while you
+						type in a field, a menu or a dialog. G chords take the second key within a second.
 					</p>
 				</Dialog.Popup>
 			</Dialog.Portal>

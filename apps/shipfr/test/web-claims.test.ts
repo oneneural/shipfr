@@ -16,7 +16,8 @@ const rail = (root: string): string =>
 describe.skipIf(browser === null)("the owner of a claim in the web (SHIP-12.5)", () => {
 	it.each([
 		["the full page", false, "document.querySelector('[data-issue-page]')"],
-		["the pane", true, `document.querySelector('aside[aria-label="Issue"]')`],
+		// Its properties open over the page, outside the pane.
+		["the pane", true, `document.querySelector("[data-properties]")`],
 	])(
 		"shows on %s within two seconds of a claim, and goes on release and on a reset",
 		async (_view, pane, root) => {
@@ -38,29 +39,30 @@ describe.skipIf(browser === null)("the owner of a claim in the web (SHIP-12.5)",
 				await page.waitForSelector('[data-issue="ATL-42"]');
 				await page.click('[data-issue="ATL-42"]');
 				await page.waitForURL(`${address}/projects/ATL/issues/ATL-42`);
+				if (pane) await page.click("[data-properties-open]");
 				await shows(page, `${rail(root)}.includes("Assignee")`, 5_000);
-				expect(await js<string>(page, rail(root))).not.toContain("Claimed by");
+				expect(await js<string>(page, rail(root))).not.toContain("Claimed");
 
 				const claim = shipfr(["issue", "claim", "ATL-42"], atlas, m, { SHIPFR_ACTOR: "ship-cl" });
 				expect(claim.code).toBe(0);
-				await shows(page, `${rail(root)}.includes("Claimed by")`);
-				expect(await js<string>(page, rail(root))).toMatch(/Claimed byship-cl until /);
+				await shows(page, `${rail(root)}.includes("Claimed")`);
+				expect(await js<string>(page, rail(root))).toMatch(/Claimedship-cl until /);
 
 				const release = shipfr(["issue", "release", "ATL-42"], atlas, m, {
 					SHIPFR_ACTOR: "ship-cl",
 				});
 				expect(release.code).toBe(0);
-				await shows(page, `!${rail(root)}.includes("Claimed by")`);
+				await shows(page, `!${rail(root)}.includes("Claimed")`);
 
 				// SHIP-12.6: a reset of the project's claims ends it at once, and the page drops the owner live.
 				expect(
 					shipfr(["issue", "claim", "ATL-42"], atlas, m, { SHIPFR_ACTOR: "ship-cl" }).code,
 				).toBe(0);
-				await shows(page, `${rail(root)}.includes("Claimed by")`);
+				await shows(page, `${rail(root)}.includes("Claimed")`);
 				expect(shipfr(["project", "reset-claims"], atlas, m, { SHIPFR_ACTOR: "dana" }).code).toBe(
 					0,
 				);
-				await shows(page, `!${rail(root)}.includes("Claimed by")`);
+				await shows(page, `!${rail(root)}.includes("Claimed")`);
 			} finally {
 				await context.close();
 			}

@@ -6,6 +6,7 @@ import type { Envelope, ServiceEvent, WebOpen } from "@shipfr/contracts";
 import type { Browser, ConsoleMessage, Page, Route } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { machine } from "./harness.ts";
+import { openRecord } from "./issue-harness.ts";
 import { type Machine, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
 import { browser, js, shows } from "./web-harness.ts";
 
@@ -124,7 +125,7 @@ describe.skipIf(browser === null)("ticking checklist boxes on the issue page (SH
 		// At once: the page shows the tick and the progress while the write is still held.
 		await page.click(`[data-issue-page] ${ac("AC-2")} input`);
 		await shows(page, checked(ac("AC-2")));
-		await shows(page, `${box("h2")}?.textContent.includes("1/2")`);
+		await shows(page, `${box("[data-criteria=acceptance_criteria]")}?.textContent.includes("1/2")`);
 		expect(writes.held()).toBe(1);
 		expect(file()).toBe(before);
 		await writes.release();
@@ -132,6 +133,7 @@ describe.skipIf(browser === null)("ticking checklist boxes on the issue page (SH
 		expect(file()).toBe(before.replace("- [ ] AC-2", "- [x] AC-2"));
 
 		// The keyboard: the box takes focus, and Space ticks it.
+		await openRecord(page, "notes");
 		await page.focus(`[data-issue-page] ${dana} input`);
 		expect(await js<boolean>(page, `document.activeElement === ${box(`${dana} input`)}`)).toBe(
 			true,
@@ -164,6 +166,7 @@ describe.skipIf(browser === null)("ticking checklist boxes on the issue page (SH
 		const writes = holdWrites();
 		const { m, atlas, page, file } = await atlasPage(writes.setup);
 		const before = file();
+		await openRecord(page, "notes");
 		await page.click(`[data-issue-page] ${dana} input`);
 		await shows(page, checked(dana));
 		// A claim changes no file, but its event makes the page read the issue again while the tick is held.
@@ -229,6 +232,7 @@ describe.skipIf(browser === null)("ticking checklist boxes on the issue page (SH
 
 		expect(errors().filter((text) => !expected409(text))).toStrictEqual([]);
 
+		await openRecord(page, "notes");
 		await page.click(`[data-issue-page] ${dana} input`);
 		await until(() => file().includes("- [x] Ask Dana"));
 		expect(file()).toBe(before.replace("- [ ] Ask Dana", "- [x] Ask Dana"));

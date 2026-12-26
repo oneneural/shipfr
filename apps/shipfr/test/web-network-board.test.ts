@@ -151,6 +151,7 @@ describe.skipIf(browser === null)("the board at the machine's network address (S
 				`document.querySelector('[data-evidence-criterion="AC-2"]')?.dataset.evidenceCurrent === "ATL-43-ev1"`,
 			);
 
+			await openRecord(page, "git");
 			await page.click("[data-git-link-add]");
 			await page.fill("[data-git-link-value]", "atl-43-dates");
 			await page.click("[data-git-link-add-send]");

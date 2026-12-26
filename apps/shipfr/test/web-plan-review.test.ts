@@ -121,7 +121,7 @@ describe.skipIf(browser === null)("a plan review on the issue page (SHIP-329.2)"
 			await shows(page, `${review$("ATL-42-r1")}?.dataset.reviewStanding === "stale"`);
 
 			// What changed since the approval.
-			await page.click('[data-plan-confirm] button[type="button"]');
+			await shows(page, `document.querySelector("[data-plan-confirm]") === null`);
 			await page.click("[data-plan-diff-toggle]");
 			await shows(
 				page,

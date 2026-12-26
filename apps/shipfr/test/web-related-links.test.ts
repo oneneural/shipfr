@@ -5,6 +5,7 @@ import type { Browser, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { machine } from "./harness.ts";
+import { openProperty } from "./issue-harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows } from "./web-harness.ts";
 
@@ -58,7 +59,12 @@ const rows = (page: Page, kind: string): Promise<string[]> =>
 		`[...(${list(kind)}?.querySelectorAll("li") ?? [])].map((li) => li.innerText.replace(/\\s+/g, " ").trim())`,
 	);
 
-async function add(page: Page, label: string, ref: string): Promise<void> {
+const FIELD = { related: "Relate to an issue", duplicate: "Mark a duplicate of" } as const;
+
+/** Opens the field from Add property, then names the issue in it. */
+async function add(page: Page, field: keyof typeof FIELD, ref: string): Promise<void> {
+	const label = FIELD[field];
+	await openProperty(page, field);
 	await page.fill(`[data-issue-page] [data-link-add="${label}"]`, ref);
 	await page.press(`[data-issue-page] [data-link-add="${label}"]`, "Enter");
 }
@@ -69,11 +75,11 @@ describe.skipIf(browser === null)("related issues and duplicates on the issue pa
 		async (scheme) => {
 			const { page, origin, atlas } = await open(scheme);
 			await page.goto(`${origin}/projects/ATL/issues/ATL-43`);
-			await shows(page, `document.querySelector('[data-issue-page] [data-link-add]') !== null`);
+			await shows(page, `document.querySelector("[data-issue-page] [data-add-property]") !== null`);
 			const found = await axeViolations(page);
 			expect(found.map((v) => `${v.impact} ${v.rule}: ${v.targets.join(", ")}`)).toStrictEqual([]);
 
-			await add(page, "Relate to an issue", "WEB-7");
+			await add(page, "related", "WEB-7");
 			await shows(page, `${list("related")}?.querySelectorAll("li").length === 1`);
 			expect(await rows(page, "related")).toStrictEqual(["WEB WEB-7 In Progress"]);
 			expect(readFileSync(join(atlas, ATL_43), "utf8")).toContain(
@@ -93,8 +99,8 @@ describe.skipIf(browser === null)("related issues and duplicates on the issue pa
 
 			// Marking it a duplicate moves it to Canceled in the same write.
 			await page.goto(`${origin}/projects/ATL/issues/ATL-43`);
-			await shows(page, `document.querySelector('[data-link-add="Mark a duplicate of"]') !== null`);
-			await add(page, "Mark a duplicate of", "WEB-7");
+			await shows(page, `document.querySelector("[data-issue-page] [data-add-property]") !== null`);
+			await add(page, "duplicate", "WEB-7");
 			await shows(page, `${list("duplicate-of")}?.querySelectorAll("li").length === 1`);
 			expect(await rows(page, "duplicate-of")).toStrictEqual(["WEB WEB-7 In Progress"]);
 			const text = readFileSync(join(atlas, ATL_43), "utf8");
@@ -102,7 +108,7 @@ describe.skipIf(browser === null)("related issues and duplicates on the issue pa
 			expect(text).toContain(`duplicate_of: { project_uid: ${WEB_UID}, issue_uid: ${WEB_7} }\n`);
 			// Clearing it keeps the status.
 			await page.click('[data-issue-page] [data-link-remove="Remove WEB-7"]');
-			await shows(page, `document.querySelector('[data-link-add="Mark a duplicate of"]') !== null`);
+			await shows(page, `${list("duplicate-of")} === null`);
 			expect(readFileSync(join(atlas, ATL_43), "utf8")).toContain("duplicate_of: null\n");
 			expect(readFileSync(join(atlas, ATL_43), "utf8")).toContain("status: canceled\n");
 		},
@@ -111,7 +117,7 @@ describe.skipIf(browser === null)("related issues and duplicates on the issue pa
 	it("relates, unrelates, marks and clears a duplicate from the command palette", async () => {
 		const { page, origin, atlas } = await open("light");
 		await page.goto(`${origin}/projects/ATL/issues/ATL-42`);
-		await shows(page, `document.querySelector('[data-issue-page] [data-link-add]') !== null`);
+		await shows(page, `document.querySelector("[data-issue-page] [data-add-property]") !== null`);
 		const INPUT = "[data-palette-input]";
 		const command = async (words: string, id: string): Promise<void> => {
 			await page.keyboard.press("Control+k");

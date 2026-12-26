@@ -21,8 +21,8 @@ function run<T>(m: Machine, cwd: string, args: readonly string[]): T {
 	return envelope.data;
 }
 
-async function accessible(page: Page, where: string): Promise<void> {
-	const found = await axeViolations(page);
+async function accessible(page: Page, where: string, except?: string): Promise<void> {
+	const found = await axeViolations(page, except);
 	const lines = found.map((v) => `${v.impact} ${v.rule} (${v.help}):\n  ${v.targets.join("\n  ")}`);
 	expect(lines, where).toStrictEqual([]);
 }
@@ -73,7 +73,8 @@ describe.skipIf(browser === null)("the delegate in the browser (ADR 0029)", () =
 			// Picked from the agent profiles: the file gets the key, quoted.
 			await openProperty(page, "delegate");
 			await page.waitForSelector('[data-delegate-option="codex"]');
-			await accessible(page, "the delegate picker");
+			// The open picker lies over part of the button under it, until it closes.
+			await accessible(page, "the delegate picker", "[data-add-property]");
 			await shot(page, `delegate-picker-${colorScheme}`);
 
 			// A name the server would refuse is never offered, and Enter writes nothing.

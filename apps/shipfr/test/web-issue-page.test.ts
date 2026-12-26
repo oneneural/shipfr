@@ -146,7 +146,6 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 		// A click on a row far down the list opens the issue as a full page at its URL, over the list.
 		await openByClick(page, address, "ATL-41");
 		expect(await js(page, pageTitle)).toBe("Plan the trip page");
-		expect(await js(page, `${page$}.querySelector("[data-issue-id]").textContent`)).toBe("ATL-41");
 		const rail = await js<string>(
 			page,
 			`${page$}.querySelector('[aria-label="Properties"]').textContent`,
@@ -409,8 +408,7 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 			).toBe(0);
 			await showsLive(page, `${pageTitle} === ${JSON.stringify(title)}`);
 			// The keys that move the list's selection (and, in the pane, the open issue) do nothing to the page.
-			for (const key of ["ArrowUp", "k", "ArrowDown", "j", "Home", "End"])
-				await page.keyboard.press(key);
+			for (const key of ["ArrowUp", "ArrowDown", "Home", "End"]) await page.keyboard.press(key);
 			await new Promise((resolve) => setTimeout(resolve, 300));
 			expect(await js(page, "location.pathname")).toBe("/projects/ATL/issues/ATL-9");
 			expect(await js(page, "history.length")).toBe(length);

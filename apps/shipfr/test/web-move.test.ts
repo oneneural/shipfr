@@ -161,7 +161,7 @@ describe.skipIf(browser === null)("what the move brings in, in a browser (SHIP-2
 			"DoneSHIP-1.1Decide the formatsDone",
 			"To DoSHIP-1.2Show it in the browserTo Do",
 		]);
-		expect(await js(page, `document.querySelector("[data-sub-issues] h2").textContent`)).toContain(
+		expect(await js(page, `document.querySelector("[data-sub-issues]").textContent`)).toContain(
 			"1/2",
 		);
 		expect(await js(page, `document.querySelector("[data-milestone]").dataset.milestone`)).toBe(
@@ -175,7 +175,7 @@ describe.skipIf(browser === null)("what the move brings in, in a browser (SHIP-2
 		await shows(page, `document.querySelector('[data-issue-links="parent"]') !== null`);
 		expect(
 			await js(page, `document.querySelector('[data-issue-links="parent"]').textContent`),
-		).toContain("SHIP-1To DoBuild what the move needs");
+		).toContain("To DoSHIP-1Build what the move needs");
 		expect(await js(page, `document.querySelector("[data-breadcrumb-parent]").textContent`)).toBe(
 			"SHIP-1",
 		);
