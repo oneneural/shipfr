@@ -48,7 +48,10 @@ export function ShortcutReference(): ReactElement {
 	// Where focus was as it opens, given back as it closes.
 	useEffect(() => {
 		if (open) {
-			returnTo.current = document.activeElement;
+			// Opened from a menu, focus is still on its item, which goes with the menu: give it back to the menu's trigger.
+			const from = document.activeElement;
+			const trigger = from?.closest('[role="menu"]')?.getAttribute("aria-labelledby");
+			returnTo.current = (trigger ? document.getElementById(trigger) : null) ?? from;
 			return;
 		}
 		const back = returnTo.current;
