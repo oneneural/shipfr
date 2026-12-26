@@ -161,7 +161,7 @@ function PromptRow(): ReactElement {
 					aria-invalid={problem !== null || undefined}
 					aria-describedby={`${id}-note ${id}-size ${id}-problem`}
 					onChange={(event) => edit(event.target.value)}
-					className="w-full rounded-sm border border-input bg-background p-2 font-mono text-xs leading-4 outline-none focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-ring/40 focus-visible:outline-solid aria-invalid:border-destructive"
+					className="w-full rounded-sm border border-field bg-background p-2 font-mono text-xs leading-4 outline-none focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-ring/40 focus-visible:outline-solid aria-invalid:border-destructive"
 				/>
 				<p id={`${id}-note`} className={NOTE}>
 					{PLACEHOLDERS.map((name) => `{${name}}`).join(", ")} stand for the issue's own. The title

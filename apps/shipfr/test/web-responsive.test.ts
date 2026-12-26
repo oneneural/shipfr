@@ -66,8 +66,8 @@ const OVERFLOW = `(() => {
 	for (const row of document.querySelectorAll("[data-issue-list] [data-issue]")) {
 		if (row.scrollWidth > row.clientWidth) problems.push("row " + row.dataset.issue + " overflows");
 	}
-	const header = document.querySelector("main header > div:last-child");
-	const controls = header ? [...header.children].map((c) => c.getBoundingClientRect()).filter((r) => r.width > 0) : [];
+	const controls = document.querySelector("main header") ? [...document.querySelectorAll("main header nav, main header [data-header-controls] > *, main header [data-new-issue]")].map((c) => c.getBoundingClientRect()).filter((r) => r.width > 0) : [];
+	if (controls.length < 4) problems.push("the header shows " + controls.length + " controls");
 	for (let i = 0; i < controls.length; i++) {
 		for (let j = i + 1; j < controls.length; j++) {
 			const a = controls[i], b = controls[j];
@@ -162,13 +162,8 @@ describe.skipIf(browser === null)("in a smaller window (SHIP-299.6)", () => {
 	it("fits the list, the bar and the header at 768 px, the open issue over the whole list", async () => {
 		const { page, errors } = await openAtlas(768, true);
 		expect(await js<string[]>(page, OVERFLOW)).toStrictEqual([]);
-		expect(await js<string[]>(page, COLUMNS)).toStrictEqual([
-			"",
-			"Issue",
-			"Title",
-			"Pri.",
-			"Updated",
-		]);
+		// Under 560 px of list the rows fold onto two lines, with no column to head (SHIP-433.1).
+		expect(await js<string[]>(page, COLUMNS)).toStrictEqual([]);
 		const bar = await js<Bar>(page, BAR);
 		expect(bar).toMatchObject({ cutOff: false, wrapped: [], outside: [], labels: true });
 		expect(bar.shown).toEqual(expect.arrayContaining(["open", "reference"]));

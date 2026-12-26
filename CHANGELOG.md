@@ -7,6 +7,9 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - Write documents without the Markdown marks in the way: Edit now shows headings, lists, checklists, links, code and images as they read, and only the mark your cursor touches shows. The file stays your own Markdown, and only what you type changes. Enter starts a paragraph, Shift+Enter a line, and Tab moves a list item ([docs in the web app](https://shipfr.dev/docs/docs-and-decisions/#docs-in-the-web-app)).
 - Find in a document you edit (⌘F, or Ctrl+F) reaches all of it, not only the part on screen, and `:12` goes to line 12.
 - Fixed: in a document you edit, ⌘↵ (Ctrl+Enter) no longer deletes the selected text when the first selected line is blank.
+- An issue looks the same wherever the web app lists it: one row on Issues, Home, My work, Overview, search and a milestone's, epic's, cycle's and release's page. In a narrow window, or beside a wide issue pane, the row folds onto two lines, so you can read its title; before, titles were cut to a few letters or gone.
+- The web app shows where you are: a green bar marks the selected row and the current page in the sidebar. Text fields have a border you can see, and an issue with no assignee leaves the cell empty.
+- Every page of the web app has one header line in place of two, and a project's page starts with the project's name.
 
 ## 0.13.0-beta.6 (2026-12-26)
 

@@ -18,9 +18,9 @@ import { epicQuery, epicsQuery } from "../api.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
 import { EditableTitle } from "../components/edit-fields.tsx";
 import { EmptyButtons, EmptyState } from "../components/empty-state.tsx";
+import { PLAN_ROWS, PlanIssueRow } from "../components/issue-row.tsx";
 import { type IssueRefs, Markdown } from "../components/markdown.tsx";
 import { MilestoneProgressBar } from "../components/milestone-progress.tsx";
-import { PriorityIcon } from "../components/priority-icon.tsx";
 import { Problems } from "../components/problems.tsx";
 import { StatusIcon } from "../components/status-icon.tsx";
 import { Button } from "../components/ui/button.tsx";
@@ -96,23 +96,28 @@ function EpicList({ project }: { project: ProjectSummary }): ReactElement {
 	const epics = list.data?.epics;
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
-			<ViewHeader trail={[name, "Epics"]} title="Epics">
-				{epics === undefined ? null : (
-					<span className="text-muted-foreground text-sm tabular-nums">{epics.length}</span>
-				)}
-				{writable(project) ? (
-					<Button
-						variant="outline"
-						size="sm"
-						className="ml-auto"
-						data-new-epic=""
-						onClick={() => newEpic.set(project.uid)}
-					>
-						<Plus strokeWidth={1.5} aria-hidden="true" />
-						New epic
-					</Button>
-				) : null}
-			</ViewHeader>
+			<ViewHeader
+				trail={[name]}
+				title="Epics"
+				note={
+					epics === undefined ? null : (
+						<span className="text-muted-foreground text-sm tabular-nums">{epics.length}</span>
+					)
+				}
+				action={
+					writable(project) ? (
+						<Button
+							variant="outline"
+							size="sm"
+							data-new-epic=""
+							onClick={() => newEpic.set(project.uid)}
+						>
+							<Plus strokeWidth={1.5} aria-hidden="true" />
+							New epic
+						</Button>
+					) : null
+				}
+			/>
 			{list.isError ? (
 				<div role="alert" className="px-6 py-6">
 					<p className="font-medium">ShipFR couldn't list the epics of {name}.</p>
@@ -283,29 +288,21 @@ function EpicPage({ project, wanted }: { project: ProjectSummary; wanted: string
 
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
-			<div className="flex h-12 shrink-0 items-center border-b px-6">
-				<nav aria-label="Breadcrumb" className="min-w-0">
-					<ol className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-sm">
-						<li>{name}</li>
-						<li className="flex items-center gap-1.5">
-							<span aria-hidden="true">/</span>
-							<Link
-								to="/projects/$ref/epics"
-								params={{ ref }}
-								className="rounded-sm transition-colors duration-100 ease-out hover:text-foreground"
-							>
-								Epics
-							</Link>
-						</li>
-						<li className="flex min-w-0 items-center gap-1.5">
-							<span aria-hidden="true">/</span>
-							<span aria-current="page" className="truncate font-mono text-[13px] text-foreground">
-								{heading}
-							</span>
-						</li>
-					</ol>
-				</nav>
-			</div>
+			<ViewHeader
+				heading={false}
+				trail={[
+					name,
+					<Link
+						key="epics"
+						to="/projects/$ref/epics"
+						params={{ ref }}
+						className="rounded-sm transition-colors duration-100 ease-out hover:text-foreground"
+					>
+						Epics
+					</Link>,
+				]}
+				title={heading}
+			/>
 			<div className="min-h-0 flex-1 overflow-y-auto">
 				{gone ? (
 					<p className="px-8 py-6 text-muted-foreground">
@@ -443,10 +440,10 @@ function EpicContent({
 										{group.issues.length}
 									</span>
 								</h2>
-								<ul>
+								<ul className={PLAN_ROWS}>
 									{group.issues.map((issue) => (
 										<li key={issue.file}>
-											<IssueLine issue={issue} project={ref} />
+											<PlanIssueRow issue={issue} project={ref} data="data-epic-issue" />
 										</li>
 									))}
 								</ul>
@@ -687,7 +684,7 @@ function EpicBody({
 							setDraft(null);
 						}
 					}}
-					className="min-h-40 w-full resize-y rounded-sm border border-input bg-background p-2.5 font-mono text-[13px] leading-5 outline-none focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring/40"
+					className="min-h-40 w-full resize-y rounded-sm border border-field bg-background p-2.5 font-mono text-[13px] leading-5 outline-none focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring/40"
 				/>
 				<div className="flex items-center justify-end gap-2">
 					<Button variant="ghost" size="sm" onClick={() => setDraft(null)}>
@@ -736,39 +733,8 @@ function refusalText(error: ShipfrError): string {
 	return error.message;
 }
 
-/** An issue of the epic: status, ID, title, priority and assignee, opening the issue's page. */
-function IssueLine({ issue, project }: { issue: IssueSummary; project: string }): ReactElement {
-	const content = (
-		<>
-			<StatusIcon status={issue.status} blocked={issue.blocked} />
-			<span className="truncate font-mono text-muted-foreground text-xs">{issue.id ?? "-"}</span>
-			<span className={cn("truncate", issue.title === null && "text-muted-foreground")}>
-				{issue.title ?? fileName(issue.file)}
-			</span>
-			<PriorityIcon priority={issue.priority} />
-			<span className={cn("truncate text-xs", issue.assignee === null && "text-muted-foreground")}>
-				{issue.assignee ?? "Unassigned"}
-			</span>
-		</>
-	);
-	const grid =
-		"grid h-9 grid-cols-[16px_88px_minmax(0,1fr)_16px_104px] items-center gap-x-3 rounded-sm border-b border-border/60 px-2 text-sm";
-	const target = issue.id ?? issue.uid;
-	if (target === null) return <div className={grid}>{content}</div>;
-	return (
-		<Link
-			to="/projects/$ref/issues/$issue"
-			params={{ ref: project, issue: target }}
-			data-epic-issue={target}
-			className={cn(grid, "transition-colors duration-100 ease-out hover:bg-muted/60")}
-		>
-			{content}
-		</Link>
-	);
-}
-
 const INPUT =
-	"h-8 w-full rounded-sm border border-input bg-background px-2.5 text-sm outline-none transition-colors duration-100 placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring/40 aria-invalid:border-destructive";
+	"h-8 w-full rounded-sm border border-field bg-background px-2.5 text-sm outline-none transition-colors duration-100 placeholder:text-muted-foreground focus-visible:border-ring focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring/40 aria-invalid:border-destructive";
 
 /**
  * The new-epic dialog (ADR 0031, created as the local user): a title and an optional due date. The service checks

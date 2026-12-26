@@ -1,12 +1,12 @@
-import type { IssueListItem, ProjectListItem, ReadyIssue } from "@shipfr/contracts";
+import type { IssueListItem, Priority, ProjectListItem, ReadyIssue } from "@shipfr/contracts";
 import { Link, useRouter } from "@tanstack/react-router";
 import { AlertTriangle } from "lucide-react";
 import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
-import { fullTime, relativeTime } from "../issues.ts";
-import { cn } from "../lib/cn.ts";
+import { relativeTime } from "../issues.ts";
 import { keepFocus, useShortcuts } from "../shortcuts.ts";
 import { isHiddenPath, projectRef } from "../state.ts";
 import { EmptyState } from "./empty-state.tsx";
+import { IssueRow } from "./issue-row.tsx";
 
 /**
  * The rows of Home and My work (SHIP-299.4): one list across the page's sections, whatever project each row is in. J
@@ -117,7 +117,7 @@ function targetLink(target: RowTarget) {
 			} as const);
 }
 
-/** One row: what it is (icon, ID, title), where (its project), why it is here, and when. */
+/** A row of the page's list: the shared issue row with its project and its time, or a project that can't be read. */
 export function WorkRow({
 	target,
 	selected,
@@ -129,9 +129,10 @@ export function WorkRow({
 	title,
 	project,
 	detail,
+	beside,
+	priority,
 	time,
 	now,
-	extra,
 	data,
 }: {
 	target: RowTarget;
@@ -144,61 +145,50 @@ export function WorkRow({
 	id: string | null;
 	title: string;
 	project: ProjectListItem;
+	/** Why it is here, in words, beside its title. */
 	detail?: ReactNode;
+	/** Its badges, such as who holds the claim. */
+	beside?: ReactNode;
+	priority?: Priority | null;
 	time: string | null;
 	now: number;
-	/** What the row shows before its project: priority, claim. */
-	extra?: ReactNode;
 	data?: Readonly<Record<`data-${string}`, string>>;
 }): ReactElement {
 	return (
-		<li className="border-b border-border/60">
-			<Link
-				{...targetLink(target)}
-				ref={rowRef}
-				tabIndex={tabbable ? 0 : -1}
-				data-selected={selected ? "" : undefined}
-				data-row={id ?? title}
-				onFocus={onFocus}
-				{...data}
-				className={cn(
-					"flex h-10 items-center gap-3 px-6 text-sm outline-none transition-colors duration-100 ease-out",
-					"hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring",
-					selected && "bg-muted",
-				)}
-			>
-				<span className="flex w-4 shrink-0 justify-center">{icon}</span>
-				{id === null ? null : (
-					<span className="w-20 shrink-0 truncate font-mono text-muted-foreground text-xs tabular-nums">
-						{id}
-					</span>
-				)}
-				<span className="min-w-0 shrink truncate">{title}</span>
-				{detail === undefined ? null : (
-					<span
-						data-row-detail=""
-						className="min-w-0 flex-1 truncate text-muted-foreground text-xs"
-					>
-						{detail}
-					</span>
-				)}
-				{detail === undefined ? <span className="flex-1" /> : null}
-				{extra}
-				<span
-					data-row-project=""
-					className="w-14 shrink-0 truncate text-right font-mono text-muted-foreground text-xs"
-					title={project.name ?? undefined}
-				>
-					{project.key ?? project.name}
-				</span>
-				<span className="w-12 shrink-0 text-right text-muted-foreground text-xs tabular-nums">
-					{time === null ? null : (
-						<time dateTime={time} title={fullTime(time)}>
-							{relativeTime(time, now)}
-						</time>
-					)}
-				</span>
-			</Link>
+		<li>
+			<IssueRow
+				columns="work"
+				selected={selected}
+				link={
+					<Link
+						{...targetLink(target)}
+						ref={rowRef}
+						tabIndex={tabbable ? 0 : -1}
+						data-selected={selected ? "" : undefined}
+						data-row={id ?? title}
+						onFocus={onFocus}
+						{...data}
+					/>
+				}
+				icon={icon}
+				id={id}
+				title={title}
+				beside={
+					detail === undefined ? (
+						beside
+					) : (
+						<span
+							data-row-detail=""
+							className="min-w-0 flex-1 truncate text-muted-foreground text-xs"
+						>
+							{detail}
+						</span>
+					)
+				}
+				{...(priority === undefined ? {} : { priority })}
+				project={project}
+				time={{ at: time, text: relativeTime(time, now) }}
+			/>
 		</li>
 	);
 }
@@ -236,7 +226,7 @@ export function WorkSection({
 		<section aria-labelledby={headingId} data-section={id} className="pb-6">
 			<h2
 				id={headingId}
-				className="flex h-9 items-center gap-2 border-b px-6 font-medium text-muted-foreground text-xs"
+				className="flex h-9 items-center gap-2 border-b px-4 font-medium text-muted-foreground text-xs"
 			>
 				{title}
 				{count === null ? null : (
@@ -246,7 +236,7 @@ export function WorkSection({
 				)}
 			</h2>
 			{failed.length === 0 ? null : (
-				<ul data-section-failed="" className="px-6 pt-3 text-sm">
+				<ul data-section-failed="" className="px-4 pt-3 text-sm">
 					{failed.map(({ project, message }) => (
 						<li key={project.uid} className="flex items-start gap-2 text-destructive">
 							<AlertTriangle
@@ -265,7 +255,7 @@ export function WorkSection({
 				</ul>
 			)}
 			{count === 0 && failed.length === 0 ? (
-				<div data-section-empty="" className="px-6 py-4">
+				<div data-section-empty="" className="px-4 py-4">
 					<EmptyState
 						name={`section-${id}`}
 						variant="section"
@@ -279,7 +269,7 @@ export function WorkSection({
 				<ul aria-labelledby={headingId}>{children}</ul>
 			)}
 			{more === undefined ? null : (
-				<p className="px-6 pt-2 text-muted-foreground text-xs">{more}</p>
+				<p className="px-4 pt-2 text-muted-foreground text-xs">{more}</p>
 			)}
 		</section>
 	);

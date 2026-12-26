@@ -25,7 +25,7 @@ const REASON_LABEL: Readonly<Record<EvidenceStaleReason, string>> = {
 };
 
 const FIELD =
-	"rounded-sm border border-input bg-background px-2 text-sm focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 focus-visible:outline-solid";
+	"rounded-sm border border-field bg-background px-2 text-sm focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 focus-visible:outline-solid";
 
 /**
  * Each acceptance criterion's evidence on the issue page (ADR 0026): the record that stands for it (passed or failed,
