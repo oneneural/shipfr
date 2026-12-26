@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	API_ACCESS,
@@ -206,7 +206,18 @@ function service(m: M) {
 			{ incoming: { socket: { remoteAddress: from === "lan" ? PEER : "127.0.0.1" } } },
 		);
 	};
-	return { page, events };
+	/** A program's request with the token, from another machine: no page, so no origin. */
+	const program = (path: string, body: unknown) =>
+		app.request(
+			`${LAN}${path}`,
+			{
+				method: "POST",
+				headers: { authorization: "Bearer s3cret-token", "content-type": "application/json" },
+				body: JSON.stringify(body),
+			},
+			{ incoming: { socket: { remoteAddress: PEER } } },
+		);
+	return { page, program, events };
 }
 
 const scope = { cwd: "/", project: "ATL" };
@@ -432,6 +443,53 @@ describe("a page on the network is told no place on the ShipFR machine (AC-1, AC
 		expect(loopback.value.home.path).toBe(join(m.home, "ShipFR"));
 	});
 
+	it("gives the folders an issue's work is in to this machine's page and a token's holder, never to a page on the network (SHIP-418)", async () => {
+		const m = machine();
+		await workspace(m);
+		const code = realpathSync(join(m.home, "dev", "code"));
+		git(m, code, "commit", "-q", "--allow-empty", "-m", "start");
+		git(m, code, "worktree", "add", "-q", join(m.home, "dev", "wt-42"), "-b", "atl-42");
+		const tree = realpathSync(join(m.home, "dev", "wt-42"));
+		// By the real clock, as the service's is: the attempt is live to both.
+		const claimed = await m.runNow(
+			["issue", "claim", "ATL-42", "--actor", "agent", "--start"],
+			tree,
+		);
+		expect(claimed.code, claimed.stderr).toBe(0);
+		const { page, program } = service(m);
+		const asks = [
+			[API_ROUTES.showProject, INPUTS.showProject],
+			[API_ROUTES.listExecutions, { scope, issue: "ATL-42" }],
+		] as const;
+		const told = async (ask: (path: string, body: unknown) => Response | Promise<Response>) => {
+			const [project, list] = await Promise.all(
+				asks.map(async ([path, body]) => {
+					const answer = JSON.parse(await (await ask(path, body)).text());
+					return answer.value;
+				}),
+			);
+			return [
+				project.repositories[0].local.folder,
+				list.executions[0].work_folder,
+				list.executions[0].worktree_path,
+			];
+		};
+		expect(await told((path, body) => page("loopback", path, body))).toStrictEqual([
+			code,
+			tree,
+			tree,
+		]);
+		expect(await told((path, body) => page("lan", path, body))).toStrictEqual(["", "", ""]);
+		// The token is this person's own programs': answered in full from anywhere, as every path is (ADR 0034).
+		expect(await told(program)).toStrictEqual([code, tree, tree]);
+		// No answer a page on the network can get has either, whichever read or write carries them.
+		for (const [method, input] of Object.entries(INPUTS)) {
+			const text = await (await page("lan", API_ROUTES[method as keyof ShipfrApi], input)).text();
+			expect([method, leaks(text, m.root)]).toStrictEqual([method, []]);
+			expect(text).not.toMatch(/"(?:folder|work_folder)":"[^"]/);
+		}
+	});
+
 	it("tells a page on the network no data folder in the status, and loopback still", async () => {
 		const m = machine();
 		const { page } = service(m);
@@ -477,11 +535,14 @@ describe("a page on the network is told no place on the ShipFR machine (AC-1, AC
 			issue: { uid: null, id: "ATL-42", file: "ATL-42-add-email-sign-in.md", previous_file: null },
 			revision: "sha256:1",
 			fields: ["status"],
+			// No event carries these today; one that comes to is blanked too (SHIP-418).
+			...{ work_folder: join(m.root, "wt-42"), local: { folder: join(m.root, "code") } },
 		});
 		const changed = (text: string) => text.includes("event: change");
 		const lan = await framesUntil(lanStream, changed);
 		const loopback = await framesUntil(loopbackStream, changed);
 		expect(lan).toContain('"key":"ATL","path":""');
+		expect(lan).toContain('"work_folder":"","local":{"folder":""}');
 		expect(lan).not.toContain(inJson(m.root));
 		expect(loopback).toContain(inJson(join(m.home, "dev", "atlas")));
 	});

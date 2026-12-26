@@ -191,21 +191,54 @@ export function staleWarning(binding: RegistryBinding, why: string): Diagnostic 
 	};
 }
 
-/** A stale-binding warning for each of the project's bindings here whose common Git directory no longer exists. */
-export async function goneBindings(
+/** Each binding on this machine with the folder it covers, when that is on the disk now (SHIP-418). */
+export function withFolders(
+	content: ContentReader,
+	repositories: readonly ProjectRepository[],
+): Promise<ProjectRepository[]> {
+	return Promise.all(
+		repositories.map(async (repository) => {
+			const { local, path_base: base } = repository;
+			if (local === null) return repository;
+			const now = await content.folderNow(local.path, base ?? ".");
+			return {
+				...repository,
+				local: { ...local, folder: now.state === "there" ? now.path : null },
+			};
+		}),
+	);
+}
+
+/** What the disk says of the project's bindings here: a stale warning for each repository that is gone, and why it can't say of the others. */
+export interface BindingsNow {
+	readonly gone: readonly Diagnostic[];
+	readonly unknown: readonly string[];
+}
+
+/** Whether each binding's common Git directory is there now. One the disk can't say of isn't stale, nor known to be fine. */
+export async function bindingsNow(
 	content: ContentReader,
 	project: ProjectDetail,
-): Promise<Diagnostic[]> {
-	const warnings: Diagnostic[] = [];
-	for (const repository of project.repositories ?? []) {
-		if (repository.local === null) continue;
-		if ((await content.resolveDirectory(repository.local.common_dir, ".")) !== null) continue;
-		warnings.push(
+): Promise<BindingsNow> {
+	const gone: Diagnostic[] = [];
+	const unknown: string[] = [];
+	// Together, so a mount that doesn't answer is waited for once.
+	const found = await Promise.all(
+		(project.repositories ?? []).flatMap(({ key, local }) =>
+			local === null
+				? []
+				: [content.folderNow(local.common_dir, ".").then((now) => ({ key, local, now }))],
+		),
+	);
+	for (const { key, local, now } of found) {
+		if (now.state === "unknown") unknown.push(now.why);
+		if (now.state !== "gone") continue;
+		gone.push(
 			staleWarning(
-				{ key: repository.key, ...repository.local },
-				`its repository (${repository.local.common_dir}) is no longer on this machine`,
+				{ key, common_dir: local.common_dir, path: local.path },
+				`its repository (${local.common_dir}) is no longer on this machine`,
 			),
 		);
 	}
-	return warnings;
+	return { gone, unknown };
 }

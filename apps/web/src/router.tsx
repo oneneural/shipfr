@@ -12,7 +12,7 @@ import {
 	useRouterState,
 	useSearch,
 } from "@tanstack/react-router";
-import { type ReactElement, Suspense, useEffect } from "react";
+import { type ReactElement, Suspense, useEffect, useState } from "react";
 import { activityParams } from "./activity.ts";
 import { issuesQuery, projectsQuery } from "./api.ts";
 import { AddFolderDialog } from "./components/add-folder.tsx";
@@ -40,6 +40,7 @@ import {
 } from "./recent-views.ts";
 import { Unavailable } from "./screens/unavailable.tsx";
 import { plainSearch, searchParams } from "./search.ts";
+import { openIn } from "./shortcuts.ts";
 import { accessOf, findProject, isArchived, offeredProjects } from "./state.ts";
 import { type IssueScope, viewParams } from "./view.ts";
 import { readable } from "./workspace-reads.ts";
@@ -79,6 +80,7 @@ const ProjectMilestones = lazyScreen(() =>
 const ProjectOverview = lazyScreen(() =>
 	import("./screens/project-overview.tsx").then((m) => m.ProjectOverview),
 );
+const OpenIn = lazyScreen(() => import("./components/open-in.tsx").then((m) => m.OpenIn));
 const Projects = lazyScreen(() => import("./screens/projects.tsx").then((m) => m.Projects));
 const SearchView = lazyScreen(() => import("./screens/search.tsx").then((m) => m.SearchView));
 const SettingsView = lazyScreen(() => import("./screens/settings.tsx").then((m) => m.SettingsView));
@@ -109,6 +111,10 @@ function Shell(): ReactElement {
 	const params = useParams({ strict: false });
 	const searchProject = useSearch({ strict: false, select: (search) => search.project });
 	useEffect(preloadScreens, []);
+	// The Open in menu (SHIP-418) comes in when it is first asked for, and stays: it holds what it last said.
+	const opening = openIn.use();
+	const [opened, setOpened] = useState(false);
+	if (opening !== null && !opened) setOpened(true);
 	const access = projects.isError ? accessOf(projects.error) : null;
 	if (live.ended !== null) return <Unavailable reason={live.ended} />;
 	if (access === "refused" || access === "unreachable") return <Unavailable reason={access} />;
@@ -143,6 +149,11 @@ function Shell(): ReactElement {
 			<AddFolderDialog />
 			<MountDocsDialog />
 			<SecretConfirmDialog />
+			{opening === null && !opened ? null : (
+				<Suspense fallback={null}>
+					<OpenIn />
+				</Suspense>
+			)}
 		</div>
 	);
 }

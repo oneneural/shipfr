@@ -85,6 +85,7 @@ import {
 } from "./atomic.ts";
 import { createDocumentReader, type OpenForRead, stampOf } from "./documents.ts";
 import { type FileOps, nodeFileOps } from "./file-ops.ts";
+import { createFolderCheck } from "./folder-check.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
 import { createMachinePaths } from "./machine-paths.ts";
 import { createParseCache, EXECUTION_CACHE_BYTES, executionMemory } from "./parse-cache.ts";
@@ -433,6 +434,8 @@ export function createFileContentStore({
 				throw ioFailure("open the folder", absolute, error);
 			}
 		},
+
+		folderNow: createFolderCheck(),
 
 		async folderExists(root, path) {
 			const absolute = join(root, ...path.split("/"));

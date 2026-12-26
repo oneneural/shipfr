@@ -216,7 +216,7 @@ describe("project show", () => {
 				key: "shipfr",
 				remote: "github.com/oneneural/shipfr",
 				path_base: null,
-				local: { common_dir: CODE_GIT, path: CODE },
+				local: { common_dir: CODE_GIT, path: CODE, folder: CODE },
 			},
 			{ key: "site", remote: "github.com/oneneural/site", path_base: null, local: null },
 		]);

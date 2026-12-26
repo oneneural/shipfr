@@ -318,3 +318,17 @@ No method joins the browser's list. Undoing or redoing a move of an issue is a n
 - **The project's folder** is in the answer beside the pack, `project.path`, for a page on this machine only, which can already read it with `showProject`. From another machine it is `""`.
 - **Never as a claim's holder.** A `holder` the page sends is dropped, as in every browser call.
 - **A token call is unchanged:** the CLI and MCP get the pack they always got, unmasked, `AGENTS.md` included.
+
+## 2026-12-26: the folder an issue opens in (SHIP-418)
+
+The web app opens an issue in a coding tool through the tool's own link, or gives a command or a prompt to copy ([open in](../../apps/web/docs/open-in.md)). ShipFR starts no program. Which folder the tool opens in is a rule, since an agent started in the wrong one works on the wrong code:
+
+1. **A live attempt's recorded work tree** ([ADR 0030](0030-runs-runners-workspaces-dispatch-and-controls.md)), when it is in a repository of the project.
+2. **The project's folder,** when its records are in a repository of their own. Never a folder of the ShipFR home, which holds no code ([ADR 0016](0016-the-shipfr-home-and-repository-bindings.md)).
+3. **Each repository bound on this machine,** at the folder its binding covers.
+
+- **Never a guess.** With several folders and none kept for the project, the person picks before any tool is offered. So they do when one is left only because another of the project's isn't found now, since the issue's code may be in the missing one; a live attempt's work tree that is gone doesn't count. With none, the menu gives the command that binds one. A folder that isn't on the disk any more isn't offered, and the menu names it.
+- **The person sees the whole path first,** and sends the prompt themselves: a tool whose link can't take a folder, or would send the prompt, gets a command or a copy instead.
+- **Whether a folder is there** is core's to say, in two output keys of answers a page already reads: `repositories[].local.folder` of `showProject`, and `work_folder` of a live row of `listExecutions` for one issue, null when it isn't there now or the disk doesn't say within 500 ms. No longer list looks at a folder. The API stays 1.3: a new output key alone doesn't raise it ([ADR 0035](0035-read-only-agents-and-a-versioned-http-api.md)).
+- **From another machine** a page has no path to offer ([ADR 0034](0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md)). It offers the one link that names a repository instead of a folder, and the prompt.
+- **The choice is private.** It is kept by the repository's key, which can be a client's name, in a sealed cookie ([ADR 0033](0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md)).

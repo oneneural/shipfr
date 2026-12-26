@@ -1,7 +1,7 @@
 # The prompt an issue opens another tool with
 
 `src/issue-prompt.ts` makes the text a coding tool, a chat or a cloud tool is opened with for one issue.
-It holds pure functions, and no screen calls them yet ([ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-26-the-browser-reads-an-issues-context-pack-ship-419)).
+It holds pure functions, and the [Open in menu](open-in.md) calls them ([ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-26-the-browser-reads-an-issues-context-pack-ship-419)).
 
 ## Two forms
 

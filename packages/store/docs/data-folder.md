@@ -715,6 +715,14 @@ None of these ever runs `log` or `fetch`, or reaches a remote.
 - **Import config files**: `readImportConfig(root, name)` and `readImportConfigBytes` read `.shipfr/imports/<name>.md` by the same rules.
 - Reading opens files read-only and never changes a byte, an mtime or a folder entry; the tests check every path before and after.
 
+### Whether a folder is there
+
+`folderNow` (`src/folder-check.ts`) says whether a folder is on the disk now: `there` with its real path, `gone`, or `unknown`. It never fails, and it never waits for a disk that doesn't answer:
+
+- **Within 500 ms,** else `unknown`. A folder on a network mount that went away can hold a file call for minutes.
+- **At most two of its file calls at a time,** since each holds one of Node's four file threads until it ends. The rest wait in line, within the same 500 ms, and a folder still being asked about isn't asked about again. So a silent mount never stops ShipFR's other file work.
+- **Where it is used:** `showProject`'s bound checkouts and their Git directories, `doctor`'s bindings check, and the live attempts of `listExecutions` for one issue. A binding is called stale only when its Git directory is `gone`. An `unknown` one says why, and `doctor` marks its check `skipped` with that reason.
+
 ## Reading and writing an archive
 
 `shipfr export archive` ([ADR 0025](../../../docs/adr/0025-a-project-exports-as-a-zip-of-its-files-with-a-manifest.md)) reads `.shipfr/` with `createShipfrFilesReader()` and writes the zip with `createZipWriter()` (`archive.ts`); the mounts' documents and images are read with the document reads above.

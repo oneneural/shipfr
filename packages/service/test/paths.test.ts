@@ -112,6 +112,8 @@ describe("forOffLoopback", () => {
 				home: { path: "/home/dana/ShipFR", source: "default" },
 				data_folder: "/home/dana/.local/share/shipfr",
 				worktree_path: "C:\\work\\atlas",
+				work_folder: "/home/dana/dev/wt-42/apps/web",
+				repositories: [{ key: "web", local: { path: "/home/dana/web", folder: null } }],
 				folder: "\\\\server\\share",
 				documents: [{ path: "docs/spec.md", mount: "docs" }],
 				mounts: [
@@ -138,6 +140,8 @@ describe("forOffLoopback", () => {
 				home: { path: "", source: "default" },
 				data_folder: "",
 				worktree_path: "",
+				work_folder: "",
+				repositories: [{ key: "web", local: { path: "", folder: null } }],
 				folder: "",
 				documents: [{ path: "docs/spec.md", mount: "docs" }],
 				mounts: [

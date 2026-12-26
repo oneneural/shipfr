@@ -123,7 +123,7 @@ import { listReleases, releaseChangelog, releaseNotes, showRelease } from "./rel
 import { createRelease, editRelease } from "./release-writes.ts";
 import { relocateProject } from "./relocate-project.ts";
 import { renameDoc } from "./rename-doc.ts";
-import { goneBindings } from "./repositories.ts";
+import { bindingsNow, withFolders } from "./repositories.ts";
 import { listRequests, showRequest } from "./request-reads.ts";
 import { answerRequest, askRequest, withdrawRequest } from "./request-writes.ts";
 import { type RestorePorts, restoreBackup } from "./restore.ts";
@@ -572,8 +572,14 @@ function buildShipfr(ports: Ports): Shipfr {
 						if (project.state === "missing") return success(project);
 						const mounts = await resolveMounts(reader.content, project);
 						// A binding whose repository is gone from this machine is stale (ADR 0016), read from disk only here.
-						const gone = await goneBindings(reader.content, project);
-						return success(project, [
+						// So is whether each bound folder is there; both waits are bounded (SHIP-418).
+						const [{ gone }, repositories] = await Promise.all([
+							bindingsNow(reader.content, project),
+							withFolders(reader.content, project.repositories ?? []),
+						]);
+						const shown =
+							project.repositories === undefined ? project : { ...project, repositories };
+						return success(shown, [
 							...mounts.flatMap(({ warning }) => (warning === null ? [] : [warning])),
 							...gone,
 						]);
@@ -1128,7 +1134,11 @@ function buildShipfr(ports: Ports): Shipfr {
 		listExecutions: ({ scope, ...ask }) =>
 			guard(() =>
 				inProject(scope, "read", (project) =>
-					listExecutions({ content: reader.content, claims, seals: ports.seals }, project, ask),
+					listExecutions(
+						{ content: reader.content, claims, seals: ports.seals, git: reader.git },
+						project,
+						ask,
+					),
 				),
 			),
 		showExecution: ({ scope, ...ask }) =>

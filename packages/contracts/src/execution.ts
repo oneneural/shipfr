@@ -309,6 +309,12 @@ export interface ExecutionSummary {
 	 * never a file; null when told, never read, or started on another machine.
 	 */
 	readonly worktree_path: string | null;
+	/**
+	 * The folder of `worktree_path` to start in: the binding's `path_base`, or the project's own folder in its repository;
+	 * null when it isn't on the disk now, the disk doesn't say in time, or the work tree is in no repository of the
+	 * project (SHIP-418). Only on the live rows of `listExecutions` for one issue: a longer list looks at no folder.
+	 */
+	readonly work_folder?: string | null;
 	/** The other live attempts it overlaps (ADR 0030), derived on read; empty for an ended one. Advisory only. */
 	readonly overlaps: readonly ExecutionOverlap[];
 	/** The SHA-256 of the file's bytes. */

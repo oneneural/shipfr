@@ -269,7 +269,7 @@ describe("MCP in a bound repository", () => {
 				key: "code",
 				remote: "github.com/example/code",
 				path_base: null,
-				local: { common_dir: join(code, ".git"), path: code },
+				local: { common_dir: join(code, ".git"), path: code, folder: code },
 			},
 		]);
 	});

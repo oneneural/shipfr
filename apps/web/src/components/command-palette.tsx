@@ -11,6 +11,7 @@ import {
 	CircleDashed,
 	CircleDot,
 	Copy,
+	ExternalLink,
 	FileText,
 	Flag,
 	Folder,
@@ -129,6 +130,7 @@ import {
 	newEpic,
 	newProject,
 	newRelease,
+	openIn,
 	paletteRequest,
 	reference,
 	useShortcuts,
@@ -138,6 +140,7 @@ import { isArchived, projectName, projectRef } from "../state.ts";
 import { StatesContext, viewStates } from "../statuses.ts";
 import { chooseTheme, useTheme } from "../theme.ts";
 import { useMoveHistory, useUndoRunner } from "../undo.ts";
+import { openInAnchor } from "./open-in-button.tsx";
 import { PriorityIcon } from "./priority-icon.tsx";
 import { projectViewOf } from "./sidebar.tsx";
 import { StatusIcon } from "./status-icon.tsx";
@@ -167,6 +170,7 @@ const SYMBOL: Readonly<Record<SymbolName, LucideIcon>> = {
 	link: Link2,
 	duplicate: Copy,
 	new: Plus,
+	"open-in": ExternalLink,
 	page: Maximize2,
 	pane: PanelRight,
 	project: Folder,
@@ -716,12 +720,18 @@ export function CommandPalette({
 					);
 				}, CONTROL_FORM_MS);
 			},
+			openIn: (target) => {
+				const project = projects.find((each) => each.uid === target.projectUid);
+				const anchor = openInAnchor(target.ref);
+				if (project === undefined || anchor === null) return;
+				openIn.set({ project: projectRef(project), issue: target.ref, anchor });
+			},
 			toggleSidebar,
 			bulkEdit: (target, change, what) =>
 				void runBulk(queryClient, target.projectUid, target.refs, change, what),
 			undoMove: (direction) => undoRunner?.run(direction),
 		}),
-		[router, navigate, view, current, queryClient, undoRunner],
+		[router, navigate, view, current, queryClient, undoRunner, projects],
 	);
 
 	// Searching every project, on a pause in typing, while the main list shows.

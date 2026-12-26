@@ -2,6 +2,7 @@ import type { IssueSummary } from "@shipfr/contracts";
 import { Link } from "@tanstack/react-router";
 import { type ReactElement, useEffect, useRef } from "react";
 import { EditableTitle } from "../components/edit-fields.tsx";
+import { OpenInButton } from "../components/open-in-button.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
 import { fileName } from "../issues.ts";
@@ -110,14 +111,15 @@ export function IssuePage({
 				className="absolute inset-0 z-20 flex flex-col bg-background animate-in fade-in [animation-duration:150ms]"
 			>
 				<div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b px-6">
+					{/* On a phone only the issue is named: Back goes to its list. */}
 					<nav aria-label="Breadcrumb" className="min-w-0">
 						<ol className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-sm">
-							<li className="flex items-center gap-1.5">
+							<li className="flex items-center gap-1.5 max-sm:hidden">
 								<ListLink project={project} scope="all">
 									{projectName}
 								</ListLink>
 							</li>
-							<li className="flex items-center gap-1.5">
+							<li className="flex items-center gap-1.5 max-sm:hidden">
 								<span aria-hidden="true">/</span>
 								{savedView === undefined ? (
 									<ListLink project={project} scope={scope}>
@@ -135,7 +137,7 @@ export function IssuePage({
 								)}
 							</li>
 							{parent?.resolved && parent.id !== null ? (
-								<li className="flex items-center gap-1.5">
+								<li className="flex items-center gap-1.5 max-sm:hidden">
 									<span aria-hidden="true">/</span>
 									<Link
 										to="/projects/$ref/issues/$issue"
@@ -150,7 +152,9 @@ export function IssuePage({
 								</li>
 							) : null}
 							<li className="flex min-w-0 items-center gap-1.5">
-								<span aria-hidden="true">/</span>
+								<span aria-hidden="true" className="max-sm:hidden">
+									/
+								</span>
 								<span
 									aria-current="page"
 									className="truncate font-mono text-[13px] text-foreground"
@@ -160,10 +164,15 @@ export function IssuePage({
 							</li>
 						</ol>
 					</nav>
-					<Button variant="outline" size="sm" onClick={onBack} aria-keyshortcuts="Escape">
-						{savedView === undefined ? BACK_TEXT[scope] : "Back to view"}
-						<Kbd>Esc</Kbd>
-					</Button>
+					<div className="flex shrink-0 items-center gap-2">
+						{shown?.issue.id == null || gone ? null : (
+							<OpenInButton project={project} issue={issueRef} name={heading} />
+						)}
+						<Button variant="outline" size="sm" onClick={onBack} aria-keyshortcuts="Escape">
+							{savedView === undefined ? BACK_TEXT[scope] : "Back to view"}
+							<Kbd className="max-sm:hidden">Esc</Kbd>
+						</Button>
+					</div>
 				</div>
 				<div
 					className={cn(

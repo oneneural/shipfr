@@ -231,3 +231,15 @@ export const controlForm = store<{
 	readonly execution: string;
 	readonly kind: "cancel" | "retry";
 } | null>(null);
+
+/**
+ * The issue whose Open in menu is open (SHIP-418), or null: the issue page, the pane, a row or card and the palette open
+ * it. One menu serves them all, drawn beside `anchor`, which gets focus back, so a long list draws none of its own.
+ */
+export const openIn = store<{
+	/** The project's ref in URLs. */
+	readonly project: string;
+	/** The issue's ref, as its list or URL names it. */
+	readonly issue: string;
+	readonly anchor: HTMLElement;
+} | null>(null);

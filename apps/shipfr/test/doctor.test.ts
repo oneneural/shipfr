@@ -937,13 +937,14 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 			git(m, code, "add", "-A");
 			git(m, code, "commit", "-q", "-m", "code");
 			expect(shipfr(["project", "bind", "--project", "ATL"], code, m).code).toBe(0);
-			// The bound folder's parent can't be searched: resolving the binding throws.
+			// The bound folder's parent can't be searched: whether the binding's repository is there can't be told.
 			chmodUntilEnd(join(m.home, "dev"), 0o000);
 			const { run, report } = await doctor(m, atlas);
 			expect([0, 5], run.stdout).toContain(run.code);
 			const bindings = one(report, "bindings");
 			expect(bindings).toMatchObject({ status: "skipped", code: null, fix: null });
-			expect(typeof bindings.details.reason).toBe("string");
+			expect(bindings.details.reason).toBe("io.failure");
+			expect(bindings.message).toContain(`${join(code, ".git")} can't be read (EACCES)`);
 			expect(one(report, "journal").status).toBe("ok");
 			expect(one(report, "index").status).not.toBe("skipped");
 			chmodSync(join(m.home, "dev"), 0o755);

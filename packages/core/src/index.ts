@@ -99,6 +99,7 @@ export type {
 	ExecutionWrite,
 	FieldEdit,
 	FieldsEdit,
+	FolderNow,
 	GitRead,
 	GitReader,
 	HeadMark,

@@ -39,7 +39,15 @@ import {
 import { findIssue, loadIssues, parseIssueRef, refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
 import { pageOf } from "./page.ts";
-import type { ClaimRead, ClaimReader, Clock, ContentReader, ReviewSeals } from "./ports.ts";
+import { isInside } from "./paths.ts";
+import type {
+	ClaimRead,
+	ClaimReader,
+	Clock,
+	ContentReader,
+	GitReader,
+	ReviewSeals,
+} from "./ports.ts";
 import {
 	askingExecutions,
 	currentRequests,
@@ -61,7 +69,7 @@ interface ReadPorts {
  * bounded rows without text.
  */
 export async function listExecutions(
-	{ content, claims, seals }: ReadPorts,
+	{ content, claims, seals, git }: ReadPorts & { readonly git: Pick<GitReader, "inspect"> },
 	project: ProjectDetail,
 	ask: Omit<ListExecutionsInput, "scope">,
 ): Promise<Outcome<ExecutionList>> {
@@ -136,7 +144,10 @@ export async function listExecutions(
 	return success(
 		{
 			project: refOf(project),
-			executions: page.value.rows,
+			executions:
+				issue === null
+					? page.value.rows
+					: await withWorkFolders({ content, git }, project, liveness, page.value.rows),
 			total: rows.length,
 			next_cursor: page.value.next_cursor,
 		},
@@ -446,6 +457,50 @@ export async function liveExecutionOf(
 		asking,
 	};
 	return viewOfLive(summarize(file, liveness, issueId));
+}
+
+/** One issue's rows, each live one with the folder of its work tree to start in, when it is on the disk now (SHIP-418). */
+function withWorkFolders(
+	{ content, git }: { readonly content: ContentReader; readonly git: Pick<GitReader, "inspect"> },
+	project: ProjectDetail,
+	liveness: Liveness,
+	rows: readonly ExecutionSummary[],
+): Promise<ExecutionSummary[]> {
+	return Promise.all(
+		rows.map(async (row) => {
+			if (!isLive(row)) return row;
+			const base = row.worktree_path === null ? null : await baseIn(git, project, row, liveness);
+			if (row.worktree_path === null || base === null) return { ...row, work_folder: null };
+			const now = await content.folderNow(row.worktree_path, base);
+			return { ...row, work_folder: now.state === "there" ? now.path : null };
+		}),
+	);
+}
+
+/**
+ * Where the project's work is inside an execution's work tree, relative to its root: a bound repository's `path_base`,
+ * or the project's own folder in its repository. Null for a work tree of a repository the project doesn't have, and
+ * when Git can't say where the project's own folder is.
+ */
+async function baseIn(
+	git: Pick<GitReader, "inspect">,
+	project: ProjectDetail,
+	row: ExecutionSummary,
+	liveness: Liveness,
+): Promise<string | null> {
+	const commonDir = commonDirOf(liveness, row.uid);
+	const repositories = project.repositories ?? [];
+	const bound =
+		repositories.find(({ local }) => commonDir !== null && local?.common_dir === commonDir) ??
+		// A clone known by its remote, which isn't the bound one.
+		repositories.find(({ key }) => key === row.workspace?.repository);
+	if (bound !== undefined) return bound.path_base ?? ".";
+	if (commonDir === null || project.git?.common_dir !== commonDir) return null;
+	// As far below the attempt's work tree as the project is below its own, which may be a linked one too (ADR 0008).
+	const registered = await git.inspect(project.path);
+	if (registered.kind !== "worktree" || registered.commonDir !== commonDir) return null;
+	if (!isInside(registered.root, project.path)) return null;
+	return project.path.slice(registered.root.length + 1) || ".";
 }
 
 /** The common Git directory this machine recorded for an execution (ADR 0030); null when none. */

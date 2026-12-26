@@ -514,6 +514,8 @@ export interface CommandActions {
 	readonly createRelease: (project: ProjectSummary) => void;
 	/** Opens the open issue's Agent work form to cancel or retry its attempt (ADR 0030). */
 	readonly control: (issue: IssueInFocus, kind: "cancel" | "retry") => void;
+	/** Opens the Open in menu for the issue in focus (SHIP-418), beside its own button. */
+	readonly openIn: (issue: IssueInFocus) => void;
 	/** Opens the new-project dialog (SHIP-299.3, ADR 0020's `createProject`). */
 	readonly createProject: () => void;
 	/** Collapses the sidebar to its rail or opens it again, and keeps the choice (SHIP-299.6). */
@@ -550,6 +552,7 @@ export type SymbolName =
 	| "link"
 	| "duplicate"
 	| "new"
+	| "open-in"
 	| "page"
 	| "pane"
 	| "project"
@@ -1307,6 +1310,30 @@ export const COMMANDS: readonly Command[] = [
 		// With issues picked in the list, the selection's command takes its place and its key.
 		when: (context) => !picking(context) && editable(context) !== null,
 		choose: (context) => assigneeChoices(editable(context) as IssueInFocus),
+	},
+	{
+		id: "issue.open-in",
+		title: "Open in…",
+		group: "issue",
+		keywords: [
+			"tool",
+			"agent",
+			"claude code",
+			"claude desktop",
+			"cowork",
+			"codex",
+			"vs code",
+			"cursor",
+			"copy prompt",
+		],
+		icon: symbol("open-in"),
+		// Its key comes with the default tool (SHIP-420).
+		shortcut: null,
+		// Reading is enough: nothing is written. An issue with no ID has nothing a prompt could name it by.
+		when: (context) => !picking(context) && (context.issue?.id ?? null) !== null,
+		run: (context, actions) => {
+			if (context.issue !== null) actions.openIn(context.issue);
+		},
 	},
 	{
 		id: "issue.epic",

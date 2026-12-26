@@ -55,7 +55,7 @@ In this order, each `{ group, name, status, code, message, fix, details }`; `cod
 | `project/copies` | warn | `project.copy_found` | `shipfr project add --attach` or `--fork`, run in the copy |
 | `project/checkouts` | warn | `doctor.checkout_gone` (`details.gone`) | `shipfr project detach <path>` |
 | `project/journal` | warn | `conflict.write_interrupted` | Run any write in the project: it settles first; for a fork left part-way (`details.forks`), `shipfr project add` in its folder |
-| `project/bindings` | warn | `project.binding_stale` | `shipfr project unbind --local <key> --project <KEY>` |
+| `project/bindings` | warn; `skipped` when a bound repository's folder can't be read or doesn't answer within half a second | `project.binding_stale` | `shipfr project unbind --local <key> --project <KEY>` |
 | `project/reviews` | warn, in a fork | `doctor.fork_reviews` (`details.reviews`) | Approve again in the fork |
 | `project/fork` | warn, one per record, in a fork | `doctor.fork_after` (`details.file`, `from`, `created_at`, `at`) | Remove it, or recreate it in the fork |
 | `links/documents` | warn | `link.document_unresolved`, `link.document_ambiguous` | `shipfr doc links --problems --project <KEY>` |

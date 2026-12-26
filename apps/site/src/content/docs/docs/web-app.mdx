@@ -49,6 +49,24 @@ The web app works the same on macOS, Linux and, from version `0.13.0-beta.2`, Wi
 It follows your system's light or dark theme, or the one you pick, and updates live.
 How it works: [ADR 0007](https://github.com/oneneural/shipfr/blob/main/docs/adr/0007-the-web-app-packaging-and-sign-in.md), [ADR 0023](https://github.com/oneneural/shipfr/blob/main/docs/adr/0023-the-board-opens-without-signing-in.md) and [apps/web](https://github.com/oneneural/shipfr/blob/main/apps/web/README.md).
 
+### Open an issue in your coding tool
+
+**Open in,** at the top of an issue, on its row or card, and in the palette (⌘K, then "Open in"), opens your coding tool where the issue's code is, with a prompt waiting. Nothing is sent until you send it in the tool.
+
+- **Claude Code, Claude Desktop and VS Code** open with a short prompt that names the issue. The tool reads the rest through [ShipFR's MCP server](/docs/connect-an-agent/).
+- **Claude Cowork** can't reach ShipFR, so its prompt holds the issue's text. ShipFR says what leaves your machine before you open it.
+- **Codex and Cursor** open with a command: ShipFR gives you the one that opens the folder, then the prompt to paste.
+- **Copy prompt** works with any other tool.
+
+The menu shows the full path of the folder before you open anything:
+
+- **An agent is working on the issue** in a worktree on this machine: that worktree comes first.
+- **Your project has several repositories:** pick one, and ShipFR remembers it for the project. If the one you picked isn't found, you pick again.
+- **ShipFR doesn't know where the code is:** the menu gives you the command that tells it, `shipfr project bind`. It never opens a guessed folder.
+- **You opened the board from another machine:** the menu shows no path. It offers Claude Code by GitHub repository, and the prompt to copy.
+
+If nothing opens, the tool may not be installed or its links may be off: copy the prompt from the notice and paste it there.
+
 ### Order your milestones
 
 <Screenshot name="milestones" alt="The milestones page: three open milestones numbered in the order of work, the first marked Current, and a done one below" />

@@ -1091,6 +1091,7 @@ function readPorts(ports: RestorePorts): Parameters<typeof listExecutions>[0] {
 		content: ports.content,
 		claims: { reader: ports.runtime, clock: ports.clock },
 		seals: ports.seals,
+		git: ports.git,
 	};
 }
 

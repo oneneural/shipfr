@@ -24,6 +24,7 @@ import { WINDOWS_PATHS } from "./windows-paths.ts";
 // these check the text on any system.
 
 const DESCRIPTOR = descriptorText(ATLAS_UID, "ATL", "Atlas");
+const CODE_GIT = "/code/web/.git";
 
 interface Machine {
 	readonly paths: MachinePaths | undefined;
@@ -55,10 +56,19 @@ async function report(
 	at: Machine,
 	shell: FixShell | undefined,
 	status: Partial<ServiceStatus> | null = null,
+	/** `plain` binds a repository whose disk says this of its folder. */
+	bound?: "there" | "gone" | "silent",
 ): Promise<HealthReport> {
 	const content = new MemoryContent()
 		.descriptor(at.odd, DESCRIPTOR)
-		.descriptor(at.plain, DESCRIPTOR);
+		.descriptor(
+			at.plain,
+			bound === undefined
+				? DESCRIPTOR
+				: descriptorText(ATLAS_UID, "ATL", "Atlas", ["repositories:", "  - key: code"]),
+		);
+	if (bound === "there") content.folder(CODE_GIT);
+	if (bound === "silent") content.silent.add(CODE_GIT);
 	if (at.paths !== undefined) Object.assign(content, { paths: at.paths });
 	content.unlistable.set(at.plain, "operation not permitted");
 	const registry = new MemoryRegistry().with(
@@ -67,6 +77,9 @@ async function report(
 			path: at.plain,
 			added_at: "2026-11-01T09:00:00Z",
 			checkouts: [{ path: at.gone, added_at: "2026-11-02T09:00:00Z" }],
+			...(bound === undefined
+				? {}
+				: { bindings: [{ key: "code", common_dir: CODE_GIT, path: "/code/web" }] }),
 		},
 		{ uid: ATLAS_UID, path: at.odd, added_at: "2026-11-01T09:00:00Z" },
 	);
@@ -159,6 +172,30 @@ describe("doctor's fixes on macOS and Linux, written for sh", () => {
 				file: `${POSIX.data}/activity.sqlite`,
 			});
 		}
+	});
+});
+
+describe("doctor's bindings check (SHIP-418)", () => {
+	it("is ok for a repository that is there, warns of one that is gone, and is skipped, with why, when the disk doesn't say", async () => {
+		const bindings = async (bound: "there" | "gone" | "silent") => {
+			const found = await report(POSIX, "sh", null, bound);
+			return found.checks.filter(({ name, details }) => {
+				const project = details.project as { path?: string } | undefined;
+				return name === "bindings" && project?.path === POSIX.plain;
+			});
+		};
+		expect(await bindings("there")).toMatchObject([{ status: "ok" }]);
+		expect(await bindings("gone")).toMatchObject([
+			{ status: "warn", code: "project.binding_stale" },
+		]);
+		expect(await bindings("silent")).toMatchObject([
+			{
+				status: "skipped",
+				code: null,
+				message: expect.stringContaining(`${CODE_GIT} didn't answer`),
+				details: { reason: "io.failure" },
+			},
+		]);
 	});
 });
 
