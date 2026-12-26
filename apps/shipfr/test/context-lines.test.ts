@@ -152,6 +152,36 @@ describe("the context pack", () => {
 	});
 });
 
+describe("an honest title", () => {
+	it.each([
+		["Hebrew", "תמיכה ב-C++\u200f בגרסה 2"],
+		["Arabic", "دعم C++\u200e في الإصدار \u061c2"],
+	])("in %s keeps its direction marks in the list, the issue and the pack", async (_, title) => {
+		const { m, root } = await atlas();
+		await ok(m.run(["issue", "edit", "ATL-2", "--title", title], root));
+		for (const args of [
+			["issue", "list"],
+			["issue", "show", "ATL-2"],
+			["context", "ATL-2"],
+		]) {
+			expect((await ok(m.run(args, root))).stdout, args.join(" ")).toContain(title);
+		}
+	});
+
+	it("shows an override, which turns the text after it, as an escape", async () => {
+		const { m, root } = await atlas();
+		edit(file(root, "issues", "ATL-2-"), /title: .*/, 'title: "Second \u202eabc\u2066"');
+		for (const args of [
+			["issue", "list"],
+			["issue", "show", "ATL-2"],
+			["context", "ATL-2"],
+		]) {
+			const { stdout } = await ok(m.run(args, root));
+			expect(stdout, args.join(" ")).toContain("Second \\u202eabc\\u2066");
+		}
+	});
+});
+
 describe("the terminal's text", () => {
 	const commands = {
 		"issue show": ["issue", "show", "ATL-2"],

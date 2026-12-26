@@ -920,7 +920,7 @@ An agent runs `mcp setup` and keeps its answer. The answer's `lines` were whole 
 
 The pack has two kinds of text: ShipFR's own lines, and texts from files, each in a fence. A value from a file inside one of ShipFR's lines now always stays on that line.
 
-- **What is escaped:** line breaks (LF, CR, VT, FF, U+0085, U+2028, U+2029), the other control characters and direction marks, as `\uXXXX`. Any other character of any language is as the file has it, so a pack whose values have none of these keeps its bytes and its revision.
+- **What is escaped:** line breaks (LF, CR, VT, FF, U+0085, U+2028, U+2029), the other control characters, and the direction embeddings, overrides and isolates (U+202A to U+202E, U+2066 to U+2069), as `\uXXXX`. The marks U+200E, U+200F and U+061C stay: they are ordinary in Hebrew, Arabic and Persian text, and neither end a line nor turn the text after them. Any other character of any language is as the file has it, so a pack whose values have none of these keeps its bytes and its revision.
 - **Where:** every line outside a fence, in the renderer, by one function (`oneLine` in contracts). The renderer's type for pack text refuses a value that comes another way.
 - **Fences:** a run of backticks counts for the fence's length after any of those line breaks, not only LF.
 - **Left out:** an entry whose name would start a heading, a list, a quote or a fence has a backslash before it.

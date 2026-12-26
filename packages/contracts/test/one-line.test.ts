@@ -7,19 +7,17 @@ const code = (n: number): string => String.fromCharCode(n);
 const range = (from: number, to: number): string[] =>
 	Array.from({ length: to - from + 1 }, (_, i) => code(from + i));
 
-/** C0, DEL and C1; the Unicode line and paragraph separators; the marks that turn the direction of text. */
+/** C0, DEL and C1; the Unicode line and paragraph separators; the embeddings, overrides and isolates. */
 const ESCAPED = [
 	...range(0x00, 0x1f),
 	...range(0x7f, 0x9f),
 	...range(0x2028, 0x2029),
-	code(0x061c),
-	...range(0x200e, 0x200f),
 	...range(0x202a, 0x202e),
 	...range(0x2066, 0x2069),
 ];
 
 describe("oneLine", () => {
-	it("writes each line break, control character and direction mark as an escape", () => {
+	it("writes each line break, control character and direction override as an escape", () => {
 		for (const character of ESCAPED) {
 			const shown = `\\u${character.charCodeAt(0).toString(16).padStart(4, "0")}`;
 			expect(oneLine(`a${character}b${character}`)).toBe(`a${shown}b${shown}`);
@@ -40,6 +38,9 @@ describe("oneLine", () => {
 			"نمی\u200cخواهم",
 			"क्\u200dष और क्षेत्र",
 			"שלום עולם",
+			// The marks (RLM, LRM, ALM) that people writing Hebrew, Arabic and Persian type.
+			"תמיכה ב-C++\u200f בגרסה 2",
+			"دعم C++\u200e في الإصدار \u061c2",
 			"ภาษา\u200bไทย",
 			"日本語、中文、한국어",
 			"\u{1f468}\u200d\u{1f469}\u200d\u{1f467} \u{1f3f4}\u{e0067}\u{e007f} \u2764\ufe0f",
