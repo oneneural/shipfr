@@ -206,10 +206,11 @@ function PromptRow(): ReactElement {
 						size="sm"
 						variant="outline"
 						data-wording-reset=""
+						aria-label="Reset to ShipFR's own prompt"
 						disabled={kept === null && !unsaved}
 						onClick={() => keep(null)}
 					>
-						Reset to ShipFR's prompt
+						Reset
 					</Button>
 					<span role="status" data-wording-state="" className={NOTE}>
 						{unsaved ? "Not saved yet." : kept === null ? "ShipFR's own prompt." : "Your prompt."}

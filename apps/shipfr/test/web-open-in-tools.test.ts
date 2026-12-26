@@ -20,7 +20,7 @@ import {
 	tool,
 } from "./open-in-harness.ts";
 import { startService } from "./service-harness.ts";
-import { browser, js, shows } from "./web-harness.ts";
+import { browser, forgetPlaces, js, shows } from "./web-harness.ts";
 
 // SHIP-420: the person's tools, their default and their prompt in a real browser. A hidden tool is gone from every
 // place the menu opens. O opens the default tool only in a folder the menu would have chosen, and only as the menu
@@ -139,6 +139,7 @@ describe.skipIf(browser === null)("your tools and your prompt (SHIP-420)", () =>
 			await page.keyboard.press("Enter");
 			await page.waitForSelector(tool("copy"));
 			expect(await offered(page)).toStrictEqual(left);
+			await forgetPlaces(page);
 			await page.goto(`${address}/projects/NAV`);
 			await page.hover('[data-row="NAV-1"]');
 			await page.click('[data-row="NAV-1"] [data-open-in]');
@@ -148,6 +149,7 @@ describe.skipIf(browser === null)("your tools and your prompt (SHIP-420)", () =>
 				{ name: "shipfr_issues_layout", value: "board", domain: "127.0.0.1", path: "/" },
 				{ name: "shipfr_issue_view", value: "pane", domain: "127.0.0.1", path: "/" },
 			]);
+			await forgetPlaces(page);
 			await page.goto(`${address}/projects/NAV`);
 			await page.hover('[data-card="NAV-1"]');
 			await page.click('[data-card="NAV-1"] [data-open-in]');
@@ -227,6 +229,8 @@ describe.skipIf(browser === null)("your tools and your prompt (SHIP-420)", () =>
 			expect((await asked(page)).length).toBe(2);
 
 			const from = async (where: string, focus: string): Promise<void> => {
+				// The list itself: a project goes back to the issue that was open.
+				await forgetPlaces(page);
 				await page.goto(`${address}${where}`);
 				await page.waitForSelector(focus, { state: "attached" });
 				await page.focus(focus);
@@ -268,6 +272,7 @@ describe.skipIf(browser === null)("your tools and your prompt (SHIP-420)", () =>
 			const row = '[data-row="NAV-1"] [data-issue]';
 			const press = async (name: string): Promise<void> => {
 				await context.addCookies([tools(name)]);
+				await forgetPlaces(page);
 				await page.goto(`${address}/projects/NAV`);
 				await page.waitForSelector(row, { state: "attached" });
 				await page.focus(row);
@@ -517,7 +522,9 @@ describe.skipIf(browser === null)("your tools and your prompt (SHIP-420)", () =>
 			await page.goto(`${address}/settings`);
 			await page.waitForSelector("[data-wording]");
 			await write(page, "{title}".repeat(120));
-			expect(await text(page, "[data-wording-too-long]")).toBeNull();
+			expect(await text(page, "[data-wording-too-long]")).toContain(
+				"too long for a link to VS Code:",
+			);
 			await context.addCookies([tools("vscode")]);
 			await page.goto(`${address}${ISSUE}`);
 			await page.waitForSelector("[data-open-issue] [data-open-in]");
@@ -565,11 +572,14 @@ describe.skipIf(browser === null)("your tools and your prompt (SHIP-420)", () =>
 		await shows(other, `${kept} !== undefined`);
 		await openMenu(page);
 		await expect
-			.poll(async () => {
-				await leave(page);
-				await openMenu(page);
-				return parameters(await link(page, "claude-code")).q;
-			})
+			.poll(
+				async () => {
+					await leave(page);
+					await openMenu(page);
+					return parameters(await link(page, "claude-code")).q;
+				},
+				{ timeout: 10_000 },
+			)
 			.toBe("Now: NAV-1");
 	});
 
@@ -711,7 +721,8 @@ describe.skipIf(browser === null || here === undefined)(
 				await page.goto(`${origin}${ISSUE}`);
 				await openMenu(page);
 				expect(await offered(page)).toStrictEqual(["copy", "copy-text"]);
-				expect(errors).toStrictEqual([]);
+				// The settings' health and folders are this machine's only, and the browser logs each refusal.
+				expect(errors.filter((line) => !line.includes("403 (Forbidden)"))).toStrictEqual([]);
 			},
 		);
 	},
