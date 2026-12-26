@@ -160,7 +160,7 @@ From 0.13.0-beta.5 on, agents keep working through an upgrade:
 - ShipFR leaves a service you run yourself, in a terminal or with a program such as systemd: restart it where it runs.
 - `shipfr service status` shows the version that runs and the one you installed. To change it at once, run `shipfr service stop`, then `shipfr service start`.
 
-To install an exact version, name it: `npm install -g @oneneural/shipfr@0.13.0-beta.5`. Each release is also on [GitHub's releases page](https://github.com/oneneural/shipfr/releases) as `shipfr-<version>.tgz` with its SHA-256, the same bytes npm holds: check it with `shasum -a 256 -c shipfr-<version>.tgz.sha256`, then `npm install -g ./shipfr-<version>.tgz`.
+To install an exact version, name it: `npm install -g @oneneural/shipfr@0.13.0-beta.6`. Each release is also on [GitHub's releases page](https://github.com/oneneural/shipfr/releases) as `shipfr-<version>.tgz` with its SHA-256, the same bytes npm holds: check it with `shasum -a 256 -c shipfr-<version>.tgz.sha256`, then `npm install -g ./shipfr-<version>.tgz`.
 
 If you installed a pre-release from its tarball, that package is `shipfr`, and npm refuses `@oneneural/shipfr` beside it with `EEXIST`, since both own the `shipfr` command. Remove the old one first. Your projects and ShipFR's data folder stay as they are.
 
