@@ -14,6 +14,7 @@ import { issueQuery, NO_FOLDER, service } from "../api.ts";
 import { newKey } from "../edits.ts";
 import { fullTime, shortTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
+import { fieldsText, typedIn, useUnsaved } from "../unsaved.ts";
 import { Button } from "./ui/button.tsx";
 
 /** Why a record went stale, as the page says it (ADR 0026). */
@@ -238,6 +239,7 @@ function ObservationForm({
 	const [sending, setSending] = useState(false);
 	const [problem, setProblem] = useState<string | null>(null);
 	const id = useId();
+	useUnsaved(typedIn("Observation", fieldsText({ "What you looked at": source, Notes: notes })));
 
 	const send = async (): Promise<void> => {
 		setSending(true);

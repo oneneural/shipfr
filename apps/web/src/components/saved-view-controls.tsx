@@ -16,6 +16,7 @@ import {
 	viewsQuery,
 } from "../saved-views.ts";
 import { beginProjectSave } from "../saves.ts";
+import { typedIn, useUnsaved } from "../unsaved.ts";
 import { VIEW_LIST } from "../view.ts";
 import { CodedText, Hint } from "./hint.tsx";
 import {
@@ -76,14 +77,20 @@ function NameDialog({
 	const field = useId();
 	const input = useRef<HTMLInputElement>(null);
 	const trimmed = name.trim();
+	const settle = useUnsaved(open && name !== initial ? typedIn(title, name) : null);
 	const submit = async (): Promise<void> => {
 		if (trimmed === "" || busy) return;
 		setBusy(true);
 		setRefusal(null);
+		// A view that lands opens itself, which leaves this page.
+		settle();
 		const refused = await onSubmit(trimmed);
 		setBusy(false);
 		if (refused === null) onOpenChange(false);
-		else setRefusal(refused);
+		else {
+			settle(false);
+			setRefusal(refused);
+		}
 	};
 	return (
 		<AlertDialog

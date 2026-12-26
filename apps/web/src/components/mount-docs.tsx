@@ -9,6 +9,7 @@ import { isLocalOnly, useLocal } from "../local.ts";
 import { mountInput, mountPathProblem, shortRevision } from "../mounts.ts";
 import { mountDocsFor } from "../shortcuts.ts";
 import { projectRef } from "../state.ts";
+import { everywhere, fieldsText, typedIn, useUnsaved } from "../unsaved.ts";
 import { CopyCommand } from "./copy-command.tsx";
 import { CodedText, Hint } from "./hint.tsx";
 import {
@@ -129,6 +130,9 @@ export function MountDocsDialog(): ReactElement {
 	);
 }
 
+/** The folder the form opens with. */
+const MOUNT_PATH = "docs";
+
 /**
  * Adds a mount to the project's `documentation` list (ADR 0010) from a page (ADR 0034): a folder, `.` or one Markdown
  * file relative to the project root, and a key if not the folder's name. The form says what will be written, and
@@ -146,7 +150,7 @@ function MountForm({
 	const detail = useQuery(projectQuery(project.uid));
 	const id = useId();
 	const pathInput = useRef<HTMLInputElement>(null);
-	const [path, setPath] = useState("docs");
+	const [path, setPath] = useState(MOUNT_PATH);
 	const [key, setKey] = useState("");
 	const [touched, setTouched] = useState(false);
 	const [sending, setSending] = useState(false);
@@ -155,6 +159,11 @@ function MountForm({
 
 	const { pinned: revision, repin } = usePinnedRevision(detail.data?.descriptor.revision ?? null);
 	const problem = mountPathProblem(path);
+	const typed = typedIn(
+		"Mount a folder",
+		path === MOUNT_PATH && key === "" ? null : fieldsText({ Folder: path, Key: key }),
+	);
+	useUnsaved(typed === null ? null : { ...typed, staysAt: everywhere });
 	const command = `shipfr doc mount ${path.trim() === "" ? "docs" : path.trim()} --project ${projectRef(project)}`;
 
 	const submit = async (event: FormEvent): Promise<void> => {

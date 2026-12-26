@@ -15,6 +15,7 @@ import { hasLink, promptProblem, TOOLS } from "../open-links.ts";
 import { changeTools, showTool, type Tool, useTools } from "../open-tools.ts";
 import { usePrivateMode } from "../private-cookies.ts";
 import { OPEN_IN_SETTINGS } from "../settings.ts";
+import { everywhere, holdUnsaved, typedIn } from "../unsaved.ts";
 import { keepWording, useKeptWording, wordingDraft } from "../wording.ts";
 import { Row, Rows, Section } from "./settings-section.tsx";
 import { Button } from "./ui/button.tsx";
@@ -124,6 +125,9 @@ function PromptRow(): ReactElement {
 	const text = draft ?? used;
 	const edit = (next: string | null): void => {
 		wordingDraft.set(next);
+		const typed = next === null || next === used ? null : typedIn("Prompt for your tools", next);
+		// Kept when the person goes to another screen, so only closing or reloading the page drops it.
+		holdUnsaved("prompt wording", typed === null ? null : { ...typed, staysAt: everywhere });
 		setDraft(next);
 	};
 	/** Keeps it, or ShipFR's own (null). Both buttons are off then, so focus goes to the text. */

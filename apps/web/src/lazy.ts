@@ -1,4 +1,5 @@
 import { type ComponentType, createElement, lazy, type ReactElement } from "react";
+import { mayAskNow, whenKnown } from "./connection.ts";
 
 /**
  * A screen whose code is a chunk of its own. `preload` fetches the chunk, once; it answers nothing, at once, when the
@@ -25,16 +26,19 @@ export function lazyScreen<P extends object>(load: () => Promise<ComponentType<P
 	let pending: Promise<ComponentType<P>> | undefined;
 	const once = (): Promise<ComponentType<P>> => {
 		// A chunk that failed to load (the service was gone a moment) is fetched again next time.
-		pending ??= load().then(
-			(component) => {
-				loaded = component;
-				return component;
-			},
-			(error: unknown) => {
-				pending = undefined;
-				throw error;
-			},
-		);
+		// Code comes only from this page's own service: what answers in its place would run with all the page holds.
+		pending ??= whenKnown()
+			.then(load)
+			.then(
+				(component) => {
+					loaded = component;
+					return component;
+				},
+				(error: unknown) => {
+					pending = undefined;
+					throw error;
+				},
+			);
 		return pending;
 	};
 	if (preloading) whenIdle(once);
@@ -45,7 +49,8 @@ export function lazyScreen<P extends object>(load: () => Promise<ComponentType<P
 	// A failed preload is left to the screen, which tries again when shown and reports what fails.
 	return Object.assign(screen, {
 		preload: () =>
-			loaded !== null
+			// While the service is away the view is shown without its code, rather than the link seeming dead.
+			loaded !== null || !mayAskNow()
 				? undefined
 				: once().then(
 						() => undefined,

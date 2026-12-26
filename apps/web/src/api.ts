@@ -45,6 +45,7 @@ import {
 	type WorkspaceInfo,
 } from "@shipfr/contracts";
 import { infiniteQueryOptions, keepPreviousData, queryOptions } from "@tanstack/react-query";
+import { waitsForService, whileAnswering } from "./connection.ts";
 import type { ImageSource } from "./images.ts";
 import { type IssuePrompt, issuePrompt, PROMPT_TARGETS, type PromptPlace } from "./issue-prompt.ts";
 import { PAUSE_POLL_MS, type Pause, pauseOf } from "./paused.ts";
@@ -54,9 +55,12 @@ import { ApiError, unwrap } from "./state.ts";
 /**
  * The one way the app reaches ShipFR: the local service that served this page, with no token and no sign-in. The
  * service answers it on ADR 0020's browser routes, from this page's own origin only (ADR 0023). A write refused for a
- * secret asks the person first, and goes again with `allow_secret` only on yes (ADR 0033).
+ * secret asks the person first, and goes again with `allow_secret` only on yes (ADR 0033). While the service is away,
+ * nothing is sent (SHIP-517).
  */
-export const service: ServiceClient = confirmingSecrets(createServiceClient({ address: "" }));
+export const service: ServiceClient = confirmingSecrets(
+	whileAnswering(createServiceClient({ address: "" })),
+);
 
 /** The web app has no folder of its own; a project is always named, so this only fills the scope. */
 export const NO_FOLDER = "/";
@@ -99,7 +103,7 @@ export const issueQuery = (projectUid: string, ref: string) =>
 			};
 		},
 		// An issue that is gone stays gone: say so at once rather than after retries.
-		retry: false,
+		retry: waitsForService,
 	});
 
 /** An issue as the app reads it: `showIssue`'s value, and why its comments or reviews can't be read, when they can't. */
@@ -295,7 +299,7 @@ export const promptQuery = (
 			),
 		staleTime: 0,
 		gcTime: 0,
-		retry: false,
+		retry: waitsForService,
 	});
 
 /** One execution and its entries, newest first, a page at a time (the execution page, SHIP-314.1). */
@@ -351,7 +355,7 @@ export const docQuery = (projectUid: string, path: string) =>
 		queryFn: (): Promise<DocShow> =>
 			unwrap(service.showDoc({ scope: { cwd: NO_FOLDER, project: projectUid }, path })),
 		// A path that isn't a document stays one: say so at once rather than after retries.
-		retry: false,
+		retry: waitsForService,
 	});
 
 /**
@@ -369,7 +373,7 @@ export const imageQuery = (source: ImageSource, src: string) =>
 					...(source.document === undefined ? {} : { document: source.document }),
 				}),
 			),
-		retry: false,
+		retry: waitsForService,
 	});
 
 /**
@@ -380,7 +384,7 @@ export const serviceStatusQuery = queryOptions({
 	queryKey: ["service-status"],
 	queryFn: (): Promise<ServiceStatus> => unwrap(service.status()),
 	staleTime: Number.POSITIVE_INFINITY,
-	retry: false,
+	retry: waitsForService,
 });
 
 /**
@@ -391,26 +395,26 @@ export const serviceStatusQuery = queryOptions({
 export const settingsQuery = queryOptions({
 	queryKey: ["settings"],
 	queryFn: (): Promise<SettingsShow> => unwrap(service.showSettings()),
-	retry: false,
+	retry: waitsForService,
 });
 
 export const healthQuery = queryOptions({
 	queryKey: ["health"],
 	queryFn: (): Promise<HealthReport> =>
 		unwrap(service.checkHealth({ scope: { cwd: NO_FOLDER }, all: true })),
-	retry: false,
+	retry: waitsForService,
 });
 
 export const homeQuery = queryOptions({
 	queryKey: ["home"],
 	queryFn: (): Promise<HomeInfo> => unwrap(service.home()),
-	retry: false,
+	retry: waitsForService,
 });
 
 export const workspaceQuery = queryOptions({
 	queryKey: ["workspace"],
 	queryFn: (): Promise<WorkspaceInfo> => unwrap(service.workspace()),
-	retry: false,
+	retry: waitsForService,
 });
 
 /** A project's workflow (ADR 0012): its states and categories. Under the project's key, so its changes read it again. */
@@ -419,7 +423,7 @@ export const workflowQuery = (projectUid: string) =>
 		queryKey: ["project", projectUid, "workflow"],
 		queryFn: (): Promise<WorkflowView> =>
 			unwrap(service.showWorkflow({ scope: { cwd: NO_FOLDER, project: projectUid } })),
-		retry: false,
+		retry: waitsForService,
 	});
 
 /** A project's descriptor as `showProject` reads it: its overview, repositories and mounts (SHIP-282.11). */
@@ -445,7 +449,7 @@ export const pauseQuery = (project: Pick<ProjectSummary, "uid" | "git">) =>
 		},
 		refetchInterval: project.git === null ? false : PAUSE_POLL_MS,
 		// The next poll asks again; a failed read shows no notice rather than retrying at once.
-		retry: false,
+		retry: waitsForService,
 	});
 
 /**
@@ -466,7 +470,7 @@ export const milestoneQuery = (projectUid: string, ref: string) =>
 		queryFn: (): Promise<MilestoneShow> =>
 			unwrap(service.showMilestone({ scope: { cwd: NO_FOLDER, project: projectUid }, ref })),
 		// A milestone that is gone stays gone: say so at once rather than after retries.
-		retry: false,
+		retry: waitsForService,
 	});
 
 /**
@@ -498,7 +502,7 @@ export const epicQuery = (projectUid: string, ref: string) =>
 		queryFn: (): Promise<EpicShow> =>
 			unwrap(service.showEpic({ scope: { cwd: NO_FOLDER, project: projectUid }, ref })),
 		// An epic that is gone stays gone: say so at once rather than after retries.
-		retry: false,
+		retry: waitsForService,
 	});
 
 /**
@@ -519,7 +523,7 @@ export const cycleQuery = (projectUid: string, ref: string) =>
 		queryFn: (): Promise<CycleShow> =>
 			unwrap(service.showCycle({ scope: { cwd: NO_FOLDER, project: projectUid }, ref })),
 		// A cycle that is gone stays gone: say so at once rather than after retries.
-		retry: false,
+		retry: waitsForService,
 	});
 
 /**
@@ -540,7 +544,7 @@ export const releaseQuery = (projectUid: string, ref: string) =>
 		queryFn: (): Promise<ReleaseShow> =>
 			unwrap(service.showRelease({ scope: { cwd: NO_FOLDER, project: projectUid }, ref })),
 		// A release that is gone stays gone: say so at once rather than after retries.
-		retry: false,
+		retry: waitsForService,
 	});
 
 /** The most hits the search view shows at once. */
@@ -580,14 +584,14 @@ export const searchQuery = (
 				}),
 			),
 		placeholderData: keepPreviousData,
-		retry: false,
+		retry: waitsForService,
 	});
 
 /** The agent profiles (`agents.json`), whose names the assignee picker suggests (ADR 0020). */
 export const agentsQuery = queryOptions({
 	queryKey: ["agents"],
 	queryFn: (): Promise<AgentList> => unwrap(service.listAgents()),
-	retry: false,
+	retry: waitsForService,
 });
 
 /**
@@ -604,7 +608,7 @@ export const liveClaimsQuery = queryOptions({
 		const warning = outcome.warnings.find(({ code }) => code === "claims.unavailable");
 		return { ...outcome.value, unavailable: warning?.message ?? null };
 	},
-	retry: false,
+	retry: waitsForService,
 });
 
 /** How current the index is for every project (read-only); the status bar shows it. */

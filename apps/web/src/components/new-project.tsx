@@ -18,6 +18,7 @@ import {
 } from "../projects.ts";
 import { newProject } from "../shortcuts.ts";
 import { projectRef } from "../state.ts";
+import { everywhere, fieldsText, typedIn, useUnsaved } from "../unsaved.ts";
 import { AddFolderAction } from "./add-folder.tsx";
 import { CodedText, Hint } from "./hint.tsx";
 import { Button } from "./ui/button.tsx";
@@ -39,9 +40,12 @@ export function NewProjectForm({
 	autoFocus,
 	onCancel,
 	onCreated,
+	inDialog = false,
 	footer,
 }: {
 	autoFocus?: boolean;
+	/** In the app's one dialog, which stays open wherever the page goes. */
+	inDialog?: boolean;
 	/** Shows a Cancel button that calls it. */
 	onCancel?: () => void;
 	/** Called once the app is on its way to the new project. */
@@ -58,6 +62,13 @@ export function NewProjectForm({
 	const [sending, setSending] = useState(false);
 	const id = useId();
 	const keyInput = useRef<HTMLInputElement>(null);
+	const typed = typedIn(
+		"New project",
+		fieldsText({ Key: values.key, Name: values.name, Folder: values.folder }),
+	);
+	const settle = useUnsaved(
+		typed === null || !inDialog ? typed : { ...typed, staysAt: everywhere },
+	);
 
 	const folder =
 		values.folder.trim() === ""
@@ -81,6 +92,7 @@ export function NewProjectForm({
 	};
 
 	const go = async (key: string): Promise<void> => {
+		settle();
 		await router.navigate({ to: "/projects/$ref", params: { ref: key } });
 		onCreated?.();
 	};
@@ -256,6 +268,7 @@ export function NewProjectDialog(): ReactElement {
 		>
 			<NewProjectForm
 				autoFocus
+				inDialog
 				onCancel={() => newProject.set(false)}
 				onCreated={() => newProject.set(false)}
 				footer={<AddFolderFooter onAdd={() => newProject.set(false)} />}

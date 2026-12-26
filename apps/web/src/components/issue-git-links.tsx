@@ -43,6 +43,7 @@ import {
 } from "../git-links.ts";
 import { fullTime, shortTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
+import { fieldsText, typedIn, useUnsaved } from "../unsaved.ts";
 import { Button } from "./ui/button.tsx";
 
 const INPUT =
@@ -105,6 +106,13 @@ export function IssueGitLinks({
 	const ids = { kind: useId(), value: useId(), note: useId(), merge: useId() };
 	const history = useQuery({ ...gitLinksQuery(projectUid, issueRef), enabled: showHistory });
 	const scope = { cwd: NO_FOLDER, project: projectUid };
+	useUnsaved(
+		asking?.kind === "add"
+			? typedIn("New Git link", fieldsText({ Link: value, Note: note }))
+			: asking?.kind === "merge"
+				? typedIn("Merge commit", mergeCommit)
+				: null,
+	);
 
 	if (links.records === 0 && links.derived.length === 0 && !writable) return null;
 

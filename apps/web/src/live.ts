@@ -1,51 +1,49 @@
-import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useState } from "react";
+import { onlineManager, useQueryClient } from "@tanstack/react-query";
+import { useEffect } from "react";
 import { service } from "./api.ts";
 import { noteChange } from "./changes.ts";
+import {
+	follow,
+	isAway,
+	onConnection,
+	type ServiceConnection,
+	useConnection,
+} from "./connection.ts";
 import { invalidationsFor } from "./issues.ts";
-import type { Connection } from "./state.ts";
-
-/** Why the live connection ended for good: the service stopped, went away, or turned this page away. */
-export type LiveEnd = "stopped" | "refused" | "unreachable" | null;
 
 /**
  * Follows the service's changes while the app is open: a project change refreshes the project list, and any change
  * in a project refreshes what is shown of it, its issues and any open issue (`invalidationsFor`). After a `resync`
- * (missed changes), everything is read again.
+ * (missed changes), or once a service answers again after it was away, everything is read again.
  */
-export function useLive(): { connection: Connection; ended: LiveEnd } {
+export function useLive(): ServiceConnection {
 	const queryClient = useQueryClient();
-	const [connection, setConnection] = useState<Connection>("connecting");
-	const [ended, setEnded] = useState<LiveEnd>(null);
-
 	useEffect(() => {
 		const controller = new AbortController();
-		void service
-			.subscribe({
-				signal: controller.signal,
-				onDrop: () => setConnection("reconnecting"),
-				onEvent: (event) => {
-					// A `resync` takes the place of `ready` on a connect whose cursor can't be served, so it means live too.
-					if (event.type === "ready" || event.type === "resync") setConnection("live");
+		void follow(
+			{
+				subscribe: (options) => service.subscribe(options),
+				webKey: () => service.webKey(),
+				status: () => service.status(),
+				onEvent: (event, again) => {
 					noteChange(event);
-					const stale = invalidationsFor(event);
+					const stale = again ? "all" : invalidationsFor(event);
 					if (stale === "all") void queryClient.invalidateQueries();
 					else for (const queryKey of stale) void queryClient.invalidateQueries({ queryKey });
 				},
-			})
-			.then((end) => {
-				if (end.reason === "aborted") return;
-				setConnection("stopped");
-				setEnded(
-					end.reason === "stopped"
-						? "stopped"
-						: end.reason === "refused"
-							? "refused"
-							: "unreachable",
-				);
-			});
+			},
+			controller.signal,
+		);
 		return () => controller.abort();
 	}, [queryClient]);
+	return useConnection();
+}
 
-	return { connection, ended };
+/**
+ * Reads wait while the service is away, and go on when one answers: a read that failed instead would put an error in
+ * the place of a screen, and of what was typed in it (SHIP-517). TanStack Query calls this being offline; the
+ * browser's own idea of it says nothing about a service on this machine, so it isn't asked.
+ */
+export function pauseReadsWhileAway(): void {
+	onlineManager.setEventListener((setOnline) => onConnection(() => setOnline(!isAway())));
 }

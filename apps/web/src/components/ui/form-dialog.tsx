@@ -2,11 +2,12 @@ import { Dialog } from "@base-ui/react/dialog";
 import { X } from "lucide-react";
 import { type ReactElement, type ReactNode, useEffect, useRef } from "react";
 import { cn } from "../../lib/cn.ts";
+import { useAnyUnsaved } from "../../unsaved.ts";
 
 /**
  * A dialog that holds one short form: a title, a close button and its body, centred near the top. Escape, the close
  * button or the form's own Cancel close it, and focus goes back where it was. Its body is rendered only while it is
- * open, so each opening starts afresh.
+ * open, so each opening starts afresh. A click outside closes it only while nothing typed would go with it.
  */
 export function FormDialog({
 	open,
@@ -22,6 +23,7 @@ export function FormDialog({
 	marker: string;
 	children: ReactNode;
 }): ReactElement {
+	const unsaved = useAnyUnsaved();
 	const returnTo = useRef<Element | null>(null);
 	useEffect(() => {
 		if (open) {
@@ -35,7 +37,11 @@ export function FormDialog({
 		}
 	}, [open]);
 	return (
-		<Dialog.Root open={open} onOpenChange={(next) => onOpenChange(next)}>
+		<Dialog.Root
+			open={open}
+			onOpenChange={(next) => onOpenChange(next)}
+			disablePointerDismissal={unsaved}
+		>
 			<Dialog.Portal>
 				<Dialog.Backdrop className="fixed inset-0 z-50 bg-black/20 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
 				<Dialog.Popup

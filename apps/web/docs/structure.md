@@ -86,7 +86,7 @@ Vite (Rolldown) with the React plugin, React 19, TanStack Router (routes in code
 
 ## No sign-in
 
-The app never sees the token and never signs in ([ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)): the service answers its same-origin requests on ADR 0020's browser routes. A request refused for its address, origin or network (`service.refused` with `details.reason` `host`, `origin` or `peer`), or an event stream that ends refused, shows "ShipFR turned this page away" with `shipfr open` to copy; a route that needs the token is an error where it happened. A stream that ends because the service stopped shows "ShipFR stopped"; one that finds nothing listening shows the service as not running.
+The app never sees the token and never signs in ([ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)): the service answers its same-origin requests on ADR 0020's browser routes. A request refused for its address, origin or network (`service.refused` with `details.reason` `host`, `origin` or `peer`), or an event stream that ends refused, shows "ShipFR turned this page away" with `shipfr open` to copy; a route that needs the token is an error where it happened. Before the page has read its projects, a stopped or missing service takes the whole page too (`unavailable.tsx`). After that the app stays drawn, under [a notice](#when-the-service-goes-away).
 
 ## A project's issues
 
@@ -420,7 +420,7 @@ A document's Markdown source, edited in the browser and saved through `updateDoc
 - **A change on disk** (a live event reads the document again): with nothing unsaved, the editor takes it; with unsaved text, it is never put in its place: a bar says the file changed, with Compare, Take theirs and Keep mine (the next save sends their revision) (AC-5).
 - **A refused save:** `conflict.stale_revision` reads the document and shows theirs beside the text, the lines only theirs has (−) and only yours has (+) marked, with Keep mine (saved at once over theirs, with a new key) and Take theirs. A file removed meanwhile keeps the text and says so, with Copy text; a mount or project that became read-only says why. Nothing is written over text the page hasn't shown.
 - **Keys:** E opens the editor ([the shortcut map](#keyboard)). ⌘S (Ctrl+S) saves and Esc leaves, from anywhere on the page while editing (the editor takes them itself when it has focus; an open dialog takes Esc). The app's single keys never fire while the editor has focus, since it is editable text.
-- **Leaving with unsaved text** (Esc, Cancel, a link, Back, the palette) asks "Discard changes?", with Keep editing focused (`useBlocker`); closing or reloading the tab gets the browser's own question.
+- **Leaving with unsaved text:** Esc and Cancel ask "Discard changes?", with Keep editing focused. A link, Back, the palette, a closed tab and a reload ask as for [every unsaved text](#unsaved-text).
 
 ## Appending under a heading
 
@@ -530,7 +530,7 @@ Every server on 127.0.0.1, another user's too, receives the host's cookies. So t
 The home of "is everything OK?" ([DESIGN.md](../../../DESIGN.md)), left to right: Local; the connection ([Live](#live)); the agents in the project in view; the index ([below](#the-index-in-the-status-bar)); the save state; any conflict; "Preferences kept for this page only" when the [private preferences](#private-preferences-sealed) can't be sealed; how many projects are registered. Under 640 px only the connection, the agents, the save state and any conflict show. It reads nothing new: the agents come from the project's `listIssues`, the save state and conflicts from the browser's own writes.
 
 - **Save state**, one at a time: "Saving…" while any write is queued or sent; "Saved" with a check once the last is answered, resting as "All saved" after 2 s; "Not saved" with the reason (the sentence the write's own notice gives, the full text on hover) when one fails, and "Save unconfirmed" when no answer came, so it may have been saved; either stays until dismissed or the next write starts. Saved is never shown before the service answered. A screen reader hears each change once, politely ("Saved" is not announced again as it rests).
-- **Not connected:** while the event stream is connecting or reconnecting, writes on their way show "Not connected · n changes waiting" in amber instead of "Saving…", and a write the service never got says "ShipFR can't be reached, so nothing was sent". When the stream ends for good, the signed-out or stopped page takes the app's place ([signed in, signed out](#no-sign-in)).
+- **Not connected:** while the event stream is connecting or reconnecting, writes on their way show "Not connected · n changes waiting" in amber instead of "Saving…", and a write the service never got says "ShipFR can't be reached, so nothing was sent". When the service goes away, a notice says so above the app ([below](#when-the-service-goes-away)).
 - **Conflicts:** a write refused because its issue changed since the page read it shows "Conflict · ATL-43" (or "n conflicts") in red, opening a list of each with what happened, a link to the issue and Dismiss. A field's conflict goes when it is settled on the issue (Keep mine or Take theirs) or dismissed (the file stays as it is); a box tick's, a board move's or a move in the order's goes when its issue is opened from the list, or dismissed.
 - **Agents:** in a project, "n agents active" counts the holders of its live claims (by this browser's clock), following the claim events like the list's claim badges. Outside one, "n agents active" counts the distinct holders of the live claims across the registered projects (`listLiveClaims`, `["live-claims"]`, [ADR 0031](../../../docs/adr/0031-planning-epics-cycles-releases-links-bulk-edits-and-views.md#active-agents-across-projects-ship-327-call-15)): one read of `runtime.sqlite` that reads no issue file, again on a claim, execution or project event, with a lease that ends leaving the count by the browser's clock. When the runtime store can't be read (`claims.unavailable`) or the read fails, it says "Agents", with the reason on hover, not "No agents active". So no page reads every project's issues for the bar, and the projects page reads a row's issues only near the view. Either is a link to the [agents view](#agents) (the project's, else every project's), which lists who is active, and writes nothing.
 - **Reset claims** ([ADR 0020](../../../docs/adr/0020-browser-writes.md)): Reset claims… in the header of a project's agents view ends every live claim in the project, as `shipfr project reset-claims` does (`src/components/reset-claims.tsx`, its words in `src/claims.ts`). A dialog reads the project's list afresh, then names how many live claims it ends and whose ("This ends 3 live claims, held by agent-a (ATL-42, ATL-41) and agent-b (ATL-43)."), counting live while it is open. Focus starts on Cancel, so a stray Enter ends nothing, and Escape cancels; with no live claims it says there is nothing to reset and offers only Close. The page sends `resetClaims` once, with no key: the service records the local user as the actor. The holders go from the list, the board and this bar with the `project.claims_reset` event. If the service ended a different number than the dialog showed, the dialog says so; a refusal keeps it open with the reason, and a lost answer is never sent again: it says the claims may have been reset and reads the list again.
@@ -565,6 +565,44 @@ The web shows and respects the archive ([ADR 0013](../../../docs/adr/0013-ready-
 ## Live
 
 The status bar shows the connection: Live, Reconnecting (the stream dropped and the client is opening it again with its last cursor) or stopped. Queries never refetch on a timer or on focus; the event stream is what makes the app current. The one exception is a Git project's paused state ([above](#a-paused-project)), which no event reports. A change to an issue refetches its project's list and any of its issues that are open (on the page or in the pane), the search on screen and the index's state; a project change also refetches the project list; `resync` refetches everything. A comment added from the CLI or MCP (`comment.added`) or a comment file created, edited or removed on disk (`comment.changed`) is a change in its project like any other, so an open issue's comments refetch. Plan reviews do the same: `review.added`, or `review.changed` for a review file created, edited or removed on disk, refetches the open issue, its plan's state and its reviews. Git links too: `git_link.added`, or `git_link.changed` for a link file created, edited or removed on disk, refetches the open issue's links and their history. A document changed on disk sends `document.changed`, a change in its project like any other, so the docs tree, an open document, its linked issues and the search on screen all refetch; a document deleted while open says it is gone, and one renamed while open says the same (the new name is in the tree). A row that changes updates in place without motion; a new one fades in. An open issue that was deleted, or renamed to another ID, says so.
+
+## When the service goes away
+
+A service can stop, or be replaced by a newer one ([ADR 0004](../../../docs/adr/0004-mcp-through-the-local-service.md)), under an open page. Once the app is drawn it stays drawn, with everything typed in it. `src/connection.ts` holds what the page knows of its service, and `Shell` (`router.tsx`) is the one place that shows it.
+
+- **The notice** (`components/service-notice.tsx`, `data-service-notice`) says what happened, gives the command that starts the service at this page's port, and lists the unsaved texts, each with Copy.
+- **Reads wait:** TanStack Query is paused, so a read goes on later instead of failing and putting an error in a form's place.
+- **Writes are refused, never queued:** `whileAnswering` answers "ShipFR can't be reached, so nothing was sent". Nothing goes out by itself when the service is back. A title or a link field stays open with its text.
+- **A write whose answer was lost** says it may have been saved. The same write made again goes under its first idempotency key, so it is done once.
+- **The page keeps asking** at its address, from 0.5 s to 5 s apart, and goes on by itself when its own service answers: everything is read again, and an old revision is refused as always.
+- **A dropped event stream alone** turns nothing off: the page asks for its key at once, and says Reconnecting while that answers.
+
+**Its own service** is known by the browser key ([sealed preferences](#private-preferences-sealed)): after any gap the page asks `GET /v1/web/key` again and compares. Until it matches, no call, image or part of the app's code is asked for, since those name projects, documents and searches, and code would run with all the page holds.
+
+| Answers at the address | `data-service-notice` | The page |
+| --- | --- | --- |
+| Nothing, after a stop or without one | `stopped`, `unreachable` | Waits |
+| The same key, the same version | none | Goes on |
+| The same key, another version | `updated` | Goes on, and offers Reload |
+| A ShipFR that doesn't serve this page's API version | `incompatible` | Copy, then Reload |
+| Another key, or none | `other` | Sends nothing, and waits for its own |
+| A ShipFR, on a page that never had a key | `unsure` | Asks: Go on, or Reload |
+| A service that refuses this page | `refused` | Waits |
+
+A page without a key is one at a plain `http://` network address, or one whose `browser.key` is damaged. It goes on by itself only when the same run of the service takes its event stream up again.
+
+The page never reloads by itself. Reload asks first when anything is unsaved.
+
+## Unsaved text
+
+`src/unsaved.ts` holds every text typed and not saved, in the page's memory only: never in the browser's storage or a file, since it can be private.
+
+- **A form holds its text** with `useUnsaved(typedIn(what, text))`, null while there is nothing to save. `settle()` lets it go once it is saved, before the form goes elsewhere.
+- **One question** (`LeaveQuestion`, `components/unsaved.tsx`) covers a link, Back and the palette: it lists what would go, each with Copy, with Keep editing focused. Closing or reloading the tab gets the browser's own.
+- **A draft that outlives its screen** (an answer to a request, the prompt in Settings) and a dialog that stays open over any screen ask only when the page closes or reloads.
+- **Not held:** filters, searches and the search in a picker, which save nothing.
+- **A click outside a dialog** doesn't close it while something is unsaved. Esc and Cancel in a small form discard at once.
+- **A new text field** must be held, or say why not: `test/unsaved.test.ts` reads the source and fails on one that does neither.
 
 ## Themes, motion and size
 

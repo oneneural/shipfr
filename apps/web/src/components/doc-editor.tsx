@@ -1,11 +1,11 @@
 import { answerLost } from "@shipfr/client";
 import type { DocShow, DocWriteResult, Outcome } from "@shipfr/contracts";
 import { useQueryClient } from "@tanstack/react-query";
-import { useBlocker } from "@tanstack/react-router";
 import { Copy, FileText } from "lucide-react";
 import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
 import { docQuery, NO_FOLDER, service } from "../api.ts";
 import type { CodeEditor } from "../code-editor.ts";
+import { whenKnown } from "../connection.ts";
 import {
 	type DocVersion,
 	type Draft,
@@ -20,16 +20,12 @@ import { newKey } from "../edits.ts";
 import type { ImageSource } from "../images.ts";
 import { cn } from "../lib/cn.ts";
 import { beginProjectSave } from "../saves.ts";
+import { useUnsaved } from "../unsaved.ts";
 import { type DocLinks, type IssueRefs, Markdown } from "./markdown.tsx";
-import {
-	AlertDialog,
-	AlertDialogClose,
-	AlertDialogContent,
-	AlertDialogDescription,
-	AlertDialogTitle,
-} from "./ui/alert-dialog.tsx";
+import { AlertDialog } from "./ui/alert-dialog.tsx";
 import { Button } from "./ui/button.tsx";
 import { Kbd } from "./ui/kbd.tsx";
+import { DiscardContent } from "./unsaved.tsx";
 
 const mac = (): boolean => /Mac|iPhone|iPad/.test(navigator.platform);
 
@@ -197,7 +193,8 @@ export function DocEditor({
 	useEffect(() => {
 		let cancelled = false;
 		let mounted: CodeEditor | null = null;
-		import("../code-editor.ts").then(
+		const loading = whenKnown().then(() => import("../code-editor.ts"));
+		loading.then(
 			({ mountCodeEditor }) => {
 				if (cancelled || host.current === null) return;
 				mounted = mountCodeEditor(host.current, {
@@ -245,12 +242,8 @@ export function DocEditor({
 		return () => window.removeEventListener("keydown", onKey);
 	}, []);
 
-	// Leaving the page (a link, Back, the palette, closing the tab) with unsaved text asks first.
-	const blocker = useBlocker({
-		shouldBlockFn: () => isDirty(current.current),
-		enableBeforeUnload: () => isDirty(current.current),
-		withResolver: true,
-	});
+	// Leaving the page (a link, Back, the palette, closing the tab) with unsaved text asks first (`LeaveQuestion`).
+	useUnsaved(dirty ? { what: path, text: draft.text } : null);
 
 	const theirs = draft.theirs;
 	const conflict = draft.phase.kind === "conflict";
@@ -446,22 +439,11 @@ export function DocEditor({
 				) : null}
 			</div>
 			<AlertDialog open={asking} onOpenChange={setAsking}>
-				<DiscardDialog
+				<DiscardContent
+					texts={[{ key: path, what: path, text: draft.text }]}
 					onDiscard={() => {
 						setAsking(false);
 						onClose();
-					}}
-				/>
-			</AlertDialog>
-			<AlertDialog
-				open={blocker.status === "blocked"}
-				onOpenChange={(open) => {
-					if (!open && blocker.status === "blocked") blocker.reset();
-				}}
-			>
-				<DiscardDialog
-					onDiscard={() => {
-						if (blocker.status === "blocked") blocker.proceed();
 					}}
 				/>
 			</AlertDialog>
@@ -489,38 +471,6 @@ function saveStateText(draft: Draft): string {
 		case "read_only":
 			return `Not saved: ${draft.phase.message}`;
 	}
-}
-
-/** "Discard changes?", with Keep editing focused, so a stray Enter discards nothing. */
-function DiscardDialog({ onDiscard }: { onDiscard: () => void }): ReactElement {
-	const keep = useRef<HTMLButtonElement>(null);
-	return (
-		<AlertDialogContent initialFocus={keep} data-doc-discard="">
-			<AlertDialogTitle className="mb-2 font-medium text-base">Discard changes?</AlertDialogTitle>
-			<AlertDialogDescription className="text-muted-foreground">
-				Your edits to this document haven't been saved. Leaving drops them.
-			</AlertDialogDescription>
-			<div className="mt-4 flex justify-end gap-2">
-				<AlertDialogClose
-					ref={keep}
-					data-doc-keep-editing=""
-					render={<Button variant="outline" size="sm" />}
-				>
-					Keep editing
-				</AlertDialogClose>
-				<Button
-					variant="outline"
-					size="sm"
-					// A filled destructive button falls below 4.5:1 in dark: the word carries the colour.
-					className="text-destructive"
-					data-doc-discard-confirm=""
-					onClick={onDiscard}
-				>
-					Discard
-				</Button>
-			</div>
-		</AlertDialogContent>
-	);
 }
 
 /**

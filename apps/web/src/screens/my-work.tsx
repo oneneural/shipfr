@@ -21,6 +21,7 @@ import { liveClaim } from "../issues.ts";
 import { nameSuggestions, setMe, useMe } from "../me.ts";
 import { projectName } from "../state.ts";
 import { StatesContext } from "../statuses.ts";
+import { typedIn, useUnsaved } from "../unsaved.ts";
 import { useAcrossProjects } from "../workspace-reads.ts";
 
 /** How many names the picker suggests at once. */
@@ -169,6 +170,9 @@ export function MyWork(): ReactElement | null {
 	);
 }
 
+/** What a name typed and not added is called where unsaved text is listed. */
+const NAME_FIELD = "A name you go by";
+
 /** You are: the names you go by, to add or remove, with the names the projects use suggested. */
 function NamesPicker({
 	me,
@@ -179,6 +183,7 @@ function NamesPicker({
 }): ReactElement {
 	const [open, setOpen] = useState(false);
 	const [typed, setTyped] = useState("");
+	useUnsaved(typedIn(NAME_FIELD, typed));
 	const add = (name: string): void => setMe([...me, name]);
 	const submit = (event: FormEvent): void => {
 		event.preventDefault();
@@ -187,7 +192,13 @@ function NamesPicker({
 		setTyped("");
 	};
 	return (
-		<Popover open={open} onOpenChange={setOpen}>
+		<Popover
+			open={open}
+			onOpenChange={(next) => {
+				setOpen(next);
+				if (!next) setTyped("");
+			}}
+		>
 			<PopoverTrigger
 				render={<Button size="sm" variant="outline" data-names-open="" />}
 				aria-label={me.length === 0 ? "Choose who you are" : `You are ${me.join(", ")}; change`}
@@ -296,6 +307,7 @@ function NameChoices({
 	className?: string;
 }): ReactElement {
 	const [typed, setTyped] = useState("");
+	useUnsaved(typedIn(NAME_FIELD, typed));
 	const submit = (event: FormEvent): void => {
 		event.preventDefault();
 		if (typed.trim() === "") return;

@@ -17,6 +17,7 @@ import {
 	useRef,
 	useState,
 } from "react";
+import { isAway } from "../connection.ts";
 import type { CycleChoice } from "../cycles.ts";
 import type { FieldNotice } from "../editing.ts";
 import { allowedMoves, type EditField, FIELD_LABEL, valueText } from "../edits.ts";
@@ -25,6 +26,7 @@ import { cn } from "../lib/cn.ts";
 import type { ReleaseChoice } from "../releases.ts";
 import type { FieldConflict } from "../saves.ts";
 import { statusLabel } from "../statuses.ts";
+import { typedIn, useUnsaved } from "../unsaved.ts";
 import { PriorityIcon } from "./priority-icon.tsx";
 import { StatusIcon } from "./status-icon.tsx";
 import { Button } from "./ui/button.tsx";
@@ -38,7 +40,8 @@ const TRIGGER =
  * A title that edits in place: a click (or Enter while focused) turns it into a field; Enter or leaving it saves, Esc
  * puts it back. An empty title isn't saved, since a title is never cleared. The save carries the title as it was when
  * the field opened, so a change that lands while it is open is a conflict, not overwritten (ADR 0020). Enter and Esc
- * give focus back to the title, so the keyboard carries on from where it was (SHIP-149).
+ * give focus back to the title, so the keyboard carries on from where it was (SHIP-149). While no service would get it,
+ * the field stays open with what was typed, to save later (SHIP-517).
  */
 export function EditableTitle({
 	value,
@@ -61,6 +64,7 @@ export function EditableTitle({
 	const text = useRef<HTMLSpanElement>(null);
 	/** Whether the field closed from the keyboard, so focus goes back to the title rather than the page. */
 	const refocus = useRef(false);
+	useUnsaved(editing && draft !== opened.current ? typedIn("Title", draft) : null);
 	const open = (): void => {
 		opened.current = value;
 		active.current = true;
@@ -76,10 +80,15 @@ export function EditableTitle({
 	}, [editing]);
 	const save = (): void => {
 		if (!active.current) return;
+		const title = draft.replace(/\s+/g, " ").trim();
+		const changed = title !== "" && title !== opened.current;
+		if (changed && isAway()) {
+			refocus.current = false;
+			return;
+		}
 		active.current = false;
 		setEditing(false);
-		const title = draft.replace(/\s+/g, " ").trim();
-		if (title !== "" && title !== opened.current) onSave(title, opened.current);
+		if (changed) onSave(title, opened.current);
 	};
 	if (editing) {
 		return (
@@ -553,7 +562,8 @@ function PickerPopover({
 							onKeyDown={(event) => {
 								if (event.key !== "Enter") return;
 								event.preventDefault();
-								if (onEnter()) change(false);
+								// What was typed waits here while no service would get it.
+								if (!isAway() && onEnter()) change(false);
 							}}
 							className="mb-1 h-8 w-full rounded-sm border border-input bg-background px-2 text-sm outline-none focus-visible:border-ring"
 						/>

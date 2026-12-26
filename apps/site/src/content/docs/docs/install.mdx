@@ -149,7 +149,7 @@ Agents keep working through an upgrade, from the next release:
 
 - A session goes on with the newer service, claim and all.
 - A new session, `shipfr open` or `shipfr service start` replaces the older service once no agent holds a claim. Until then everything works through the older one, and ShipFR says it is older.
-- A web app page that was open says ShipFR stopped: reload it.
+- An open web app page stays as it is, with what you typed in it, and goes on with the newer service. Reload it when it says ShipFR was updated: it asks first if anything is unsaved.
 - ShipFR leaves a service you run yourself, in a terminal or with a program such as systemd: restart it where it runs.
 - `shipfr service status` shows the version that runs and the one you installed. To change it at once, run `shipfr service stop`, then `shipfr service start`.
 

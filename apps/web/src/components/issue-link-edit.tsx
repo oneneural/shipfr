@@ -2,8 +2,10 @@ import type { Blocker } from "@shipfr/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Info, X } from "lucide-react";
 import { type ReactElement, useCallback, useEffect, useState } from "react";
+import { isAway } from "../connection.ts";
 import { cn } from "../lib/cn.ts";
 import { type LinkChange, type LinkNotice, sendLink } from "../linking.ts";
+import { typedIn, useUnsaved } from "../unsaved.ts";
 
 /** How long a link's notice stays: long enough to read its sentence. */
 const NOTICE_MS = 8_000;
@@ -39,8 +41,8 @@ export function linkRef(issue: Blocker): string {
 }
 
 /**
- * A one-line field that takes an issue's readable ID (WEB-7 for another project's) or UID: Enter sends it, Escape
- * clears it.
+ * A one-line field that takes an issue's readable ID (WEB-7 for another project's) or UID: Enter sends it, unless no
+ * service would get it, and Escape clears it.
  */
 export function AddLink({
 	label,
@@ -53,6 +55,7 @@ export function AddLink({
 	onAdd: (ref: string) => void;
 }): ReactElement {
 	const [text, setText] = useState("");
+	useUnsaved(typedIn(label, text));
 	return (
 		<input
 			type="text"
@@ -67,7 +70,7 @@ export function AddLink({
 				if (event.key === "Enter") {
 					event.preventDefault();
 					const ref = text.trim();
-					if (ref === "") return;
+					if (ref === "" || isAway()) return;
 					onAdd(ref);
 					setText("");
 				}

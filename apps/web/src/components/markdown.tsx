@@ -37,11 +37,13 @@ import {
 	useEffect,
 	useId,
 	useMemo,
+	useRef,
 	useState,
 } from "react";
 import ReactMarkdown, { type Components, type Options } from "react-markdown";
 import remarkGfm from "remark-gfm";
 import { imageQuery } from "../api.ts";
+import { mayAskNow, useConnection } from "../connection.ts";
 import { type BodyCriteria, type BodyCriterion, criterionLabel, withoutId } from "../criteria.ts";
 import {
 	IMAGE_CHIP_TEXT,
@@ -339,6 +341,10 @@ function LocalImage({
 }): ReactElement {
 	const query = useQuery(imageQuery(source, src));
 	const [failed, setFailed] = useState(false);
+	// The address names the project and the path, so it is asked for only of this page's own service (SHIP-517).
+	useConnection();
+	const asked = useRef<string | undefined>(undefined);
+	if (mayAskNow()) asked.current = imageUrl(source, src);
 	if (query.isPending) {
 		return (
 			<span
@@ -370,7 +376,7 @@ function LocalImage({
 	if (failed) return <ImageChip address={image.path} alt={alt} reason="failed" />;
 	return (
 		<img
-			src={imageUrl(source, src)}
+			src={asked.current}
 			alt={alt ?? ""}
 			width={image.width}
 			height={image.height}

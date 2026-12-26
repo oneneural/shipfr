@@ -15,6 +15,7 @@ import { newKey } from "../edits.ts";
 import { fullTime, shortTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { statusLabel, useStates } from "../statuses.ts";
+import { typedIn, useUnsaved } from "../unsaved.ts";
 import { Button } from "./ui/button.tsx";
 
 /** The plan's state as the page says it (ADR 0026). */
@@ -74,6 +75,7 @@ export function IssuePlanReview({
 	const [problem, setProblem] = useState<string | null>(null);
 	const [showDiff, setShowDiff] = useState(false);
 	const reasonId = useId();
+	useUnsaved(asking === "changes_requested" ? typedIn("What to change in the plan", reason) : null);
 	const hasApproval = reviews.reviews.some(
 		(review) =>
 			review.decision === "approved" &&

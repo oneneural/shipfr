@@ -52,6 +52,7 @@ import { milestonePercent, milestoneProgressText } from "../milestones.ts";
 import { newCycle } from "../shortcuts.ts";
 import { ApiError, isArchived, projectName, projectRef } from "../state.ts";
 import { StatesContext, viewStates } from "../statuses.ts";
+import { fieldsText, typedIn, useAnyUnsaved, useUnsaved } from "../unsaved.ts";
 
 /** The page's title in the browser while a cycle is open, and once it closes. */
 const APP_TITLE = "ShipFR";
@@ -514,6 +515,11 @@ function CycleDates({ cycle, edit }: { cycle: CycleDetail; edit: CycleEditing })
 	const [draft, setDraft] = useState<{ starts: string; ends: string } | null>(null);
 	const revision = useRef<string | null>(null);
 	const id = useId();
+	useUnsaved(
+		draft === null || (draft.starts === (cycle.starts ?? "") && draft.ends === (cycle.ends ?? ""))
+			? null
+			: typedIn("Cycle dates", fieldsText({ Starts: draft.starts, Ends: draft.ends })),
+	);
 	const span = (
 		<>
 			{datesText(cycle)}
@@ -740,6 +746,7 @@ function CycleBody({
 	const revision = useRef<string | null>(null);
 	const body = cycle.body ?? "";
 	const lead = leadOf(body);
+	useUnsaved(draft === body.slice(lead.length) ? null : typedIn("Notes", draft));
 	if (draft !== null) {
 		const save = async (): Promise<void> => {
 			const text = draft.trim() === "" ? "" : `${lead === "" ? "\n" : lead}${draft.trimEnd()}\n`;
@@ -859,8 +866,13 @@ const INPUT =
  */
 function NewCycleDialog({ project }: { project: ProjectSummary }): ReactElement {
 	const open = newCycle.use() === project.uid;
+	const unsaved = useAnyUnsaved();
 	return (
-		<Dialog.Root open={open} onOpenChange={(next) => newCycle.set(next ? project.uid : null)}>
+		<Dialog.Root
+			open={open}
+			onOpenChange={(next) => newCycle.set(next ? project.uid : null)}
+			disablePointerDismissal={unsaved}
+		>
 			<Dialog.Portal>
 				<Dialog.Backdrop className="fixed inset-0 z-50 bg-black/20 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
 				<Dialog.Popup
@@ -908,6 +920,9 @@ function NewCycleForm({
 	const [sending, setSending] = useState(false);
 	const startsShown = starts ?? suggested?.starts ?? "";
 	const endsShown = ends ?? suggested?.ends ?? "";
+	const settle = useUnsaved(
+		typedIn("New cycle", fieldsText({ Starts: starts ?? "", Ends: ends ?? "", Name: title })),
+	);
 
 	const submit = async (event: FormEvent): Promise<void> => {
 		event.preventDefault();
@@ -930,6 +945,7 @@ function NewCycleForm({
 			return;
 		}
 		await queryClient.invalidateQueries({ queryKey: ["project", project.uid] });
+		settle();
 		onDone();
 		const created = cycleRef(outcome.value.cycle);
 		if (created !== null) {
