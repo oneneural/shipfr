@@ -188,7 +188,10 @@ describe.skipIf(browser === null)("Home and My work (SHIP-299.4)", () => {
 		await row.click();
 		await page.waitForURL(/\/projects\/ATL\/issues\/ATL-9$/);
 		await shows(page, `document.querySelectorAll("[data-issue]").length > 1`);
-		expect(calls).toHaveLength(1);
+		// The open issue reads its agent's work, before or after the list shows. The list isn't read again.
+		await expect
+			.poll(() => calls.map((call) => call.split(" ")[0]))
+			.toStrictEqual(["listIssues", "listExecutions"]);
 	});
 
 	it("lists a project whose read fails as unavailable, never as empty", async () => {

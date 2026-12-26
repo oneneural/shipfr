@@ -62,10 +62,10 @@ Run `shipfr doctor` first: it checks your install, data folder, service and proj
 
    ```console
    $ shipfr mcp doctor --client claude-code
-   ok  shipfr   shipfr 0.13.0-beta.4 is on PATH at ~/.local/bin/shipfr.
+   ok  shipfr   shipfr 0.13.0-beta.5 is on PATH at ~/.local/bin/shipfr.
    ok  project  ~/atlas resolves to ATL (Atlas) at ~/atlas.
    ok  agent    Agent profile claude-1 exists and is passed to mcp start.
-   ok  service  The ShipFR service was started at http://127.0.0.1:7300 (version 0.13.0-beta.4).
+   ok  service  The ShipFR service was started at http://127.0.0.1:7300 (version 0.13.0-beta.5).
    ok  mcp      mcp start answered over protocol 2025-11-25 with 78 tools, for ATL.
    ok  client   claude-code has the entry shipfr in ~/atlas/.mcp.json.
    Ready: a client started here gets ShipFR's 78 tools for ATL over MCP 2025-11-25.
@@ -112,7 +112,7 @@ Reads, search and the context pack answer as usual. The agent's `server_info` sa
 - **Claude Code's `.mcp.json` is shared:** a read-only entry there makes everyone's agent in that repository read-only.
 - **The CLI too:** an agent that runs `shipfr` itself is read-only with `SHIPFR_READ_ONLY=1` in its environment, or `--read-only` on each command. Every call then goes through the service, which it starts when none runs, and every write exits 5 with `access.read_only`. `shipfr doctor` and the exports to a new file still run ([read-only CLI](https://github.com/oneneural/shipfr/blob/main/packages/cli/docs/output.md#read-only)).
 - **Prefer the flag to the variable:** a ShipFR from before read-only refuses `--read-only` and doesn't start, but ignores `SHIPFR_READ_ONLY` and writes.
-- **A service from another version** is refused (`service.version_mismatch`) rather than used without the read token: run `shipfr service stop`, and the next call starts this one. Only one too old to work with is refused, from the next release.
+- **A service too old to have a read token** is refused (`service.version_mismatch`) rather than used with the full one: run `shipfr service stop`, and the next call starts this version's. Any later one is used, and ShipFR says when it is older.
 
 ### What read-only doesn't stop
 
@@ -219,7 +219,7 @@ The first failed check is the command's error, with its fix:
 | `scope.no_project` (exit 3), `scope.ambiguous` (exit 4) | The folder is in no registered project, or in more than one | Run it in the project's folder, or `shipfr project add` |
 | `invalid_input` (exit 2) | `--agent`, `SHIPFR_AGENT` or, with `--client`, the client's own entry names no agent profile, so `mcp start` would refuse it | `shipfr agent add <name>`, or pick one from `shipfr agent list` |
 | `validation.failed` (exit 5) | The project's descriptor is invalid | `shipfr project show` lists why |
-| `service.start_failed`, `service.version_mismatch` (exit 6) | The local service doesn't start, or runs another version | `shipfr service stop`, then run the doctor again |
+| `service.start_failed`, `service.version_mismatch` (exit 6) | The local service doesn't start, or is too old to work with this ShipFR | `shipfr service stop`, then run the doctor again |
 | `mcp.handshake_failed` (exit 6) | `mcp start` exited, timed out (10 s) or resolved another project; `details.stderr` has its last 2 KiB. With `--read-only`, the server didn't say `access: "read"` (`details.reason: "access"`) | Run `shipfr mcp start` there yourself and read its stderr; check `shipfr --version` |
 | `mcp.no_tools` (exit 1) | The server listed no tools | A bug: report it |
 
