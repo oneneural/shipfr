@@ -88,7 +88,8 @@ shipfr context MYP-2
 ```
 
 The context pack is everything an agent needs for an issue in one bounded read: the issue, the project's `AGENTS.md`, criteria, completion policy, last handoff, prerequisites, Git links and linked documents, each with its source.
-Over MCP it is `issue_context`. `--budget` asks for a smaller pack; what is left out says how to read it. The fields are in [the output reference](https://github.com/oneneural/shipfr/blob/main/packages/cli/docs/output.md#the-context-pack).
+Over MCP it is `issue_context`. `--budget` asks for a smaller pack; what is left out says how to read it.
+Text from your files is in fenced blocks, and a value beside a label stays on its line, with a line break in it shown as `\u000a`. The fields are in [the output reference](https://github.com/oneneural/shipfr/blob/main/packages/cli/docs/output.md#the-context-pack).
 
 ### The project's instructions
 

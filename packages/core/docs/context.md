@@ -7,7 +7,7 @@ The output and its fields are in [the CLI's output reference](../../cli/docs/out
 
 - `context.ts`: `issueContext`, which gathers the parts through the reading ports and returns `IssueContext`.
   `createShipfr` runs it as a project read (`inProject(scope, "read")`), so it never takes the project lock and never writes a project file; its only write is the lookup's repair of the search index's issue rows ([finding issues by UID](search.md#finding-issues-by-uid)).
-- `@shipfr/markdown`'s `context-pack.ts`: `renderContextPack`, which fills the budget by the ADR's order and renders the Markdown, and the text rules (`contextText`, `fenceFor`, `capText`). Core decides what goes in; the renderer decides only bytes.
+- `@shipfr/markdown`'s `context-pack.ts`: `renderContextPack`, which fills the budget by the ADR's order and renders the Markdown, and the text rules (`contextText`, `fenceFor`, `capText`). Core decides what goes in; the renderer decides only bytes, and writes a value outside a fence on one line (`oneLine`), so core passes values as the files have them.
 
 ## What it reads
 

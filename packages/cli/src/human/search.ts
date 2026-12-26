@@ -1,9 +1,10 @@
-import type {
-	IndexFileState,
-	IndexRebuild,
-	IndexStatus,
-	SearchHit,
-	SearchResult,
+import {
+	type IndexFileState,
+	type IndexRebuild,
+	type IndexStatus,
+	oneLine,
+	type SearchHit,
+	type SearchResult,
 } from "@shipfr/contracts";
 import {
 	columns,
@@ -14,6 +15,7 @@ import {
 	tilde,
 	title,
 } from "./format.ts";
+import { readable } from "./plain.ts";
 
 // Human output of search and the search index.
 
@@ -21,7 +23,8 @@ import {
  * `search`: one line per hit (its ID or path, its title, the heading the match is under, an issue's status, whether its
  * project is archived, or the document and since when), the plain snippet under it with the matched words in bold, and how many there are.
  */
-export function searchResult(result: SearchResult, ctx: HumanContext): string {
+export function searchResult(found: SearchResult, ctx: HumanContext): string {
+	const result = readable(found);
 	const { style } = ctx;
 	const filtered = filtersText(result);
 	if (result.hits.length === 0) {
@@ -37,7 +40,7 @@ export function searchResult(result: SearchResult, ctx: HumanContext): string {
 	}
 	const workspace = result.scope === "workspace";
 	const lines: string[] = [];
-	for (const hit of result.hits) {
+	for (const [i, hit] of result.hits.entries()) {
 		const where =
 			hit.kind === "issue"
 				? (hit.id ?? hit.file)
@@ -65,7 +68,9 @@ export function searchResult(result: SearchResult, ctx: HumanContext): string {
 		const tag =
 			hit.match === "text" ? "" : `  ${style.dim(hit.match === "id" ? "(the ID)" : "(the path)")}`;
 		lines.push(`${style.bold(where)}  ${title}${heading}${status}${archived}${tag}`);
-		if (hit.snippet !== "") lines.push(`    ${marked(hit.snippet, hit.highlights, style)}`);
+		// The matches are places in the snippet as it was found, so it is escaped as it is marked.
+		const snippet = found.hits[i]?.snippet ?? "";
+		if (snippet !== "") lines.push(`    ${marked(snippet, hit.highlights, style)}`);
 	}
 	const shown = result.offset + result.hits.length;
 	const more =
@@ -174,7 +179,7 @@ const INDEX_FILE_STATE: Readonly<Record<IndexFileState, string>> = {
 	unreadable: "can't be read: searches use an index in memory",
 };
 
-/** A snippet with its matches in bold. */
+/** A snippet on one line, with its matches in bold. */
 function marked(
 	text: string,
 	highlights: SearchHit["highlights"],
@@ -183,8 +188,8 @@ function marked(
 	let out = "";
 	let at = 0;
 	for (const [start, end] of highlights) {
-		out += text.slice(at, start) + style.bold(text.slice(start, end));
+		out += oneLine(text.slice(at, start)) + style.bold(oneLine(text.slice(start, end)));
 		at = end;
 	}
-	return out + text.slice(at);
+	return out + oneLine(text.slice(at));
 }

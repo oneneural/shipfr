@@ -8,6 +8,7 @@ import {
 	type Estimate,
 	type IssueStatus,
 	type IssueSummary,
+	oneLine,
 	PRIORITY_LABEL,
 	type Priority,
 	type ProjectRef,
@@ -276,7 +277,7 @@ export function fitTitles(
 }
 
 export function title(project: Pick<ProjectSummary, "key" | "name">): string {
-	return `${shown(project.key, "(no key)")}  ${shown(project.name, "(no name)")}`;
+	return oneLine(`${shown(project.key, "(no key)")}  ${shown(project.name, "(no name)")}`);
 }
 
 export function labelled(fields: readonly (readonly [string, string])[], style: Style): string[] {

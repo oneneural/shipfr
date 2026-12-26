@@ -1,3 +1,5 @@
+import { oneLine } from "@shipfr/contracts";
+
 // Text ShipFR repeats (a path given, a file's title, a backup's or another program's words), safe for the terminal.
 
 /**
@@ -27,4 +29,39 @@ function copy(value: unknown): unknown {
 	if (typeof value !== "object" || value === null) return value;
 	// `fromEntries` defines each key, so one named `__proto__` stays data.
 	return Object.fromEntries(Object.entries(value).map(([key, each]) => [key, copy(each)]));
+}
+
+/** The keys that hold a file's own text, of as many lines as it has: a renderer indents it (`indent`). */
+const TEXTS: ReadonlySet<string> = new Set(["body", "note"]);
+
+/** Every way a terminal or a reader may see a line end. */
+// biome-ignore lint/suspicious/noControlCharactersInRegex: the characters a line can end at.
+const LINE_END = /\r\n|[\n\r\u000b\u000c\u0085\u2028\u2029]/;
+
+/**
+ * A copy of a read's result to lay out as text, so what a file says can't stand as a line of ShipFR's own: each value is
+ * one line (`oneLine`), and a file's own text keeps its lines, each ended by `\n`, and its tabs. Unlike `printable`, the
+ * joiners and soft hyphens of ordinary text stay.
+ */
+export function readable<T>(value: T): T {
+	return line(value, "") as T;
+}
+
+function line(value: unknown, key: string): unknown {
+	if (typeof value === "string") return TEXTS.has(key) ? ownText(value) : oneLine(value);
+	if (Array.isArray(value)) return value.map((each) => line(each, key));
+	if (typeof value !== "object" || value === null) return value;
+	// An execution's entry (it has `facts`) holds its own text in `text` and in each of its `fields`.
+	const ownKey = (name: string): string =>
+		key === "fields" || (name === "text" && Object.hasOwn(value, "facts")) ? "body" : name;
+	return Object.fromEntries(
+		Object.entries(value).map(([name, each]) => [oneLine(name), line(each, ownKey(name))]),
+	);
+}
+
+function ownText(text: string): string {
+	return text
+		.split(LINE_END)
+		.map((each) => each.split("\t").map(oneLine).join("\t"))
+		.join("\n");
 }

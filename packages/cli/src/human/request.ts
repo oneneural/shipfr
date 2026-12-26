@@ -159,7 +159,7 @@ function requestLines(request: RequestView, ctx: HumanContext): string[] {
 			);
 		}
 	}
-	if (request.body !== null && request.body !== "") lines.push("", request.body);
+	if (request.body !== null && request.body !== "") lines.push("", indent(request.body));
 	if (request.diagnostics.length > 0) lines.push("", diagnosticLines(request.diagnostics, ctx));
 	const { resolution } = request;
 	lines.push("");

@@ -153,7 +153,7 @@ export function registerAsk(cli: Runner, issue: Command): void {
 				outcome = { ...asked, value: { ...asked.value, request: shown.value.request } };
 			}
 			cli.report("issue.ask", keyedHint(outcome, options), (value, here) =>
-				human.requestAsk(value, here),
+				human.requestAsk(human.readable(value), here),
 			);
 			if (outcome.ok && wait !== undefined && outcome.value.request.state === "pending") {
 				cli.exitCode = EXIT_WAIT_TIMEOUT;
@@ -216,7 +216,9 @@ export function registerRequest(cli: Runner, program: Command): void {
 				id,
 				wait ?? 0,
 			);
-			cli.report("request.show", outcome, (value, here) => human.requestShow(value, here));
+			cli.report("request.show", outcome, (value, here) =>
+				human.requestShow(human.readable(value), here),
+			);
 			if (outcome.ok && wait !== undefined && outcome.value.request.state === "pending") {
 				cli.exitCode = EXIT_WAIT_TIMEOUT;
 			}
@@ -244,7 +246,9 @@ export function registerRequest(cli: Runner, program: Command): void {
 				...(options.issue === undefined ? {} : { issue: options.issue }),
 				...(states === null ? {} : { state: states }),
 			});
-			cli.report("request.list", outcome, (value, here) => human.requestList(value, here));
+			cli.report("request.list", outcome, (value, here) =>
+				human.requestList(human.readable(value), here),
+			);
 		});
 
 	request
@@ -292,7 +296,7 @@ export function registerRequest(cli: Runner, program: Command): void {
 				...keyOf(options),
 			});
 			cli.report("request.answer", keyedHint(outcome, options), (value, here) =>
-				human.requestResolve(value, here),
+				human.requestResolve(human.readable(value), here),
 			);
 		});
 
@@ -327,7 +331,7 @@ export function registerRequest(cli: Runner, program: Command): void {
 				...keyOf(options),
 			});
 			cli.report("request.withdraw", keyedHint(outcome, options), (value, here) =>
-				human.requestResolve(value, here),
+				human.requestResolve(human.readable(value), here),
 			);
 		});
 }
@@ -367,7 +371,7 @@ async function confirmed(
 		io.stdin.readLine !== undefined;
 	if (!terminal) return { revision, via: "cli" };
 	if (read.value.request.state !== "pending") return { revision, via: "terminal" };
-	io.stdout.write(human.requestShow(read.value, cli.ctx));
+	io.stdout.write(human.requestShow(human.readable(read.value), cli.ctx));
 	io.stdout.write(`\n${verb} ${read.value.request.id} as shown above? Type yes to confirm: `);
 	const answer = (await io.stdin.readLine?.()) ?? null;
 	if (answer === null || !/^\s*y(es)?\s*$/i.test(answer)) {

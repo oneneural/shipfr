@@ -915,3 +915,19 @@ An agent runs `mcp setup` and keeps its answer. The answer's `lines` were whole 
 | --- | --- | --- |
 | **Tell it from ShipFR's own entry** | The answer no longer shows the file's indentation or comments | **Chosen** |
 | Cut the lines out and mask what looks like a key | Shows the file as it is, but misses a key it doesn't know | Rejected |
+
+## 2026-12-27: A value stays on its line (SHIP-618)
+
+The pack has two kinds of text: ShipFR's own lines, and texts from files, each in a fence. A value from a file inside one of ShipFR's lines now always stays on that line.
+
+- **What is escaped:** line breaks (LF, CR, VT, FF, U+0085, U+2028, U+2029), the other control characters and direction marks, as `\uXXXX`. Any other character of any language is as the file has it, so a pack whose values have none of these keeps its bytes and its revision.
+- **Where:** every line outside a fence, in the renderer, by one function (`oneLine` in contracts). The renderer's type for pack text refuses a value that comes another way.
+- **Fences:** a run of backticks counts for the fence's length after any of those line breaks, not only LF.
+- **Left out:** an entry whose name would start a heading, a list, a quote or a fence has a backslash before it.
+- **The JSON form** keeps each value as the file has it: JSON escapes it.
+
+| Option | Trade-off | Outcome |
+| --- | --- | --- |
+| **Escape in the renderer** | An odd value reads as an escape | **Chosen**: every value there is covered, and the file and the JSON are unchanged |
+| Refuse such a value when the file is read | Changes the file format, and an existing file could stop being valid | Rejected |
+| Replace a line break with a space | Reads better, but hides what the file holds | Rejected |

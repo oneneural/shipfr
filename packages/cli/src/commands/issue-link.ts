@@ -217,7 +217,7 @@ export function registerLink(cli: Runner, issue: Command): void {
 				ref,
 			});
 			cli.report("issue.links", outcome, (value, here) =>
-				human.gitLinkList(value, options.history === true, here),
+				human.gitLinkList(human.readable(value), options.history === true, here),
 			);
 		});
 }

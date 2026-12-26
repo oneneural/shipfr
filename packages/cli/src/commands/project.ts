@@ -281,7 +281,7 @@ export function registerProject(cli: Runner, program: Command): void {
 		)
 		.action(async () => {
 			cli.report("project.list", await cli.io.api.listProjects(), (value, here) =>
-				human.projectList(value, here),
+				human.projectList(human.readable(value), here),
 			);
 		});
 

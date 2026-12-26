@@ -118,7 +118,9 @@ export function registerExecution(cli: Runner, program: Command): void {
 				...(live === true ? { live: true } : ended === true ? { live: false } : {}),
 				...page,
 			});
-			cli.report("execution.list", outcome, (value, here) => human.executionList(value, here));
+			cli.report("execution.list", outcome, (value, here) =>
+				human.executionList(human.readable(value), here),
+			);
 		});
 
 	execution
@@ -145,7 +147,9 @@ export function registerExecution(cli: Runner, program: Command): void {
 				ref,
 				...page,
 			});
-			cli.report("execution.show", outcome, (value, here) => human.executionShow(value, here));
+			cli.report("execution.show", outcome, (value, here) =>
+				human.executionShow(human.readable(value), here),
+			);
 		});
 
 	execution
@@ -164,7 +168,9 @@ export function registerExecution(cli: Runner, program: Command): void {
 				ref,
 				holder,
 			});
-			cli.report("execution.resume", outcome, (value, here) => human.executionResume(value, here));
+			cli.report("execution.resume", outcome, (value, here) =>
+				human.executionResume(human.readable(value), here),
+			);
 		});
 
 	const progress = execution

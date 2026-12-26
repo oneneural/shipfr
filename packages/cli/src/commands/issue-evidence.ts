@@ -76,7 +76,7 @@ export function registerEvidence(cli: Runner, issue: Command): void {
 					return cli.usage("Name the criteria the evidence covers with --ac AC-1,AC-4.");
 				const outcome = await cli.io.api.listEvidence({ scope, ref });
 				return cli.report("issue.evidence-list", outcome, (value, here) =>
-					human.evidenceList(value, here),
+					human.evidenceList(human.readable(value), here),
 				);
 			}
 			cli.ran = "issue.evidence";
