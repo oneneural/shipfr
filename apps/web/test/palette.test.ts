@@ -177,6 +177,7 @@ const actions = () => ({
 	toggleSidebar: vi.fn<CommandActions["toggleSidebar"]>(),
 	control: vi.fn<CommandActions["control"]>(),
 	openIn: vi.fn<CommandActions["openIn"]>(),
+	openDefault: vi.fn<CommandActions["openDefault"]>(),
 	bulkEdit: vi.fn<NonNullable<CommandActions["bulkEdit"]>>(),
 	undoMove: vi.fn<NonNullable<CommandActions["undoMove"]>>(),
 });
@@ -206,6 +207,19 @@ describe("the command registry (SHIP-299.1)", () => {
 		}
 	});
 
+	it("offers the default tool once there is one, for one issue, not for picked ones (SHIP-420)", () => {
+		const issue = focus({ editable: false });
+		expect(ids(context({ issue }))).not.toContain("issue.open-default");
+		expect(ids(context({ defaultTool: true }))).not.toContain("issue.open-default");
+		expect(ids(context({ issue, defaultTool: true }))).toContain("issue.open-default");
+		const noId = focus({ id: null });
+		expect(ids(context({ issue: noId, defaultTool: true }))).not.toContain("issue.open-default");
+		const act = actions();
+		COMMANDS.find((c) => c.id === "issue.open-default")?.run?.(context({ issue }), act);
+		expect(act.openDefault).toHaveBeenCalledWith(issue);
+		expect(act.openIn).not.toHaveBeenCalled();
+	});
+
 	it("names each command once, each shortcut read from the map (SHIP-299.2)", () => {
 		const all = COMMANDS.map((c) => c.id);
 		expect(new Set(all).size).toBe(all.length);
@@ -223,6 +237,7 @@ describe("the command registry (SHIP-299.1)", () => {
 			"issue.status": ["S"],
 			"issue.priority": ["P"],
 			"issue.assignee": ["A"],
+			"issue.open-default": ["O"],
 			"move.undo": ["⌘Z"],
 			"move.redo": ["⌘⇧Z"],
 			"create.issue": ["C"],

@@ -332,3 +332,14 @@ The web app opens an issue in a coding tool through the tool's own link, or give
 - **Whether a folder is there** is core's to say, in two output keys of answers a page already reads: `repositories[].local.folder` of `showProject`, and `work_folder` of a live row of `listExecutions` for one issue, null when it isn't there now or the disk doesn't say within 500 ms. No longer list looks at a folder. The API stays 1.3: a new output key alone doesn't raise it ([ADR 0035](0035-read-only-agents-and-a-versioned-http-api.md)).
 - **From another machine** a page has no path to offer ([ADR 0034](0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md)). It offers the one link that names a repository instead of a folder, and the prompt.
 - **The choice is private.** It is kept by the repository's key, which can be a client's name, in a sealed cookie ([ADR 0033](0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md)).
+
+## 2026-12-26: what the shortcut may open (SHIP-420)
+
+A person chooses which tools the menu shows, a default, and their own wording of the short prompt. O then opens the default tool without the menu ([open in](../../apps/web/docs/open-in.md#the-shortcut)). The person no longer sees the path first, so the key is held to more than the menu is:
+
+- **Only a certain folder,** read again at that press: the one the menu would have chosen. With a folder to pick, none known, or a page on another machine, O opens the menu.
+- **A live attempt's work tree that isn't found** also opens the menu, though the menu would fall back to the checkout.
+- **Never around a notice.** Cowork's says what leaves the machine, and only its button is the link.
+- **The page says what it asked for,** with the folder's whole path, after the link.
+- **The wording changes the short prompt alone.** The title stays one quoted string, and the prompt that holds the issue's text keeps ShipFR's markers. A wording may drop the line that stops an agent in the wrong folder: the settings say what is lost, and the person decides.
+- **The choices stay in the browser,** the wording sealed ([ADR 0033](0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#2026-12-26-a-fourth-sealed-preference-ship-420)). A template in the project's files would be a lasting format, and isn't built.

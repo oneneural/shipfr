@@ -1,4 +1,4 @@
-import { PROMPT_TARGETS, type PromptLimit } from "./issue-prompt.ts";
+import { PROMPT_TARGETS, type PromptLimit, promptSize } from "./issue-prompt.ts";
 import { shellWord } from "./paused.ts";
 
 // SHIP-418: the link that opens a coding tool in a folder with a prompt waiting, and the command for a tool with no such
@@ -110,6 +110,16 @@ function linkOf(base: string, values: readonly (readonly [name: string, value: s
 	return href;
 }
 
+/** Why a tool's link can't hold a prompt, or null. A person's own wording can be long, and is never cut (SHIP-420). */
+export function promptProblem(tool: LinkTool, prompt: string): string | null {
+	if (!prompt.isWellFormed()) return "A link can't hold this prompt.";
+	const { name, limit }: { readonly name: string; readonly limit: PromptLimit } =
+		PROMPT_TARGETS[tool];
+	return promptSize(prompt, limit) > limit.characters
+		? `The prompt is too long for a link to ${name}.`
+		: null;
+}
+
 /** The link that opens `tool` in `folder` with `prompt` waiting for the person to send it. */
 export function toolLink(
 	tool: LinkTool,
@@ -117,15 +127,14 @@ export function toolLink(
 	prompt: string,
 	platform?: string,
 ): ToolLink {
-	const problem = folderProblem(folder, platform);
+	const problem = folderProblem(folder, platform) ?? promptProblem(tool, prompt);
 	if (problem !== null) return { ok: false, reason: problem };
-	if (!prompt.isWellFormed()) return { ok: false, reason: "A link can't hold this prompt." };
+	const limit: PromptLimit = PROMPT_TARGETS[tool].limit;
 	const form: LinkForm = FORMS[tool];
 	const href = linkOf(form.base, [
 		[form.folder, form.uri === true ? folderUri(folder) : folder],
 		[form.prompt, prompt],
 	]);
-	const limit: PromptLimit = PROMPT_TARGETS[tool].limit;
 	if (limit.counts === "url" && href.length > limit.characters) {
 		return { ok: false, reason: "The folder's path is too long for a link." };
 	}

@@ -234,7 +234,7 @@ export const controlForm = store<{
 
 /**
  * The issue whose Open in menu is open (SHIP-418), or null: the issue page, the pane, a row or card and the palette open
- * it. One menu serves them all, drawn beside `anchor`, which gets focus back, so a long list draws none of its own.
+ * it. One menu serves them all, drawn beside `anchor`, so a long list draws none of its own.
  */
 export const openIn = store<{
 	/** The project's ref in URLs. */
@@ -242,4 +242,8 @@ export const openIn = store<{
 	/** The issue's ref, as its list or URL names it. */
 	readonly issue: string;
 	readonly anchor: HTMLElement;
+	/** What gets focus back; left out, the anchor. A key pressed on a row gives it back to the row. */
+	readonly from?: HTMLElement;
+	/** Asked for the default tool (O, SHIP-420): `tool` while that is looked at, `menu` once the menu opens instead. */
+	readonly byDefault?: "tool" | "menu";
 } | null>(null);

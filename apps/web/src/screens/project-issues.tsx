@@ -63,6 +63,7 @@ import {
 } from "../components/issue-filter.tsx";
 import { IssueList, IssueListSkeleton } from "../components/issue-list.tsx";
 import { type HintSpec, KeyHints } from "../components/key-hints.tsx";
+import { openInDefault } from "../components/open-in-button.tsx";
 import { OrderNotice } from "../components/order-notice.tsx";
 import { Problems } from "../components/problems.tsx";
 import { UnavailableProject } from "../components/project-notice.tsx";
@@ -889,6 +890,12 @@ export function ProjectIssues({
 		paletteRequest.set({ command: `issue.${field}`, from: document.activeElement });
 		return true;
 	};
+	/** O: the issue in focus in the person's default tool, or the Open in menu (SHIP-420). It is one issue's, so not of picked ones. */
+	const openInKey = (): boolean => {
+		const key = openRef ?? selected;
+		if (key === null || (picked.length > 0 && !overPage())) return false;
+		return openInDefault(projectRef(project), key);
+	};
 	/** X: picks the focused row, or with focus on the page the selected one, or unpicks it. */
 	const toggleKey = (event: KeyboardEvent): boolean => {
 		if (overPage() || !writable) return false;
@@ -982,6 +989,7 @@ export function ProjectIssues({
 		"issue.status": pickKey("status"),
 		"issue.priority": pickKey("priority"),
 		"issue.assignee": pickKey("assignee"),
+		"issue.open-default": openInKey,
 	});
 
 	// B came back to an issue of this list (SHIP-299.2): it is selected and focused again once the list has it. With

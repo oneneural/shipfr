@@ -14,6 +14,12 @@ import { isHiddenPath } from "./state.ts";
  * setting shows the command that changes it.
  */
 
+/**
+ * The address's hash for the tools and the prompt (SHIP-420), which the Open in menu goes to. No element has it as its
+ * ID: the router would scroll to one through every box around it, the app's frame included.
+ */
+export const OPEN_IN_SETTINGS = "open-in";
+
 /** A project's settings, by its key or UID. */
 export function projectSettingsHref(ref: string): string {
 	return `${SETTINGS_HREF}/projects/${encodeURIComponent(ref)}`;

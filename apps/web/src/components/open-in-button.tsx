@@ -68,7 +68,26 @@ export function RowOpenIn({
 	);
 }
 
-/** The button the palette opens an issue's menu beside: the open issue's own, else its row's or card's. */
+/**
+ * Asks for the issue in the person's default tool (O, SHIP-420): `open-in.tsx` opens it, or the menu. False when there
+ * is no button of the issue's to open the menu beside. While one is being read, another press does nothing.
+ */
+export function openInDefault(project: string, issue: string): boolean {
+	const anchor = openInAnchor(issue);
+	if (anchor === null) return false;
+	if (openIn.get() !== null) return true;
+	const at = document.activeElement;
+	openIn.set({
+		project,
+		issue,
+		anchor,
+		byDefault: "tool",
+		...(at instanceof HTMLElement && at !== document.body ? { from: at } : {}),
+	});
+	return true;
+}
+
+/** The button the palette and the shortcut open an issue's menu beside: the open issue's own, else its row's or card's. */
 export function openInAnchor(issue: string): HTMLElement | null {
 	const buttons = [...document.querySelectorAll<HTMLElement>("[data-open-in]")].filter(
 		(button) => button.dataset.openIn === issue,

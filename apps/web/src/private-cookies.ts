@@ -14,9 +14,25 @@ import { canSeal, importSealKey, openValue, sealValue } from "./lib/sealed.ts";
  * formats). A change shows at once from memory, then is sealed and written in turn; a cookie another tab changed
  * meanwhile is opened first and the change applied to it, so two tabs don't undo each other's.
  */
-export type PrivateCookie = "shipfr_me" | "shipfr_recent_views" | "shipfr_open_in";
+export type PrivateCookie =
+	| "shipfr_me"
+	| "shipfr_recent_views"
+	| "shipfr_open_in"
+	| "shipfr_prompt";
 
-const NAMES: readonly PrivateCookie[] = ["shipfr_me", "shipfr_recent_views", "shipfr_open_in"];
+const NAMES: readonly PrivateCookie[] = [
+	"shipfr_me",
+	"shipfr_recent_views",
+	"shipfr_open_in",
+	"shipfr_prompt",
+];
+
+/**
+ * The preferences that had a plain cookie before ADR 0033, whose value is sealed once. A plain cookie of another's name
+ * was never ShipFR's: any program on this host can set one, so it is cleared and never read, or it could write the
+ * prompt an agent opens with (SHIP-420).
+ */
+const HAD_PLAIN: readonly PrivateCookie[] = ["shipfr_me", "shipfr_recent_views"];
 
 /** The cookie that holds a private preference sealed. */
 function sealedName(name: PrivateCookie): `${PrivateCookie}_sealed` {
@@ -54,7 +70,7 @@ export function boundLegacy(name: PrivateCookie, bound: (text: string) => string
 
 /** An old plain cookie's text as kept: within its bounds, or undefined when there is nothing to keep. */
 function legacyText(name: PrivateCookie, plain: string | undefined): string | undefined {
-	if (plain === undefined || plain === "") return undefined;
+	if (plain === undefined || plain === "" || !HAD_PLAIN.includes(name)) return undefined;
 	const bound = legacyBounds.get(name);
 	return (bound === undefined ? plain : bound(plain)) ?? undefined;
 }

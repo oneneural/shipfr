@@ -10,9 +10,12 @@ The rule for the folder is in [ADR 0020](../../../docs/adr/0020-browser-writes.m
 | --- | --- |
 | `src/open-folder.ts` | Pure: which folder, from what the page knows (`folderPlan`), and the choice kept for a project |
 | `src/open-links.ts` | Pure: each tool's link, the link by repository, and the command that opens a folder |
+| `src/open-tools.ts` | Which tools show and the default, as the cookie keeps them, and pure: what the shortcut does (`defaultStep`) |
 | `src/issue-prompt.ts` | The prompt ([prompts](prompts.md)) |
+| `src/wording.ts` | The person's own wording of it, as this browser keeps it |
 | `src/components/open-in.tsx` | The menu, its dialogs and what it says after a click, loaded when first asked for |
-| `src/components/open-in-button.tsx` | The buttons: in the issue's bar (page and pane), and on a row or card |
+| `src/components/open-in-button.tsx` | The buttons: in the issue's bar (page and pane), and on a row or card; and the shortcut's request (`openInDefault`) |
+| `src/components/open-in-settings.tsx` | The choices, on the Settings screen |
 
 There is one menu for the whole page, opened through the `openIn` store in `src/shortcuts.ts` beside the button that asked.
 A row's button is a plain button, so a long list draws no menu of its own.
@@ -60,6 +63,35 @@ Each form is from the tool's own documentation, read 2026-12-26.
 - **Cowork can't reach ShipFR,** so its prompt holds the issue's text. A dialog says what leaves the machine and what was left out, and only its button is the link. "Copy prompt with the issue's text" does the same.
 - **By repository,** Claude Code opens a clone it has seen on the person's machine, or the home folder when it has none. The menu says so.
 
+## The tools a person shows
+
+The Open in section of the workspace's settings has a checkbox for each tool and the default as radios. The menu's last item, "Choose tools and prompt…", goes there.
+
+- **A hidden tool is gone** from the menu wherever it opens. With every tool hidden, the copy items and the way back to the choices stay.
+- **The default** is one of the tools that show. Hiding it leaves none.
+- **The cookie,** `shipfr_tools`, is plain: `<default>.<hidden>.<hidden>…`, ShipFR's own words only. It works on a network address too.
+- **It names what is hidden, never what shows,** so a tool a later ShipFR adds shows. A name this ShipFR doesn't know, an old one or a newer ShipFR's, is ignored: it hides nothing, and as the default it is none.
+
+## The shortcut
+
+O opens the issue in focus, the open one or else the selected row or card, in the default tool. It never fires while typing, with a menu or dialog open, or with issues picked. The palette has the same command once there is a default.
+
+Each press reads the folder and the prompt afresh, with what another tab saved meanwhile, and then:
+
+| What is found | What O does |
+| --- | --- |
+| The menu would have the folder chosen, and the tool has a link | Follows the link, and says what it asked for |
+| The same, for Cowork | Its notice; only the notice's button is the link |
+| The same, for Codex or Cursor | Their steps: the command, then the prompt |
+| No default | The menu, which says so |
+| A folder to pick, or none known | The menu |
+| The work tree of the issue's live attempt isn't found | The menu, which names it. The menu itself would choose the checkout, but there the person sees what is missing |
+| The tool's link can't hold the folder or the prompt, a read failed, or the kept wording can't be used | The menu, which says why |
+| A page on another machine | The menu: a link by repository opens the home folder when there is no clone |
+| The person has gone to another page meanwhile | Nothing |
+
+**A browser follows a link to another program only soon after a key press or a click.** Tried in Chrome 158 on Linux: a link followed after 0.3 s and 0.6 s of reading is let through, and one with no press at all is refused ("a user gesture is required"). When the press no longer counts (`navigator.userActivation`, about 5 s in Chrome), the menu opens instead.
+
 ## What an issue or a folder can't do
 
 - The scheme, host and path of a link are constants. Every value is percent-encoded, and the finished link is parsed back: a link with another scheme, place or parameter is never given (`linkOf`).
@@ -75,5 +107,7 @@ On a plain `http://` network address there is no clipboard API, so `src/lib/copy
 
 - `test/open-folder.test.ts`: every row of the folder table, and the kept choice.
 - `test/open-links.test.ts`: each link read back, hostile titles and folder names, and the command given to a real shell.
+- `test/open-tools.test.ts`: the cookie, with unknown and hostile names, and every row of the shortcut's table that a page can know.
+- `apps/shipfr/test/web-open-in-tools.test.ts`: the choices, the shortcut and the wording in a browser, by keyboard, in two tabs, from another machine and with every cookie at its most.
 - `apps/shipfr/test/web-open-in.test.ts`: the menu in a browser, over real repositories and work trees, light and dark, at 390 px, by keyboard and from another machine.
 - Whether each tool really opens in that folder is tried by hand on macOS.

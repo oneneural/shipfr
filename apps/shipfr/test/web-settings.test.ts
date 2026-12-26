@@ -161,7 +161,16 @@ describe.skipIf(browser === null)("the settings screen (SHIP-357.10)", () => {
 					page,
 					`[...document.querySelectorAll("[data-settings-section]")].map((e) => e.dataset.settingsSection)`,
 				),
-			).toStrictEqual(["health", "service", "machine", "limits", "retention", "agents", "browser"]);
+			).toStrictEqual([
+				"health",
+				"service",
+				"machine",
+				"limits",
+				"retention",
+				"agents",
+				"browser",
+				"open-in",
+			]);
 			// The list of sections: the workspace, then each project.
 			expect(
 				await js(
