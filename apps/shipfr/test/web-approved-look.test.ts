@@ -198,11 +198,13 @@ describe.skipIf(browser === null)("the approved look (SHIP-433.1)", () => {
 		const header = `(() => { const h = document.querySelector("main header"); return { height: Math.round(h.getBoundingClientRect().height), text: [...h.querySelectorAll("nav li")].map((li) => li.innerText.replace(/\\s+/g, " ").trim()).join(" ") }; })()`;
 		for (const [path, text] of pages) {
 			await page.goto(origin + path);
-			await page.waitForSelector("main header");
-			const seen = await js<{ height: number; text: string }>(page, header);
-			// A count or a key may follow the page's name.
-			expect({ path, text: seen.text.slice(0, text.length) }).toEqual({ path, text });
-			expect({ path, height: seen.height }).toEqual({ path, height: 48 });
+			// A page shows its key until its name arrives. A count or a key may follow the name.
+			await shows(
+				page,
+				`document.querySelector("main header") && ${header}.text.startsWith(${JSON.stringify(text)})`,
+			);
+			const { height } = await js<{ height: number }>(page, header);
+			expect({ path, height }).toEqual({ path, height: 48 });
 		}
 	});
 
