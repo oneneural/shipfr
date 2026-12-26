@@ -104,6 +104,22 @@ On a resume the descriptor already names the workflow, so the plan maps statuses
 
 **One batch.** The service's reconciler takes the import's change as its own write of the whole project: what is there now is the new baseline, so the file events the writes raise publish nothing more (`reconcile.ts`).
 
+## The finished tasks an earlier import left out
+
+`completed: true` (`shipfr import backlog-md <folder> --completed`, `import-left-out.ts`) adds only the tasks of `completed/` that a project doesn't have, for a project imported before that folder was read.
+It writes no file that is there, the descriptor included, so the recorded origin stays the first import's.
+
+- **Refused** in this order: a project that can't be written, archived or not; no finished import (`invalid_input`, `details.reason` `no_import` or `import_unfinished`); and a recorded revision that covers `completed/` (`conflict.already_imported`), since nothing was left out then and a task that isn't there was removed.
+- **A recorded revision that fits neither** the source nor the source without `completed/` means that the source changed since. Whether the import read `completed/` can't be told, so the plan goes on with `completed.source_changed` true, which text output says before the list.
+- **What it plans** (`PlanChoice` of `planBundleImport`): the tasks of `completed/` whose UID isn't in the project. The other records only give links their target, and a link to one the project no longer has is `unresolved` and kept in the extension.
+  The statuses map onto the project's workflow by label; one it has no state for is `import.unmapped_status`.
+- **An ID another file has too** is in `completed.left_out` with both files, and isn't planned. It doesn't stop the others.
+- **IDs** (`idsOf`): a task keeps its number, under the number its parent has in the project. When any file has that number it takes the next free one. No existing issue changes.
+- **Links from existing issues** to these tasks are in `completed.links`, since those issues aren't edited: `parent` only where the issue has none.
+- **`plan_revision`** covers all of these tasks, those that are there too, and is required with `apply`. So a run killed part-way is finished by the same command, and an issue that took a planned number in between is `conflict.target_changed`.
+- **Each file** is created whole with its modification time already set (`PreparedFile.modifiedAt`), through the journal. A run that fails removes the files it wrote.
+- **What it can't tell:** the origin doesn't change, so a task that was added this way and removed later is listed again. When some are there already, `completed.present` counts them and text output says so.
+
 ## The check
 
 `--verify` reads the source and the project and writes nothing. It runs ADR 0019's two levels, and `BacklogImportCheck` says which ran (`levels`) and which found each difference (`level`).
@@ -124,6 +140,8 @@ Edits made after the import show as level-1 differences.
 
 **A project imported before `completed/` was read** (up to 0.13.0-beta.6) records the source's revision without that folder.
 The check takes that revision for the same source (`formerRevision`), so it doesn't say that the source changed; it names each finished task the project lacks, and each link to one that an imported issue lacks.
+Once a person makes such a link, it counts as equal: at the end of `blocked_by`, and with the name the import kept in `extensions.backlog` while it named no record.
+A task of `completed/` whose ID another file has too is never counted as imported, although the UID made from that ID is in the project: that is the other file's.
 
 To make the check exact, the reader keeps a source value in `extensions.backlog` whenever the mapping back would not give it:
 `parent_task_id`, `milestone` or `dependencies` written another way than the resolved link, and the planner keeps the status of archived tasks, drafts and any task whose state is labelled otherwise, a key it replaced (`id`) and a priority it mapped.

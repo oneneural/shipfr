@@ -703,7 +703,11 @@ export class MemoryContent implements ContentStore {
 		if (this.issues.get(root)?.has(name) === true) return { kind: "exists" };
 		this.issueCreates.push({ root, name, file, locked: (this.locks?.held.size ?? 0) > 0 });
 		this.issue(root, name, bytes);
-		this.modified(root, name, MEMORY_WRITTEN_MTIME);
+		this.modified(
+			root,
+			name,
+			"bytes" in file && file.modifiedAt !== undefined ? file.modifiedAt : MEMORY_WRITTEN_MTIME,
+		);
 		return { kind: "created", revision: revisionOf(bytes) };
 	}
 

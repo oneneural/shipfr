@@ -7,6 +7,7 @@
 // - `temp`: once the temporary files are written and flushed, before the rename (an edit) or link (a create);
 // - `renamed`: just after that rename or link;
 // - `receipt`: after the write and its read-back, just before the entry ends with the receipt.
+// SHIPFR_TEST_CRASH_FILE=N kills it at the Nth new file's `renamed` instead of the first's (an import writes many).
 // Without the variable it is `shipfr`. A service it starts runs this file too, with the same variable. Before each kill
 // it names the step on standard error (crash-point.ts), since on Windows a kill ends a process as a failure does.
 // SHIPFR_TEST_RESTORE kills a `backup restore` after one of its steps (ADR 0032): `files` (written in the temporary
@@ -24,6 +25,7 @@ import { crashLine } from "./crash-point.ts";
 import { TEST_STEP } from "./upgrade-step.ts";
 
 const at = process.env.SHIPFR_TEST_CRASH ?? "";
+const crashFile = Number(process.env.SHIPFR_TEST_CRASH_FILE ?? "1");
 const restoreAt = process.env.SHIPFR_TEST_RESTORE ?? "";
 const tty = process.env.SHIPFR_TEST_TTY === "1";
 const upgrading = process.env.SHIPFR_TEST_UPGRADE === "1";
@@ -46,12 +48,19 @@ const place =
 		await call(...args);
 		if (first && at === "renamed") die(at);
 	};
+/** A new file is linked into place; the Nth link is the Nth new file. */
+let links = 0;
+const linkUntil = async (from: string, to: string): Promise<void> => {
+	await nodeFileOps.link(from, to);
+	links += 1;
+	if (links === crashFile && at === "renamed") die(at);
+};
 // The store's own calls (on Windows with its held-file retry), so a kill lands where the real binary's write would be.
 const fileOps: FileOps = {
 	open: nodeFileOps.open,
 	unlink: nodeFileOps.unlink,
-	rename: place(nodeFileOps.rename),
-	link: place(nodeFileOps.link),
+	rename: crashFile > 1 ? nodeFileOps.rename : place(nodeFileOps.rename),
+	link: crashFile > 1 ? linkUntil : place(nodeFileOps.link),
 };
 
 const runtime = (store: RuntimeStore): RuntimeStore => ({

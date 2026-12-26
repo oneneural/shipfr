@@ -19,6 +19,7 @@ import {
 } from "@shipfr/markdown";
 import { publish } from "./events.ts";
 import { type ImportReaders, planImport, refusedPlan } from "./import-backlog.ts";
+import { leftOutHint } from "./import-left-out.ts";
 import type { ImportPlan, ReportSource } from "./import-plan.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
 import { journaledWrite, type WriteSession } from "./journal.ts";
@@ -33,7 +34,7 @@ import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 
 const WORKFLOWS_FOLDER = ".shipfr/workflows";
-const SOURCE_REVISION = /^sha256:[0-9a-f]{64}$/;
+export const SOURCE_REVISION = /^sha256:[0-9a-f]{64}$/;
 
 /** The origin the descriptor records (ADR 0017, Repeat rules), as read, and whether the import's namespace exists. */
 export interface ReadOrigin {
@@ -51,12 +52,13 @@ export class ImportStop extends Error {
 	}
 }
 
-const BACKLOG_VERIFY = "shipfr import backlog-md <folder> --verify";
+export const BACKLOG_VERIFY = "shipfr import backlog-md <folder> --verify";
 
 /**
  * The dry run (`shipfr import backlog-md <folder> --dry-run`): the plan's report, or the import's refusal in the
  * apply's order: `import.unmapped_status` or `import.records_invalid` with the whole report in `details.report`, then
- * `conflict.already_imported` for a finished import, so it never prints an import that would be refused. Writes nothing.
+ * `conflict.already_imported` for a finished import, so it never prints an import that would be refused. An import that
+ * left finished tasks out says that first (SHIP-582). Writes nothing.
  */
 export async function importBacklogDryRun(
 	readers: ImportReaders,
@@ -68,11 +70,11 @@ export async function importBacklogDryRun(
 	if (!planned.ok) return planned;
 	const { report, warnings, namespace } = planned.value;
 	const { origin } = readOrigin(await readers.content.readDescriptor(project.path), namespace);
-	return (
-		refusedPlan<BacklogImportReport>(report) ??
-		alreadyImported(project, "Backlog.md", BACKLOG_VERIFY, origin) ??
-		success(report, warnings)
-	);
+	const leftOut = leftOutHint(planned.value, origin);
+	const imported = alreadyImported(project, "Backlog.md", BACKLOG_VERIFY, origin, leftOut);
+	// A record that can't be imported is no matter once the import is done and only lacks its finished tasks.
+	if (leftOut !== null && imported !== null) return imported;
+	return refusedPlan<BacklogImportReport>(report) ?? imported ?? success(report, warnings);
 }
 
 /**
@@ -129,6 +131,10 @@ async function apply(
 	if (!planned.ok) return planned;
 	const plan = planned.value;
 	const { report } = plan;
+	const { origin } = readOrigin(await content.readDescriptor(current.path), plan.namespace);
+	const leftOut = leftOutHint(plan, origin);
+	const imported = alreadyImported(current, "Backlog.md", BACKLOG_VERIFY, origin, leftOut);
+	if (leftOut !== null && imported !== null) return imported;
 	const refused = refusedPlan<BacklogImportApplied>(report);
 	if (refused !== null) return refused;
 
@@ -147,17 +153,7 @@ async function apply(
 		what: "Backlog.md",
 		plan,
 		place: descriptorPlace(ports, current, plan, before),
-		check: () =>
-			given === revision
-				? null
-				: failure(
-						"conflict.source_changed",
-						`The Backlog.md folder changed since the dry run (it was ${short(given)}, it is ${short(revision)}); nothing was written.`,
-						{
-							hint: "Run the dry run again, check its report, then import with the revision it prints.",
-							details: { expected_revision: given, current_revision: revision },
-						},
-					),
+		check: () => (given === revision ? null : sourceChanged(given, revision)),
 		verifyCommand: BACKLOG_VERIFY,
 		namespaceDetail: "backlog_extension",
 		...(input.plan_revision === undefined ? {} : { planRevision: input.plan_revision }),
@@ -248,14 +244,7 @@ export async function applyPlan(
 	const { target } = report;
 	const inUse = target.issues + target.milestones + target.comments > 0;
 	if (run.planRevision !== undefined && run.planRevision !== report.plan_revision) {
-		return failure(
-			"conflict.target_changed",
-			`${shown(current)} changed since the dry run, so the import would write other files than it reported; nothing was written.`,
-			{
-				hint: "Run the dry run again, read what it reports now, and run the import it prints.",
-				details: { expected: run.planRevision, actual: report.plan_revision },
-			},
-		);
+		return targetChanged(current, run.planRevision, report.plan_revision);
 	}
 	if (inUse && run.planRevision === undefined && read.origin === null) {
 		const held = (
@@ -459,7 +448,7 @@ function descriptorPlace(
  * never the value), unless the call said `allow_secret`; null when none would, or when allowed (each file's write
  * then warns `content.secret_allowed`).
  */
-function importSecrets(
+export function importSecrets(
 	writes: readonly { readonly path: string; readonly bytes: Uint8Array }[],
 	policy: SecretPolicy | undefined,
 	live: readonly string[],
@@ -510,7 +499,7 @@ export async function restoreDescriptor(
 }
 
 /** Undoes what this run wrote, newest first; returns what it had to leave. Never throws. */
-async function undo(
+export async function undo(
 	ports: Ports,
 	project: ProjectDetail,
 	session: WriteSession,
@@ -528,7 +517,7 @@ async function undo(
 	return left;
 }
 
-function undoneNote(left: readonly string[]): string {
+export function undoneNote(left: readonly string[]): string {
 	return left.length === 0
 		? " The import was undone: the project is as it was."
 		: ` ShipFR undid the import except ${left.join(", ")}, which changed meanwhile or could not be removed; the next \`--apply\` resumes or refuses with what it finds.`;
@@ -783,14 +772,43 @@ export function alreadyImported(
 	what: string,
 	verifyCommand: string,
 	origin: ImportOrigin | null,
+	leftOut: string | null = null,
 ): Outcome<never> | null {
 	if (origin === null || origin.completed_at === null) return null;
 	return failure(
 		"conflict.already_imported",
 		`${shown(project)} already holds an import from ${what}, finished at ${origin.completed_at}; nothing was written.`,
 		{
-			hint: `The import runs once. Check it with \`${verifyCommand}\`.`,
+			hint: `The import runs once. Check it with \`${verifyCommand}\`.${leftOut === null ? "" : ` ${leftOut}`}`,
 			details: { origin },
+		},
+	);
+}
+
+/** `conflict.source_changed`: the folder isn't the one the dry run read. */
+export function sourceChanged(given: string, revision: string): Outcome<never> {
+	return failure(
+		"conflict.source_changed",
+		`The Backlog.md folder changed since the dry run (it was ${short(given)}, it is ${short(revision)}); nothing was written.`,
+		{
+			hint: "Run the dry run again, check its report, then import with the revision it prints.",
+			details: { expected_revision: given, current_revision: revision },
+		},
+	);
+}
+
+/** `conflict.target_changed`: the project changed, so the plan isn't the one the dry run reported. */
+export function targetChanged(
+	project: ProjectDetail,
+	expected: string,
+	actual: string,
+): Outcome<never> {
+	return failure(
+		"conflict.target_changed",
+		`${shown(project)} changed since the dry run, so the import would write other files than it reported; nothing was written.`,
+		{
+			hint: "Run the dry run again, read what it reports now, and run the import it prints.",
+			details: { expected, actual },
 		},
 	);
 }

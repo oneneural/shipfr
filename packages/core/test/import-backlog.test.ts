@@ -1290,10 +1290,9 @@ describe("the check of an import that left completed/ out", () => {
 			["SHIP-1", "completed/ship-1 - Pay.md"],
 			["SHIP-2", "completed/ship-2 - Choose.md"],
 		]);
-		// The link the import couldn't make then is named too, on the issue that lacks it.
+		// The link the import couldn't make then is named once, on the issue that lacks it: not also as the name it kept.
 		expect(differences.filter((d) => d.record === "SHIP-3").map((d) => d.field)).toStrictEqual([
 			"blocked_by",
-			"extensions.backlog.dependencies",
 		]);
 		expect(differences.filter((d) => d.record === "SHIP-4")).toStrictEqual([]);
 

@@ -208,6 +208,8 @@ export function createFileContentStore({
 		disk.check(folder);
 		const bytes = "bytes" in file ? file.bytes : formatNewFile(file.fields, file.body);
 		fits(path, bytes.length);
+		const at = "bytes" in file && file.modifiedAt !== undefined ? new Date(file.modifiedAt) : null;
+		if (at !== null && Number.isNaN(at.getTime())) throw refusal(path, "can't take that time");
 		const revision = revisionOf(bytes);
 		const temps = [tempPath(path), tempPath(path)] as const;
 		await journal?.begin({
@@ -225,7 +227,13 @@ export function createFileContentStore({
 			if (errorCode(error) !== "EEXIST") throw ioFailure("create", folder, error);
 		}
 		try {
-			return (await createFile(path, bytes, disk, temps))
+			return (await createFile(
+				path,
+				bytes,
+				disk,
+				temps,
+				at === null ? undefined : (temp) => disk.lutimes(temp, at, at),
+			))
 				? { kind: "created", revision }
 				: { kind: "exists" };
 		} catch (error) {

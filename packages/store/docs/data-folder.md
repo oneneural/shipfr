@@ -512,6 +512,7 @@ A document's removal or move, a view's removal and an undone import have the sam
 2. **Build the bytes** with `@shipfr/markdown`'s `formatNewFile` (UTF-8, no BOM, LF, the body's CRLF written as LF). A file over `limits.document_bytes` is `limit.exceeded`.
 3. **Make `.shipfr/issues/`** when it is missing (`.shipfr/` must exist: it holds the descriptor). An `issues` that is a file fails with `io.failure`.
 4. **Write two temporary files** `.<name>.<pid>.<random>.tmp` in `issues/` with the same bytes, each O_EXCL, mode 0644 less the umask, fsynced and closed: the claim and the copy.
+   A file core prepared with a modification time (`PreparedFile.modifiedAt`) gets it on both now, so the file has it from the moment it is there and a kill leaves none with another.
 5. **Hard-link the claim to the name.** The link fails if a file has the name, so nothing is ever overwritten: the result is `exists` and core numbers again. The claim's name is then removed.
 6. **Rename the copy over the name,** if the name still holds the linked file (same device, inode, size and modification time).
    If it doesn't (someone wrote or replaced it since the link), or the rename fails, the file in place stays and the copy is removed; the result is still `created`.

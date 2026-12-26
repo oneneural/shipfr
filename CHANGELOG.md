@@ -4,6 +4,17 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## Unreleased
 
+**Check your import from Backlog.md before you delete the old folder,** if you imported with 0.13.0-beta.6 or earlier and the folder has a `completed/` with files in it. Those finished tasks were left out, and `--verify` didn't say so.
+
+1. Run `shipfr import backlog-md <folder> --verify`. It now names each task that is missing.
+2. Run `shipfr import backlog-md <folder> --completed --dry-run`, then the command it prints. That adds only those tasks, and your later edits stay.
+3. Run the commands it prints for the links from your existing issues to those tasks.
+
+If you deleted the folder already, get it back from Git or a backup first: ShipFR has no copy of those tasks ([how](https://shipfr.dev/docs/importing/#if-you-imported-with-0130-beta6-or-earlier)).
+
+- Fixed: `shipfr import backlog-md` brings in the finished tasks that Backlog.md moved to `completed/`, each with its own status, dates and links.
+- Fixed: the dry run, the import and `--verify` name every file and folder the Backlog.md import doesn't read, such as `archive/docs/`. `--verify` finds a difference (exit 5) while one of them holds Markdown, a `README.md` of yours included, so it no longer says that nothing was lost when something was left out.
+- An import from Backlog.md is refused when one task ID is in both `tasks/` and `completed/`. It names both files, so you can correct one and import again.
 - Write documents without the Markdown marks in the way: Edit now shows headings, lists, checklists, links, code and images as they read, and only the mark your cursor touches shows. The file stays your own Markdown, and only what you type changes. Enter starts a paragraph, Shift+Enter a line, and Tab moves a list item ([docs in the web app](https://shipfr.dev/docs/docs-and-decisions/#docs-in-the-web-app)).
 - Find in a document you edit (⌘F, or Ctrl+F) reaches all of it, not only the part on screen, and `:12` goes to line 12.
 - Fixed: in a document you edit, ⌘↵ (Ctrl+Enter) no longer deletes the selected text when the first selected line is blank.

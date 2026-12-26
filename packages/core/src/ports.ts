@@ -508,6 +508,8 @@ export interface NewIssueFile {
  */
 export interface PreparedFile {
 	readonly bytes: Uint8Array;
+	/** The modification time the file has from the moment it is there (ISO 8601); the time of the write when omitted. */
+	readonly modifiedAt?: string;
 }
 
 /** The descriptor's new bytes core made (the import's origin, ADR 0017), and the revision it must still have. */

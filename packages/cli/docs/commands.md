@@ -347,6 +347,8 @@ The aliases `doc edit` and `import backlog`, and `mcp start`, which MCP clients 
   Runs in this process; never replaces a folder; no selection is `invalid_input` (exit 2), a secret in a page `content.secret` (exit 5) unless `--allow-secret`.
 - `shipfr import backlog-md <folder> --verify`: checks the import in two levels: the project against what the import makes of the source, and the source as read against the Backlog.md files, every value and body byte; lists each difference and exits 5 on any (`import.differences`).
   Writes nothing.
+- `shipfr import backlog-md <folder> --completed --dry-run|--apply`: adds only the finished tasks (`completed/`) that an import by 0.13.0-beta.6 or earlier left out, and writes no existing file ([output](output.md#finished-tasks-an-earlier-import-left-out)).
+  `--apply` needs both revisions the dry run prints. Exits 4 when that import read `completed/`.
 
 ## Backups
 

@@ -1015,9 +1015,21 @@ Level `source` maps the records the reader made back to Backlog.md form and comp
   At level `bundle`, `field` is a frontmatter key in ShipFR's terms (`status`, `blocked_by`, `extensions.backlog.ordinal`), `body`, `folder`, `record` for a record on one side only, or an origin or config key; `expected` is what the import writes and `actual` what the file holds.
   At level `source`, `field` is the Backlog.md key, `expected` the source's value and `actual` the bundle's mapped back.
   An entry of `source.skipped` that holds Markdown, or may, is a difference too: `kind` `file`, `record` and `source` its path, `field` `record`. One with no Markdown is listed and is no difference.
-- In a project imported by 0.13.0-beta.6 or earlier, which didn't read Backlog.md's `completed/`, each finished task left out is a difference with `field` `record`.
+- In a project imported by 0.13.0-beta.6 or earlier, which didn't read Backlog.md's `completed/`, each finished task left out is a difference with `field` `record`, and the hint gives the command that adds them ([below](#finished-tasks-an-earlier-import-left-out)).
 - Text output lists the levels and the counts per kind, then each difference (level, record, field, both values cut to 60 characters, file), and `No differences: every task, milestone, document and decision maps back to its source.` when there are none.
 - Any difference is `import.differences` (exit 5), with the check in `details.report`; text output prints it first. Edits made after the import show here too.
+
+### Finished tasks an earlier import left out
+
+`--completed` with `--dry-run` or `--apply` adds only the tasks of Backlog.md's `completed/` that the project doesn't have, for a project imported by 0.13.0-beta.6 or earlier. It writes no existing file.
+
+- The dry run's data is `BacklogImportReport` for only those tasks, with `completed`:
+  `source_changed` (the source isn't the one imported, with or without `completed/`), `present` (how many the project has already), `left_out` (`record`, `source`, `others`: a task whose ID other files have too) and `links` (`record`, `issue`, `field` `parent` or `blocked_by`, `target`, `target_issue`: a link an existing issue lacks).
+  Text output says first what may be wrong, then what isn't brought in, each task to add with its ID, the `shipfr issue edit` and `shipfr issue dep add` commands that make the links, and the command that adds the tasks.
+- `--completed --apply` needs `--source-revision` and `--plan-revision`. Its data is `BacklogImportApplied` with `completed`; `origin` is the first import's, and `written` counts the tasks added.
+  A run killed part-way is finished by the same command.
+- `conflict.already_imported` (exit 4) when the import read `completed/`; `invalid_input` (exit 2) when the project has no finished import, or with `--verify`.
+  A changed source, a changed project, an unmapped status and an invalid record are refused as for the import.
 
 ## Checking an import bundle
 

@@ -120,6 +120,9 @@ export interface ImportTarget {
 		readonly id: string | null;
 		readonly path: string;
 		readonly uid?: string | null;
+		/** The links it has, for what a plan of only some issues leaves to a person. */
+		readonly parent_uid?: string | null;
+		readonly blocked_by?: readonly string[];
 	}[];
 	/** Every milestone file: its ID as written (or null), its path and its UID when it has one. */
 	readonly milestones: readonly {
@@ -138,6 +141,19 @@ export interface ImportTarget {
 	readonly workflowFileExists: (name: string) => boolean;
 	/** The descriptor already has the import's namespace under `extensions` (an import started or finished). */
 	readonly hasOrigin: boolean;
+}
+
+/** A plan of only some of the bundle's issues, or with IDs chosen before (`import-left-out.ts`, SHIP-582). */
+export interface PlanChoice {
+	/**
+	 * The issues to plan, into a project that has an import; every other record only gives a link its target. No
+	 * milestone, document or workflow is planned.
+	 */
+	readonly only?: ReadonlySet<BundleRecord>;
+	/** The ShipFR ID of these issues; the planner numbers the others as if these weren't in the bundle. */
+	readonly ids?: ReadonlyMap<BundleRecord, string>;
+	/** Whether the project has a record with this UID, or will: a link to one it hasn't is unresolved. */
+	readonly holds?: (uid: string) => boolean;
 }
 
 /** A state of the workflow the issues are written in. */
@@ -290,7 +306,7 @@ export interface ReadBundle<S extends ReportSource = BacklogImportSource> {
 
 const WORKFLOWS_FOLDER = ".shipfr/workflows";
 /** A readable key the import keeps the number of: a prefix, `-`, a number, then any `.number`. */
-const NUMBERED_KEY = /^([A-Za-z][A-Za-z0-9]*)-([1-9][0-9]*(?:\.[1-9][0-9]*)*)$/;
+export const NUMBERED_KEY = /^([A-Za-z][A-Za-z0-9]*)-([1-9][0-9]*(?:\.[1-9][0-9]*)*)$/;
 const MILESTONE_ID = /^m-(0|[1-9][0-9]*)$/;
 const URL = /^[a-z][a-z0-9+.-]*:\/\//i;
 /** Issue keys the planner can't place yet: refused with a diagnostic, never dropped. */
@@ -399,6 +415,7 @@ interface Planned {
 export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 	bundle: ReadBundle<S>,
 	given: ImportTarget,
+	{ only, ids: chosen, holds = () => true }: PlanChoice = {},
 ): ImportPlan<S> {
 	const target = importTarget(
 		given,
@@ -458,17 +475,28 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 		for (const { record } of group) seen.set(record.id, [...(seen.get(record.id) ?? []), record]);
 		for (const same of seen.values()) if (same.length > 1) for (const r of same) duplicated.add(r);
 	}
-	const issueById = new Map(issues.map((e) => [e.record.id, e.record]));
+	const uidIn = (kind: "issue" | "milestone", id: string): string =>
+		nameUid(naming, mapping.uidName(kind, id));
+	const issueById = new Map(
+		issues.flatMap(({ record }) =>
+			holds(uidIn("issue", record.id)) ? [[record.id, record] as const] : [],
+		),
+	);
 
 	// What the project holds besides this import's own records (its UIDs, as on a resume): in use when it has issues,
 	// milestones or comments (ADR 0019 section 8, SHIP-293.3).
+	const plannedIssues = only === undefined ? issues : issues.filter((e) => only.has(e.record));
 	const own = new Set<string>([
-		...issues.map(({ record }) => nameUid(naming, mapping.uidName("issue", record.id))),
-		...milestones.map(({ record }) => nameUid(naming, mapping.uidName("milestone", record.id))),
+		...plannedIssues.map(({ record }) => uidIn("issue", record.id)),
+		...(only === undefined ? milestones : []).map(({ record }) => uidIn("milestone", record.id)),
 		...comments.map(({ record }) => nameUid(naming, mapping.uidName("comment", record.id))),
 	]);
 	const others = othersOf(target, own);
-	const milestoneById = new Map(milestones.map((e) => [e.record.id, e.record]));
+	const milestoneById = new Map(
+		milestones.flatMap(({ record }) =>
+			holds(uidIn("milestone", record.id)) ? [[record.id, record] as const] : [],
+		),
+	);
 	const documentById = new Map(documents.map((e) => [e.record.id, e.record]));
 
 	// The statuses: onto the workflow the import writes, or the project's own by label (ADR 0017, The workflow).
@@ -477,9 +505,9 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 		mapping.draftField !== null && record.fields?.[mapping.draftField] === true;
 	const used = unique([
 		// Into a project in use, Backlog.md's statuses map onto its workflow: only those a record has need a state.
-		...(mapping.place === undefined && others.inUse ? [] : configured),
+		...(only !== undefined || (mapping.place === undefined && others.inUse) ? [] : configured),
 		// Archived issues and drafts take their state from their flag, not their status.
-		...issues.flatMap(({ record }) =>
+		...plannedIssues.flatMap(({ record }) =>
 			record.archived === true || isDraft(record) ? [] : [record.status.trim()],
 		),
 	]);
@@ -490,9 +518,11 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 	const { place } = mapping;
 	// Backlog.md writes its own workflow only into a project without one in use: one in use keeps its workflow.
 	if (
-		place === undefined
-			? target.workflow.setting === null && !others.inUse
-			: place.workflow === "generate"
+		only !== undefined
+			? false
+			: place === undefined
+				? target.workflow.setting === null && !others.inUse
+				: place.workflow === "generate"
 	) {
 		const generated = mapping.generate(configured, project);
 		states = [...generated.states];
@@ -631,7 +661,7 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 				milestoneIds.set(record, `m-${next++}`);
 		});
 	}
-	for (const { record, facts } of milestones) {
+	for (const { record, facts } of only === undefined ? milestones : []) {
 		const id = place?.ids.get(record) ?? milestoneIds.get(record) ?? record.id;
 		const uid = milestoneUid(record);
 		const entry = plan(
@@ -729,7 +759,7 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 			documentIds.set(record, id);
 		}
 	}
-	for (const { record, facts } of documents) {
+	for (const { record, facts } of only === undefined ? documents : []) {
 		const sourceId = record.series_id ?? record.id;
 		const id = documentIds.get(record) ?? sourceId;
 		const path = documentPath.get(record) as string;
@@ -776,7 +806,9 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 				.filter((n) => n > 0),
 		);
 		const tops = issues.map(({ record }) =>
-			numberOf(NUMBERED_KEY.exec(record.key ?? record.id)?.[0] ?? null),
+			chosen?.has(record) === true
+				? 0
+				: numberOf(NUMBERED_KEY.exec(record.key ?? record.id)?.[0] ?? null),
 		);
 		const used = new Set(tops.filter((n) => n > 0 && !taken.has(n)));
 		// A moved task the import already wrote keeps its number, and its subtasks with it (`settledOf`).
@@ -795,10 +827,10 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 			if (top > 0 && taken.has(top) && !moved.has(top)) moved.set(top, next++);
 	}
 	const issueEntries: Planned[] = [];
-	for (const { record, facts } of issues) {
+	for (const { record, facts } of plannedIssues) {
 		const key = record.key ?? record.id;
 		const numbered = NUMBERED_KEY.exec(key);
-		const placed = place?.ids.get(record);
+		const placed = place?.ids.get(record) ?? chosen?.get(record);
 		const [top = "", ...sub] = numbered?.[2]?.split(".") ?? [];
 		const renumber = moved.get(Number(top));
 		const id =
@@ -825,7 +857,7 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 			});
 		} else if (id !== key) {
 			copies[names.key] = key;
-			entry.lossy.add(renumber === undefined ? "id_key" : "renumbered");
+			entry.lossy.add(NUMBERED_KEY.exec(id)?.[2] === numbered[2] ? "id_key" : "renumbered");
 		}
 
 		// The state: by the status's label, or Canceled when archived and the first backlog state for a draft.
@@ -970,6 +1002,11 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 				const document = documentById.get(trimmed);
 				if (document !== undefined) {
 					const path = documentPath.get(document) as string;
+					// Only planned beside: a document the project no longer has at its path is not linked.
+					if (only !== undefined && !target.documents.paths.has(path)) {
+						unresolved.push({ record: record.id, field: linkField, value: relation.target });
+						continue;
+					}
 					if (!documentsList.includes(path)) documentsList.push(path);
 					continue;
 				}

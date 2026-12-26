@@ -1,6 +1,6 @@
 # The service's HTTP API
 
-API version 1.3, under `/v1/` ([versions](#versions)), on `http://127.0.0.1:<port>`, and with the network setting on, also at this machine's network addresses ([on the local network](#on-the-local-network)).
+API version 1.4, under `/v1/` ([versions](#versions)), on `http://127.0.0.1:<port>`, and with the network setting on, also at this machine's network addresses ([on the local network](#on-the-local-network)).
 The route table and the statuses are constants in `@shipfr/contracts` (`API_ROUTES`, `HTTP_STATUS`); `@shipfr/client` is the one client.
 The reference, built from the code, is [`openapi.json`](openapi.json) (OpenAPI 3.1), and the service answers it at `GET /v1/openapi.json` ([the reference](#the-reference)); this page is the guide to it.
 The same port serves the web app, which needs no sign-in ([below](#the-web-app), [ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)).
@@ -64,6 +64,7 @@ without `claim` a read, with `claim` and the caller's `holder` the first ready i
 `importBacklog` (`ImportBacklogInput`: `scope`, `folder` relative to the scope's `cwd`, `mode` `dry_run`, `apply` or `verify`,
 and with `apply` the dry run's `source_revision`) reads a Backlog.md folder with the service's own permissions and answers the CLI's `import backlog` ([the import](../../cli/docs/output.md#importing-from-backlogmd)): `dry_run` and `verify` write nothing;
 `apply` writes the plan into a project under its lock, as additions only (a project in use needs `plan_revision`), and publishes one `project.edited` with `fields: ["import"]` for the whole import.
+With `completed: true`, `dry_run` and `apply` take only the finished tasks an earlier import left out, and `apply` needs both revisions; with `verify` it is `invalid_input`.
 `checkImportBundle` (`CheckImportBundleInput`: `scope`, `bundle` relative to the scope's `cwd`) reads an import bundle with the service's own permissions and answers the CLI's `import check` ([checking a bundle](../../cli/docs/output.md#checking-an-import-bundle)); it needs no project, writes nothing, and is not a browser route.
 `importBundle` (`ImportBundleInput`: `scope`, `bundle` relative to the scope's `cwd`, `mode` `init`, `dry_run`, `apply` or `verify`, `name?`, and with `apply` the dry run's `source_revision` and `config_revision`) answers the CLI's `import bundle` ([importing a bundle](../../cli/docs/output.md#importing-a-bundle)):
 `dry_run` and `verify` write nothing; `init` writes `.shipfr/imports/<name>.md` once, under the project lock; `apply` writes the plan into a project under its lock, as additions only (a project in use needs `plan_revision`), and publishes one `project.edited` with `fields: ["import"]`. It is not a browser route.
@@ -138,14 +139,16 @@ Every write names how it keeps a caller from changing what it didn't see: `API_G
 
 ## Versions
 
-The API's version is `1.3`: `API_VERSION` in `@shipfr/contracts`, a major and a minor, each a whole number. The major is the path's, `/v1/` ([ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#the-api-version-ship-194-calls-6-7)).
+The API's version is `1.4`: `API_VERSION` in `@shipfr/contracts`, a major and a minor, each a whole number. The major is the path's, `/v1/` ([ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#the-api-version-ship-194-calls-6-7)).
 
-- **Told.** Every answer under `/v1/` carries `ShipFR-API-Version: 1.3` (`API_VERSION_HEADER`): a success, every refusal, a route not found, a thrown error and the event stream. The web app's pages don't. `GET /v1/service` has `api_version: "1.3"`, and `shipfr service status --json` shows it, null when no service runs or the running one is from before this version.
+- **Told.** Every answer under `/v1/` carries `ShipFR-API-Version: 1.4` (`API_VERSION_HEADER`): a success, every refusal, a route not found, a thrown error and the event stream. The web app's pages don't. `GET /v1/service` has `api_version: "1.4"`, and `shipfr service status --json` shows it, null when no service runs or the running one is from before this version.
 - **Asked, if a program wants.** A request may send `ShipFR-API-Version: <major>.<minor>`, the version the program was written for. The service answers it when the major is its own and the minor is its own or lower.
-  Otherwise it is `422 api.version_unsupported` (`schema_unsupported`, CLI exit 5), `details: { requested, supported: "1.3" }`, hint "This program needs a newer ShipFR: upgrade it, or use the program's version for API 1.3.", and nothing runs.
+  Otherwise it is `422 api.version_unsupported` (`schema_unsupported`, CLI exit 5), `details: { requested, supported: "1.4" }`, hint "This program needs a newer ShipFR: upgrade it, or use the program's version for API 1.4.", and nothing runs.
   A value that isn't two whole numbers is `400 invalid_input`, `details.field: "ShipFR-API-Version"`. Without the header nothing is checked.
 - **Where it is checked:** after the owner, Host, Origin, peer, URL and token checks, and before the read-only check and the body, on every route under `/v1/`.
-- **`@shipfr/client`** sends `ShipFR-API-Version: 1.3`, or an older service's own version (`apiVersion`), on the event stream and on every request but the status and the stop, which a service of any 1.x must answer so that an upgraded `shipfr` can restart it. ShipFR's own CLI and MCP work with any service of their API major ([the rule](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-26-a-service-of-another-version-ship-421)), and look in `API_SINCE` (`@shipfr/contracts`) for what an older one lacks. A change that adds a method, an input key or an input value adds it there.
+- **`@shipfr/client`** sends `ShipFR-API-Version: 1.4`, or an older service's own version (`apiVersion`), on the event stream and on every request but the status and the stop, which a service of any 1.x must answer so that an upgraded `shipfr` can restart it. ShipFR's own CLI and MCP work with any service of their API major ([the rule](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-26-a-service-of-another-version-ship-421)), and look in `API_SINCE` (`@shipfr/contracts`) for what an older one lacks. A change that adds a method, an input key or an input value adds it there.
+
+**1.4** adds one optional input, `completed` of `importBacklog` ([ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#2026-12-26-the-finished-tasks-an-earlier-import-left-out-ship-582)).
 
 **1.3** adds no method: a page may call `issueContext` ([ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-26-the-browser-reads-an-issues-context-pack-ship-419)).
 A call from another machine no longer names a folder of this one ([what it may send](#what-another-machine-may-send)): a security fix, and the one exception to the promise below. Calls over 127.0.0.1 are as in 1.2.
