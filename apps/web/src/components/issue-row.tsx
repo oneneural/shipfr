@@ -1,6 +1,7 @@
 import type { IssueSummary, Priority } from "@shipfr/contracts";
 import { Link } from "@tanstack/react-router";
 import { cloneElement, type ReactElement, type ReactNode } from "react";
+import { walkState } from "../issue-walk.ts";
 import { fileName, fullTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { AssigneeDelegate } from "./assignee-delegate.tsx";
@@ -174,11 +175,14 @@ export function PlanIssueRow({
 	issue,
 	project,
 	data,
+	walk,
 	note = null,
 }: {
 	issue: IssueSummary;
 	project: string;
 	data: `data-${string}`;
+	/** The list it is in (`issue-walk.ts`): the issue's page goes on through it. */
+	walk: string | undefined;
 	note?: string | null;
 }): ReactElement {
 	const target = issue.id ?? issue.uid;
@@ -191,6 +195,7 @@ export function PlanIssueRow({
 					<Link
 						to="/projects/$ref/issues/$issue"
 						params={{ ref: project, issue: target }}
+						state={walkState(walk)}
 						{...{ [data]: target }}
 					/>
 				)

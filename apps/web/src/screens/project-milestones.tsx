@@ -24,6 +24,7 @@ import { DropLine, dropLine, useRowDrag } from "../components/row-drag.tsx";
 import { StatusIcon } from "../components/status-icon.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
 import { useIssueRefs } from "../issue-refs.ts";
+import { walkOf } from "../issue-walk.ts";
 import { fileName, fullTime, groupIssues } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useDelayed } from "../lib/hooks.ts";
@@ -562,6 +563,14 @@ function MilestoneContent({
 	projectUid: string;
 }): ReactElement {
 	const groups = useMemo(() => groupIssues(issues, viewStates(states)), [issues, states]);
+	const walk = useMemo(
+		() =>
+			walkOf(
+				project,
+				groups.flatMap((group) => group.issues),
+			),
+		[project, groups],
+	);
 	const issueRefs = useIssueRefs(milestone.body ?? "", projectUid);
 	const caveat = doneWithOpen(milestone);
 	return (
@@ -643,7 +652,12 @@ function MilestoneContent({
 								<ul className={PLAN_ROWS}>
 									{group.issues.map((issue) => (
 										<li key={issue.file}>
-											<PlanIssueRow issue={issue} project={project} data="data-milestone-issue" />
+											<PlanIssueRow
+												issue={issue}
+												project={project}
+												data="data-milestone-issue"
+												walk={walk}
+											/>
 										</li>
 									))}
 								</ul>

@@ -1,11 +1,13 @@
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ReactElement } from "react";
+import { isQuiet } from "../agents.ts";
 import { issueExecutionQuery } from "../api.ts";
 import type { IssueGate } from "../controls.ts";
 import { fullTime, relativeTime } from "../issues.ts";
 import { useNow } from "../lib/hooks.ts";
 import {
+	AgentDot,
 	EXECUTION_STATE_LABEL,
 	ExecutionOverlaps,
 	ExecutionPlace,
@@ -46,6 +48,7 @@ export function AgentWork({
 		<section
 			aria-labelledby="agent-work"
 			data-agent-work={execution.state}
+			data-toc="Agent work"
 			className="flex flex-col gap-2 text-sm"
 		>
 			<div className="flex min-h-7 items-center gap-2 border-b border-border/60">
@@ -56,35 +59,39 @@ export function AgentWork({
 					to="/projects/$ref/executions/$execution"
 					params={{ ref: project, execution: execution.id }}
 					data-agent-work-record=""
+					aria-label={`Full record ${execution.id}`}
+					title={execution.id}
 					className="ml-auto rounded-sm text-muted-foreground text-xs underline underline-offset-4 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid"
 				>
-					Full record <span className="font-mono">{execution.id}</span>
+					Full record
 				</Link>
 			</div>
 			<div className="flex flex-wrap items-center gap-x-3 gap-y-1">
-				<span className="font-medium font-mono">{execution.actor ?? "unknown"}</span>
+				<span className="flex items-center gap-1.5 font-medium">
+					<AgentDot quiet={!live || isQuiet(execution.last_update, now)} />
+					{execution.actor ?? "unknown"}
+				</span>
 				{execution.agent === null ? null : (
 					<span className="text-muted-foreground text-xs">agent {execution.agent}</span>
 				)}
-				{live ? (
-					<HeartbeatAgo iso={execution.last_update} className="text-muted-foreground text-xs" />
-				) : (
-					<span
-						className="text-muted-foreground text-xs"
-						title={fullTime(execution.ended_at)}
-						data-agent-work-ended=""
-					>
-						{EXECUTION_STATE_LABEL[execution.state]}
-						{execution.ended_at === null ? "" : ` ${relativeTime(execution.ended_at, now)}`}
-					</span>
-				)}
-				{execution.phase === null ? null : (
-					<span className="text-muted-foreground text-xs" data-agent-work-phase="">
-						Phase: {execution.phase}
-					</span>
-				)}
+				<span className="text-muted-foreground text-xs">
+					{execution.phase === null ? null : (
+						<>
+							<span data-agent-work-phase="">{sentence(execution.phase)}</span>
+							{", "}
+						</>
+					)}
+					{live ? (
+						<HeartbeatAgo iso={execution.last_update} icon={false} />
+					) : (
+						<span title={fullTime(execution.ended_at)} data-agent-work-ended="">
+							{EXECUTION_STATE_LABEL[execution.state]}
+							{execution.ended_at === null ? "" : ` ${relativeTime(execution.ended_at, now)}`}
+						</span>
+					)}
+				</span>
+				<ExecutionPlace runner={execution.runner} workspace={execution.workspace} />
 			</div>
-			<ExecutionPlace runner={execution.runner} workspace={execution.workspace} />
 			<ExecutionOverlaps overlaps={execution.overlaps} />
 			{execution.blocker === null ? null : (
 				<div className="flex flex-col items-start gap-1.5" data-agent-work-blocker="">
@@ -126,4 +133,9 @@ export function AgentWork({
 			/>
 		</section>
 	);
+}
+
+/** A phase as a sentence starts it: `building` reads "Building". */
+function sentence(text: string): string {
+	return `${text.charAt(0).toUpperCase()}${text.slice(1)}`;
 }

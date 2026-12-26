@@ -1,12 +1,17 @@
 import type { IssueSummary } from "@shipfr/contracts";
 import { Link } from "@tanstack/react-router";
-import { type ReactElement, useEffect, useRef } from "react";
+import { ArrowLeft, Ellipsis } from "lucide-react";
+import { type ReactElement, useEffect, useRef, useState } from "react";
 import { EditableTitle } from "../components/edit-fields.tsx";
 import { IssueBody } from "../components/issue-body.tsx";
 import { IssueProperties, PropertyChips } from "../components/issue-properties.tsx";
+import { IssueStepButtons, type IssueSteps, steppedByButton } from "../components/issue-steps.tsx";
+import { IssueToc } from "../components/issue-toc.tsx";
 import { OpenInButton } from "../components/open-in-button.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
+import { Menu, MenuContent, MenuItem, MenuTrigger } from "../components/ui/menu.tsx";
+import { chooseIssueView } from "../issue-view.ts";
 import { fileName } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { type IssueScope, SCOPE_LABEL, SCOPE_LIST, VIEW_LIST } from "../view.ts";
@@ -32,6 +37,7 @@ export function IssuePage({
 	row,
 	listLoaded,
 	wide,
+	steps,
 	onBack,
 }: {
 	projectUid: string;
@@ -49,6 +55,8 @@ export function IssuePage({
 	listLoaded: boolean;
 	/** Whether the body and the properties rail fit side by side (840 px of main view and up). */
 	wide: boolean;
+	/** The next and the previous issue of the list the person came from. */
+	steps: IssueSteps;
 	/** Back to the list (Esc does the same). */
 	onBack: () => void;
 }): ReactElement {
@@ -65,9 +73,11 @@ export function IssuePage({
 
 	// The keys scroll the page from the start: focus goes to its body, not left on the row that opened it.
 	const body = useRef<HTMLDivElement>(null);
+	// Asked before the buttons take focus, which ends it.
+	const [byButton] = useState(steppedByButton);
 	useEffect(() => {
-		body.current?.focus({ preventScroll: true });
-	}, []);
+		if (!byButton) body.current?.focus({ preventScroll: true });
+	}, [byButton]);
 
 	useEffect(() => {
 		document.title = `${title === null ? heading : `${heading} ${title}`} · ${APP_TITLE}`;
@@ -80,6 +90,7 @@ export function IssuePage({
 	);
 
 	const known = !gone && error === null;
+	const backText = savedView === undefined ? BACK_TEXT[scope] : "Back to view";
 
 	return (
 		<IssueStates states={states}>
@@ -89,9 +100,20 @@ export function IssuePage({
 				data-open-issue=""
 				className="absolute inset-0 z-20 flex flex-col bg-background animate-in fade-in [animation-duration:150ms]"
 			>
-				<div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b px-6">
-					{/* On a phone only the issue is named: Back goes to its list. */}
-					<nav aria-label="Breadcrumb" className="min-w-0">
+				<div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b px-6 max-sm:px-3">
+					{/* On a phone only the issue is named, after the way back to its list. */}
+					<Button
+						size="icon"
+						variant="ghost"
+						data-issue-back=""
+						aria-label={backText}
+						title={backText}
+						onClick={onBack}
+						className="-mr-2 size-7 sm:hidden"
+					>
+						<ArrowLeft strokeWidth={1.5} aria-hidden="true" />
+					</Button>
+					<nav aria-label="Breadcrumb" className="min-w-0 flex-1">
 						<ol className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-sm">
 							<li className="flex items-center gap-1.5 max-sm:hidden">
 								<ListLink project={project} scope="all">
@@ -144,13 +166,28 @@ export function IssuePage({
 						</ol>
 					</nav>
 					<div className="flex shrink-0 items-center gap-2">
+						<IssueStepButtons steps={steps} />
 						{shown?.issue.id == null || gone ? null : (
 							<OpenInButton project={project} issue={issueRef} name={heading} />
 						)}
-						<Button variant="outline" size="sm" onClick={onBack} aria-keyshortcuts="Escape">
-							{savedView === undefined ? BACK_TEXT[scope] : "Back to view"}
-							<Kbd className="max-sm:hidden">Esc</Kbd>
-						</Button>
+						<Menu>
+							<MenuTrigger
+								data-issue-menu=""
+								aria-label={`More for ${heading}`}
+								className="flex size-7 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid"
+							>
+								<Ellipsis className="size-4" strokeWidth={1.5} aria-hidden="true" />
+							</MenuTrigger>
+							<MenuContent align="end" className="min-w-52">
+								<MenuItem data-issue-back="" onClick={onBack}>
+									<span className="flex-1">{backText}</span>
+									<Kbd>Esc</Kbd>
+								</MenuItem>
+								<MenuItem data-issue-beside="" onClick={() => chooseIssueView("pane")}>
+									Show issues beside the list
+								</MenuItem>
+							</MenuContent>
+						</Menu>
 					</div>
 				</div>
 				<div
@@ -216,7 +253,9 @@ export function IssuePage({
 							aria-label="Properties"
 							className="min-h-0 overflow-y-auto border-l px-4 py-2.5"
 						>
-							<IssueProperties shown={shown} project={project} final={final} editing={editing} />
+							<IssueProperties shown={shown} project={project} final={final} editing={editing}>
+								<IssueToc scroller={body} />
+							</IssueProperties>
 						</section>
 					) : null}
 				</div>

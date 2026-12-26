@@ -16,6 +16,7 @@ import { Mounts, Repositories } from "../components/project-setup.tsx";
 import { StatusIcon } from "../components/status-icon.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
 import { useIssueRefs } from "../issue-refs.ts";
+import { walkOf, walkState } from "../issue-walk.ts";
 import { fileName, fullTime, relativeTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useDelayed, useNow } from "../lib/hooks.ts";
@@ -490,6 +491,7 @@ function ProgressList({
 	now: number;
 }): ReactElement {
 	const id = `overview-progress-${kind}`;
+	const walk = walkOf(ref, issues);
 	return (
 		<div data-progress={kind} className="flex flex-col gap-1">
 			<h3 id={id} className="font-medium text-muted-foreground text-xs">
@@ -512,6 +514,7 @@ function ProgressList({
 											<Link
 												to="/projects/$ref/issues/$issue"
 												params={{ ref, issue: target }}
+												state={walkState(walk)}
 												data-progress-row={target}
 											/>
 										)

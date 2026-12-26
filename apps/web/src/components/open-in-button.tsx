@@ -1,8 +1,9 @@
-import { ChevronDown, ExternalLink } from "lucide-react";
+import { ExternalLink } from "lucide-react";
 import type { ReactElement } from "react";
 import { cn } from "../lib/cn.ts";
 import { openIn } from "../shortcuts.ts";
 import { Button } from "./ui/button.tsx";
+import { Kbd } from "./ui/kbd.tsx";
 
 // The buttons that open an issue's Open in menu (SHIP-418). The menu is one for the page (`open-in.tsx`), so a row's
 // button is only a button. `data-open-in` holds the issue's ref: the palette finds the button to open beside by it.
@@ -26,10 +27,12 @@ export function OpenInButton({ project, issue, name }: OpenInProps): ReactElemen
 			aria-haspopup="menu"
 			aria-label={`Open in a tool: ${name}`}
 			onClick={(event) => openIn.set({ project, issue, anchor: event.currentTarget })}
-			className="data-popup-open:bg-muted"
+			title={`Open ${name} in a tool`}
+			className="data-popup-open:bg-muted max-sm:w-7 max-sm:px-0"
 		>
-			Open in
-			<ChevronDown className="text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
+			<ExternalLink strokeWidth={1.5} aria-hidden="true" />
+			<span className="max-sm:hidden">Open in</span>
+			<Kbd className="max-sm:hidden">O</Kbd>
 		</Button>
 	);
 }

@@ -7,7 +7,7 @@ import {
 	type RequestView,
 } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
-import { Link, useLocation } from "@tanstack/react-router";
+import { Link, useLocation, useNavigate } from "@tanstack/react-router";
 import {
 	AlertTriangle,
 	BadgeCheck,
@@ -190,7 +190,12 @@ export function IssueBody({
 				<p className="text-muted-foreground">The body can't be read until the file is fixed.</p>
 			) : null}
 			{parts?.description == null ? null : (
-				<div data-issue-description="">
+				<div
+					id="description"
+					data-toc="Description"
+					data-issue-description=""
+					className="scroll-mt-4 outline-none"
+				>
 					<DrawnPart {...drawn} lines={parts.description} name="description" />
 				</div>
 			)}
@@ -206,6 +211,12 @@ export function IssueBody({
 								key={section}
 								aria-labelledby={id}
 								data-criteria={section}
+								data-toc={CRITERIA_SECTION_LABEL[section]}
+								data-toc-count={
+									progress === undefined || progress.total === 0
+										? undefined
+										: `${progress.checked}/${progress.total}`
+								}
 								className="@container"
 							>
 								<SectionHeading id={id} title={CRITERIA_SECTION_LABEL[section]}>
@@ -358,6 +369,7 @@ function useRecords(
 		[setOpen],
 	);
 
+	const navigate = useNavigate();
 	const hash = useLocation({ select: (location) => location.hash });
 	const arrived = useRef<string | null>(null);
 	useEffect(() => {
@@ -372,9 +384,11 @@ function useRecords(
 		if (element === null || root.current?.contains(element) !== true) return;
 		setTarget(null);
 		element.scrollIntoView({ block: "start" });
-		if (element.tabIndex === -1 && element.hasAttribute("tabindex")) {
-			element.focus({ preventScroll: true });
+		// Focus goes along, so the next Tab goes on from there.
+		if (element.tabIndex === -1 && !element.hasAttribute("tabindex")) {
+			element.setAttribute("tabindex", "-1");
 		}
+		element.focus({ preventScroll: true });
 	});
 	// A place that never shows is given up on, so a later change to the issue can't scroll the page to it.
 	useEffect(() => {
@@ -389,17 +403,30 @@ function useRecords(
 			const link = event.target instanceof Element ? event.target.closest('a[href^="#"]') : null;
 			const id = link?.getAttribute("href")?.slice(1);
 			if (id === undefined || id === "" || event.button !== 0) return;
+			if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
 			let decoded = id;
 			try {
 				decoded = decodeURIComponent(id);
 			} catch {
 				// Kept as written.
 			}
+			event.preventDefault();
+			arrived.current = decoded;
 			reveal(decoded);
+			// A new entry, so Back returns to the link. Next and previous keep their list; the list itself is no longer
+			// the entry before this one.
+			void navigate({
+				to: ".",
+				hash: decoded,
+				search: true,
+				state: ({ fromList: _, ...kept }) => kept,
+				resetScroll: false,
+				hashScrollIntoView: false,
+			});
 		};
 		element.addEventListener("click", follow);
 		return () => element.removeEventListener("click", follow);
-	}, [reveal]);
+	}, [reveal, navigate]);
 	return { opened, setOpen, reveal, root };
 }
 
@@ -590,7 +617,12 @@ function Records({
 	const link = hasGit || !writable ? null : git;
 	if (rows.length === 0) return link;
 	return (
-		<section aria-labelledby="records" data-records="" className="flex flex-col gap-1">
+		<section
+			aria-labelledby="records"
+			data-toc="Records"
+			data-records=""
+			className="flex flex-col gap-1"
+		>
 			<SectionHeading id="records" title="Records" />
 			<ul className="flex flex-col border-t border-border/60">{rows}</ul>
 			{link}
@@ -688,7 +720,15 @@ function SubIssues({
 }): ReactElement {
 	const states = useStates();
 	return (
-		<section aria-labelledby="sub-issues" data-sub-issues="" className="@container flex flex-col">
+		<section
+			aria-labelledby="sub-issues"
+			data-sub-issues=""
+			data-toc="Sub-issues"
+			data-toc-count={
+				progress === null || progress.total === 0 ? undefined : `${progress.done}/${progress.total}`
+			}
+			className="@container flex flex-col"
+		>
 			<SectionHeading id="sub-issues" title="Sub-issues">
 				{progress === null || progress.total === 0 ? null : (
 					<Progress

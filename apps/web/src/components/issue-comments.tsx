@@ -1,13 +1,14 @@
 import type { IssueComments as Comments, CommentView } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { useLocation } from "@tanstack/react-router";
-import { AlertTriangle } from "lucide-react";
+import { AlertTriangle, Bot } from "lucide-react";
 import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
 import { commentsQuery } from "../api.ts";
 import {
 	addCommentCommand,
 	commentAnchor,
 	commentAuthor,
+	commentByAgent,
 	commentNotice,
 	commentVia,
 	earlierCount,
@@ -47,7 +48,13 @@ export function IssueComments({
 	const hidden = earlierCount(comments, all);
 	useCommentTarget(shown, hidden, setWantsEarlier);
 	return (
-		<section aria-labelledby="comments" data-comments="" className="flex flex-col gap-1">
+		<section
+			aria-labelledby="comments"
+			data-toc="Comments"
+			data-toc-count={comments.total === 0 ? undefined : comments.total}
+			data-comments=""
+			className="flex flex-col gap-1"
+		>
 			<div className="flex min-h-7 items-center gap-2">
 				<h2 id="comments" className="scroll-mt-4 font-semibold text-[13px] leading-5">
 					Comments
@@ -153,6 +160,14 @@ function Comment({
 					<span data-comment-author="" className="font-semibold">
 						{commentAuthor(comment)}
 					</span>
+					{commentByAgent(comment) ? (
+						<Bot
+							role="img"
+							aria-label="Agent"
+							className="ml-1.5 inline size-3.5 align-[-2px] text-muted-foreground"
+							strokeWidth={1.5}
+						/>
+					) : null}
 					{via === null ? null : (
 						<span data-comment-via="" className="text-muted-foreground">
 							{" "}

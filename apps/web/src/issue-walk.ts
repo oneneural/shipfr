@@ -28,6 +28,19 @@ export function walkText(steps: readonly WalkStep[]): string | undefined {
 	return lines.size === 0 ? undefined : [...lines].join("\n");
 }
 
+/** The walk through one project's issues, in the order shown; an issue without an ID goes by its UID. */
+export function walkOf(
+	project: string,
+	issues: readonly { readonly id: string | null; readonly uid: string | null }[],
+): string | undefined {
+	return walkText(issues.map((issue) => ({ project, issue: issue.id ?? issue.uid ?? "" })));
+}
+
+/** A walk as a link keeps it with the entry it opens. */
+export function walkState(walk: string | undefined): Walked {
+	return walk === undefined ? {} : { walk };
+}
+
 /** The steps a history entry kept; none for anything that isn't a walk. */
 export function walkSteps(text: unknown): readonly WalkStep[] {
 	if (typeof text !== "string") return [];

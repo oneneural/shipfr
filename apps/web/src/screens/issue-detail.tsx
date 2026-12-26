@@ -33,6 +33,7 @@ import { ConflictView, EditableTitle, FieldNoticeView } from "../components/edit
 import { IssueBody } from "../components/issue-body.tsx";
 import { type Linking, useLinking } from "../components/issue-link-edit.tsx";
 import { PropertyChips } from "../components/issue-properties.tsx";
+import { IssueStepButtons, type IssueSteps } from "../components/issue-steps.tsx";
 import { OpenInButton } from "../components/open-in-button.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
@@ -310,6 +311,7 @@ export function IssueDetailPanel({
 	issueRef,
 	row,
 	listLoaded,
+	steps,
 	onClose,
 }: {
 	projectUid: string;
@@ -321,6 +323,8 @@ export function IssueDetailPanel({
 	/** The list's row for it, when the list has one. */
 	row: IssueSummary | undefined;
 	listLoaded: boolean;
+	/** The next and the previous issue of the list beside it. */
+	steps: IssueSteps;
 	onClose: () => void;
 }): ReactElement {
 	const { shown, gone, error, heading, final, states } = useShownIssue(
@@ -336,6 +340,7 @@ export function IssueDetailPanel({
 				<div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b px-5">
 					<span className="truncate font-mono text-[13px]">{heading}</span>
 					<div className="flex shrink-0 items-center gap-2">
+						<IssueStepButtons steps={steps} />
 						{shown?.issue.id == null || gone ? null : (
 							<OpenInButton project={project} issue={issueRef} name={heading} />
 						)}

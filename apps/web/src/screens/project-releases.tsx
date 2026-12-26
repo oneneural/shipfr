@@ -38,6 +38,7 @@ import { Button } from "../components/ui/button.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
 import { useFormRevision } from "../form-revision.ts";
 import { useIssueRefs } from "../issue-refs.ts";
+import { walkOf } from "../issue-walk.ts";
 import { fileName, fullTime, groupIssues } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useDelayed } from "../lib/hooks.ts";
@@ -412,6 +413,14 @@ function ReleaseContent({
 }): ReactElement {
 	const ref = projectRef(project);
 	const groups = useMemo(() => groupIssues(issues, viewStates(states)), [issues, states]);
+	const walk = useMemo(
+		() =>
+			walkOf(
+				ref,
+				groups.flatMap((group) => group.issues),
+			),
+		[ref, groups],
+	);
 	const issueRefs = useIssueRefs(release.body ?? "", project.uid);
 	const edit = useReleaseEdit(release, project);
 	const [dialog, setDialog] = useState<"ship" | "rollback" | null>(null);
@@ -598,7 +607,12 @@ function ReleaseContent({
 									<ul className={PLAN_ROWS}>
 										{group.issues.map((issue) => (
 											<li key={issue.file}>
-												<PlanIssueRow issue={issue} project={ref} data="data-release-issue" />
+												<PlanIssueRow
+													issue={issue}
+													project={ref}
+													data="data-release-issue"
+													walk={walk}
+												/>
 											</li>
 										))}
 									</ul>
@@ -713,6 +727,10 @@ function ShippedList({
 	states: readonly WorkflowState[];
 	project: string;
 }): ReactElement {
+	const walk = walkOf(
+		project,
+		shipped.flatMap((entry) => (entry.issue === null ? [] : [entry.issue])),
+	);
 	return (
 		<section aria-labelledby="release-shipped" data-shipped-list="" className="flex flex-col">
 			<h2 id="release-shipped" className="flex h-9 items-center gap-2 pt-2 font-medium text-sm">
@@ -751,6 +769,7 @@ function ShippedList({
 									issue={entry.issue}
 									project={project}
 									data="data-shipped-issue"
+									walk={walk}
 									note={reopened ? "Reopened" : null}
 								/>
 							</li>

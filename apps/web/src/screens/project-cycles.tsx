@@ -45,6 +45,7 @@ import {
 	whenText,
 } from "../cycles.ts";
 import { useIssueRefs } from "../issue-refs.ts";
+import { walkOf } from "../issue-walk.ts";
 import { fileName, fullTime, groupIssues } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useDelayed } from "../lib/hooks.ts";
@@ -359,6 +360,14 @@ function CycleContent({
 }): ReactElement {
 	const ref = projectRef(project);
 	const groups = useMemo(() => groupIssues(issues, viewStates(states)), [issues, states]);
+	const walk = useMemo(
+		() =>
+			walkOf(
+				ref,
+				groups.flatMap((group) => group.issues),
+			),
+		[ref, groups],
+	);
 	const issueRefs = useIssueRefs(cycle.body ?? "", project.uid);
 	const edit = useCycleEdit(cycle, project);
 	return (
@@ -449,7 +458,12 @@ function CycleContent({
 								<ul className={PLAN_ROWS}>
 									{group.issues.map((issue) => (
 										<li key={issue.file}>
-											<PlanIssueRow issue={issue} project={ref} data="data-cycle-issue" />
+											<PlanIssueRow
+												issue={issue}
+												project={ref}
+												data="data-cycle-issue"
+												walk={walk}
+											/>
 										</li>
 									))}
 								</ul>

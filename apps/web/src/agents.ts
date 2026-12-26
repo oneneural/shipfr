@@ -18,6 +18,11 @@ import { liveClaim } from "./issues.ts";
 /** After this long with no word, a running agent is called quiet. */
 export const QUIET_MS = 10 * 60_000;
 
+/** Whether an agent last heard from at `heartbeat` is quiet; one never heard from is. */
+export function isQuiet(heartbeat: string | null, now: number): boolean {
+	return heartbeat === null || now - Date.parse(heartbeat) >= QUIET_MS;
+}
+
 /** How many ended handoffs and submits the view lists. */
 const RECENT_ROWS = 10;
 
@@ -75,7 +80,7 @@ export function agentRows(
 				heartbeat,
 				waiting,
 				question: execution?.blocker ?? (blocked ? issue.blocked_reason : null),
-				quiet: !waiting && now - Date.parse(heartbeat) >= QUIET_MS,
+				quiet: !waiting && isQuiet(heartbeat, now),
 			});
 		}
 	}

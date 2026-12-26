@@ -113,17 +113,19 @@ describe("an issue's body in parts (SHIP-433.2)", () => {
 		for (const [name, body] of bodies) {
 			const whole = words(html(body));
 			const parts = allParts(body);
+			const shown = parts.map((part) => html(body, part));
+			const lines = linesOf(body);
 			const headings = parts.flatMap((part) =>
 				part.without.flatMap((at) => {
-					const line = linesOf(body)[at] ?? "";
+					const line = lines[at] ?? "";
 					// The page draws it: unless it was no heading to Markdown (in a comment), so another part shows it.
-					return parts.some((each) => html(body, each).includes(line.slice(3))) &&
-						/<!--|<details|``` a/.test(body)
+					return /<!--|<details|``` a/.test(body) &&
+						shown.some((each) => each.includes(line.slice(3)))
 						? []
 						: words(html(line));
 				}),
 			);
-			const drawn = [...parts.flatMap((part) => words(html(body, part))), ...headings].sort();
+			const drawn = [...shown.flatMap(words), ...headings].sort();
 			if (drawn.join(" ") !== whole.join(" ")) expect(drawn, name).toStrictEqual(whole);
 		}
 	});

@@ -1320,20 +1320,18 @@ function CriterionItem({
 			{item.id === null ? null : (
 				<span className="shrink-0 font-mono text-[12px] text-muted-foreground">{item.id}</span>
 			)}
-			<span
-				className={cn(
-					"min-w-0",
-					mark !== undefined &&
-						"flex flex-1 flex-col items-start @min-[560px]:flex-row @min-[560px]:items-baseline @min-[560px]:gap-2",
-				)}
-			>
-				<span
-					className={cn("min-w-0 @min-[560px]:flex-1", item.removed && "text-muted-foreground")}
-				>
-					{rest}
+			{mark === undefined ? (
+				<span className={cn("min-w-0", item.removed && "text-muted-foreground")}>{rest}</span>
+			) : (
+				<span className="flex min-w-0 flex-1 flex-col items-start @min-[560px]:flex-row @min-[560px]:items-baseline @min-[560px]:gap-2">
+					<span
+						className={cn("min-w-0 @min-[560px]:flex-1", item.removed && "text-muted-foreground")}
+					>
+						{rest}
+					</span>
+					{mark(item)}
 				</span>
-				{mark?.(item)}
-			</span>
+			)}
 			{item.removed ? (
 				<span className="shrink-0 rounded-sm border px-1 text-muted-foreground text-xs leading-4">
 					Removed

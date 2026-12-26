@@ -16,6 +16,11 @@ export function commentVia(comment: Pick<CommentView, "via" | "agent">): string 
 	return comment.agent === null ? comment.via : `${comment.via}, agent ${comment.agent}`;
 }
 
+/** Whether an agent wrote it, as far as its record says: it names an agent, or came through the MCP server. */
+export function commentByAgent(comment: Pick<CommentView, "via" | "agent">): boolean {
+	return comment.agent !== null || (comment.via !== null && /^mcp\b/.test(comment.via));
+}
+
 /** The comments to show: every one once they were read (`all`), else the latest the issue's read carries. */
 export function shownComments(
 	latest: readonly CommentView[],
