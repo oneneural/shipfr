@@ -714,6 +714,7 @@ None of these ever runs `log` or `fetch`, or reaches a remote.
   An execution file's parse is kept by the same rule, in a cache of its own, so neither pushes the other out. An execution is many small entries, which take 3 to 5 times their file in memory with core's view of them, so this cache counts about that (`executionMemory`) up to 32 MiB: some 1,800 executions of 5 kB.
 - **Documents**: a mount's path is resolved to its real path and must stay inside the project root's.
   A walk lists folders in name order (names in NFC), enters each real folder once (so a link cycle ends), and follows a symbolic link only while its target stays inside the mount; a link to a file outside is reported, never read.
+  What lies below a link is matched against the exclusions by its listed path and by its real path in the mount; finding one document (`locateDocument`) matches each step of its path the same way.
   Only regular files count; a pipe is never opened.
   A given path is matched segment by segment against each folder's listing: exactly in NFC, else as the entry with the same device and inode the volume opens for it.
   A document is opened read-only with `O_NOFOLLOW` and `O_NONBLOCK`, its size checked from the open file before it is read, and its real path checked again after, so a link swapped in meanwhile is refused.

@@ -18,6 +18,8 @@ shipfr doc mount docs --exclude drafts
 shipfr doc mount README.md
 ```
 
+`--exclude` keeps a file or folder of the mount out of `doc list`, search, exports and backups. It stays out when a symbolic link in the mount leads to it, or to a folder above it.
+
 `doc unmount docs` removes a mount by its key, which `doc mount` prints (`readme` for `README.md`); its files are not touched. A project made with `shipfr project create` has `docs` and `decisions` mounted already.
 
 ## Read docs
