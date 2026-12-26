@@ -364,7 +364,7 @@ The entry chunk holds the frame: React, the router, the query cache, Base UI, th
 Every screen, and the open issue with the Markdown renderer it draws the body with, is a chunk of its own (`apps/web/src/lazy.ts`).
 Each route's loader fetches its view's chunk, so the router shows the frame and the view together, and hovering a link fetches it ahead.
 Once the first view is up and the browser is idle, the app fetches every screen's chunk, so moving to another view later doesn't wait for one.
-The source editor (CodeMirror) and the diagram renderer (mermaid) load only when a page needs them.
+The document editor (CodeMirror) and the diagram renderer (mermaid) load only when a page needs them.
 
 | | Before (0.11.0-pre.6) | After |
 | --- | ---: | ---: |

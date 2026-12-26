@@ -1,0 +1,300 @@
+/*
+ * The Markdown editor's look (DESIGN.md, the document editor): the app's tokens (../styles.css) at the sizes of a
+ * rendered document (../components/markdown.tsx), so writing looks like reading. Loaded with the editor. Unlayered, and
+ * one class deeper than CodeMirror's own theme, which it injects unlayered.
+ */
+.lv.cm-editor {
+	--lv-quote-bar: linear-gradient(var(--border), var(--border));
+	height: 100%;
+	background: var(--background);
+	color: var(--foreground);
+	font-family: var(--font-sans);
+	font-size: 15px;
+}
+.lv.cm-editor.cm-focused {
+	outline: none;
+}
+.lv.cm-editor .cm-scroller {
+	overflow: auto;
+	font-family: inherit;
+	line-height: 26px;
+}
+.lv.cm-editor .cm-content {
+	box-sizing: border-box;
+	width: 100%;
+	padding: 24px 32px 48px;
+	caret-color: var(--foreground);
+}
+.lv.cm-editor .cm-line {
+	padding: 0;
+	background-repeat: no-repeat;
+	background-size: 2px 100%;
+}
+.lv.cm-editor .cm-cursor {
+	border-left: 1.5px solid var(--foreground);
+}
+.lv.cm-editor .cm-selectionBackground,
+.lv.cm-editor.cm-focused > .cm-scroller > .cm-selectionLayer .cm-selectionBackground {
+	background: color-mix(in oklch, var(--primary) 22%, transparent);
+}
+.lv.cm-editor .cm-specialChar {
+	color: var(--code-deletion);
+}
+.lv .lv-gap {
+	line-height: 12px;
+}
+.lv .lv-mark {
+	color: var(--muted-foreground);
+	font-weight: 400;
+	font-style: normal;
+	text-decoration: none;
+}
+
+.lv .lv-heading {
+	font-weight: 600;
+}
+.lv .lv-h1 {
+	font-size: 24px;
+	line-height: 32px;
+}
+.lv .lv-h2 {
+	padding-top: 10px;
+	font-size: 18px;
+	line-height: 28px;
+}
+.lv .lv-h3,
+.lv .lv-h4 {
+	padding-top: 6px;
+}
+.lv .lv-h5,
+.lv .lv-h6 {
+	padding-top: 4px;
+	font-weight: 500;
+}
+.lv .lv-h6 {
+	color: var(--muted-foreground);
+}
+.lv .lv-underline {
+	font-size: 11px;
+	line-height: 12px;
+}
+
+.lv .lv-strong {
+	font-weight: 600;
+}
+.lv .lv-em {
+	font-style: italic;
+}
+.lv .lv-del {
+	color: var(--muted-foreground);
+	text-decoration: line-through;
+}
+.lv .lv-code-inline {
+	border-radius: 4px;
+	background: var(--muted);
+	padding: 1px 4px;
+	font-family: var(--font-mono);
+	font-size: 12px;
+}
+.lv .lv-link {
+	text-decoration: underline;
+	text-decoration-color: color-mix(in oklch, var(--muted-foreground) 60%, transparent);
+	text-underline-offset: 4px;
+}
+.lv .lv-broken {
+	color: var(--muted-foreground);
+	text-decoration: underline dotted var(--destructive);
+	text-underline-offset: 4px;
+}
+.lv .lv-reference {
+	font-family: var(--font-mono);
+	font-size: 0.92em;
+}
+.lv .lv-status {
+	margin-left: 4px;
+	color: var(--muted-foreground);
+}
+
+/* A list's marks hang in the 24 px its lines are indented by. */
+.lv .lv-lead {
+	display: inline-block;
+	box-sizing: border-box;
+	min-width: 24px;
+	color: var(--muted-foreground);
+	font-variant-numeric: tabular-nums;
+	text-indent: 0;
+}
+.lv .lv-bullet {
+	padding-left: 5px;
+}
+.lv .lv-number {
+	padding-right: 6px;
+}
+.lv .lv-task {
+	height: 26px;
+	vertical-align: top;
+}
+.lv .lv-task input {
+	display: block;
+	width: 14px;
+	height: 14px;
+	margin: 6px 0 0;
+	accent-color: var(--primary);
+	cursor: pointer;
+}
+.lv .lv-quote {
+	color: var(--muted-foreground);
+}
+
+/* What is shown as it is in the file: code, frontmatter, tables and raw HTML. */
+.lv.cm-editor .lv-source {
+	background-color: color-mix(in oklch, var(--muted) 50%, transparent);
+	padding-right: 12px;
+	padding-left: 12px;
+	font-family: var(--font-mono);
+	font-size: 12px;
+	line-height: 20px;
+	tab-size: 4;
+}
+.lv.cm-editor .lv-first {
+	border-top-left-radius: 6px;
+	border-top-right-radius: 6px;
+	padding-top: 8px;
+}
+.lv.cm-editor .lv-last {
+	border-bottom-right-radius: 6px;
+	border-bottom-left-radius: 6px;
+	padding-bottom: 8px;
+}
+.lv.cm-editor .lv-fence-end {
+	padding-bottom: 0;
+	line-height: 12px;
+}
+.lv .lv-fence {
+	color: var(--muted-foreground);
+	font-family: var(--font-sans);
+}
+.lv .lv-front,
+.lv .lv-raw,
+.lv .lv-raw-inline {
+	color: var(--muted-foreground);
+}
+.lv .lv-raw-inline {
+	font-family: var(--font-mono);
+	font-size: 12px;
+}
+
+.lv .lv-rule {
+	display: inline-block;
+	width: 100%;
+	height: 1px;
+	background: var(--border);
+	vertical-align: middle;
+}
+.lv .lv-image {
+	display: inline-block;
+	max-width: 100%;
+	height: auto;
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	vertical-align: middle;
+}
+.lv .lv-image-pending {
+	display: inline-block;
+	width: 160px;
+	max-width: 100%;
+	height: 24px;
+	border-radius: 6px;
+	background: var(--muted);
+	vertical-align: middle;
+}
+.lv .lv-noimage {
+	display: inline-flex;
+	flex-wrap: wrap;
+	gap: 0 6px;
+	align-items: center;
+	max-width: 100%;
+	border-radius: 6px;
+	background: var(--muted);
+	padding: 0 6px;
+	color: var(--muted-foreground);
+	font-size: 12px;
+	line-height: 20px;
+}
+.lv .lv-noimage-alt {
+	color: var(--foreground);
+}
+.lv .lv-noimage-path {
+	font-family: var(--font-mono);
+	overflow-wrap: anywhere;
+}
+
+/* The find bar, over the text. */
+.lv.cm-editor .cm-panels {
+	border: 0;
+	background: var(--background);
+	color: var(--foreground);
+}
+.lv.cm-editor .cm-panels-top {
+	border-bottom: 1px solid var(--border);
+}
+.lv .lv-find {
+	display: flex;
+	gap: 4px;
+	align-items: center;
+	padding: 6px 32px;
+	font-size: 13px;
+	line-height: 20px;
+}
+.lv .lv-find input {
+	flex: 0 1 280px;
+	min-width: 0;
+	height: 28px;
+	border: 1px solid var(--input);
+	border-radius: 6px;
+	background: var(--background);
+	padding: 0 8px;
+	color: var(--foreground);
+}
+.lv .lv-find input::placeholder {
+	color: var(--muted-foreground);
+}
+.lv .lv-find-count {
+	min-width: 72px;
+	padding: 0 4px;
+	color: var(--muted-foreground);
+	font-size: 12px;
+	font-variant-numeric: tabular-nums;
+	white-space: nowrap;
+}
+.lv .lv-find button {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	border-radius: 6px;
+	color: var(--muted-foreground);
+	cursor: pointer;
+}
+.lv .lv-find button:hover {
+	background: var(--muted);
+	color: var(--foreground);
+}
+.lv .lv-find svg {
+	width: 16px;
+	height: 16px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.5;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+.lv .lv-found {
+	border-radius: 2px;
+	background: color-mix(in oklch, var(--primary) 18%, transparent);
+}
+.lv .lv-found-current {
+	outline: 2px solid var(--highlight);
+}

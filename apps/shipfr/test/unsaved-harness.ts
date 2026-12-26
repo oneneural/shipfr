@@ -4,6 +4,7 @@ import type { Envelope, IssueList, RequestShow } from "@shipfr/contracts";
 import type { Browser, BrowserContext, Dialog, Page } from "playwright-core";
 import { expect, onTestFinished } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
+import { editorText } from "./editor-harness.ts";
 import { machine } from "./harness.ts";
 import { serviceFiles, shipfr } from "./service-harness.ts";
 import { browser, js, shows } from "./web-harness.ts";
@@ -16,7 +17,6 @@ import { browser, js, shows } from "./web-harness.ts";
 
 export type M = ReturnType<typeof machine>;
 
-export const editorText = `Array.from(document.querySelectorAll("[data-doc-editor] .cm-line")).map((line) => line.textContent).join("\\n")`;
 export const docState = `document.querySelector("[data-doc-save-state]")?.dataset.docSaveState`;
 export const notice = `document.querySelector("[data-service-notice]")`;
 export const noticeKind = `(${notice}?.dataset.serviceNotice ?? "none")`;

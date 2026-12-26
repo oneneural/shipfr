@@ -1,0 +1,127 @@
+import { useQueryClient } from "@tanstack/react-query";
+import { useEffect, useMemo, useRef, useState } from "react";
+import { imageQuery } from "../api.ts";
+import { mayAskNow, useConnection } from "../connection.ts";
+import type { ImageAnswer, Lookups, Reference, WikiAnswer } from "../editor/lookups.ts";
+import {
+	IMAGE_CHIP_TEXT,
+	type ImageChipReason,
+	type ImageSource,
+	imageAddressOf,
+	imageUrl,
+} from "../images.ts";
+import { ApiError } from "../state.ts";
+import { statusLabel } from "../statuses.ts";
+import { codeSpans } from "./highlight.ts";
+import type { IssueRefs } from "./markdown.tsx";
+import { splitIssueRefs } from "./markdown-extras.ts";
+
+/** `value` once it has stayed the same for `ms`: for work a person typing shouldn't wait for on each key. */
+export function useSettled<T>(value: T, ms: number): T {
+	const [settled, setSettled] = useState(value);
+	useEffect(() => {
+		if (Object.is(value, settled)) return;
+		const timer = setTimeout(() => setSettled(value), ms);
+		return () => clearTimeout(timer);
+	}, [value, settled, ms]);
+	return settled;
+}
+
+/** The issue and record IDs in a piece of text that the page can name, with the status a rendered body shows. */
+export function referencesIn(text: string, refs: IssueRefs): Reference[] {
+	const found: Reference[] = [];
+	let from = 0;
+	for (const part of splitIssueRefs(text, refs.keys, refs.records)) {
+		const own = "text" in part ? part.text : "id" in part ? part.id : part.record;
+		const to = from + own.length;
+		if ("id" in part) {
+			const issue = refs.find(part.id);
+			if (issue !== null) {
+				const status =
+					issue.status === null ? "No status" : statusLabel(issue.status, issue.states);
+				found.push({ from, to, title: issue.title ?? part.id, status });
+			}
+		} else if ("record" in part) {
+			const record = refs.findRecord?.(part.record) ?? null;
+			if (record !== null) found.push({ from, to, title: record.title, status: record.status });
+		}
+		from = to;
+	}
+	return found;
+}
+
+/** Where a wiki link leads, in the editor's words. */
+export function wikiAnswer(target: string, refs: IssueRefs): WikiAnswer {
+	const found = refs.findWiki?.(target) ?? null;
+	if (found === null) return null;
+	if (found.kind === "document") return { title: found.title };
+	return {
+		missing:
+			found.kind === "missing"
+				? `No document of this project is “${target}”.`
+				: `“${target}” names more than one document: ${found.paths.join(", ")}.`,
+	};
+}
+
+/**
+ * What the Markdown editor looks up on a page of a project: the issue IDs, record IDs, wiki links and images a rendered
+ * body shows, by the same rules, and the code colours. New ones each time the page learns more.
+ */
+export function useEditorLookups(refs: IssueRefs, images: ImageSource): Lookups {
+	const queryClient = useQueryClient();
+	// The address of an image names the project and its path, so it is asked for only of this page's own service.
+	const { away } = useConnection();
+	const [learnt, setLearnt] = useState(0);
+	const asked = useRef(new Map<string, ImageAnswer>());
+	const mounted = useRef(true);
+	useEffect(() => {
+		mounted.current = true;
+		return () => {
+			mounted.current = false;
+		};
+	}, []);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: another document's images are other files.
+	const answers = useMemo(() => {
+		asked.current = new Map();
+		return asked.current;
+	}, [images]);
+	// biome-ignore lint/correctness/useExhaustiveDependencies: new lookups say there is more to draw.
+	return useMemo(
+		(): Lookups => ({
+			references: (text) => referencesIn(text, refs),
+			wiki: (target) => wikiAnswer(target, refs),
+			image: (address) => {
+				const kind = imageAddressOf(address);
+				if (kind.kind === "chip") return { refused: IMAGE_CHIP_TEXT[kind.reason] };
+				const known = answers.get(address);
+				if (known !== undefined) return known;
+				if (!mayAskNow()) return null;
+				answers.set(address, null);
+				void queryClient
+					.fetchQuery(imageQuery(images, address))
+					.then(
+						({ width, height }): ImageAnswer => ({
+							src: imageUrl(images, address),
+							width,
+							height,
+						}),
+						(error: unknown): ImageAnswer => ({ refused: refusalText(error) }),
+					)
+					.then((answer) => {
+						answers.set(address, answer);
+						if (mounted.current) setLearnt((count) => count + 1);
+					});
+				return null;
+			},
+			highlight: codeSpans,
+		}),
+		[refs, images, answers, queryClient, learnt, away],
+	);
+}
+
+function refusalText(error: unknown): string {
+	const given = error instanceof ApiError ? error.error.details?.reason : undefined;
+	return typeof given === "string" && Object.hasOwn(IMAGE_CHIP_TEXT, given)
+		? IMAGE_CHIP_TEXT[given as ImageChipReason]
+		: IMAGE_CHIP_TEXT.unreadable;
+}
