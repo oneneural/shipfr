@@ -24,7 +24,7 @@ import {
 } from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
-import { AlertTriangle, CalendarRange, FileText, Flag, Layers, Rocket, X } from "lucide-react";
+import { AlertTriangle, CalendarRange, FileText, Flag, Layers, Rocket } from "lucide-react";
 import { type ReactElement, type ReactNode, useMemo, useState } from "react";
 import {
 	agentsQuery,
@@ -36,7 +36,6 @@ import {
 	releasesQuery,
 } from "../api.ts";
 import { lastChangeBy } from "../changes.ts";
-import { AgentWork } from "../components/agent-work.tsx";
 import {
 	AssigneePicker,
 	ConflictView,
@@ -49,9 +48,7 @@ import {
 	ReleasePicker,
 	StatusPicker,
 } from "../components/edit-fields.tsx";
-import { IssueComments } from "../components/issue-comments.tsx";
-import { IssueEvidencePanel } from "../components/issue-evidence.tsx";
-import { IssueGitLinks } from "../components/issue-git-links.tsx";
+import { IssueBody } from "../components/issue-body.tsx";
 import {
 	AddLink,
 	type Linking,
@@ -60,18 +57,13 @@ import {
 	RemoveLink,
 	useLinking,
 } from "../components/issue-link-edit.tsx";
-import { IssuePlanReview, PLAN_STATE_LABEL } from "../components/issue-plan.tsx";
-import { IssueRequests } from "../components/issue-requests.tsx";
-import { Markdown } from "../components/markdown.tsx";
+import { PLAN_STATE_LABEL } from "../components/issue-plan.tsx";
 import { OpenInButton } from "../components/open-in-button.tsx";
 import { PriorityIcon, priorityText } from "../components/priority-icon.tsx";
-import { Problems } from "../components/problems.tsx";
 import { Progress } from "../components/progress.tsx";
 import { StatusIcon } from "../components/status-icon.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
-import { controlsWritable, type IssueGate } from "../controls.ts";
-import { bodyCriteria } from "../criteria.ts";
 import { type CycleChoice, cycleChoices, datesText } from "../cycles.ts";
 import { REFUSAL_TEXT } from "../docs.ts";
 import { type IssueEdits, useIssueEdits } from "../editing.ts";
@@ -84,8 +76,6 @@ import {
 	suggestions,
 } from "../edits.ts";
 import { type EpicChoice, epicChoices } from "../epics.ts";
-import type { ImageSource } from "../images.ts";
-import { useIssueRefs } from "../issue-refs.ts";
 import { fileName, fullTime, holderVia, isFileRef, shortTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useNow } from "../lib/hooks.ts";
@@ -98,7 +88,6 @@ import {
 } from "../releases.ts";
 import { ApiError, isArchived, isHiddenPath } from "../state.ts";
 import { StatesContext, statusLabel, useStates, viewStates } from "../statuses.ts";
-import { useTicking } from "../ticking.ts";
 
 /** What a view shows of an issue: the full read once it arrives, the list's row meanwhile. */
 export type Shown =
@@ -480,227 +469,6 @@ function Content({
 				/>
 			</div>
 		</article>
-	);
-}
-
-/**
- * The issue's problems, then its body rendered as Markdown, or why there is none to show yet. Its acceptance criteria
- * and Definition of Done show in place, as core read them (ADR 0012): each item with its box, ID and removed state.
- * Every task-list box ticks (SHIP-271.8), and a refused tick says why above the body.
- */
-export function IssueBody({
-	shown,
-	final,
-	projectUid,
-	project,
-	issueRef,
-}: {
-	shown: Shown;
-	final: boolean;
-	projectUid: string;
-	/** The project's ref in URLs. */
-	project: string;
-	/** The issue as the URL names it: the key its read is cached under. */
-	issueRef: string;
-}): ReactElement {
-	const full = shown.kind === "full" ? shown.issue : null;
-	const criteria = useMemo(
-		() => (full === null ? null : bodyCriteria(full.criteria, full.body_line)),
-		[full],
-	);
-	const { ticking, notice, dismiss } = useTicking(
-		projectUid,
-		issueRef,
-		full?.revision == null ? null : full.body_line,
-	);
-	const issueRefs = useIssueRefs(full?.body ?? "", projectUid);
-	// A review is a write (ADR 0026): an archived project's issues are read, never written (ADR 0013).
-	const listed = useQuery(projectsQuery).data?.projects.find(
-		(project) => project.uid === projectUid,
-	);
-	const writable = (listed === undefined || !isArchived(listed)) && full !== null && full.valid;
-	// A request's answer or withdrawal also needs a project ShipFR writes (as the inbox): not a read-only one.
-	const requestsWritable = writable && listed?.state === "ok";
-	// A cancel or retry (ADR 0030): the palette's check, and what a retry waits on in the issue.
-	const states = useStates();
-	const controlsWrite = controlsWritable(listed, full?.valid === true);
-	const gate: IssueGate | null =
-		full === null || shown.kind !== "full"
-			? null
-			: {
-					category: states.find((state) => state.slug === full.status)?.category ?? null,
-					blocked: full.blocked,
-					claim: shown.claim,
-				};
-	// An issue body's images resolve against the project root (SHIP-305.3).
-	const images = useMemo((): ImageSource => ({ projectUid }), [projectUid]);
-	return (
-		<>
-			<Problems diagnostics={shown.issue.diagnostics} />
-			{notice === null ? null : (
-				<div
-					role="status"
-					data-tick-notice={notice.kind}
-					className="flex items-start gap-2 rounded-sm border px-3 py-2 text-sm animate-in fade-in [animation-duration:150ms]"
-				>
-					<AlertTriangle
-						className={cn(
-							"mt-0.5 size-4 shrink-0",
-							notice.kind === "failed" ? "text-destructive" : "text-muted-foreground",
-						)}
-						strokeWidth={1.5}
-						aria-hidden="true"
-					/>
-					<span className="min-w-0 flex-1">{notice.message}</span>
-					<button
-						type="button"
-						onClick={dismiss}
-						aria-label="Dismiss"
-						className="rounded-sm text-muted-foreground hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 focus-visible:outline-solid"
-					>
-						<X className="size-4" strokeWidth={1.5} aria-hidden="true" />
-					</button>
-				</div>
-			)}
-			{shown.kind === "summary" && final ? (
-				<p className="text-muted-foreground">
-					The body shows here once the file has an ID and its frontmatter reads.
-				</p>
-			) : shown.kind === "summary" ? (
-				<div className="flex flex-col gap-2" aria-hidden="true">
-					<span className="h-3 w-3/4 rounded-sm bg-muted" />
-					<span className="h-3 w-1/2 rounded-sm bg-muted" />
-				</div>
-			) : shown.issue.body === null ? (
-				<p className="text-muted-foreground">The body can't be read until the file is fixed.</p>
-			) : shown.issue.body.trim() === "" ? (
-				<p className="text-muted-foreground">No description.</p>
-			) : (
-				<Markdown
-					text={shown.issue.body}
-					criteria={criteria}
-					issueRefs={issueRefs}
-					images={images}
-					{...(ticking === undefined ? {} : { ticking })}
-				/>
-			)}
-			{shown.kind === "full" ? (
-				<AgentWork
-					projectUid={projectUid}
-					project={project}
-					issueRef={issueRef}
-					writable={controlsWrite}
-					issue={gate}
-				/>
-			) : null}
-			{shown.kind === "full" ? (
-				<IssueRequests projectUid={projectUid} issueRef={issueRef} writable={requestsWritable} />
-			) : null}
-			{shown.kind === "full" && shown.children.length > 0 ? (
-				<SubIssues issues={shown.children} progress={shown.childrenProgress} project={project} />
-			) : null}
-			{shown.kind === "full" &&
-			full?.plan !== undefined &&
-			(shown.reviews !== null || shown.reviewsUnreadable !== undefined) ? (
-				<IssuePlanReview
-					projectUid={projectUid}
-					issueRef={issueRef}
-					plan={full.plan}
-					reviews={shown.reviews ?? { state: "no_plan", reviews: [] }}
-					unreadable={shown.reviewsUnreadable}
-					writable={writable}
-				/>
-			) : null}
-			{/* Evidence (ADR 0026) when the issue has acceptance criteria or records, or they can't be read. */}
-			{shown.kind === "full" &&
-			((shown.evidence !== null &&
-				(shown.evidence.criteria.length > 0 || shown.evidence.records.length > 0)) ||
-				shown.evidenceUnreadable !== undefined) ? (
-				<IssueEvidencePanel
-					projectUid={projectUid}
-					issueRef={issueRef}
-					evidence={shown.evidence ?? { criteria: [], records: [] }}
-					plan={full?.plan?.revision ?? null}
-					unreadable={shown.evidenceUnreadable}
-					writable={writable}
-				/>
-			) : null}
-			{shown.kind === "full" && shown.gitLinks !== null ? (
-				<IssueGitLinks
-					projectUid={projectUid}
-					issueRef={issueRef}
-					issueId={shown.issue.id ?? issueRef}
-					links={shown.gitLinks}
-					writable={writable}
-				/>
-			) : null}
-			{shown.kind === "full" && shown.comments !== null ? (
-				<IssueComments
-					projectUid={projectUid}
-					issueRef={issueRef}
-					issueId={shown.issue.id}
-					comments={shown.comments}
-					unreadable={shown.commentsUnreadable}
-				/>
-			) : null}
-		</>
-	);
-}
-
-/**
- * The issue's children (ADR 0017), under its body as Linear shows sub-issues: how many are done, then each with its
- * state's icon, ID and title, opening it, and its state's label. A child is derived from its own `parent_uid`.
- */
-function SubIssues({
-	issues,
-	progress,
-	project,
-}: {
-	issues: readonly Blocker[];
-	progress: ChildrenProgress | null;
-	project: string;
-}): ReactElement {
-	const states = useStates();
-	return (
-		<section aria-labelledby="sub-issues" data-sub-issues="" className="mt-4 flex flex-col gap-1">
-			<h2 id="sub-issues" className="flex h-8 items-center gap-2 border-b font-medium text-sm">
-				Sub-issues
-				{progress === null || progress.total === 0 ? null : (
-					<Progress
-						checked={progress.done}
-						total={progress.total}
-						label={`${progress.done} of ${progress.total} done`}
-					/>
-				)}
-			</h2>
-			<ul className="flex flex-col">
-				{issues.map((child) => (
-					<li key={child.uid} data-sub-issue={child.id ?? child.uid}>
-						{child.resolved && child.id !== null ? (
-							<Link
-								to="/projects/$ref/issues/$issue"
-								search
-								params={{ ref: project, issue: child.id }}
-								className="grid h-9 grid-cols-[16px_auto_minmax(0,1fr)_auto] items-center gap-x-3 rounded-sm px-2 text-sm transition-colors duration-100 ease-out hover:bg-muted/70"
-							>
-								<StatusIcon status={child.status} />
-								<span className="font-mono text-[13px] text-muted-foreground">{child.id}</span>
-								<span className={cn("truncate", child.title === null && "text-muted-foreground")}>
-									{child.title ?? "Untitled"}
-								</span>
-								<span className="text-muted-foreground text-xs">
-									{child.status === null ? "No status" : statusLabel(child.status, states)}
-								</span>
-							</Link>
-						) : (
-							<span className="flex h-9 items-center px-2 text-muted-foreground" title={child.uid}>
-								Not in this project
-							</span>
-						)}
-					</li>
-				))}
-			</ul>
-		</section>
 	);
 }
 

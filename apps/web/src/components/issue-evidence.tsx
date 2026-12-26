@@ -24,6 +24,11 @@ const REASON_LABEL: Readonly<Record<EvidenceStaleReason, string>> = {
 	reopened: "the issue was reopened",
 };
 
+/** The place of a criterion's evidence on the page. */
+export function evidenceAnchor(criterion: string): string {
+	return `evidence-${criterion}`;
+}
+
 const FIELD =
 	"rounded-sm border border-field bg-background px-2 text-sm focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 focus-visible:outline-solid";
 
@@ -57,15 +62,18 @@ export function IssueEvidencePanel({
 	const passed = live.filter((criterion) => criterion.current?.outcome === "passed").length;
 	const [observing, setObserving] = useState(false);
 	return (
-		<section aria-labelledby="evidence" data-evidence="" className="mt-4 flex flex-col gap-2">
-			<h2 id="evidence" className="flex h-8 items-center gap-2 border-b font-medium text-sm">
-				Evidence
-				{live.length === 0 ? null : (
-					<span data-evidence-summary="" className="font-normal text-muted-foreground">
-						{passed} of {live.length} passed
-					</span>
-				)}
-			</h2>
+		<section
+			id="evidence"
+			tabIndex={-1}
+			aria-label="Evidence"
+			data-evidence=""
+			className="flex scroll-mt-4 flex-col gap-2 outline-none"
+		>
+			{live.length === 0 ? null : (
+				<p data-evidence-summary="" className="text-muted-foreground text-xs">
+					{passed} of {live.length} passed
+				</p>
+			)}
 			{unreadable === undefined ? null : <Notice>The evidence can't be read: {unreadable}</Notice>}
 			{criteria.length === 0 ? (
 				<p className="py-1 text-muted-foreground text-sm">
@@ -114,9 +122,11 @@ function CriterionRow({ criterion }: { criterion: CriterionEvidence }): ReactEle
 	const { current } = criterion;
 	return (
 		<li
+			id={evidenceAnchor(criterion.id)}
+			tabIndex={-1}
 			data-evidence-criterion={criterion.id}
 			data-evidence-current={current?.id ?? ""}
-			className="flex flex-col gap-1 border-b py-2 text-sm last:border-b-0"
+			className="flex scroll-mt-4 flex-col outline-none focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid gap-1 border-b py-2 text-sm last:border-b-0"
 		>
 			<span className="flex flex-wrap items-baseline gap-x-2">
 				<span className="font-mono text-[12px] text-muted-foreground">{criterion.id}</span>

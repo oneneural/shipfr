@@ -2,6 +2,7 @@ import type { IssueSummary } from "@shipfr/contracts";
 import { Link } from "@tanstack/react-router";
 import { type ReactElement, useEffect, useRef } from "react";
 import { EditableTitle } from "../components/edit-fields.tsx";
+import { IssueBody } from "../components/issue-body.tsx";
 import { OpenInButton } from "../components/open-in-button.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
@@ -11,7 +12,6 @@ import { type IssueScope, SCOPE_LABEL, SCOPE_LIST, VIEW_LIST } from "../view.ts"
 import {
 	FieldExtras,
 	goneText,
-	IssueBody,
 	IssueStates,
 	Properties,
 	useEditing,

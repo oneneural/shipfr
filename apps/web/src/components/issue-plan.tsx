@@ -144,9 +144,13 @@ export function IssuePlanReview({
 			aria-labelledby="plan-review"
 			data-plan-review=""
 			data-plan-state={reviews.state}
-			className="mt-4 flex flex-col gap-2"
+			className="flex flex-col gap-2"
 		>
-			<h2 id="plan-review" className="flex h-8 items-center gap-2 border-b font-medium text-sm">
+			<h3
+				id="plan-review"
+				tabIndex={-1}
+				className="flex h-8 scroll-mt-4 items-center gap-2 border-b font-medium text-sm outline-none"
+			>
 				Plan review
 				<span data-plan-state-label="" className={cn("font-normal", STATE_CLASS[reviews.state])}>
 					{PLAN_STATE_LABEL[reviews.state]}
@@ -159,7 +163,7 @@ export function IssuePlanReview({
 						{short(plan.revision)}
 					</span>
 				)}
-			</h2>
+			</h3>
 			{unreadable === undefined ? null : <Notice>The reviews can't be read: {unreadable}</Notice>}
 			{reviews.state === "stale" ? (
 				<p className="text-sm text-status-progress">

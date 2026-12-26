@@ -1304,7 +1304,7 @@ function CriterionItem({
 				"relative flex items-baseline gap-2 pl-6 [&>p]:my-0",
 				// A row of its own, its mark at the end; under 560 px the mark goes under the text.
 				mark !== undefined &&
-					"border-b border-border/60 py-1.5 leading-6 @max-[560px]:flex-wrap [&>span:first-child]:top-[11px]",
+					"border-b border-border/60 py-1.5 leading-6 [&>span:first-child]:top-[11px]",
 			)}
 		>
 			<TaskBox
@@ -1323,18 +1323,22 @@ function CriterionItem({
 			<span
 				className={cn(
 					"min-w-0",
-					mark !== undefined && "flex-1",
-					item.removed && "text-muted-foreground",
+					mark !== undefined &&
+						"flex flex-1 flex-col items-start @min-[560px]:flex-row @min-[560px]:items-baseline @min-[560px]:gap-2",
 				)}
 			>
-				{rest}
+				<span
+					className={cn("min-w-0 @min-[560px]:flex-1", item.removed && "text-muted-foreground")}
+				>
+					{rest}
+				</span>
+				{mark?.(item)}
 			</span>
 			{item.removed ? (
 				<span className="shrink-0 rounded-sm border px-1 text-muted-foreground text-xs leading-4">
 					Removed
 				</span>
 			) : null}
-			{mark?.(item)}
 		</li>
 	);
 }

@@ -47,15 +47,20 @@ export function IssueComments({
 	const hidden = earlierCount(comments, all);
 	useCommentTarget(shown, hidden, setWantsEarlier);
 	return (
-		<section aria-labelledby="comments" data-comments="" className="mt-4 flex flex-col gap-1">
-			<h2 id="comments" className="flex h-8 items-center gap-2 border-b font-medium text-sm">
-				Comments
+		<section aria-labelledby="comments" data-comments="" className="flex flex-col gap-1">
+			<div className="flex min-h-7 items-center gap-2">
+				<h2 id="comments" className="scroll-mt-4 font-semibold text-[13px] leading-5">
+					Comments
+				</h2>
 				{comments.total === 0 ? null : (
-					<span data-comments-count="" className="font-normal text-muted-foreground">
+					<span
+						data-comments-count=""
+						className="font-mono text-muted-foreground text-xs tabular-nums"
+					>
 						{comments.total}
 					</span>
 				)}
-			</h2>
+			</div>
 			{unreadable !== undefined ? (
 				<Notice data="folder">The comments can't be read: {unreadable}</Notice>
 			) : comments.total === 0 ? (
@@ -92,7 +97,7 @@ export function IssueComments({
 							) : null}
 						</div>
 					)}
-					<ol className="flex flex-col divide-y">
+					<ol className="flex flex-col divide-y divide-border/60">
 						{shown.map((comment) => (
 							<Comment key={comment.file} comment={comment} projectUid={projectUid} />
 						))}
@@ -141,11 +146,11 @@ function Comment({
 		<li
 			id={commentAnchor(comment.id)}
 			data-comment={comment.id}
-			className="flex scroll-mt-4 flex-col gap-2 py-3"
+			className="flex scroll-mt-4 flex-col gap-1 py-3"
 		>
 			<div className="flex items-baseline justify-between gap-3 text-sm">
 				<p className="min-w-0 truncate">
-					<span data-comment-author="" className="font-medium">
+					<span data-comment-author="" className="font-semibold">
 						{commentAuthor(comment)}
 					</span>
 					{via === null ? null : (
@@ -166,7 +171,7 @@ function Comment({
 						dateTime={at}
 						title={fullTime(at)}
 						data-comment-time=""
-						className="shrink-0 font-mono text-muted-foreground text-xs"
+						className="shrink-0 text-muted-foreground text-xs tabular-nums"
 					>
 						{shortTime(at)}
 					</time>

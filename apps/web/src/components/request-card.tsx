@@ -27,10 +27,13 @@ import {
 } from "../inbox.ts";
 import { fullTime, relativeTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
+import { useStable } from "../lib/hooks.ts";
+import { useShortcuts } from "../shortcuts.ts";
 import { projectRef } from "../state.ts";
 import { everywhere, holdUnsaved, typedIn } from "../unsaved.ts";
 import { CodedText, Hint } from "./hint.tsx";
 import { Button } from "./ui/button.tsx";
+import { Kbd } from "./ui/kbd.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "./ui/menu.tsx";
 
 const FIELD =
@@ -77,7 +80,10 @@ export function RequestCard({
 	now,
 	writable,
 	showIssue,
+	numbered = false,
 	onRefused,
+	onHeld,
+	onSent,
 }: {
 	project: ProjectListItem;
 	request: RequestView;
@@ -92,6 +98,12 @@ export function RequestCard({
 	 * why the answer wasn't recorded.
 	 */
 	onRefused?: (message: string) => void;
+	/** Whether the keys 1 to 9 choose its options while it is on screen (SHIP-433.2): one card in a view at most. */
+	numbered?: boolean;
+	/** Told whether something chosen or typed waits to be sent, so its list can say when that came to nothing. */
+	onHeld?: (held: boolean) => void;
+	/** Told when what was sent from here landed: the card then leaves its list. */
+	onSent?: (said: string) => void;
 }): ReactElement {
 	const queryClient = useQueryClient();
 	const [step, setStep] = useState<Step>({ kind: "idle" });
@@ -181,6 +193,8 @@ export function RequestCard({
 			if (refused.lost) onRefused?.(refused.text);
 			return;
 		}
+		onHeld?.(false);
+		onSent?.(outcome.value.request.state === "withdrawn" ? "Withdrawn" : "Answered");
 		subject.release();
 		setStep({ kind: "idle" });
 		draftsOf.delete(draftKey);
@@ -208,13 +222,49 @@ export function RequestCard({
 		});
 	};
 
-	const choose = (option: string): void => {
+	const choose = (option: string, focusSend = true): void => {
+		if (sending) return;
 		subject.hold();
 		setStep({ kind: "chosen", option });
 		setProblem(null);
 		// Send takes the focus, so Enter confirms the choice.
-		requestAnimationFrame(() => send.current?.focus());
+		if (focusSend) requestAnimationFrame(() => send.current?.focus());
 	};
+	const drop = (): void => {
+		const option = step.kind === "chosen" ? step.option : null;
+		const inside = card.current?.contains(document.activeElement) === true;
+		subject.release();
+		setStep({ kind: "idle" });
+		setProblem(null);
+		if (!inside || option === null) return;
+		// Send goes with the choice: focus returns to what was chosen.
+		requestAnimationFrame(() => {
+			if (document.activeElement !== document.body) return;
+			card.current
+				?.querySelector<HTMLElement>(`[data-request-option="${CSS.escape(option)}"]`)
+				?.focus({ preventScroll: true });
+		});
+	};
+	useShortcuts({
+		"question.choose": (event) => {
+			const element = card.current;
+			const option = request.options[Number(event.key) - 1];
+			if (!numbered || !answerable || request.kind !== "decision" || element === null) return false;
+			if (option === undefined || !onScreen(element)) return false;
+			// A key only chooses. Beside the list, focus stays where it is unless it is in the pane: Enter there opens a
+			// row, and must never send what a mistaken digit chose.
+			const view = element.closest("[data-open-issue]");
+			choose(
+				option.key,
+				view?.matches("[data-issue-page]") === true ||
+					view?.contains(document.activeElement) === true,
+			);
+			return true;
+		},
+	});
+	const holding = step.kind !== "idle" || answer.trim() !== "";
+	const tellHeld = useStable((held: boolean) => onHeld?.(held));
+	useEffect(() => tellHeld(holding), [holding, tellHeld]);
 
 	const cancelOnEscape = (event: KeyboardEvent): void => {
 		if (event.key !== "Escape") return;
@@ -227,17 +277,19 @@ export function RequestCard({
 		}
 		event.stopPropagation();
 		if (step.kind === "withdrawing") setReason("");
-		subject.release();
-		setStep({ kind: "idle" });
-		setProblem(null);
+		drop();
 	};
 
 	const chosen = step.kind === "chosen" ? step.option : null;
+	const chosenLabel = request.options.find((option) => option.key === chosen)?.label ?? chosen;
+	/** On the issue's own page, waiting: a card under the title (SHIP-433.2). */
+	const asks = pending && !showIssue;
+	const indent = asks ? "" : "ml-7";
 	const Icon = request.kind === "decision" ? ListChecks : CircleHelp;
 	const time = pending ? request.created_at : (request.resolution?.created_at ?? null);
 
 	return (
-		<li className="border-b border-border/60 last:border-b-0">
+		<li className={cn(!asks && "border-b border-border/60 last:border-b-0")}>
 			<article
 				aria-labelledby={titleId}
 				data-request={request.id}
@@ -253,16 +305,56 @@ export function RequestCard({
 				}}
 				onKeyDown={cancelOnEscape}
 				// The inbox's rows reach the page's edges; the issue page's sit in its column.
-				className={cn("flex flex-col gap-2 py-3 text-sm outline-none", showIssue && "px-6")}
+				className={cn(
+					"flex flex-col gap-2 text-sm outline-none",
+					asks ? "rounded-md border border-status-progress bg-card px-4 py-3.5" : "py-3",
+					showIssue && "px-6",
+				)}
 			>
 				<div className="flex items-start gap-3">
-					<Icon
-						className="mt-0.5 size-4 shrink-0 text-muted-foreground"
-						strokeWidth={1.5}
-						aria-hidden="true"
-					/>
+					{asks ? null : (
+						<Icon
+							className="mt-0.5 size-4 shrink-0 text-muted-foreground"
+							strokeWidth={1.5}
+							aria-hidden="true"
+						/>
+					)}
 					<div className="flex min-w-0 flex-1 flex-col gap-1">
-						<p className="text-muted-foreground text-xs">
+						{asks ? (
+							<p
+								data-request-meta=""
+								className="flex min-h-7 flex-wrap items-center gap-x-1.5 text-muted-foreground text-xs"
+							>
+								<AlertTriangle
+									className="mr-0.5 size-3.5 shrink-0 text-status-progress"
+									strokeWidth={1.5}
+									aria-hidden="true"
+								/>
+								<span className="font-semibold text-foreground">
+									<span data-request-asker="">{askedBy(request)}</span> waits for you
+								</span>
+								<span>
+									{time === null ? null : (
+										<time dateTime={time} title={fullTime(time)}>
+											{relativeTime(time, now)}
+										</time>
+									)}
+									{request.to === null ? null : (
+										<>
+											{time === null ? "" : ", "}
+											<span data-request-to="">for {request.to}</span>
+										</>
+									)}
+								</span>
+								{execution === null ? null : (
+									<>
+										<span aria-hidden="true">·</span>
+										<span data-request-execution={execution}>{EXECUTION_LABEL[execution]}</span>
+									</>
+								)}
+							</p>
+						) : null}
+						<p className={cn("text-muted-foreground text-xs", asks && "sr-only")}>
 							{request.kind === "decision"
 								? "Decision"
 								: request.kind === "question"
@@ -274,60 +366,66 @@ export function RequestCard({
 								</span>
 							)}
 						</p>
-						<h3 id={titleId} className="font-medium">
+						<h3 id={titleId} className={asks ? "font-semibold" : "font-medium"}>
 							{request.title ?? request.id}
 						</h3>
 						{request.body === null || request.body.trim() === "" ? null : (
 							<p
 								data-request-preview=""
-								className="line-clamp-2 text-muted-foreground"
-								title={request.body}
+								// The issue's own page has the whole question; the inbox its first lines.
+								className={cn(
+									"text-muted-foreground",
+									showIssue ? "line-clamp-2" : "whitespace-pre-wrap break-words",
+								)}
+								title={showIssue ? request.body : undefined}
 							>
-								{preview(request.body)}
+								{showIssue ? preview(request.body) : request.body.trim()}
 							</p>
 						)}
-						<p
-							data-request-meta=""
-							className="flex flex-wrap items-center gap-x-1.5 text-muted-foreground text-xs"
-						>
-							{showIssue ? (
-								<>
-									<Link
-										to="/projects/$ref/issues/$issue"
-										params={{
-											ref: projectRef(project),
-											issue: request.issue.id ?? request.issue.uid ?? "",
-										}}
-										data-request-issue=""
-										className="rounded-sm font-mono text-foreground/85 hover:underline focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid"
-									>
-										{project.key ?? project.name} / {request.issue.id ?? request.issue.uid}
-									</Link>
-									<span aria-hidden="true">·</span>
-								</>
-							) : null}
-							<span data-request-asker="">{askedBy(request)}</span>
-							{time === null ? null : (
-								<>
-									<span aria-hidden="true">·</span>
-									<time dateTime={time} title={fullTime(time)}>
-										{relativeTime(time, now)}
-									</time>
-								</>
-							)}
-							{request.to === null ? null : (
-								<>
-									<span aria-hidden="true">·</span>
-									<span data-request-to="">for {request.to}</span>
-								</>
-							)}
-							{execution === null ? null : (
-								<>
-									<span aria-hidden="true">·</span>
-									<span data-request-execution={execution}>{EXECUTION_LABEL[execution]}</span>
-								</>
-							)}
-						</p>
+						{asks ? null : (
+							<p
+								data-request-meta=""
+								className="flex flex-wrap items-center gap-x-1.5 text-muted-foreground text-xs"
+							>
+								{showIssue ? (
+									<>
+										<Link
+											to="/projects/$ref/issues/$issue"
+											params={{
+												ref: projectRef(project),
+												issue: request.issue.id ?? request.issue.uid ?? "",
+											}}
+											data-request-issue=""
+											className="rounded-sm font-mono text-foreground/85 hover:underline focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid"
+										>
+											{project.key ?? project.name} / {request.issue.id ?? request.issue.uid}
+										</Link>
+										<span aria-hidden="true">·</span>
+									</>
+								) : null}
+								<span data-request-asker="">{askedBy(request)}</span>
+								{time === null ? null : (
+									<>
+										<span aria-hidden="true">·</span>
+										<time dateTime={time} title={fullTime(time)}>
+											{relativeTime(time, now)}
+										</time>
+									</>
+								)}
+								{request.to === null ? null : (
+									<>
+										<span aria-hidden="true">·</span>
+										<span data-request-to="">for {request.to}</span>
+									</>
+								)}
+								{execution === null ? null : (
+									<>
+										<span aria-hidden="true">·</span>
+										<span data-request-execution={execution}>{EXECUTION_LABEL[execution]}</span>
+									</>
+								)}
+							</p>
+						)}
 					</div>
 					{answerable ? (
 						<Menu>
@@ -356,14 +454,14 @@ export function RequestCard({
 				</div>
 				{pending ? null : <Resolution request={request} now={now} />}
 				{pending && !request.valid ? (
-					<p className="pl-7 text-muted-foreground text-xs">
+					<p className={cn("text-muted-foreground text-xs", indent)}>
 						This request can't be answered until its file is fixed ({request.file}).
 					</p>
 				) : null}
 				{answerable && step.kind === "withdrawing" ? (
 					<form
 						data-request-withdrawing=""
-						className="ml-7 flex flex-wrap items-end gap-2"
+						className={cn("flex flex-wrap items-end gap-2", indent)}
 						onSubmit={(event) => {
 							event.preventDefault();
 							sendWithdraw();
@@ -397,10 +495,14 @@ export function RequestCard({
 						</Button>
 					</form>
 				) : answerable && request.kind === "decision" ? (
-					<div className="ml-7 flex flex-wrap items-center gap-2">
+					<div className={cn("flex flex-wrap items-center gap-2", indent)}>
+						{chosen === null ? null : <EscapeDrops onEscape={drop} />}
+						<span role="status" className="sr-only">
+							{chosen === null ? "" : `${chosenLabel} chosen, not sent yet`}
+						</span>
 						<fieldset className="flex flex-wrap gap-2">
 							<legend className="sr-only">Options</legend>
-							{request.options.map((option) => (
+							{request.options.map((option, index) => (
 								<Button
 									key={option.key}
 									size="sm"
@@ -412,6 +514,7 @@ export function RequestCard({
 									onClick={() => choose(option.key)}
 								>
 									{option.label}
+									{numbered && index < 9 ? <Kbd aria-hidden="true">{index + 1}</Kbd> : null}
 								</Button>
 							))}
 						</fieldset>
@@ -424,17 +527,9 @@ export function RequestCard({
 									disabled={sending}
 									onClick={() => sendAnswer(chosen)}
 								>
-									Send
+									Send: {chosenLabel}
 								</Button>
-								<Button
-									size="sm"
-									variant="ghost"
-									onClick={() => {
-										subject.release();
-										setStep({ kind: "idle" });
-										setProblem(null);
-									}}
-								>
+								<Button size="sm" variant="ghost" onClick={drop}>
 									Cancel
 								</Button>
 							</>
@@ -442,7 +537,7 @@ export function RequestCard({
 					</div>
 				) : answerable && request.kind === "question" ? (
 					<form
-						className="ml-7 flex items-end gap-2"
+						className={cn("flex items-end gap-2", indent)}
 						onSubmit={(event) => {
 							event.preventDefault();
 							if (answer.trim() !== "") sendAnswer(null);
@@ -484,7 +579,7 @@ export function RequestCard({
 					<div
 						role="alert"
 						data-request-problem=""
-						className="ml-7 flex items-start gap-2 rounded-sm border px-3 py-2"
+						className={cn("flex items-start gap-2 rounded-sm border px-3 py-2", indent)}
 					>
 						<AlertTriangle
 							className="mt-0.5 size-4 shrink-0 text-destructive"
@@ -502,6 +597,31 @@ export function RequestCard({
 			</article>
 		</li>
 	);
+}
+
+/** While an option is chosen, Escape drops it first, wherever focus is; only the next one leaves the page or pane. */
+function EscapeDrops({ onEscape }: { onEscape: () => void }): null {
+	useShortcuts({
+		"list.close": () => {
+			onEscape();
+			return true;
+		},
+	});
+	return null;
+}
+
+/** Whether any of an element is in view: in the window, and in each box around it that scrolls. */
+function onScreen(element: HTMLElement): boolean {
+	const own = element.getBoundingClientRect();
+	let top = Math.max(own.top, 0);
+	let bottom = Math.min(own.bottom, window.innerHeight);
+	for (let box = element.parentElement; box !== null; box = box.parentElement) {
+		if (getComputedStyle(box).overflowY === "visible") continue;
+		const around = box.getBoundingClientRect();
+		top = Math.max(top, around.top);
+		bottom = Math.min(bottom, around.bottom);
+	}
+	return bottom > top;
 }
 
 /** Who answered or withdrew it, how and when, and the answer, the chosen option or the reason. */

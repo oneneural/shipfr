@@ -120,6 +120,13 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
 	{ id: "issue.assignee", title: "Change assignee", group: "issue", keys: [[["A"]]] },
 	// Its choice is on the Settings screen; without one, or when there is something to choose first, the menu opens.
 	{ id: "issue.open-default", title: "Open in your default tool", group: "issue", keys: [[["O"]]] },
+	// A key only chooses; Send, which names the choice, sends it (SHIP-433.2).
+	{
+		id: "question.choose",
+		title: "Choose an answer to the question on screen",
+		group: "issue",
+		keys: ["1", "2", "3", "4", "5", "6", "7", "8", "9"].map((key) => [[key]]),
+	},
 	{
 		id: "list.down",
 		title: "Next issue",

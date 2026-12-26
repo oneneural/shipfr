@@ -46,17 +46,17 @@ export function AgentWork({
 		<section
 			aria-labelledby="agent-work"
 			data-agent-work={execution.state}
-			className="flex flex-col gap-2 border-t pt-4 text-sm"
+			className="flex flex-col gap-2 text-sm"
 		>
-			<div className="flex items-baseline gap-2">
-				<h2 id="agent-work" className="font-medium">
+			<div className="flex min-h-7 items-center gap-2 border-b border-border/60">
+				<h2 id="agent-work" className="scroll-mt-4 font-semibold text-[13px] leading-5">
 					Agent work
 				</h2>
 				<Link
 					to="/projects/$ref/executions/$execution"
 					params={{ ref: project, execution: execution.id }}
 					data-agent-work-record=""
-					className="ml-auto rounded-sm text-muted-foreground text-xs underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid"
+					className="ml-auto rounded-sm text-muted-foreground text-xs underline underline-offset-4 outline-none hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid"
 				>
 					Full record <span className="font-mono">{execution.id}</span>
 				</Link>

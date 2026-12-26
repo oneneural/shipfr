@@ -80,6 +80,7 @@ export function IssueGitLinks({
 	issueId,
 	links,
 	writable,
+	onFirst,
 }: {
 	projectUid: string;
 	/** The issue as the URL names it: the key its reads are cached under. */
@@ -88,6 +89,8 @@ export function IssueGitLinks({
 	links: Links;
 	/** Whether the page may write (an archived project's issues are only read). */
 	writable: boolean;
+	/** Told when the issue got its first link, which then has a line among its records. */
+	onFirst?: () => void;
 }): ReactElement | null {
 	const queryClient = useQueryClient();
 	const [asking, setAsking] = useState<Asking>(null);
@@ -114,7 +117,9 @@ export function IssueGitLinks({
 				: null,
 	);
 
-	if (links.records === 0 && links.derived.length === 0 && !writable) return null;
+	/** Nothing to show yet: only the way to add a link. */
+	const empty = links.records === 0 && links.derived.length === 0 && links.invalid.length === 0;
+	if (empty && !writable) return null;
 
 	const close = (): void => {
 		setAsking(null);
@@ -165,6 +170,7 @@ export function IssueGitLinks({
 		close();
 		setNotice(changeNotice(outcome.value.change));
 		if (wasAdding) addRef.current?.focus();
+		if (empty) onFirst?.();
 	};
 
 	const problemView =
@@ -175,17 +181,16 @@ export function IssueGitLinks({
 		);
 
 	return (
-		<section aria-labelledby="git-links" data-git-links="" className="mt-4 flex flex-col gap-1">
-			<h2 id="git-links" className="flex h-8 items-center gap-2 border-b font-medium text-sm">
-				Git links
-				<span className="font-normal text-muted-foreground tabular-nums">
-					{links.current.length}
-				</span>
-				<span className="font-normal text-[12px] text-muted-foreground">({NOT_PROOF})</span>
-			</h2>
-			{links.current.length === 0 && links.invalid.length === 0 ? (
+		<section
+			{...(empty ? {} : { id: "git-links", tabIndex: -1 })}
+			aria-label="Git links"
+			data-git-links=""
+			className="flex scroll-mt-4 flex-col gap-1 outline-none"
+		>
+			{empty ? null : <p className="text-muted-foreground text-xs">{NOT_PROOF}</p>}
+			{empty ? null : links.current.length === 0 && links.invalid.length === 0 ? (
 				<p className="py-1 text-muted-foreground text-sm">
-					{links.records === 0 ? "No Git links yet." : "No current Git links."}
+					{links.records === 0 ? "No Git links recorded yet." : "No current Git links."}
 				</p>
 			) : (
 				<ul data-git-link-list="" className="flex flex-col">
