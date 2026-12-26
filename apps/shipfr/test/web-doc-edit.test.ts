@@ -97,16 +97,16 @@ describe.skipIf(browser === null)("editing a document's source in the browser (S
 
 			// Escape with unsaved text asks first; Keep editing keeps it.
 			await page.keyboard.press("Escape");
-			await page.waitForSelector("[data-doc-discard]");
-			await page.click("[data-doc-keep-editing]");
-			await shows(page, `document.querySelector("[data-doc-discard]") === null`);
+			await page.waitForSelector("[data-unsaved-leave]");
+			await page.click("[data-unsaved-stay]");
+			await shows(page, `document.querySelector("[data-unsaved-leave]") === null`);
 			expect(await js(page, editorText)).toBe(`${shown}${line}\n`);
 
 			// So does a link out of the page: the tree's other document.
 			await page.click('[data-doc="docs/other.md"]');
-			await page.waitForSelector("[data-doc-discard]");
-			await page.click("[data-doc-keep-editing]");
-			await shows(page, `document.querySelector("[data-doc-discard]") === null`);
+			await page.waitForSelector("[data-unsaved-leave]");
+			await page.click("[data-unsaved-stay]");
+			await shows(page, `document.querySelector("[data-unsaved-leave]") === null`);
 			expect(await js(page, `location.pathname`)).toBe("/projects/ATL/docs/docs/guide.md");
 
 			// Mod+S saves: the file holds exactly what was typed, with its BOM and CRLF kept.
@@ -130,8 +130,8 @@ describe.skipIf(browser === null)("editing a document's source in the browser (S
 			await page.keyboard.press("ControlOrMeta+End");
 			await page.keyboard.type("Never saved.");
 			await page.click("[data-doc-cancel]");
-			await page.waitForSelector("[data-doc-discard]");
-			await page.click("[data-doc-discard-confirm]");
+			await page.waitForSelector("[data-unsaved-leave]");
+			await page.click("[data-unsaved-drop]");
 			await page.waitForSelector("[data-doc-body] h1");
 			expect(readFileSync(guide, "utf8")).toBe(expected);
 

@@ -5,8 +5,10 @@ import { AlertTriangle } from "lucide-react";
 import { type ReactElement, useRef, useState } from "react";
 import { docLinksQuery, NO_FOLDER, service } from "../api.ts";
 import { newKey, unreachableText } from "../edits.ts";
+import { keepsListMounted } from "../issue-view.ts";
 import { beginSave } from "../saves.ts";
 import { statusLabel } from "../statuses.ts";
+import { typedIn, useUnsaved } from "../unsaved.ts";
 import { StatusIcon } from "./status-icon.tsx";
 import { Button } from "./ui/button.tsx";
 import { Kbd } from "./ui/kbd.tsx";
@@ -48,6 +50,13 @@ export function QuickCreate({
 		onClose();
 	};
 	const [title, setTitle] = useState("");
+	/** The row is the list's, which stays under an issue opened from it. */
+	const [staysAt] = useState(() => {
+		const from = window.location.pathname;
+		return (to: string) => keepsListMounted(from, to);
+	});
+	const typed = typedIn("New issue", title);
+	const settle = useUnsaved(typed === null ? null : { ...typed, staysAt });
 	const [busy, setBusy] = useState(false);
 	const [error, setError] = useState<string | null>(null);
 	/** The draft still waiting for an answer: its key and what it asked for. */
@@ -85,6 +94,7 @@ export function QuickCreate({
 			return;
 		}
 		save.saved();
+		settle();
 		const { issue } = outcome.value;
 		await queryClient.invalidateQueries({ queryKey: ["project", projectUid] });
 		// The link report has its own key: a new issue can bring links.

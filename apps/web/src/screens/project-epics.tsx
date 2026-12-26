@@ -49,6 +49,7 @@ import { milestonePercent, milestoneProgressText } from "../milestones.ts";
 import { newEpic } from "../shortcuts.ts";
 import { ApiError, isArchived, projectName, projectRef } from "../state.ts";
 import { StatesContext, viewStates } from "../statuses.ts";
+import { fieldsText, typedIn, useAnyUnsaved, useUnsaved } from "../unsaved.ts";
 
 /** The page's title in the browser while an epic is open, and once it closes. */
 const APP_TITLE = "ShipFR";
@@ -557,6 +558,7 @@ function EpicDue({ epic, edit }: { epic: EpicDetail; edit: EpicEditing }): React
 	const [draft, setDraft] = useState<string | null>(null);
 	const revision = useFormRevision(epic.revision);
 	const id = useId();
+	useUnsaved(draft === (epic.due ?? "") ? null : typedIn("Due date", draft));
 	if (!edit.editable) {
 		return <span className="font-mono text-[13px]">{epic.due ?? "None"}</span>;
 	}
@@ -653,6 +655,7 @@ function EpicBody({
 	const revision = useFormRevision(epic.revision);
 	const body = epic.body ?? "";
 	const lead = leadOf(body);
+	useUnsaved(draft === body.slice(lead.length) ? null : typedIn("Description", draft));
 	if (draft !== null) {
 		const save = async (): Promise<void> => {
 			const text = draft.trim() === "" ? "" : `${lead === "" ? "\n" : lead}${draft.trimEnd()}\n`;
@@ -773,8 +776,13 @@ const INPUT =
  */
 function NewEpicDialog({ project }: { project: ProjectSummary }): ReactElement {
 	const open = newEpic.use() === project.uid;
+	const unsaved = useAnyUnsaved();
 	return (
-		<Dialog.Root open={open} onOpenChange={(next) => newEpic.set(next ? project.uid : null)}>
+		<Dialog.Root
+			open={open}
+			onOpenChange={(next) => newEpic.set(next ? project.uid : null)}
+			disablePointerDismissal={unsaved}
+		>
 			<Dialog.Portal>
 				<Dialog.Backdrop className="fixed inset-0 z-50 bg-black/20 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
 				<Dialog.Popup
@@ -817,6 +825,7 @@ function NewEpicForm({
 	const [due, setDue] = useState("");
 	const [problem, setProblem] = useState<string | null>(null);
 	const [sending, setSending] = useState(false);
+	const settle = useUnsaved(typedIn("New epic", fieldsText({ Title: title, "Due date": due })));
 
 	const submit = async (event: FormEvent): Promise<void> => {
 		event.preventDefault();
@@ -838,6 +847,7 @@ function NewEpicForm({
 			return;
 		}
 		await queryClient.invalidateQueries({ queryKey: ["project", project.uid] });
+		settle();
 		onDone();
 		const created = epicRef(outcome.value.epic);
 		if (created !== null) {

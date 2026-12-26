@@ -59,6 +59,7 @@ import {
 import { newRelease } from "../shortcuts.ts";
 import { ApiError, isArchived, projectName, projectRef } from "../state.ts";
 import { StatesContext, viewStates } from "../statuses.ts";
+import { fieldsText, typedIn, useAnyUnsaved, useUnsaved } from "../unsaved.ts";
 
 /** The page's title in the browser while a release is open, and once it closes. */
 const APP_TITLE = "ShipFR";
@@ -780,6 +781,7 @@ function AddTitle({
 	const revision = useFormRevision(release.revision);
 	/** Whether a save is on its way: Enter then leaving the field saves once. */
 	const saving = useRef(false);
+	const settle = useUnsaved(typedIn("Title", draft));
 	if (draft === null) {
 		return (
 			<Button
@@ -805,10 +807,15 @@ function AddTitle({
 		}
 		if (saving.current) return;
 		saving.current = true;
+		// Leaving the field saves it, so the link that was pressed to leave it isn't asked about.
+		settle();
 		const outcome = await edit.save({ title }, revision.current);
 		saving.current = false;
 		if (outcome?.ok === true) setDraft(null);
-		else if (outcome !== null) revision.refused(outcome.error);
+		else {
+			settle(false);
+			if (outcome !== null) revision.refused(outcome.error);
+		}
 	};
 	return (
 		<input
@@ -897,6 +904,7 @@ function ReleaseDue({
 	const [draft, setDraft] = useState<string | null>(null);
 	const revision = useFormRevision(release.revision);
 	const id = useId();
+	useUnsaved(draft === (release.due ?? "") ? null : typedIn("Due date", draft));
 	if (!edit.editable) {
 		return <span className="font-mono text-[13px]">{release.due ?? "None"}</span>;
 	}
@@ -993,6 +1001,7 @@ function ReleaseBody({
 	const revision = useFormRevision(release.revision);
 	const body = release.body ?? "";
 	const lead = leadOf(body);
+	useUnsaved(draft === body.slice(lead.length) ? null : typedIn("Notes", draft));
 	if (draft !== null) {
 		const save = async (): Promise<void> => {
 			const text = draft.trim() === "" ? "" : `${lead === "" ? "\n" : lead}${draft.trimEnd()}\n`;
@@ -1147,12 +1156,14 @@ function ReleaseDialog({
 	busy?: boolean;
 	children: ReactNode;
 }): ReactElement {
+	const unsaved = useAnyUnsaved();
 	return (
 		<Dialog.Root
 			open={open}
 			onOpenChange={(next) => {
 				if (next || !busy) onOpenChange(next);
 			}}
+			disablePointerDismissal={unsaved}
 		>
 			<Dialog.Portal>
 				<Dialog.Backdrop className="fixed inset-0 z-50 bg-black/20 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0" />
@@ -1316,6 +1327,7 @@ function ShipForm({
 	const [named, setNamed] = useState<readonly ShipRefusalLine[]>([]);
 	const target = moveTo === "" ? (targets[0]?.uid ?? "") : moveTo;
 	const name = releaseName(release);
+	useUnsaved(typedIn(`Commit to ship ${name} from`, commit));
 
 	const submit = async (event: FormEvent): Promise<void> => {
 		event.preventDefault();
@@ -1523,6 +1535,7 @@ function RollbackForm({
 	const revision = useFormRevision(release.revision);
 	const [reason, setReason] = useState("");
 	const [problem, setProblem] = useState<string | null>(null);
+	useUnsaved(typedIn(`Reason to roll back ${releaseName(release)}`, reason));
 
 	const submit = async (event: FormEvent): Promise<void> => {
 		event.preventDefault();
@@ -1632,6 +1645,9 @@ function NewReleaseForm({
 	const [due, setDue] = useState("");
 	const [problem, setProblem] = useState<string | null>(null);
 	const [sending, setSending] = useState(false);
+	const settle = useUnsaved(
+		typedIn("New release", fieldsText({ Version: version, Title: title, "Due date": due })),
+	);
 
 	const submit = async (event: FormEvent): Promise<void> => {
 		event.preventDefault();
@@ -1654,6 +1670,7 @@ function NewReleaseForm({
 			return;
 		}
 		await queryClient.invalidateQueries({ queryKey: ["project", project.uid] });
+		settle();
 		onDone();
 		const created = releaseRef(outcome.value.release);
 		if (created !== null) {

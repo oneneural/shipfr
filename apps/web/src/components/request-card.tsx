@@ -25,6 +25,7 @@ import {
 import { fullTime, relativeTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { projectRef } from "../state.ts";
+import { everywhere, holdUnsaved, typedIn } from "../unsaved.ts";
 import { CodedText, Hint } from "./hint.tsx";
 import { Button } from "./ui/button.tsx";
 import { Menu, MenuContent, MenuItem, MenuTrigger } from "./ui/menu.tsx";
@@ -40,6 +41,19 @@ type Step =
 
 /** Typed answers not yet sent, by project and request, for as long as the page is open. */
 const drafts = new Map<string, string>();
+
+/** A field's text, kept in `drafts` and held as unsaved until it is sent or emptied: no screen change drops it. */
+function useDraft(key: string, what: string): [string, (text: string) => void] {
+	const [text, setText] = useState(() => drafts.get(key) ?? "");
+	const change = (next: string): void => {
+		setText(next);
+		if (next === "") drafts.delete(key);
+		else drafts.set(key, next);
+		const typed = typedIn(what, next);
+		holdUnsaved(key, typed === null ? null : { ...typed, staysAt: everywhere });
+	};
+	return [text, change];
+}
 
 /**
  * One request to a person (ADR 0029), as the inbox and an issue's Requests panel show it: its kind, title and the
@@ -74,14 +88,9 @@ export function RequestCard({
 	const queryClient = useQueryClient();
 	const [step, setStep] = useState<Step>({ kind: "idle" });
 	const draftKey = `${project.uid} ${request.uid ?? request.id}`;
-	const [answer, setAnswerState] = useState(() => drafts.get(draftKey) ?? "");
-	// The draft outlives the card, so closing the pane or leaving the page and coming back keeps what was typed.
-	const setAnswer = (text: string): void => {
-		if (text === "") drafts.delete(draftKey);
-		else drafts.set(draftKey, text);
-		setAnswerState(text);
-	};
-	const [reason, setReason] = useState("");
+	const title = request.title ?? request.id;
+	const [answer, setAnswer] = useDraft(draftKey, `Answer to ${title}`);
+	const [reason, setReason] = useDraft(`${draftKey} withdraw`, `Reason to withdraw ${title}`);
 	const [sending, setSending] = useState(false);
 	const [problem, setProblem] = useState<RequestProblem | null>(null);
 	const send = useRef<HTMLButtonElement>(null);
@@ -164,6 +173,7 @@ export function RequestCard({
 			return;
 		}
 		event.stopPropagation();
+		if (step.kind === "withdrawing") setReason("");
 		setStep({ kind: "idle" });
 		setProblem(null);
 	};
@@ -314,7 +324,10 @@ export function RequestCard({
 							size="sm"
 							variant="ghost"
 							type="button"
-							onClick={() => setStep({ kind: "idle" })}
+							onClick={() => {
+								setReason("");
+								setStep({ kind: "idle" });
+							}}
 						>
 							Cancel
 						</Button>
