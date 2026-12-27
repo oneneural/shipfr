@@ -9,6 +9,7 @@ import {
 } from "@shipfr/contracts";
 import { sharedApiVersion } from "@shipfr/core";
 import type { ServiceFiles, ServiceRecord } from "@shipfr/store";
+import { whyBusy } from "./busy.ts";
 import { createLocalClient } from "./local-client.ts";
 import {
 	fitOf,
@@ -108,6 +109,7 @@ export function mcpApi(deps: McpApiDeps): McpApi {
 				const outcome = await createLocalClient({
 					address: record.address,
 					token,
+					whyNoAnswer: () => whyBusy(deps.files),
 					...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
 				}).checkHealth(input);
 				// It went away before it answered: the check runs here instead, as it would have with none running.
@@ -198,6 +200,7 @@ export function serviceApi(deps: McpApiDeps): McpApi {
 		createLocalClient({
 			address: record.address,
 			token,
+			whyNoAnswer: () => whyBusy(deps.files),
 			...(apiVersion === undefined ? {} : { apiVersion }),
 			...(deps.fetch === undefined ? {} : { fetch: deps.fetch }),
 		});

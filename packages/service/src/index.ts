@@ -52,6 +52,7 @@ export {
 	type RunServiceResult,
 	runService,
 } from "./run.ts";
+export { createStallWatch, type StallWatch, type StallWatchOptions } from "./stall.ts";
 export { createTurns } from "./turns.ts";
 export {
 	createProjectWatching,

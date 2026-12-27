@@ -660,7 +660,7 @@ For [the import](../../core/docs/import.md#the-import), core plans every byte an
 
 ## The service's files
 
-The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.md)) keeps three files in `service/`, and a fourth while one service replaces another, in the data folder (and the empty [`stale-locks.sqlite`](#removing-a-lock-left-behind) once a lock left there was removed):
+The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.md)) keeps three files in `service/`, and `replacing.json` and `busy.json` for a while, in the data folder (and the empty [`stale-locks.sqlite`](#removing-a-lock-left-behind) once a lock left there was removed):
 
 | File | Holds | Written |
 | --- | --- | --- |
@@ -669,7 +669,9 @@ The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.
 | `replacing.json` | Only while a newer ShipFR replaces an older service ([ADR 0004](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-26-a-service-of-another-version-ship-421)): the old service's session, pid, version, port and `started`, who asked, and when. No token | O_EXCL before the old service is asked to stop; removed once the new one runs. One over 2 minutes old is ignored, and the next replacement takes its place |
 | `service.log` | One line each, through the funnel ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#private-logs-ship-105-call-6)): the start and stop lines, errors, an uncaught error's `crash` line and a library's `console` or Node's `warning` lines, secrets masked, at most 500 characters of message; never a request, a file's content or the token | Replaced at each start |
 
-- **Private whatever the data folder's mode:** `service/` is created 0700, and on every start it must be a folder (not a link) owned by this user, or the start fails; a looser mode is set back to 0700. The three files are 0600. The data folder itself is still created 0700 when missing.
+- **The busy note** (`busy.json`): the project's folder, the file and since when, with the service's session, while one file has kept the service's thread for over 2 s. The service's own [watching thread](../../service/docs/http-api.md#lifecycle) writes it (temp, rename; nothing when it can't) and removes it when the service goes on.
+  `readBusy` gives only the note of the service that holds the lock: a killed service leaves its note, and the next one removes it.
+- **Private whatever the data folder's mode:** `service/` is created 0700, and on every start it must be a folder (not a link) owned by this user, or the start fails; a looser mode is set back to 0700. Its files are 0600. The data folder itself is still created 0700 when missing.
 - **The live credentials** (`createLiveCredentials`): the token and the read token `service.json` holds while the service runs, read again only when the file's stats change. Core refuses a write that would put either in a project file, and the search index masks both ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#secrets-stay-out-ship-104-calls-4-5)).
 - **Reads never write:** every command reads `service.json` to find the service; neither it nor `service status` creates the folder or cleans anything.
 - **Stale files:** a lock whose process is [certainly gone](#whose-lock-it-is), one that can't be parsed and is over 5 s old, or a lock and record whose address nothing answers (the pid was reused) are left by a stopped service.

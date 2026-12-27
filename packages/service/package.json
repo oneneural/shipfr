@@ -15,6 +15,10 @@
 		".": {
 			"types": "./dist/index.d.ts",
 			"default": "./dist/index.js"
+		},
+		"./stall": {
+			"types": "./dist/stall.d.ts",
+			"default": "./dist/stall.js"
 		}
 	},
 	"files": [

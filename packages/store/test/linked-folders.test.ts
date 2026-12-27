@@ -376,7 +376,10 @@ type WriterReads =
 	| "shipfrFileRevision";
 
 /** Every method that only reads. One that starts to write moves to `WRITERS`. */
-const READERS: Record<Exclude<keyof ContentReader, "limits" | "paths"> | WriterReads, true> = {
+const READERS: Record<
+	Exclude<keyof ContentReader, "limits" | "paths" | "workingOn"> | WriterReads,
+	true
+> = {
 	resolveDirectory: true,
 	folderNow: true,
 	folderExists: true,

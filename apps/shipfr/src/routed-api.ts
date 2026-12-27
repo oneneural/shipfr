@@ -2,6 +2,7 @@ import { closedUnanswered, neverSent } from "@shipfr/client";
 import { API_VERSION, type Diagnostic, type Outcome, type ShipfrApi } from "@shipfr/contracts";
 import { sharedApiVersion } from "@shipfr/core";
 import { type ServiceFiles, stoppedCleanly } from "@shipfr/store";
+import { whyBusy } from "./busy.ts";
 import { createLocalClient } from "./local-client.ts";
 import {
 	fitOf,
@@ -209,6 +210,7 @@ async function discover(
 		createLocalClient({
 			address: record.address,
 			token: record.token,
+			whyNoAnswer: () => whyBusy(files),
 			...(apiVersion === undefined ? {} : { apiVersion }),
 			...(transport.timeoutMs === undefined ? {} : { timeoutMs: transport.timeoutMs }),
 			...(transport.fetch === undefined ? {} : { fetch: transport.fetch }),

@@ -42,6 +42,18 @@ export interface ServiceClientOptions {
 	readonly fetch?: typeof fetch;
 	/** How long to wait for an answer before giving up with `service.unavailable`. Default 30 s. */
 	readonly timeoutMs?: number;
+	/**
+	 * What this machine knows of why the service gave no answer in time (SHIP-707), asked only then: the failure says it.
+	 * A browser's client has none.
+	 */
+	readonly whyNoAnswer?: () => Promise<NoAnswerReason | null>;
+}
+
+/** Why a service gives no answer: a sentence for the message, what a person can do, and the facts. */
+export interface NoAnswerReason {
+	readonly message: string;
+	readonly hint: string;
+	readonly details: Readonly<Record<string, unknown>>;
 }
 
 /** `ShipfrApi` through the local service, plus the service's own status and stop, and its event stream. */
@@ -104,6 +116,11 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 	const timeoutMs = options.timeoutMs ?? DEFAULT_TIMEOUT_MS;
 	const apiVersion = options.apiVersion ?? API_VERSION;
 
+	const noAnswer = async (error: unknown): Promise<Outcome<never>> => {
+		const why = isTimeout(error) ? await options.whyNoAnswer?.().catch(() => null) : null;
+		return transportFailure(options.address, error, timeoutMs, why ?? null);
+	};
+
 	const request = async <T>(
 		method: "GET" | "POST",
 		path: string,
@@ -126,14 +143,14 @@ export function createServiceClient(options: ServiceClientOptions): ServiceClien
 				signal: AbortSignal.timeout(timeoutMs),
 			});
 		} catch (error) {
-			return transportFailure(options.address, error, timeoutMs);
+			return noAnswer(error);
 		}
 		let parsed: unknown;
 		try {
 			parsed = await response.json();
 		} catch (error) {
 			return isTimeout(error)
-				? transportFailure(options.address, error, timeoutMs)
+				? noAnswer(error)
 				: unavailable(
 						`The service at ${options.address} answered HTTP ${response.status} without a ShipFR outcome.`,
 						true,
@@ -312,12 +329,17 @@ const STATUS_CATEGORY: ReadonlyMap<number, ErrorCategory> = new Map([
 	[503, "store_unavailable"],
 ]);
 
-function transportFailure(address: string, error: unknown, timeoutMs: number): Outcome<never> {
+function transportFailure(
+	address: string,
+	error: unknown,
+	timeoutMs: number,
+	why: NoAnswerReason | null,
+): Outcome<never> {
 	if (isTimeout(error)) {
-		return unavailable(
-			`The service at ${address} gave no answer within ${timeoutMs / 1000} s.`,
-			true,
-		);
+		const message = `The service at ${address} gave no answer within ${timeoutMs / 1000} s.`;
+		return why === null
+			? unavailable(message, true)
+			: unavailable(`${message} ${why.message}`, true, why.details, why.hint);
 	}
 	const code = causeCode(error);
 	if (code === "ECONNREFUSED") {
@@ -334,12 +356,17 @@ function unavailable(
 	message: string,
 	sent: boolean,
 	more: Readonly<Record<string, unknown>> = {},
+	hint?: string,
 ): Outcome<never> {
+	const check =
+		"Check the result (for example with `shipfr issue show`) before trying again; `shipfr service status` shows the service.";
 	const error: ShipfrError = {
 		code: "service.unavailable",
 		message: sent ? `${message} The request may have been applied.` : message,
 		hint: sent
-			? "Check the result (for example with `shipfr issue show`) before trying again; `shipfr service status` shows the service."
+			? hint === undefined
+				? check
+				: `${hint} ${check}`
 			: "Run `shipfr service status`, or `shipfr service start`.",
 		details: { sent, ...more },
 	};

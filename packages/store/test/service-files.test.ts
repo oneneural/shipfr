@@ -156,6 +156,39 @@ describe("the service files", () => {
 		expect(existsSync(path)).toBe(false);
 	});
 
+	it("believe a busy note only of the service that holds the lock (SHIP-707)", async () => {
+		const files = createServiceFiles(join(tempFolder(), "data"));
+		expect(await files.readBusy()).toBeNull();
+		await files.claim(lockOf("s1"));
+		const note = {
+			schema_version: 1,
+			session: "s1",
+			project: "/home/dana/atlas",
+			file: "docs/a.md",
+			since: "2026-12-27T10:00:00.000Z",
+		};
+		const write = (text: string) => writeFileSync(files.busyPath, text);
+		write(JSON.stringify(note));
+		expect(await files.readBusy()).toStrictEqual(note);
+		const refused = [
+			"",
+			"{",
+			JSON.stringify({ ...note, session: "s0" }),
+			JSON.stringify({ ...note, file: 7 }),
+			JSON.stringify({ ...note, schema_version: 2 }),
+		];
+		for (const text of refused) {
+			write(text);
+			expect(await files.readBusy(), text).toBeNull();
+		}
+		write(JSON.stringify(note));
+		await files.releaseLock("s1");
+		expect(await files.readBusy()).toBeNull();
+		// The service that left it was killed: its lock names a process that is gone.
+		await files.claim(lockOf("s1", deadPid()));
+		expect(await files.readBusy()).toBeNull();
+	});
+
 	it("read a record's read token (ADR 0035), and an older record without one as it was", async () => {
 		const data = tempFolder();
 		const files = createServiceFiles(data);

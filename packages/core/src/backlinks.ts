@@ -111,6 +111,7 @@ export async function linkedIssues(
 		}
 		const read = await ports.content.readIssueFile(project.path, name);
 		if (read.kind === "missing") return null;
+		ports.content.workingOn?.(project.path, `.shipfr/issues/${name}`);
 		const { detail } = viewIssue(name, read, project.uid);
 		const body = detail.body ?? "";
 		const linked =
@@ -163,6 +164,7 @@ export async function linkedDocuments(
 				const read = await walk.read(from, mount.mount, file);
 				if (read.kind === "skipped") return null;
 				const now = walk.noted(from);
+				ports.content.workingOn?.(project.path, from);
 				links = (now?.kind === "read" ? now.links : null) ?? {
 					title: read.document.title,
 					paths: bodyDocumentLinks(read.document.body, folderOf(from)).map((link) => link.path),

@@ -2,6 +2,7 @@ export {
 	answerLost,
 	closedUnanswered,
 	createServiceClient,
+	type NoAnswerReason,
 	neverSent,
 	type ServiceClient,
 	type ServiceClientOptions,

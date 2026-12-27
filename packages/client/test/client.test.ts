@@ -383,6 +383,44 @@ describe("the service client", () => {
 		expect(closedUnanswered(outcome)).toBe(false);
 	});
 
+	it("says what this machine knows of why no answer came in time, and only then", async () => {
+		const why = {
+			message: "It has been working on docs/a.md of the project in /home/dana/atlas since 10:00.",
+			hint: "End its process.",
+			details: { busy: { file: "docs/a.md" } },
+		};
+		const slow = fakeFetch(
+			() => new Promise<Response>((_, reject) => reject(new DOMException("late", "TimeoutError"))),
+		);
+		const options = { address: ADDRESS, token: "tk", fetch: slow.fetch, timeoutMs: 30_000 };
+		const ask = (whyNoAnswer: () => Promise<typeof why | null>) =>
+			createServiceClient({ ...options, whyNoAnswer }).workspace();
+		const said = await ask(async () => why);
+		expect(said).toMatchObject({
+			error: {
+				code: "service.unavailable",
+				message: `The service at ${ADDRESS} gave no answer within 30 s. ${why.message} The request may have been applied.`,
+				details: { sent: true, busy: { file: "docs/a.md" } },
+			},
+		});
+		expect(said.ok ? "" : said.error.hint).toMatch(/^End its process\. Check the result/);
+		// Nothing known, or not told: the failure as it always was.
+		const plain = await createServiceClient(options).workspace();
+		expect(await ask(async () => null)).toStrictEqual(plain);
+		expect(await ask(() => Promise.reject(new Error("no")))).toStrictEqual(plain);
+		const refused = fakeFetch(() => Promise.reject(new Error("closed")));
+		let asked = 0;
+		await createServiceClient({
+			...options,
+			fetch: refused.fetch,
+			whyNoAnswer: async () => {
+				asked += 1;
+				return why;
+			},
+		}).workspace();
+		expect(asked).toBe(0);
+	});
+
 	it.each([
 		["not JSON", new Response("<html>", { status: 502 })],
 		["JSON that isn't an outcome", json({ hello: 1 })],
