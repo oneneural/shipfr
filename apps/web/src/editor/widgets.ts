@@ -215,3 +215,66 @@ export class StatusWidget extends Drawn {
 		return element("span", "lv-status", `· ${this.status}`);
 	}
 }
+
+type Box = { left: number; right: number; top: number; bottom: number };
+
+/** Where the cursor is drawn at the start or the end of a cell's text. */
+function edgeOf(cell: Element, end: boolean): Box {
+	const range = cell.ownerDocument.createRange();
+	range.selectNodeContents(cell);
+	const rects = [...range.getClientRects()].filter(({ height }) => height > 0);
+	const rect = end ? rects.at(-1) : rects[0];
+	if (rect !== undefined) {
+		const x = end ? rect.right : rect.left;
+		return { left: x, right: x, top: rect.top, bottom: rect.bottom };
+	}
+	const box = cell.getBoundingClientRect();
+	const style = getComputedStyle(cell);
+	const left = box.left + Number.parseFloat(style.paddingLeft);
+	const top = box.top + Number.parseFloat(style.paddingTop);
+	return { left, right: left, top, bottom: top + Number.parseFloat(style.lineHeight) };
+}
+
+/**
+ * Nothing: the pipes and the padding between a table's cells, kept out of its grid by its class. A cursor at either end
+ * of it is drawn in the cell there.
+ */
+export class BetweenWidget extends Drawn {
+	override eq(): boolean {
+		return true;
+	}
+	override toDOM(): HTMLElement {
+		return element("span", "lv-between");
+	}
+	override coordsAt(dom: HTMLElement, pos: number): Box | null {
+		const back = pos === 0;
+		const next = (from: Element): Element | null =>
+			back ? from.previousElementSibling : from.nextElementSibling;
+		let cell = next(dom);
+		while (cell !== null && !cell.classList.contains("lv-td")) cell = next(cell);
+		return cell === null ? null : edgeOf(cell, back);
+	}
+}
+
+/** An empty cell with no space between its pipes, which has no text to be drawn: a box to click and write in. */
+export class EmptyCellWidget extends Drawn {
+	readonly role: string;
+	readonly place: string;
+	constructor(role: string, place: string) {
+		super();
+		this.role = role;
+		this.place = place;
+	}
+	override eq(other: EmptyCellWidget): boolean {
+		return other.role === this.role && other.place === this.place;
+	}
+	override toDOM(): HTMLElement {
+		const cell = element("span", "lv-td", "\u200b");
+		cell.setAttribute("role", this.role);
+		cell.setAttribute("style", this.place);
+		return cell;
+	}
+	override coordsAt(dom: HTMLElement): Box {
+		return edgeOf(dom, false);
+	}
+}

@@ -40,7 +40,7 @@ describe("bold", () => {
 		["goes around a link", "[|text|](https://a.b)\n", "**[|text|](https://a.b)**\n"],
 		["takes all of a code span", "a `b |c` d| e\n", "a **|`b c` d|** e\n"],
 		[
-			"leaves code and tables among the blocks alone",
+			"leaves code among the blocks alone",
 			"|a\n\n```\nb\n```\n\nc|\n",
 			"**|a**\n\n```\nb\n```\n\n**c|**\n",
 		],
@@ -173,7 +173,7 @@ describe("what the reading view reads otherwise", () => {
 		expect(press("a |b| c\rd\n", bold)).toBe("not taken");
 	});
 
-	it("formats text right above a table, and not the table", () => {
+	it("formats text right above a table, and each of its cells", () => {
 		const formatted = (text: string): string | undefined =>
 			run(
 				EditorState.create({
@@ -184,8 +184,9 @@ describe("what the reading view reads otherwise", () => {
 				bold,
 			)?.doc.toString();
 		const table = "| x | y |\n| - | - |\n| 1 | 2 |\n";
-		expect(formatted(`a b\n${table}`)).toBe(`**a b**\n${table}`);
-		expect(formatted(`a b\nc\n${table}`)).toBe(`**a b\nc**\n${table}`);
-		expect(formatted(table)).toBeUndefined();
+		const bolded = table.replace(/[a-z\d]/g, "**$&**");
+		expect(formatted(`a b\n${table}`)).toBe(`**a b**\n${bolded}`);
+		expect(formatted(`a b\nc\n${table}`)).toBe(`**a b\nc**\n${bolded}`);
+		expect(formatted(table)).toBe(bolded);
 	});
 });

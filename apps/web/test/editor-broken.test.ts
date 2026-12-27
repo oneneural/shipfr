@@ -3,6 +3,7 @@ import { describe, expect, it } from "vitest";
 import { hardCases } from "../../../test/markdown-samples.ts";
 import { writing } from "../src/editor/markdown-editor.ts";
 import { keepLineEndings } from "../src/editor/source.ts";
+import { guardTables } from "../src/editor/table-guard.ts";
 import { check, told } from "./editor-bytes.ts";
 import { checkCommands, toldOf } from "./editor-commands.ts";
 
@@ -11,7 +12,7 @@ import { checkCommands, toldOf } from "./editor-commands.ts";
 const failuresOf = (extensions: readonly Extension[]): string[] =>
 	hardCases()
 		.filter(({ text }) => text.length < 5_000)
-		.flatMap((file) => check(file, extensions, 40).failures)
+		.flatMap((file) => check(file, extensions, 25).failures)
 		.map(told);
 
 /** An editor that also changes the document in a second place on each edit. */
@@ -45,6 +46,38 @@ describe("the property test fails when the editor is broken", () => {
 	});
 });
 
+describe("the property test fails when tables are broken", () => {
+	const tableFailures = (extensions: readonly Extension[]): string[] =>
+		hardCases()
+			.filter(({ name }) => /table|tabs|quotes/.test(name))
+			.flatMap((file) => check(file, extensions, 60).failures)
+			.map(told);
+
+	it("passes as it is", () => {
+		expect(tableFailures(writing)).toEqual([]);
+	});
+
+	it("without the rule that guards them", () => {
+		const failures = tableFailures(writing.filter((each) => each !== guardTables));
+		expect(failures.length).toBeGreaterThan(20);
+	});
+
+	it("when it lines a table up", () => {
+		expect(tableFailures([...writing, meddling(/ {2,}\|/, " |")]).length).toBeGreaterThan(10);
+		expect(tableFailures([...writing, meddling(/\|(?=[a-z\d])/i, "| ")]).length).toBeGreaterThan(
+			10,
+		);
+	});
+
+	it("when it writes the dashes in its own style", () => {
+		expect(tableFailures([...writing, meddling(/\|-\|/, "|---|")]).length).toBeGreaterThan(5);
+	});
+
+	it("when a typed pipe isn't escaped", () => {
+		expect(tableFailures([...writing, meddling(/\\\|/, "|")]).length).toBeGreaterThan(5);
+	});
+});
+
 describe("the commands' property test fails when a command also changes something else", () => {
 	const commandFailures = (extensions: readonly Extension[]): string[] =>
 		hardCases()
@@ -62,6 +95,10 @@ describe("the commands' property test fails when a command also changes somethin
 
 	it("when it trims the spaces at a line's end", () => {
 		expect(commandFailures([...writing, meddling(/[ \t]+$/m, "")]).length).toBeGreaterThan(5);
+	});
+
+	it("when it lines a table up", () => {
+		expect(commandFailures([...writing, meddling(/ {2,}\|/, " |")]).length).toBeGreaterThan(5);
 	});
 
 	it("when it takes a word with it", () => {

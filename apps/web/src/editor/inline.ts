@@ -16,6 +16,7 @@ import { hiddenIn, LITERAL } from "./editing.ts";
 import { childrenOf, nodeAt, type SyntaxNode, treeOf } from "./language.ts";
 import { type Span, textStart } from "./live-view.ts";
 import { hasLoneCr, lineText, lineTextAt, planned } from "./source.ts";
+import { placeAt } from "./tables.ts";
 
 /**
  * Bold, italic, strikethrough, code and links. A command writes and takes away marks and nothing else, and it checks
@@ -47,7 +48,7 @@ const isNote = (
 ): boolean => name === "Link" && /^\[\^[^\]\s]+\]$/.test(state.sliceDoc(from, to));
 
 /** The blocks whose text can be formatted. */
-const TEXT = /^(?:Paragraph|Task|(?:ATX|Setext)Heading[1-6])$/;
+const TEXT = /^(?:Paragraph|Task|TableCell|(?:ATX|Setext)Heading[1-6])$/;
 
 // Reading ------------------------------------------------------------------------------------------------------------
 
@@ -165,6 +166,17 @@ function read(state: EditorState, name: string, { from, to }: Span, bare = false
 		from,
 		to,
 		enter: (ref) => {
+			if (ref.name === "Table") {
+				// What is between the cells is no word of the text.
+				let last = ref.from;
+				for (const cell of childrenOf(ref.node, "TableCell")) {
+					silent.push({ from: last, to: cell.from });
+					last = cell.to;
+				}
+				silent.push({ from: last, to: ref.to });
+			}
+			// A pipe has its backslash in a cell's code too, where it is no element.
+			if (ref.name === "Escape" && state.sliceDoc(ref.from, ref.to) === "\\|") return;
 			if (ref.name === name) {
 				const marks = marksOf(ref.node);
 				if (marks !== null) {
@@ -384,7 +396,7 @@ function nodesIn(parent: SyntaxNode, name: string, { from, to }: Span): SyntaxNo
 
 /**
  * The change that gives the words of a range the kind, or takes it from them when all have it. A block's words get
- * marks of their own, code and tables among them are left out. Null when Markdown can't say it.
+ * marks of their own, and so do a table cell's; code among them is left out. Null when Markdown can't say it.
  */
 function format(state: EditorState, kind: InlineKind, from: number, to: number): Made | null {
 	const { node: name, marks } = KINDS[kind];
@@ -551,8 +563,14 @@ const writePending = EditorState.transactionFilter.of((tr) => {
 		if (from === value.from && to === value.from) typed = text.toString();
 	});
 	if (count !== 1 || typed === null || (typed as string).includes("\n")) return tr;
-	const text: string = typed;
 	const { from } = value;
+	// A cell the row was short of comes with the pipe that closes it.
+	const end =
+		placeAt(state, from)?.cell.missing === true ? (/[ \t]*\|$/.exec(typed)?.[0] ?? "") : "";
+	// The space that keeps a backslash off the pipe isn't needed before a closing mark.
+	const text = (typed as string)
+		.slice(0, (typed as string).length - end.length)
+		.replace(/^\\ $/, "\\");
 	if (text.trim() === "") {
 		const at = from + text.length;
 		return [tr, { effects: setPending.of({ ...value, from: at, to: at }) }];
@@ -561,7 +579,7 @@ const writePending = EditorState.transactionFilter.of((tr) => {
 	const lead = text.length - text.trimStart().length;
 	const inside = { from: from + lead + open.length, to: from + open.length + text.length };
 	const spec: TransactionSpec = {
-		changes: { from, insert: text.slice(0, lead) + open + text.slice(lead) + close },
+		changes: { from, insert: text.slice(0, lead) + open + text.slice(lead) + close + end },
 		selection: EditorSelection.cursor(inside.to),
 		annotations: [planned.of(true), isolateHistory.of("before")],
 		userEvent: "input.type",
@@ -656,7 +674,9 @@ export const toggleInline =
 	({ state, dispatch }) => {
 		const { main } = state.selection;
 		if (main.empty) {
-			if (nodeAt(state, main.head, LITERAL) !== null) return false;
+			const literal = nodeAt(state, main.head, LITERAL);
+			if (literal !== null && (literal.name !== "Table" || placeAt(state, main.head) === null))
+				return false;
 			const waiting = state.field(pending, false) ?? null;
 			if (waiting === null) {
 				const crossed = cross(state, kind);
@@ -717,10 +737,14 @@ export interface LinkHere {
 const plainAddress = (source: string): string =>
 	source.replace(/^<([\s\S]*)>$/, "$1").replace(/\\([!-/:-@[-`{-~])/g, "$1");
 
-/** An address as Markdown holds one: in angle brackets where a space or a bracket in it would end it. */
-function addressSource(address: string): string {
+/**
+ * An address as Markdown holds one: in angle brackets where a space or a bracket in it would end it, and with its pipes
+ * escaped in a table.
+ */
+function addressSource(state: EditorState, address: string): string {
 	const text = address.replace(/\s+/g, " ").trim();
-	return /[\s()<>\\]/.test(text) ? `<${text.replace(/[\\<>]/g, "\\$&")}>` : text;
+	const made = /[\s()<>\\]/.test(text) ? `<${text.replace(/[\\<>]/g, "\\$&")}>` : text;
+	return placeAt(state, state.selection.main.head) === null ? made : made.replaceAll("|", "\\|");
 }
 
 function linkNode(state: EditorState): SyntaxNode | null {
@@ -773,7 +797,7 @@ export const setLink =
 			dispatch(tr);
 			return true;
 		};
-		const source = addressSource(address);
+		const source = addressSource(state, address);
 		const node = linkNode(state);
 		if (node !== null) {
 			const [url] = childrenOf(node, "URL");

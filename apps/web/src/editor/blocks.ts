@@ -21,6 +21,7 @@ import { childrenOf, nodeAt, type SyntaxNode, treeOf } from "./language.ts";
 import { draw, textStart } from "./live-view.ts";
 import { NO_LOOKUPS } from "./lookups.ts";
 import { hasLoneCr, lineText, newlineAt, planned } from "./source.ts";
+import { tableAt } from "./tables.ts";
 
 /**
  * Headings, lists, quotes, code blocks, dividers, tables and diagrams. As with the inline marks, a command reads the
@@ -722,7 +723,10 @@ export const insertBlock =
 		const last = empty ? line.number : unit.last;
 		const next = last < state.doc.lines ? lineText(state, last + 1) : null;
 		const after =
-			next !== null && holds(next) && itemAt(state, startOn(state, next.number)) === null
+			next !== null &&
+			holds(next) &&
+			// A table right under a new one would be more of its rows.
+			(itemAt(state, startOn(state, next.number)) === null || tableAt(state, next.from) !== null)
 				? newline + bare
 				: "";
 		const text = own.join(newline);

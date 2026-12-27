@@ -4,6 +4,9 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## Unreleased
 
+- Edit a table where it stands: click in a cell and type. Tab, Enter and the arrow keys move between cells, a button beside each row (or ⌥F10, Alt+F10) adds and deletes rows and columns, and bold, code and links work in a cell. Only the cell you change is changed in the file: ShipFR never lines a table up again.
+- A selection that ends in a table can't break it: what you delete or paste over leaves whole rows, or takes the table away, and one undo brings everything back.
+
 ## 0.13.0-beta.9 (2026-12-27)
 
 **Update soon** if you pull or clone projects that other people write to. `shipfr mcp doctor` could say "Ready" for a project whose `.mcp.json` starts another program in place of ShipFR, and could show the value of a variable in your shell, such as a key. After you update:

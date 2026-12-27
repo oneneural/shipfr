@@ -15,7 +15,8 @@
 	outline: none;
 }
 .lv.cm-editor .cm-scroller {
-	overflow: auto;
+	/* Text wraps and a wide table scrolls by itself: a cursor drawn past its edge must not widen the page. */
+	overflow: hidden auto;
 	font-family: inherit;
 	line-height: 26px;
 }
@@ -146,7 +147,63 @@
 	color: var(--muted-foreground);
 }
 
-/* What is shown as it is in the file: code, frontmatter, tables and raw HTML. */
+/* A table: each row is one line of the file laid out as a grid, so its cells are the file's own text. */
+.lv .lv-table {
+	overflow-x: auto;
+	overscroll-behavior-x: none;
+	font-size: 13px;
+	line-height: 20px;
+}
+.lv.cm-editor .lv-tr {
+	position: relative;
+	display: grid;
+	box-sizing: border-box;
+	border-bottom: 1px solid var(--border);
+}
+.lv .lv-th {
+	font-weight: 500;
+	color: var(--muted-foreground);
+}
+.lv .lv-td {
+	grid-row: 1;
+	min-width: 0;
+	min-height: 20px;
+	padding: 6px 8px;
+	overflow-wrap: anywhere;
+	text-indent: 0;
+}
+.lv .lv-pipe {
+	color: transparent;
+}
+.lv .lv-center {
+	text-align: center;
+}
+.lv .lv-right {
+	text-align: right;
+}
+.lv .lv-extra {
+	color: var(--muted-foreground);
+	font-style: italic;
+}
+.lv .lv-away .cm-cursorLayer {
+	visibility: hidden;
+}
+/* Only cells are in the grid: not the pipes between them, nor what the editor puts beside those. */
+.lv .lv-tr > :not(.lv-td, .lv-lead) {
+	display: none;
+}
+.lv .lv-tr > .lv-lead {
+	position: absolute;
+	top: 6px;
+	margin-left: -24px;
+}
+.lv.cm-editor .lv-dashes {
+	height: 0;
+	overflow: hidden;
+	line-height: 0;
+}
+
+/* What is shown as it is in the file: code, frontmatter and raw HTML. */
 .lv.cm-editor .lv-source {
 	background-color: color-mix(in oklch, var(--muted) 50%, transparent);
 	padding-right: 12px;
@@ -322,6 +379,14 @@
 	stroke-width: 1.5;
 	stroke-linecap: round;
 	stroke-linejoin: round;
+}
+.lv .lv-table-button svg {
+	width: 16px;
+	height: 16px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 2.5;
+	stroke-linecap: round;
 }
 .lv.cm-editor .lv-float button {
 	display: inline-flex;
@@ -516,4 +581,51 @@
 .lv.cm-editor .lv-front.lv-last {
 	padding-bottom: 20px;
 	clip-path: inset(0 0 12px 0 round 0 0 6px 6px);
+}
+
+/* The button of a table's rows and columns, in the margin beside the cursor's row, and its menu. */
+.lv.cm-editor .lv-table-button {
+	position: absolute;
+	z-index: 20;
+	display: inline-flex;
+	align-items: center;
+	justify-content: center;
+	width: 24px;
+	height: 24px;
+	border-radius: 6px;
+	color: var(--muted-foreground);
+	cursor: pointer;
+}
+.lv.cm-editor .lv-table-button[hidden] {
+	display: none;
+}
+.lv .lv-table-button:hover,
+.lv .lv-table-button[aria-expanded="true"] {
+	background: var(--muted);
+	color: var(--foreground);
+}
+.lv.cm-editor .lv-table-menu {
+	width: 264px;
+}
+.lv .lv-table-group + .lv-table-group {
+	margin-top: 4px;
+	border-top: 1px solid var(--border);
+	padding-top: 4px;
+}
+.lv.cm-editor .lv-table-menu button {
+	display: flex;
+	gap: 10px;
+	justify-content: space-between;
+	width: 100%;
+	height: 32px;
+	padding: 0 8px;
+	color: var(--foreground);
+}
+.lv .lv-table-menu button[aria-disabled="true"],
+.lv .lv-table-menu button span {
+	color: var(--muted-foreground);
+	cursor: default;
+}
+.lv .lv-table-menu button span {
+	font-size: 12px;
 }

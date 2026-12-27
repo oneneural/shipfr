@@ -6,8 +6,9 @@ import {
 	type Transaction,
 } from "@codemirror/state";
 import { childrenOf, nodeAt, type SyntaxNode } from "./language.ts";
-import { textStart } from "./live-view.ts";
+import { inCell, textStart } from "./live-view.ts";
 import { type LineText, lineText, lineTextAt, newlineAt, planned } from "./source.ts";
+import { tableAt } from "./tables.ts";
 
 /**
  * What Enter, Shift+Enter, Tab, Backspace, Delete and a checkbox change. Each command works out the exact characters
@@ -45,7 +46,7 @@ function apply(
 function moveTo(state: EditorState, dispatch: Dispatch, at: number): true {
 	dispatch(
 		state.update({
-			selection: EditorSelection.cursor(at),
+			selection: EditorSelection.cursor(inCell(state, at, true)),
 			annotations: planned.of(true),
 			userEvent: "select",
 			scrollIntoView: true,
@@ -99,7 +100,7 @@ export const blank = (line: LineText): boolean => line.text.trim() === "";
 export const holds = (line: LineText): boolean => /[^\s>]/.test(line.text);
 export const indentOf = (text: string): string => /^[\s>]*/.exec(text)?.[0] ?? "";
 /** The quote marks a line starts with (`> > `), as written. */
-const quoteOf = (text: string): string => /^(?: {0,3}>[ \t]?)+/.exec(text)?.[0] ?? "";
+export const quoteOf = (text: string): string => /^(?: {0,3}>[ \t]?)+/.exec(text)?.[0] ?? "";
 
 // List items ---------------------------------------------------------------------------------------------------------
 
@@ -364,9 +365,7 @@ export const enter: StateCommand = ({ state, dispatch }) => {
 		const onFirst = line.number === state.doc.lineAt(literal.from).number;
 		const indent = onFirst
 			? state.sliceDoc(line.from, literal.from).replace(/[^\s>]/g, " ")
-			: literal.name === "Table"
-				? quoteOf(line.text)
-				: indentOf(line.text).slice(0, from - line.from);
+			: indentOf(line.text).slice(0, from - line.from);
 		if (open !== undefined && close === undefined && onFirst && from === line.to) {
 			// A fence that is never closed takes the rest of the file, so Enter closes it.
 			const fence = state.sliceDoc(open.from, open.to);
@@ -453,7 +452,8 @@ export const lineBreak: StateCommand = ({ state, dispatch }) => {
 export const backspace: StateCommand = ({ state, dispatch }) => {
 	const { main } = state.selection;
 	const pos = main.head;
-	if (!main.empty || pos !== textStart(state, pos)) return false;
+	// In a table the rule that keeps it whole decides what a deletion takes.
+	if (!main.empty || pos !== textStart(state, pos) || tableAt(state, pos) !== null) return false;
 	const line = lineTextAt(state, pos);
 	const cut = (from: number, to: number, insert = ""): true =>
 		apply(state, dispatch, {

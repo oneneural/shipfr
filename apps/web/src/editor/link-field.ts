@@ -30,7 +30,7 @@ const create: Tooltip["create"] = (view) => {
 	const write = (address: string): void => {
 		if (address.trim() === "" && here?.exists !== true) close();
 		else if (setLink(address)(view)) close();
-		else say(view, `Link: ${whyNot(view.state)}`);
+		else say(view, `Link: ${whyNot(view.state, false)}`);
 	};
 	dom.addEventListener("keydown", (event) => {
 		if (event.isComposing) return;
@@ -84,7 +84,7 @@ export function openLink(view: EditorView): boolean {
 	const { state } = view;
 	if (state.selection.main.empty && linkHere(state) === null) return false;
 	if (canRun(state, LINK.run)) view.dispatch({ effects: open.of(true) });
-	else say(view, `Link: ${whyNot(state)}`);
+	else say(view, `Link: ${whyNot(state, false)}`);
 	return true;
 }
 

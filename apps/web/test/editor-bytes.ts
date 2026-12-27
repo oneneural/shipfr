@@ -35,6 +35,14 @@ import {
 } from "../src/editor/lines.ts";
 import { draw } from "../src/editor/live-view.ts";
 import { writing } from "../src/editor/markdown-editor.ts";
+import {
+	breakCell,
+	enterCell,
+	leaveTable,
+	nextCell,
+	wholeLines,
+} from "../src/editor/table-editing.ts";
+import { cellsOf, placeIn, tablesOf, tableWrong } from "./table-reading.ts";
 
 /**
  * The byte check (SHIP-224.1 AC-2): seeded edits, as keys make them, over every sample. What the file may hold after
@@ -60,6 +68,10 @@ export interface Failure {
 interface Made {
 	readonly state: EditorState;
 	readonly name: string;
+	/** What was selected, and what was typed over it. */
+	readonly from: number;
+	readonly to: number;
+	readonly typed?: string;
 	/** What is wrong with the text after the edit; null when it is what the edit may give. */
 	readonly wrong: (before: string, after: string) => string | null;
 }
@@ -75,6 +87,12 @@ function run(state: EditorState, command: StateCommand | typeof deleteCharBackwa
 	});
 	return next;
 }
+
+/** The commands of one key, in the order the editor asks them. */
+const firstOf =
+	(...commands: readonly StateCommand[]): StateCommand =>
+	(target) =>
+		commands.some((command) => command(target));
 
 const lineStart = (text: string, at: number): number =>
 	at === 0 ? 0 : text.lastIndexOf("\n", at - 1) + 1;
@@ -156,7 +174,25 @@ function endings(before: string, after: string): string | null {
 	return null;
 }
 
-const TYPED = ["x", "word", " ", "é", "👍", "|", "*", "#", "- ", "日本", "`", "\n", "a\nb", "\r\n"];
+const TYPED = [
+	"x",
+	"word",
+	" ",
+	"é",
+	"👍",
+	"|",
+	"*",
+	"#",
+	"- ",
+	"日本",
+	"`",
+	"\n",
+	"a\nb",
+	"\r\n",
+	"\\",
+];
+/** Whole rows, as a person copies them out of a table or a file. */
+const ROWS = ["| p | q |\n", "| p |\n| - |\n| q |\n", "p | q |\n| r | s", "| p | q | r | s | t |"];
 
 /** One edit as a person makes it: a place or a selection first, by the editor's own rules, then a key. */
 function edit(start: EditorState, rnd: Random): Made | null {
@@ -173,10 +209,20 @@ function edit(start: EditorState, rnd: Random): Made | null {
 		if (mark !== undefined)
 			at = Math.min(length, body + mark.index + mark[0].length + rnd.int(3) * rnd.int(8));
 	}
+	const cells = rnd.int(3) === 0 ? cellsOf(before) : [];
+	if (cells.length > 0) at = placeIn(before, rnd.pick(cells), rnd);
 	const whole = (place: number): number =>
 		/[\uDC00-\uDFFF]/.test(before[place] ?? "") ? place + 1 : place;
 	at = whole(at);
-	const other = rnd.int(4) === 0 ? whole(Math.min(length, at + rnd.int(30))) : at;
+	const other =
+		rnd.int(4) === 0
+			? whole(
+					Math.min(
+						length,
+						at + rnd.pick([0, 5, 30, cells.length > 0 ? 300 : 30]) * rnd.int(2) + rnd.int(30),
+					),
+				)
+			: at;
 	const state = start.update({
 		selection: EditorSelection.single(at, other),
 		userEvent: "select.pointer",
@@ -187,201 +233,224 @@ function edit(start: EditorState, rnd: Random): Made | null {
 	const newline = breakAt(before, from);
 	const put = (text: string): string => before.slice(0, from) + text + before.slice(to);
 
-	switch (rnd.int(15)) {
-		case 0:
-		case 1:
-		case 2: {
-			const text = rnd.pick(TYPED);
-			return {
-				state: state.update({
-					changes: { from, to, insert: state.toText(text) },
-					selection: EditorSelection.cursor(from + text.length),
-					userEvent: "input.type",
-				}).state,
-				name: "type",
-				wrong: exactly(put(text.replace(/\r?\n/g, newline))),
-			};
-		}
-		case 3: {
-			if (caret) return null;
-			return {
-				state: state.update({
-					changes: { from, to },
-					selection: { anchor: from },
-					userEvent: "delete.selection",
-				}).state,
-				name: "delete a selection",
-				wrong: exactly(put("")),
-			};
-		}
-		case 4:
-		case 5: {
-			if (!caret) return null;
-			const own = run(state, backspace);
-			return {
-				state: own === state ? run(state, deleteCharBackward) : own,
-				name: "Backspace",
-				wrong: either(
-					(old, now) => {
-						const gone = old.length - now.length;
-						const size = old.slice(0, from).endsWith("\r\n") ? 2 : gone;
-						return gone === size &&
-							gone <= 20 &&
-							now === old.slice(0, from - gone) + old.slice(from)
-							? null
-							: "more than one character is gone";
-					},
-					(old, now) => onlyMarks(old, now, line, 2),
-				),
-			};
-		}
-		case 6: {
-			if (!caret) return null;
-			const own = run(state, deleteForward);
-			return {
-				state: own === state ? run(state, deleteCharForward) : own,
-				name: "Delete",
-				wrong: either(
-					(old, now) => {
-						const gone = old.length - now.length;
-						return gone <= 20 && now === old.slice(0, from) + old.slice(from + gone)
-							? null
-							: "more than one character is gone";
-					},
-					(old, now) => onlyMarks(old, now, line, 2),
-				),
-			};
-		}
-		case 7:
-		case 8:
-			return {
-				state: run(state, enter),
-				name: "Enter",
-				wrong: either(
-					(old, now) => {
+	const made = ((): Omit<Made, "from" | "to"> | null => {
+		switch (rnd.int(cells.length > 0 ? 16 : 15)) {
+			case 0:
+			case 1:
+			case 2: {
+				const text = rnd.pick(TYPED);
+				return {
+					state: state.update({
+						changes: { from, to, insert: state.toText(text) },
+						selection: EditorSelection.cursor(from + text.length),
+						userEvent: "input.type",
+					}).state,
+					name: "type",
+					typed: text,
+					wrong: exactly(put(text.replace(/\r?\n/g, newline))),
+				};
+			}
+			case 15: {
+				// In a table: beside one or in plain text, pasted rows are text as any other.
+				if (cells.length === 0 || !caret) return null;
+				const text = rnd.pick(ROWS);
+				return {
+					state: state.update({
+						changes: { from, to, insert: state.toText(text) },
+						selection: EditorSelection.cursor(from + text.length),
+						userEvent: "input.paste",
+					}).state,
+					name: "paste rows",
+					typed: text,
+					wrong: exactly(put(text.replace(/\r?\n/g, newline))),
+				};
+			}
+			case 3: {
+				if (caret) return null;
+				return {
+					state: state.update({
+						changes: { from, to },
+						selection: { anchor: from },
+						userEvent: "delete.selection",
+					}).state,
+					name: "delete a selection",
+					wrong: exactly(put("")),
+				};
+			}
+			case 4:
+			case 5: {
+				if (!caret) return null;
+				const own = run(state, backspace);
+				return {
+					state: own === state ? run(state, deleteCharBackward) : own,
+					name: "Backspace",
+					wrong: either(
+						(old, now) => {
+							const gone = old.length - now.length;
+							const size = old.slice(0, from).endsWith("\r\n") ? 2 : gone;
+							return gone === size &&
+								gone <= 20 &&
+								now === old.slice(0, from - gone) + old.slice(from)
+								? null
+								: "more than one character is gone";
+						},
+						(old, now) => onlyMarks(old, now, line, 2),
+					),
+				};
+			}
+			case 6: {
+				if (!caret) return null;
+				const own = run(state, deleteForward);
+				return {
+					state: own === state ? run(state, deleteCharForward) : own,
+					name: "Delete",
+					wrong: either(
+						(old, now) => {
+							const gone = old.length - now.length;
+							return gone <= 20 && now === old.slice(0, from) + old.slice(from + gone)
+								? null
+								: "more than one character is gone";
+						},
+						(old, now) => onlyMarks(old, now, line, 2),
+					),
+				};
+			}
+			case 7:
+			case 8:
+				return {
+					state: run(state, firstOf(enterCell, enter)),
+					name: "Enter",
+					wrong: either(
+						(old, now) => {
+							const text = insertedAt(old, now, from, to);
+							return text !== null &&
+								/^(?:\r?\n[ \t>]*){1,2}(?:(?:[-*+]|\d{1,10}[.)])[ \t]+(?:\[ \] )?|`{3,}|~{3,})?$/.test(
+									text,
+								) &&
+								text.replace(/\r?\n/g, "").length < 80
+								? null
+								: "Enter wrote more than a line's start";
+						},
+						(old, now) => (caret ? onlyMarks(old, now, line, 1) : "the selection isn't gone"),
+					),
+				};
+			case 9:
+				return {
+					state: run(state, firstOf(breakCell, lineBreak)),
+					name: "Shift+Enter",
+					wrong: (old, now) => {
 						const text = insertedAt(old, now, from, to);
-						return text !== null &&
-							/^(?:\r?\n[ \t>]*){1,2}(?:(?:[-*+]|\d{1,10}[.)])[ \t]+(?:\[ \] )?|`{3,}|~{3,})?$/.test(
-								text,
-							) &&
-							text.replace(/\r?\n/g, "").length < 80
+						return text !== null && /^\\?\r?\n[ \t>]*$/.test(text)
 							? null
-							: "Enter wrote more than a line's start";
+							: "Shift+Enter wrote more than a line break";
 					},
-					(old, now) => (caret ? onlyMarks(old, now, line, 1) : "the selection isn't gone"),
-				),
-			};
-		case 9:
-			return {
-				state: run(state, lineBreak),
-				name: "Shift+Enter",
-				wrong: (old, now) => {
-					const text = insertedAt(old, now, from, to);
-					return text !== null && /^\\?\r?\n[ \t>]*$/.test(text)
-						? null
-						: "Shift+Enter wrote more than a line break";
-				},
-			};
-		case 10: {
-			let next = state;
-			toggleTaskAt(
-				state,
-				(tr) => {
-					next = tr.state;
-				},
-				from,
-			);
-			return {
-				state: next,
-				name: "check",
-				wrong: (old, now) => {
-					if (old === now) return null;
-					let first = 0;
-					while (old[first] === now[first]) first += 1;
-					const flipped = /[xX]/.test(old[first] ?? "") ? " " : "x";
-					return now === old.slice(0, first) + flipped + old.slice(first + 1) &&
-						/\[[ xX]\]/.test(old.slice(first - 1, first + 2))
-						? null
-						: "more than one box changed";
-				},
-			};
+				};
+			case 10: {
+				let next = state;
+				toggleTaskAt(
+					state,
+					(tr) => {
+						next = tr.state;
+					},
+					from,
+				);
+				return {
+					state: next,
+					name: "check",
+					wrong: (old, now) => {
+						if (old === now) return null;
+						let first = 0;
+						while (old[first] === now[first]) first += 1;
+						const flipped = /[xX]/.test(old[first] ?? "") ? " " : "x";
+						return now === old.slice(0, first) + flipped + old.slice(first + 1) &&
+							/\[[ xX]\]/.test(old.slice(first - 1, first + 2))
+							? null
+							: "more than one box changed";
+					},
+				};
+			}
+			case 11: {
+				const end = lineEnd(before, to);
+				return {
+					state: run(state, firstOf(leaveTable, blankLine)),
+					name: "Mod+Enter",
+					wrong: exactly(
+						before.slice(0, end) +
+							breakAt(before, end) +
+							(/^[ \t]*/.exec(before.slice(lineStart(before, to), end))?.[0] ?? "") +
+							before.slice(end),
+					),
+				};
+			}
+			case 12:
+			case 13: {
+				const out = rnd.int(2) === 0;
+				return {
+					state: run(state, firstOf(nextCell(out), out ? outdentItem : indentItem)),
+					name: out ? "Shift+Tab" : "Tab",
+					wrong: (old, now) => {
+						// The item may start above the cursor's line, where its text goes on.
+						const strip = (all: string): string[] =>
+							all
+								.split(breaks)
+								.map(withoutIndent)
+								.filter((each) => each !== "");
+						const a = strip(old);
+						const b = strip(now);
+						const changed = a.filter((each, at) => each !== b[at]);
+						if (a.length !== b.length || changed.length > 1) return "more than the indent changed";
+						const at = a.findIndex((each, index) => each !== b[index]);
+						return at < 0 || b[at] === a[at]?.replace(/^\d+/, "1")
+							? null
+							: "the item's text changed";
+					},
+				};
+			}
+			default: {
+				const [name, command] = rnd.pick([
+					["delete a line", wholeLines("delete", deleteLines)],
+					["copy a line", wholeLines("copy", copyLinesUp)],
+					["copy a line", wholeLines("copy", copyLinesDown)],
+					["move a line up", wholeLines("move", moveLinesUp)],
+					["move a line down", wholeLines("move", moveLinesDown)],
+				] as const);
+				const lines = before.split(breaks);
+				const last = before.slice(0, to).split("\n").length - 1;
+				// A selection that ends at a line's start leaves that line out.
+				const until = to > from && to === lineStart(before, to) ? last - 1 : last;
+				const block = lines.slice(line, until + 1);
+				const above = lines.slice(0, line);
+				const below = lines.slice(until + 1);
+				const wanted =
+					name === "delete a line"
+						? [...above, ...below]
+						: name === "copy a line"
+							? [...above, ...block, ...block, ...below]
+							: name === "move a line up"
+								? above.length === 0
+									? lines
+									: [...above.slice(0, -1), ...block, ...above.slice(-1), ...below]
+								: below.length === 0
+									? lines
+									: [...above, ...below.slice(0, 1), ...block, ...below.slice(1)];
+				return {
+					state: run(state, command),
+					name,
+					wrong: (old, now) => {
+						// Byte for byte, unless the file mixes its endings: there the lines are compared.
+						const mixed = old.replaceAll("\r\n", "").includes("\n") && old.includes("\r\n");
+						const same = mixed
+							? now.split(breaks).join("\n") === wanted.join("\n")
+							: now === wanted.join(newline);
+						// It is refused only where it would cost a table, as a fence's last line moved over one does.
+						const costs = tablesOf(wanted.join(newline)).length < tablesOf(old).length;
+						return same || (now === old && costs) ? null : "the lines aren't those the key gives";
+					},
+				};
+			}
 		}
-		case 11: {
-			const end = lineEnd(before, to);
-			return {
-				state: run(state, blankLine),
-				name: "Mod+Enter",
-				wrong: exactly(
-					before.slice(0, end) +
-						breakAt(before, end) +
-						(/^[ \t]*/.exec(before.slice(lineStart(before, to), end))?.[0] ?? "") +
-						before.slice(end),
-				),
-			};
-		}
-		case 12:
-		case 13: {
-			const out = rnd.int(2) === 0;
-			return {
-				state: run(state, out ? outdentItem : indentItem),
-				name: out ? "Shift+Tab" : "Tab",
-				wrong: (old, now) => {
-					// The item may start above the cursor's line, where its text goes on.
-					const strip = (all: string): string[] =>
-						all
-							.split(breaks)
-							.map(withoutIndent)
-							.filter((each) => each !== "");
-					const a = strip(old);
-					const b = strip(now);
-					const changed = a.filter((each, at) => each !== b[at]);
-					if (a.length !== b.length || changed.length > 1) return "more than the indent changed";
-					const at = a.findIndex((each, index) => each !== b[index]);
-					return at < 0 || b[at] === a[at]?.replace(/^\d+/, "1") ? null : "the item's text changed";
-				},
-			};
-		}
-		default: {
-			const [name, command] = rnd.pick([
-				["delete a line", deleteLines],
-				["copy a line", copyLinesUp],
-				["copy a line", copyLinesDown],
-				["move a line up", moveLinesUp],
-				["move a line down", moveLinesDown],
-			] as const);
-			const lines = before.split(breaks);
-			const last = before.slice(0, to).split("\n").length - 1;
-			// A selection that ends at a line's start leaves that line out.
-			const until = to > from && to === lineStart(before, to) ? last - 1 : last;
-			const block = lines.slice(line, until + 1);
-			const above = lines.slice(0, line);
-			const below = lines.slice(until + 1);
-			const wanted =
-				name === "delete a line"
-					? [...above, ...below]
-					: name === "copy a line"
-						? [...above, ...block, ...block, ...below]
-						: name === "move a line up"
-							? above.length === 0
-								? lines
-								: [...above.slice(0, -1), ...block, ...above.slice(-1), ...below]
-							: below.length === 0
-								? lines
-								: [...above, ...below.slice(0, 1), ...block, ...below.slice(1)];
-			return {
-				state: run(state, command),
-				name,
-				wrong: (old, now) => {
-					// Byte for byte, unless the file mixes its endings: there the lines are compared.
-					const mixed = old.replaceAll("\r\n", "").includes("\n") && old.includes("\r\n");
-					const same = mixed
-						? now.split(breaks).join("\n") === wanted.join("\n")
-						: now === wanted.join(newline);
-					return same ? null : "the lines aren't those the key gives";
-				},
-			};
-		}
-	}
+	})();
+	return made === null ? null : { ...made, from, to };
 }
 
 export interface Report {
@@ -425,8 +494,11 @@ export function check(sample: Sample, extensions: readonly Extension[], edits = 
 		made += 1;
 		const after = state.doc.toString();
 		if (after !== before) changed += 1;
-		const why = next.wrong(before, after) ?? endings(before, after);
-		if (why !== null) fail(next.name, why, before);
+		const { from, to, typed = "" } = next;
+		const why =
+			tableWrong({ before, after, from, to, typed, key: next.name }, next.wrong) ??
+			endings(before, after);
+		if (why !== null) fail(`${next.name} ${from}-${to}`, why, before);
 	}
 	const end = state.doc.toString();
 	while (undoDepth(state) > 0) state = run(state, undo);
@@ -447,17 +519,25 @@ export function told({ file, edit, why, before, after }: Failure): string {
 /** How many files the property test is split into, so they run at the same time. */
 const PARTS = 4;
 
+/** How many tests a part's files are split into: each stays well under a test's 5 s on a loaded machine. */
+export const HALVES = [0, 1];
+
 /** One part of the property test (`editor-bytes-1.test.ts` to `-4`). */
 export function bytesPart(part: number): void {
-	const files = samples().filter((_, at) => at % PARTS === part - 1);
+	const own = samples().filter((_, at) => at % PARTS === part - 1);
 	describe(`edits change only what was typed, part ${part} of ${PARTS}`, () => {
-		it(`${files.length} files, ${EDITS} edits each, seed ${SEED}`, { timeout: TIMEOUT }, () => {
-			const reports = files.map((file) => check(file, writing));
-			const failures = reports.flatMap((report) => report.failures);
-			expect(failures.slice(0, 5).map(told)).toEqual([]);
-			// The edits really happen: a check whose keys do nothing would pass too.
-			const changed = reports.reduce((sum, report) => sum + report.changed, 0);
-			expect(changed).toBeGreaterThan((files.length * EDITS) / 2);
-		});
+		it.each(HALVES)(
+			`${EDITS} edits in each file, seed ${SEED}, half %i`,
+			{ timeout: TIMEOUT },
+			(half) => {
+				const files = own.filter((_, at) => at % HALVES.length === half);
+				const reports = files.map((file) => check(file, writing));
+				const failures = reports.flatMap((report) => report.failures);
+				expect(failures.slice(0, 5).map(told)).toEqual([]);
+				// The edits really happen: a check whose keys do nothing would pass too.
+				const changed = reports.reduce((sum, report) => sum + report.changed, 0);
+				expect(changed).toBeGreaterThan((files.length * EDITS) / 2);
+			},
+		);
 	});
 }
