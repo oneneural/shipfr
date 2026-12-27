@@ -139,7 +139,7 @@ export function RemoveLink({
 			title={label}
 			data-link-remove={label}
 			onClick={onRemove}
-			className="ml-auto inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+			className="ml-auto inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
 		>
 			<X className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
 		</button>
