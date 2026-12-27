@@ -17,6 +17,7 @@ import { newKey } from "../edits.ts";
 import {
 	answeredBy,
 	askedBy,
+	changedSince,
 	EXECUTION_LABEL,
 	preview,
 	type RequestProblem,
@@ -446,10 +447,11 @@ function Resolution({ request, now }: { request: RequestView; now: number }): Re
 	if (resolution === null) return null;
 	const who = answeredBy(request);
 	const how = viaLabel(resolution.via);
-	const what =
-		request.state === "answered"
-			? (resolution.option_label ?? resolution.option ?? resolution.body)
-			: resolution.body;
+	const chosen =
+		resolution.request_changed && resolution.option !== null
+			? `${resolution.option}, as it read then`
+			: (resolution.option_label ?? resolution.option);
+	const what = request.state === "answered" ? (chosen ?? resolution.body) : resolution.body;
 	return (
 		<div data-request-resolution="" className="ml-7 flex flex-col gap-1">
 			<p className="text-muted-foreground text-xs">
@@ -473,8 +475,8 @@ function Resolution({ request, now }: { request: RequestView; now: number }): Re
 				<p className="whitespace-pre-wrap text-muted-foreground">{resolution.body}</p>
 			) : null}
 			{resolution.request_changed ? (
-				<p className="text-muted-foreground text-xs">
-					The request changed after it was answered: read the answer against what was asked then.
+				<p data-request-changed="" className="text-xs">
+					{changedSince(request)}
 				</p>
 			) : null}
 		</div>

@@ -40,6 +40,7 @@ import {
 	type ReleaseNotes,
 	type RelocateProjectInput,
 	type RequestView,
+	type ResolutionView,
 	type ReviewAdd,
 	type ReviewList,
 	type ReviewPlanInput,
@@ -792,6 +793,46 @@ describe("issue commands", () => {
 				"  Read one: shipfr request show ATL-42-q2",
 			].join("\n"),
 		);
+
+		// The request's file changed since: the summary says so, and names no label.
+		const base = request(1, true);
+		const changed = {
+			...base,
+			options: [{ key: "eight", label: "No code at all", description: null }],
+			resolution: {
+				...(base.resolution as ResolutionView),
+				option_label: null,
+				request_changed: true,
+			},
+		};
+		const issueChanged = await run(
+			["issue", "show", "ATL-42"],
+			fakeApi({ ok: true, value: { ...showValue, requests: [changed] }, warnings: [] }),
+		);
+		expect(issueChanged.stdout).toContain(
+			[
+				"  ATL-42-q1  answered, changed since  Which length?  asked by ship-cl",
+				"      eight, as it read then: Harder to guess.  by jo (terminal)",
+				"      Its title, options and text are what the file says today, not what the answer was given to.",
+				"  Read one: shipfr request show ATL-42-q1",
+			].join("\n"),
+		);
+		const { project } = list;
+		const listed = await run(
+			["request", "list", "--state", "all"],
+			fakeApi({ ok: true, value: { project, requests: [changed] }, warnings: [] }),
+		);
+		expect(listed.stdout).toContain("ATL-42-q1  answered, changed since  decision");
+		const one = await run(
+			["request", "show", "ATL-42-q1"],
+			fakeApi({ ok: true, value: { project, request: changed }, warnings: [] }),
+		);
+		expect(one.stdout).toContain("ATL-42-q1  answered, changed since  Which length?\n");
+		expect(one.stdout).toContain(
+			"\nIts title, options and text are what the file says today, not what the answer was given to.\n",
+		);
+		expect(one.stdout).toContain("\nOptions today\n    eight  No code at all\n");
+		expect(one.stdout).toContain("\nAnswered: eight, as it read then\n");
 
 		// An agent that asked under the person's own name: the answer says that it is the person's.
 		const own = { ...request(1, true), actor: "jo", agent: null };

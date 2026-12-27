@@ -1137,14 +1137,21 @@ function gitLinkLine(link: ContextGitLink): PackText {
 
 /**
  * A request to a person (ADR 0029): its ID and title, its source, who asked and who answers, its options, its state
- * with the answer that counts, then its context and the answer's text, each in a fence.
+ * with the answer that counts, then its context and the answer's text, each in a fence. One whose file changed since
+ * says so first, and never puts an option's text of today by the answer.
  */
 function requestPart(request: ContextRequest): PackText {
-	const lines = [
-		`### ${request.id}${request.title === null ? "" : `: ${request.title}`}`,
-		"",
-		`- Source: ${request.source.path}`,
-	];
+	const { resolution } = request;
+	const lines = [`### ${request.id}${request.title === null ? "" : `: ${request.title}`}`, ""];
+	const changed = resolution?.request_changed === true;
+	if (changed) {
+		lines.push(
+			resolution.outcome === "withdrawn"
+				? "- Changed since it was withdrawn: its title, options and text are what the file says today, not what was withdrawn."
+				: "- Changed since it was answered: its title, options and text are what the file says today, not what the answer was given to. Ask again before you act on the answer.",
+		);
+	}
+	lines.push(`- Source: ${request.source.path}`);
 	if (request.source.revision !== null) lines.push(`- Revision: ${request.source.revision}`);
 	const answers =
 		request.answer_by === "anyone"
@@ -1153,14 +1160,13 @@ function requestPart(request: ContextRequest): PackText {
 	lines.push(`- Kind: ${request.kind ?? "unknown"}, ${answers}`);
 	if (request.options.length > 0) {
 		lines.push(
-			`- Options: ${request.options.map((option) => `\`${option.key}\` ${option.label}`).join("; ")}`,
+			`- Options${changed ? " today" : ""}: ${request.options.map((option) => `\`${option.key}\` ${option.label}`).join("; ")}`,
 		);
 	}
 	lines.push(
 		`- Asked by: ${who(request.agent, request.actor, request.via)}${request.created_at === null ? "" : `, at ${request.created_at}`}`,
 	);
 	if (request.execution !== null) lines.push(`- Execution: ${request.execution}`);
-	const { resolution } = request;
 	if (resolution === null) {
 		lines.push("- State: pending: no answer yet");
 	} else {
@@ -1175,7 +1181,7 @@ function requestPart(request: ContextRequest): PackText {
 		const chose =
 			resolution.option === null
 				? ""
-				: ` \`${resolution.option}\`${resolution.option_label === null ? "" : ` (${resolution.option_label})`},`;
+				: ` \`${resolution.option}\`${changed ? " as it read then" : resolution.option_label === null ? "" : ` (${resolution.option_label})`},`;
 		lines.push(`- State: ${resolution.outcome}:${chose} ${by}`);
 	}
 	const parts = [linesOf(...lines)];

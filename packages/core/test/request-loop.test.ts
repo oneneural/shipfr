@@ -385,6 +385,63 @@ describe("the context pack's requests", () => {
 		expect(text).toContain("Slow disks.");
 	});
 
+	it("says that a request changed since its answer, in both forms and as a warning (SHIP-620)", async () => {
+		const { api, content } = atlas();
+		const asked = value(
+			await api.askRequest(
+				question({
+					kind: "decision",
+					title: "What do we do with the old table?",
+					options: [
+						{ key: "keep", label: "Keep it, only rename it" },
+						{ key: "ask", label: "Ask the accountant" },
+					],
+				}),
+			),
+		);
+		value(
+			await api.answerRequest({
+				scope,
+				id: "ATL-1-q1",
+				request_revision: asked.request.revision ?? "",
+				option: "keep",
+				author: JO_TERMINAL,
+			}),
+		);
+		const read = async (format: "json" | "markdown") => {
+			const outcome = await api.issueContext({ scope, ref: "ATL-1", format });
+			if (!outcome.ok) throw new Error(outcome.error.message);
+			return { pack: outcome.value as IssueContext, warnings: outcome.warnings };
+		};
+		const before = await read("json");
+		expect(before.pack.sections?.requests?.[0]?.resolution).toMatchObject({
+			option_label: "Keep it, only rename it",
+			request_changed: false,
+		});
+		expect(before.warnings).toStrictEqual([]);
+
+		const text = content.requestText(ROOT, "ATL-1-q1.md");
+		content.requestFile(
+			ROOT,
+			"ATL-1-q1.md",
+			text.replace("Keep it, only rename it", "Drop it with every row"),
+		);
+		const json = await read("json");
+		expect(json.pack.sections?.requests?.[0]?.resolution).toMatchObject({
+			option: "keep",
+			option_label: null,
+			request_changed: true,
+		});
+		const markdown = await read("markdown");
+		expect(markdown.pack.markdown).toContain("- Changed since it was answered: ");
+		for (const { warnings } of [json, markdown]) {
+			expect(warnings).toMatchObject([
+				{ code: "request.changed_since_answer", severity: "warning" },
+			]);
+			expect(warnings[0]?.message).toContain("ATL-1-q1");
+		}
+	});
+
 	it("has no requests section when the issue has none, and keeps its bytes", async () => {
 		const { api } = atlas();
 		const json = value(

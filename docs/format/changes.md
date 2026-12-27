@@ -14,6 +14,12 @@ Wording, examples and new corpus cases that pin what the spec already says get n
 
 ## Entries
 
+### 2026-12-27: line endings alone don't change an answered request
+
+- **First read by:** ShipFR 0.13.0-beta.8.
+- **What:** a rule made looser. A request whose bytes have the resolution's `request_revision` once every line ending is LF, or every one is CRLF, no longer gives `request.changed_since_answer` ([records](records.md#requests-and-resolutions)).
+- **An older reader** gives that warning for such a file. The files are valid and the answer counts either way.
+
 ### 2026-12-25: every record's file name is compared with its ID in any case
 
 - **First read by:** ShipFR 0.13.0-beta.3.

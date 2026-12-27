@@ -283,7 +283,7 @@ When the request's file is there, a reader judges the resolution with it:
 
 - **`request_uid` or `issue_uid` that isn't the request's** is `validation.bad_value` on that key: the resolution is invalid and resolves nothing.
 - **A valid resolution that doesn't count** gets `request.resolution_ignored`, a note with no key (a sealed one included), and leaves the request pending. It doesn't count when its seal doesn't verify, when an answer is the asker's own (an `elicitation` one never is), when a `person` request's answer or someone else's withdrawal didn't come through a person's `via`, or when the answer doesn't fit (a decision's names none of its options, a question's has no text).
-- **A request edited after it was resolved**, whose file revision is no longer `request_revision`, gives the resolution `request.changed_since_answer`, a warning with no key. It doesn't change whether the resolution counts.
+- **A request edited after it was resolved**, whose file revision is no longer `request_revision`, gives the resolution `request.changed_since_answer`, a warning with no key. It doesn't change whether the resolution counts. Line endings alone are no edit, since Git converts them: a file that has that revision with every line ending as LF, or with every one as CRLF, gives no warning.
 
 With no request file beside it, a resolution is judged alone: it gets neither note, and resolves nothing.
 

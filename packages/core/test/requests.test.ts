@@ -429,6 +429,44 @@ describe("answering", () => {
 		expect(after.resolution?.diagnostics[0]?.message).toContain("`5m`");
 	});
 
+	it("reads line endings alone as no change, whichever the answer was given on (SHIP-579)", async () => {
+		const crlf = (text: string): string => text.replaceAll("\n", "\r\n");
+		for (const [shown, now] of [
+			[(text: string) => text, crlf],
+			[crlf, (text: string) => text],
+		] as const) {
+			const { api, content } = await asked();
+			const text = content.requestText(ROOT, "ATL-1-q1.md");
+			content.requestFile(ROOT, "ATL-1-q1.md", shown(text));
+			const seen = value(await api.showRequest({ scope, id: "ATL-1-q1" })).request;
+			const input = { scope, id: "ATL-1-q1", option: "5m", author: JO_TERMINAL };
+			value(await api.answerRequest({ ...input, request_revision: seen.revision ?? "" }));
+			const answer = content.requestText(ROOT, "ATL-1-q1-resolution.md");
+
+			content.requestFile(ROOT, "ATL-1-q1.md", now(text));
+			content.requestFile(ROOT, "ATL-1-q1-resolution.md", now(answer));
+			const same = value(await api.showRequest({ scope, id: "ATL-1-q1" })).request;
+			expect(same.revision).not.toBe(seen.revision);
+			expect(same.resolution).toMatchObject({
+				option_label: "After 5 minutes",
+				request_changed: false,
+				request_revision: seen.revision,
+				counts: true,
+				diagnostics: [],
+			});
+
+			// Another word with them, or a line more, is a change.
+			for (const edited of [
+				text.replace("After 5 minutes", "After 50 minutes"),
+				text.replace("\n---\n", "\n---\n\n"),
+			]) {
+				content.requestFile(ROOT, "ATL-1-q1.md", now(edited));
+				const other = value(await api.showRequest({ scope, id: "ATL-1-q1" })).request;
+				expect(other.resolution).toMatchObject({ option_label: null, request_changed: true });
+			}
+		}
+	});
+
 	it("lets the first answer win: a second is request.resolved naming the first, and writes nothing", async () => {
 		const { api, content, revision } = await asked();
 		value(

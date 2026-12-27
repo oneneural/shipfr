@@ -92,7 +92,7 @@ export { type PlanSection, planText, planTextRevision, readPlan } from "./plan-r
 export type { WholeMapping, WholeMappingValue } from "./plan-whole-mapping.ts";
 export { resolutionSealMessage } from "./request-seal.ts";
 export { reviewSealMessage } from "./review-seal.ts";
-export { revisionOf } from "./revision.ts";
+export { isRevisionOf, revisionOf } from "./revision.ts";
 export {
 	type BodySection,
 	type OpenFence,

@@ -743,6 +743,17 @@ async function packIssue(
 		sources.push({ ...link.source, included: pack.gitLinks[i] === true ? "whole" : "omitted" });
 	});
 
+	// A request in the pack whose file changed since it was resolved (ADR 0029): said as a warning too.
+	requests?.rows.forEach((request, i) => {
+		if (pack.requests[i] !== true || request.resolution?.request_changed !== true) return;
+		const what = request.resolution.outcome;
+		warnings.push({
+			code: "request.changed_since_answer",
+			severity: "warning",
+			message: `${request.id} changed since it was ${what}: its title, options and text are what the file says today, not what ${what === "answered" ? "the answer was given to" : "was withdrawn"}.`,
+		});
+	});
+
 	if (pack.omitted.length > 0) {
 		warnings.push({
 			code: "context.omitted",
@@ -1118,6 +1129,7 @@ function contextRequestOf(view: RequestView): ContextRequest {
 						outcome: resolution.outcome,
 						option: resolution.option,
 						option_label: resolution.option_label,
+						request_changed: resolution.request_changed,
 						actor: resolution.actor,
 						via: resolution.via,
 						created_at: resolution.created_at,

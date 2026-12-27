@@ -353,7 +353,13 @@ export interface ContextRequest {
 	readonly resolution: {
 		readonly outcome: "answered" | "withdrawn";
 		readonly option: string | null;
+		/** Null when the request changed since: today's label isn't what was chosen. */
 		readonly option_label: string | null;
+		/**
+		 * The request's file changed since it was answered or withdrawn, so `title`, `options` and `text` above are not
+		 * what the answer was given to. The pack then has the warning `request.changed_since_answer` too.
+		 */
+		readonly request_changed: boolean;
 		readonly actor: string | null;
 		readonly via: string | null;
 		readonly created_at: string | null;

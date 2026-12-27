@@ -20,7 +20,7 @@ import {
 	type ResolutionView,
 	type UnverifiedReason,
 } from "@shipfr/contracts";
-import { planText, resolutionSealMessage } from "@shipfr/markdown";
+import { isRevisionOf, planText, resolutionSealMessage } from "@shipfr/markdown";
 import { AGENT_NAME } from "./agents.ts";
 import { ownedText, ownsProjectUid, type ProjectOwner } from "./forks.ts";
 import {
@@ -321,6 +321,8 @@ interface RequestFile {
 	readonly name: string;
 	readonly file: string;
 	readonly revision: string | null;
+	/** The bytes read, which `revision` names; null when the file or its reader gives none. */
+	readonly bytes: Uint8Array | null;
 	readonly uid: string | null;
 	readonly id: string | null;
 	readonly issueUid: string | null;
@@ -398,10 +400,18 @@ export function viewRequestFile(
 		valid: false,
 	};
 	if (read.kind === "unreadable") {
-		return { ...none, revision: null, diagnostics: [unreadableDiagnostic(file, read)] };
+		return {
+			...none,
+			revision: null,
+			bytes: null,
+			diagnostics: [unreadableDiagnostic(file, read)],
+		};
 	}
 	const { source } = read;
-	if (!source.ok) return { ...none, revision: source.revision, diagnostics: source.diagnostics };
+	const bytes = read.bytes ?? null;
+	if (!source.ok) {
+		return { ...none, revision: source.revision, bytes, diagnostics: source.diagnostics };
+	}
 	const validation = validateFrontmatter(source, REQUEST_RULES);
 	const at = locate(source);
 	const diagnostics: Diagnostic[] = [...validation.diagnostics];
@@ -445,6 +455,7 @@ export function viewRequestFile(
 		name,
 		file,
 		revision: source.revision,
+		bytes,
 		uid: value("uid"),
 		id,
 		issueUid: value("issue_uid"),
@@ -660,11 +671,13 @@ export function judge(record: RequestRecord): {
 	if (resolution === null) return { state: "pending", resolution: null };
 	const fault = faultOf(request, resolution);
 	// The seal covers \`request_revision\`, so it is what the person was shown; a request edited after it (requests
-	// aren't sealed) keeps the answer, flagged, and never shows an edited option label as the one chosen.
+	// aren't sealed) keeps the answer, flagged, and never shows an edited option label as the one chosen. Line endings
+	// alone, which Git converts, are no edit.
 	const changed =
 		resolution.requestRevision !== null &&
 		request.revision !== null &&
-		resolution.requestRevision !== request.revision;
+		resolution.requestRevision !== request.revision &&
+		(request.bytes === null || !isRevisionOf(request.bytes, resolution.requestRevision));
 	const notes: Diagnostic[] = [
 		...(fault === null || fault === "invalid"
 			? []

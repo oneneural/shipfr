@@ -6,7 +6,6 @@ import {
 	type RequestList,
 	type RequestResolve,
 	type RequestShow,
-	type RequestState,
 	type RequestView,
 	type ResolutionView,
 } from "@shipfr/contracts";
@@ -23,11 +22,30 @@ import { plain } from "./plain.ts";
 
 // Human output of requests to people and their answers (ADR 0029).
 
-/** A request's state, coloured for what it means. */
-function stateText(state: RequestState, ctx: HumanContext): string {
-	if (state === "pending") return ctx.style.warning("pending");
-	if (state === "answered") return ctx.style.ok("answered");
-	return ctx.style.dim("withdrawn");
+/** A request's state, coloured for what it means, and whether its file changed since it was resolved. */
+function stateText(request: RequestView, ctx: HumanContext): string {
+	const { style } = ctx;
+	if (request.state === "pending") return style.warning("pending");
+	const state = request.state === "answered" ? style.ok("answered") : style.dim("withdrawn");
+	return changedSince(request) ? `${state}${style.warning(CHANGED)}` : state;
+}
+
+const CHANGED = ", changed since";
+
+/** Whether the request's file changed since the answer or the withdrawal that counts (ADR 0029). */
+function changedSince({ resolution }: RequestView): boolean {
+	return resolution?.counts === true && resolution.request_changed;
+}
+
+/** What a changed request's words are, so none of today's reads as what the person was shown. */
+function changedText(request: RequestView): string {
+	return `Its title, options and text are what the file says today, not what ${request.state === "withdrawn" ? "was withdrawn" : "the answer was given to"}.`;
+}
+
+/** The option chosen, with its label; of a request that changed since, only its key, which is what was chosen. */
+function choiceText(resolution: ResolutionView): string {
+	if (resolution.request_changed) return `${resolution.option}, as it read then`;
+	return `${resolution.option}${resolution.option_label === null ? "" : ` (${resolution.option_label})`}`;
 }
 
 function askerText(request: RequestView): string {
@@ -71,7 +89,7 @@ export function requestAsk({ project, request }: RequestAsk, ctx: HumanContext):
 				["Answer by", request.answer_by === "anyone" ? "anyone" : "a person"],
 				...(request.to === null ? [] : ([["To", request.to]] as const)),
 				...(request.execution === null ? [] : ([["Execution", request.execution]] as const)),
-				["State", stateText(request.state, ctx)],
+				["State", stateText(request, ctx)],
 				[
 					"File",
 					`${request.file}${request.revision === null ? "" : `  ${shortRevision(request.revision)}`}`,
@@ -106,19 +124,17 @@ export function requestSummaryLines(requests: readonly RequestView[], ctx: Human
 	];
 	for (const request of requests) {
 		lines.push(
-			`  ${request.id}  ${stateText(request.state, ctx)}  ${request.title ?? ""}${request.agent === null && request.actor === null ? "" : style.dim(`  asked by ${request.agent ?? request.actor}`)}`,
+			`  ${request.id}  ${stateText(request, ctx)}  ${request.title ?? ""}${request.agent === null && request.actor === null ? "" : style.dim(`  asked by ${request.agent ?? request.actor}`)}`,
 		);
 		const { resolution } = request;
 		if (resolution?.counts) {
-			const choice =
-				resolution.option === null
-					? ""
-					: `${resolution.option}${resolution.option_label === null ? "" : ` (${resolution.option_label})`}`;
+			const choice = resolution.option === null ? "" : choiceText(resolution);
 			const text = (resolution.body ?? "").split("\n").find((line) => line.trim() !== "") ?? "";
 			const what = [choice, text].filter((part) => part !== "").join(": ");
 			lines.push(
 				`      ${what === "" ? resolution.outcome : what}${style.dim(`  by ${resolverText(resolution)}${personsAnswer(request, resolution)}`)}`,
 			);
+			if (changedSince(request)) lines.push(`      ${style.warning(changedText(request))}`);
 		}
 	}
 	const first = requests[0];
@@ -134,7 +150,8 @@ export function requestShow({ request }: RequestShow, ctx: HumanContext): string
 function requestLines(request: RequestView, ctx: HumanContext): string[] {
 	const { style } = ctx;
 	const lines = [
-		`${style.bold(request.id)}  ${stateText(request.state, ctx)}  ${request.title ?? ""}`,
+		`${style.bold(request.id)}  ${stateText(request, ctx)}  ${request.title ?? ""}`,
+		...(changedSince(request) ? [style.warning(changedText(request))] : []),
 		...labelled(
 			[
 				["Issue", request.issue.id ?? request.issue.uid ?? "?"],
@@ -150,10 +167,12 @@ function requestLines(request: RequestView, ctx: HumanContext): string[] {
 		),
 	];
 	if (request.options.length > 0) {
-		lines.push("", style.bold("Options"));
+		const changed = changedSince(request);
+		lines.push("", style.bold(changed ? "Options today" : "Options"));
 		for (const option of request.options) {
+			// Today's text of the option isn't what was chosen when the request changed since: no mark by it.
 			const chosen =
-				request.resolution?.counts === true && request.resolution.option === option.key;
+				!changed && request.resolution?.counts === true && request.resolution.option === option.key;
 			lines.push(
 				`  ${chosen ? style.ok("*") : " "} ${style.bold(option.key)}  ${option.label}${option.description === null ? "" : style.dim(`  ${option.description}`)}`,
 			);
@@ -177,7 +196,7 @@ function requestLines(request: RequestView, ctx: HumanContext): string[] {
 		resolution.outcome === "withdrawn"
 			? "Withdrawn"
 			: resolution.option !== null
-				? `Answered: ${resolution.option}${resolution.option_label === null ? "" : ` (${resolution.option_label})`}`
+				? `Answered: ${choiceText(resolution)}`
 				: "Answered";
 	lines.push(
 		`${style.bold(heading)}${resolution.counts ? "" : `  ${style.warning(`doesn't count: ${resolution.fault}`)}`}`,
@@ -204,7 +223,7 @@ export function requestList({ project, requests }: RequestList, ctx: HumanContex
 		["ID", "STATE", "KIND", "ASKED BY", "ASKED AT", "TITLE"].map((head) => style.dim(head)),
 		...requests.map((request) => [
 			request.id,
-			request.state,
+			`${request.state}${changedSince(request) ? CHANGED : ""}`,
 			request.kind ?? "?",
 			request.agent ?? request.actor ?? "?",
 			request.created_at ?? "",
@@ -259,7 +278,7 @@ export function inbox(
 						projectKey(project),
 						request.id,
 						request.kind ?? "?",
-						request.state,
+						`${request.state}${changedSince(request) ? CHANGED : ""}`,
 						request.resolution === null ? "?" : resolverText(request.resolution),
 						request.resolution?.created_at ?? "",
 						request.title ?? "",

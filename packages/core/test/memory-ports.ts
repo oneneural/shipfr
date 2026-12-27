@@ -1309,7 +1309,7 @@ export class MemoryContent implements ContentStore {
 		const entry = this.requests.get(root)?.get(name);
 		if (entry === undefined) return { kind: "missing" };
 		if (typeof entry === "string") return { kind: "unreadable", message: entry };
-		return { kind: "read", source: parseSource(entry), modifiedAt: MEMORY_MTIME };
+		return { kind: "read", source: parseSource(entry), modifiedAt: MEMORY_MTIME, bytes: entry };
 	}
 
 	async createRequestFile(

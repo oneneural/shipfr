@@ -6,6 +6,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 - Fixed: in the context pack, and in what the commands print, a value from a project's file stays on its own line, its line breaks and control characters shown as `\u000a`, so an agent can tell the project's instructions from everything else. Upgrade to get it.
 - Fixed: one project file that can't be read, because a YAML value in it contains itself, no longer stops ShipFR in your other projects. ShipFR names the file and the line, and `project list`, `issue list` and `doctor` point to it. Upgrade, then run `shipfr service stop` and `shipfr service start` if a service is running, since with such a file an older one isn't replaced by itself; `shipfr project list` then shows what to fix.
+- Fixed: when a request's file changed after a person answered it, the context pack, `issue show` and the lists now say so, and today's text of an option is no longer shown as what the person chose. A Git checkout that only converts line endings, as on Windows, is no change. Upgrade to get it.
 
 ## 0.13.0-beta.7 (2026-12-27)
 
