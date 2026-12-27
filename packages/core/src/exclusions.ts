@@ -39,51 +39,82 @@ export interface Exclusions {
  * case-sensitive, on NFC paths; there is no negation. Callers pass patterns `patternProblem` accepted.
  */
 export function exclusionsOf(patterns: readonly string[]): Exclusions {
-	const compiled = patterns.map((pattern) =>
-		pattern
-			.normalize("NFC")
-			.split("/")
-			.map((segment) => (segment === "**" ? ANY_SEGMENTS : segmentPattern(segment))),
-	);
+	const compiled = patterns.map(compile);
 	return {
 		excludes(path) {
 			if (isDefaultExcluded(path)) return true;
 			const segments = segmentsOf(path.normalize("NFC"));
-			return compiled.some((pattern) => matchesPrefix(pattern, 0, segments, 0));
+			// One segment's characters, split once and only when a pattern with a wildcard asks.
+			const split: (readonly string[])[] = [];
+			const matches = (part: Segment, at: number): boolean => {
+				const segment = segments[at];
+				if (segment === undefined) return false;
+				if (typeof part === "string") return part === segment;
+				split[at] ??= Array.from(segment);
+				return matchesSegment(part, split[at]);
+			};
+			return compiled.some((pattern) => matchesPrefix(pattern, segments.length, matches));
 		},
 	};
 }
 
-const ANY_SEGMENTS = "**";
-type Compiled = readonly (RegExp | typeof ANY_SEGMENTS)[];
+/** A pattern's segment: its text when it has no wildcard, else its characters (code points, as `?` counts them). */
+type Segment = string | readonly string[];
+/** A pattern as the runs of segments between its `**`s; the first starts at the path's start, any other anywhere. */
+type Compiled = readonly (readonly Segment[])[];
 
-function segmentPattern(segment: string): RegExp {
-	let source = "";
-	for (const char of segment) {
-		if (char === "*") source += "[^/]*";
-		else if (char === "?") source += "[^/]";
-		else source += char.replace(/[\\^$.|+(){}[\]]/g, "\\$&");
+function compile(pattern: string): Compiled {
+	const runs: Segment[][] = [[]];
+	for (const segment of pattern.normalize("NFC").split("/")) {
+		if (segment === "**") runs.push([]);
+		else runs.at(-1)?.push(/[*?]/.test(segment) ? Array.from(segment) : segment);
 	}
-	return new RegExp(`^${source}$`, "u");
+	return runs;
 }
 
-/** True when the pattern from `p` matches the segments from `s` up to some point: the whole path or a folder of it. */
+/**
+ * True when the pattern matches the whole path or a folder of it. Each run between two `**` takes the first place it
+ * fits after the run before: a later one leaves less for the rest, so no other place needs a try.
+ */
 function matchesPrefix(
 	pattern: Compiled,
-	p: number,
-	segments: readonly string[],
-	s: number,
+	length: number,
+	matches: (part: Segment, at: number) => boolean,
 ): boolean {
-	if (p === pattern.length) return true;
-	const part = pattern[p];
-	if (part === ANY_SEGMENTS) {
-		// Zero segments, or one more and try again.
-		for (let next = s; next <= segments.length; next += 1) {
-			if (matchesPrefix(pattern, p + 1, segments, next)) return true;
-		}
-		return false;
+	let from = 0;
+	for (const [index, run] of pattern.entries()) {
+		const last = index === 0 ? 0 : length - run.length;
+		while (from <= last && !run.every((part, i) => matches(part, from + i))) from += 1;
+		if (from > last) return false;
+		from += run.length;
 	}
-	const segment = segments[s];
-	if (segment === undefined || part === undefined || !part.test(segment)) return false;
-	return matchesPrefix(pattern, p + 1, segments, s + 1);
+	return true;
+}
+
+/**
+ * Whether a segment's characters match a pattern's: `*` any run of them, `?` any one. When a character doesn't fit, only
+ * the last `*` takes one more: an earlier one could take nothing that the last can't.
+ */
+function matchesSegment(pattern: readonly string[], segment: readonly string[]): boolean {
+	let p = 0;
+	let star = -1;
+	let taken = 0;
+	for (let s = 0; s < segment.length; ) {
+		if (pattern[p] === "*") {
+			star = p;
+			taken = s;
+			p += 1;
+		} else if (p < pattern.length && (pattern[p] === "?" || pattern[p] === segment[s])) {
+			p += 1;
+			s += 1;
+		} else if (star !== -1) {
+			p = star + 1;
+			taken += 1;
+			s = taken;
+		} else {
+			return false;
+		}
+	}
+	while (pattern[p] === "*") p += 1;
+	return p === pattern.length;
 }
