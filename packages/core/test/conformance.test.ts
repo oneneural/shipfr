@@ -208,7 +208,7 @@ async function readsOf(
 		found.set(view.file, { kind: "request", diagnostics: view.diagnostics });
 	}
 	const context = { attempts: new Map(), dispatched: new Map(), issueIds: new Map() };
-	for (const record of ok(await loadControls(content, ROOT, owner))) {
+	for (const record of ok(await loadControls({ content, seals }, ROOT, owner))) {
 		const view = controlViewOf(record, context);
 		found.set(view.file, { kind: "control", diagnostics: view.diagnostics });
 		if (view.ack !== null) {

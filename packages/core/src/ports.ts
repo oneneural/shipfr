@@ -2600,8 +2600,8 @@ export interface ActivityStore {
 export type SealCheck = "verified" | "bad_seal" | "no_key";
 
 /**
- * Sealing reviews with the data folder's review key (ADR 0026): 32 random bytes in `review.key`, mode 0600, made with
- * the first review this data folder seals. The key never leaves the adapter: it is never returned, printed or logged.
+ * Sealing reviews, resolutions, controls and acknowledgements with the data folder's review key (ADR 0026): 32 random
+ * bytes in `review.key`, mode 0600, made with the first file this data folder seals. The key never leaves the adapter: it is never returned, printed or logged.
  */
 export interface ReviewSeals {
 	/**

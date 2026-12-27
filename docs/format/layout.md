@@ -62,6 +62,6 @@ These are a machine's or a ShipFR install's, and stay out of the project folder:
 - activity;
 - the search index and anything derived from the files, such as an issue's `updated_at`, the reverse of `blocked_by`, or a plan's revision;
 - the registry: which projects a machine knows, and where each checkout and repository is on it;
-- secrets and the keys that seal reviews and resolutions.
+- secrets and the keys that seal reviews, resolutions and controls.
 
 ShipFR keeps them in its data folder, which is not part of the format.

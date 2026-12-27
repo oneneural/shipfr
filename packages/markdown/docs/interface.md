@@ -36,7 +36,7 @@ What `@shipfr/markdown` exports. `src/index.ts` lists every export, and each opt
 - `editDocument(bytes, input)`: as `editSource`, for any Markdown document, with or without frontmatter.
 - `readSections(body)`, `planSection(body, write)`, `sectionTextProblem(text)` and `sectionKey(name)`: a body's `##` sections and one change to a section; `bodyLines(body)` and `applyBodyLines(body, edits)`: a body's lines and edits to them ([editing profile](editing-profile.md)).
 - `readTaskItems(body)`: a body's top-level task items, for the Markdown import.
-- `readPlan(body)`, `planText(text)` and `planTextRevision(text)`: an issue's plan, its text as compared and its revision; `reviewSealMessage(data, body)` and `resolutionSealMessage(data, body)`: the bytes a review's or a request's resolution is sealed over ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md)).
+- `readPlan(body)`, `planText(text)` and `planTextRevision(text)`: an issue's plan, its text as compared and its revision; `reviewSealMessage(data, body)`, `resolutionSealMessage(data, body)`, `controlSealMessage(data, body)` and `controlAckSealMessage(data, body)`: the bytes a review, a request's resolution, a control or its acknowledgement is sealed over ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md)).
 - `parseYamlFile(bytes)`: a whole YAML file (Backlog.md's `config.yml`) parsed with the same safe options as frontmatter, or its diagnostics.
 - `revisionOf(bytes)`: `sha256:` and the hex SHA-256 of the exact bytes.
 - `isRevisionOf(bytes, revision)`: whether the revision names these bytes, or the same ones with every line ending as LF or every one as CRLF, as Git converts them.

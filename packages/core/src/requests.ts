@@ -262,7 +262,7 @@ const revision: ValueCheck = (value) =>
 			? null
 			: { code: "validation.bad_value", expected: "sha256: and 64 lowercase hex digits" };
 
-const sealValue: ValueCheck = (value) =>
+export const sealValue: ValueCheck = (value) =>
 	typeof value !== "string"
 		? { code: "validation.wrong_type", expected: "a seal string (hmac-sha256: and 64 hex digits)" }
 		: SEAL.test(value)

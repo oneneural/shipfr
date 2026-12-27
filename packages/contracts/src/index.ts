@@ -184,11 +184,14 @@ export {
 	type ControlAuthor,
 	type ControlBlockedReason,
 	type ControlCreate,
+	type ControlFromFile,
 	type ControlKind,
 	type ControlList,
 	type ControlOutcome,
+	type ControlRunner,
 	type ControlShow,
 	type ControlState,
+	type ControlUnverifiedReason,
 	type ControlView,
 	type ListControlsInput,
 	type RetryExecutionInput,
@@ -221,6 +224,7 @@ export {
 } from "./cycle.ts";
 export type {
 	ControlPendingDetails,
+	ControlUnverifiedDetails,
 	CriteriaCode,
 	Diagnostic,
 	DiagnosticCode,

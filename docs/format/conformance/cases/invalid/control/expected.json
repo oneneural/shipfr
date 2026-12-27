@@ -27,6 +27,10 @@
 					"code": "identity.file_name_mismatch",
 					"severity": "warning",
 					"key": "id"
+				},
+				{
+					"code": "control.unverified",
+					"severity": "note"
 				}
 			]
 		},

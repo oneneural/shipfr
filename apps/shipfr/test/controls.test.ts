@@ -161,7 +161,7 @@ describe("cancel and retry from the CLI (AC-1, AC-2)", () => {
 			runner: { name: "herdr", supports: true },
 		});
 		expect(controlText(atlas, "ATL-42-e1-c1.md")).toMatch(
-			/^---\nschema_version: 1\nuid: "[0-9a-f-]{36}"\nid: "ATL-42-e1-c1"\nproject_uid: "[0-9a-f-]{36}"\nissue_uid: "[0-9a-f-]{36}"\nexecution_uid: "[0-9a-f-]{36}"\nkind: cancel\nactor: "dana"\nvia: "cli"\ncreated_at: "[0-9T:-]+Z"\n---\nThe tests hang on the port clash.\n$/,
+			/^---\nschema_version: 1\nuid: "[0-9a-f-]{36}"\nid: "ATL-42-e1-c1"\nproject_uid: "[0-9a-f-]{36}"\nissue_uid: "[0-9a-f-]{36}"\nexecution_uid: "[0-9a-f-]{36}"\nkind: cancel\nactor: "dana"\nvia: "cli"\ncreated_at: "[0-9T:-]+Z"\nseal: "hmac-sha256:[0-9a-f]{64}"\n---\nThe tests hang on the port clash.\n$/,
 		);
 		const pending = data(run<ControlList>(["control", "list", "--pending"], atlas, m).envelope);
 		expect(pending.controls.map((one) => one.id)).toEqual(["ATL-42-e1-c1"]);
@@ -179,7 +179,7 @@ describe("cancel and retry from the CLI (AC-1, AC-2)", () => {
 		);
 		expect(acked.control).toMatchObject({ state: "accepted", ack: { outcome: "accepted" } });
 		expect(controlText(atlas, "ATL-42-e1-c1-ack.md")).toMatch(
-			/^---\nschema_version: 1\nuid: "[0-9a-f-]{36}"\nid: "ATL-42-e1-c1-ack"\nproject_uid: "[0-9a-f-]{36}"\nissue_uid: "[0-9a-f-]{36}"\ncontrol_uid: "[0-9a-f-]{36}"\noutcome: accepted\nrunner: "herdr"\nactor: "herdr"\nvia: "cli"\ncreated_at: "[0-9T:-]+Z"\n---\n$/,
+			/^---\nschema_version: 1\nuid: "[0-9a-f-]{36}"\nid: "ATL-42-e1-c1-ack"\nproject_uid: "[0-9a-f-]{36}"\nissue_uid: "[0-9a-f-]{36}"\ncontrol_uid: "[0-9a-f-]{36}"\noutcome: accepted\nrunner: "herdr"\nactor: "herdr"\nvia: "cli"\ncreated_at: "[0-9T:-]+Z"\nseal: "hmac-sha256:[0-9a-f]{64}"\n---\n$/,
 		);
 		const second = run(
 			["control", "ack", "ATL-42-e1-c1", "--refuse", "--reason", "Busy."],

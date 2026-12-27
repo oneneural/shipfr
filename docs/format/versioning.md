@@ -64,7 +64,7 @@ A project moves to a later version only by an explicit upgrade, never by a read 
 - **A snapshot,** a backup of the project, before the first write.
 - **One journaled write per file,** within the [editing rules](files.md#editing-a-file): unknown keys, `extensions`, comments and bodies are kept byte for byte. Record files go first and the descriptor last.
 - **Invalid and newer files are left as they are,** and listed.
-- **Sealed files are never upgraded:** reviews and request resolutions stay at the version their seal covers, and a reader keeps reading them.
+- **Sealed files are never upgraded:** reviews, request resolutions, controls and acknowledgements stay at the version their seal covers, and a reader keeps reading them.
 - **Restartable:** each file's own `schema_version` is the progress.
 
 No upgrade step exists yet: every file is at version 1.

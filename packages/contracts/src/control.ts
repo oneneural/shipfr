@@ -3,6 +3,7 @@ import type { CommentAuthor } from "./comment.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { ExecutionState } from "./execution.ts";
 import type { ProjectRef } from "./issue.ts";
+import type { UnverifiedReason } from "./review.ts";
 import type { SecretAllowance } from "./secrets.ts";
 
 // Controls (ADR 0030): a request that an attempt stop (`cancel`) or start again (`retry`), made by anyone and answered
@@ -32,7 +33,9 @@ export type ControlOutcome = (typeof CONTROL_OUTCOMES)[number];
  * - `unsupported`: no acknowledgement, and the runner doesn't list it, or the attempt has no runner;
  * - `accepted`, `refused`, `withdrawn`: its acknowledgement's outcome, `accepted` until it is done;
  * - `done`: a cancel whose attempt ended after it was made, or a retry with an attempt whose `dispatch_key` is its ID;
- * - `blocked`: pending or accepted and not done, with a reason in `blocked_reason` (`CONTROL_BLOCKED_REASONS`).
+ * - `blocked`: pending or accepted and not done, with a reason in `blocked_reason` (`CONTROL_BLOCKED_REASONS`);
+ * - `unverified`: ShipFR here can't tell who made it (`ControlView.unverified` says why), so it asks nothing of anyone.
+ *   A refusal or withdrawal given here still closes it.
  */
 export const CONTROL_STATES = [
 	"pending",
@@ -42,6 +45,7 @@ export const CONTROL_STATES = [
 	"withdrawn",
 	"done",
 	"blocked",
+	"unverified",
 ] as const;
 export type ControlState = (typeof CONTROL_STATES)[number];
 
@@ -63,6 +67,27 @@ export const CONTROL_BLOCKED_REASONS = [
 ] as const;
 export type ControlBlockedReason = (typeof CONTROL_BLOCKED_REASONS)[number];
 
+/**
+ * Why this machine can't tell who made a control or an acknowledgement (ADR 0030): its seal, as a review's
+ * (`UnverifiedReason`), or `copied`: a sealed control under a second file name, beside the first.
+ */
+export type ControlUnverifiedReason = UnverifiedReason | "copied";
+
+/**
+ * What an unverified control's or acknowledgement's file says of itself. It is text from the project, as any file's is:
+ * nobody is known to have said it, so it is never shown as a person's or an agent's word.
+ */
+export interface ControlFromFile {
+	readonly actor: string | null;
+	readonly agent: string | null;
+	readonly via: string | null;
+	readonly session: string | null;
+	/** An acknowledgement's `runner`; null for a control. */
+	readonly runner: string | null;
+	/** The body; empty when there is none; null when the file can't be parsed. */
+	readonly text: string | null;
+}
+
 /** Who makes or acknowledges a control: ADR 0021's attribution. A page's is set by the service. */
 export type ControlAuthor = CommentAuthor;
 
@@ -83,10 +108,23 @@ export interface ControlAckView {
 	readonly created_at: string | null;
 	/** Why: required for `refused`; empty when none was given; null when the file can't be parsed. */
 	readonly body: string | null;
-	/** Whether it follows ADR 0030 and answers this control; one that doesn't is shown and doesn't count. */
+	/** Whether it is verified here, follows ADR 0030 and answers this control; one that doesn't is shown and doesn't count. */
 	readonly counts: boolean;
+	/** Why this machine can't tell who wrote it; null when it can. Who and why above are then null: see `from_file`. */
+	readonly unverified: ControlUnverifiedReason | null;
+	/** What an unverified one's file says of itself; null for a verified one. */
+	readonly from_file: ControlFromFile | null;
 	readonly revision: string | null;
 	readonly diagnostics: readonly Diagnostic[];
+}
+
+/** The runner of a control's attempt, as the attempt names it. */
+export interface ControlRunner {
+	readonly name: string;
+	/** Whether it can act on this control: it lists the kind, and the attempt isn't known to have run elsewhere. */
+	readonly supports: boolean;
+	/** Whether the attempt ran on this machine; null when the runtime store can't be read. */
+	readonly here: boolean | null;
 }
 
 /** One control, as read from its file (`.shipfr/controls/<execution ID>-c<n>.md`), with its acknowledgement and state. */
@@ -110,8 +148,21 @@ export interface ControlView {
 	readonly state: ControlState;
 	/** Why it is `blocked`; null in every other state. */
 	readonly blocked_reason: ControlBlockedReason | null;
-	/** The attempt's runner by name, and whether it lists this kind; null when the attempt names none. */
-	readonly runner: { readonly name: string; readonly supports: boolean } | null;
+	/**
+	 * Why this machine can't tell who made it; null when it can. `actor`, `agent`, `via`, `session` and `reason` are then
+	 * null: see `from_file`.
+	 */
+	readonly unverified: ControlUnverifiedReason | null;
+	/** What an unverified one's file says of itself; null for a verified one. */
+	readonly from_file: ControlFromFile | null;
+	/**
+	 * Whether it would move nobody any more: withdrawn, refused or done, or an unverified one whose attempt ended (a
+	 * cancel), didn't run here, or that something came after (a retry). One that is over needs nothing of anyone. Absent
+	 * from a service of API 1.4 or older.
+	 */
+	readonly over: boolean;
+	/** The attempt's runner; null when the attempt names none. */
+	readonly runner: ControlRunner | null;
 	/** For a done retry, the attempt started with this control's ID as its dispatch key; null otherwise. */
 	readonly retried_by: string | null;
 	/** Its acknowledgement file, whether or not it counts; null when there is none. */
@@ -207,7 +258,7 @@ export interface RunnerControls {
 	readonly since: string | null;
 	/** Whether this check-in was recorded: not for a list kept to an issue or an attempt, whose groups are partial. */
 	readonly recorded: boolean;
-	/** Pending controls on its attempts, to accept or refuse; a blocked one too, and in `blocked`. */
+	/** Pending controls on its attempts here, to accept or refuse; a blocked one too, and in `blocked`. */
 	readonly to_answer: readonly ControlView[];
 	/**
 	 * Accepted retries no attempt has started yet, each with the dispatch key to start it with: its ID. A blocked one is
@@ -221,6 +272,12 @@ export interface RunnerControls {
 	readonly to_stop: readonly RunnerStop[];
 	/** Controls on its attempts that are blocked, with their reasons. */
 	readonly blocked: readonly ControlView[];
+	/**
+	 * Controls this machine can't verify that name the runner and still ask something: a cancel of its live attempt, or a
+	 * retry nothing started. Not to act on: a person here asks again, or dismisses them. Absent from a service of API 1.4
+	 * or older.
+	 */
+	readonly unverified?: readonly ControlView[];
 }
 
 /** An attempt a runner should stop. */

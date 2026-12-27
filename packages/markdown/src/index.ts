@@ -27,6 +27,7 @@ export {
 	fenceFor,
 	renderContextPack,
 } from "./context-pack.ts";
+export { controlAckSealMessage, controlSealMessage } from "./control-seal.ts";
 export { coveringBlock, type Description, readDescription } from "./description.ts";
 export { type EditDocumentInput, type EditDocumentResult, editDocument } from "./edit-document.ts";
 export {

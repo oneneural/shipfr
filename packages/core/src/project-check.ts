@@ -13,8 +13,8 @@ import {
 	faultOf as ackFault,
 	controlOfAck,
 	isControlName,
-	viewAckFile,
-	viewControlFile,
+	verifyAckFile,
+	verifyControlFile,
 } from "./controls.ts";
 import { loadCycles, withCycleLinks } from "./cycles.ts";
 import { targetOf } from "./dependencies.ts";
@@ -491,7 +491,7 @@ const RECORD_FOLDERS: readonly (readonly [string, ProjectFileKind, FolderLister,
 
 /**
  * Every record file of the project but the planning kinds, judged as its read judges it: each by its own rules
- * (`fileDiagnostics`), a review's and a resolution's seal checked, a resolution with its request and an
+ * (`fileDiagnostics`), the seals of reviews, resolutions, controls and acknowledgements checked, a resolution with its request and an
  * acknowledgement with its control when the folder has them, and the executions with the rules that compare them.
  * `io.failure` when a record folder can't be listed, as for the reads.
  */
@@ -544,14 +544,22 @@ async function recordFiles(
 				found.push({ path, kind: "request-resolution", diagnostics: shown });
 				continue;
 			}
-			if (kind === "control" && !isControlName(name)) {
-				const ack = viewAckFile(name, read, project);
+			if (kind === "control" && isControlName(name)) {
+				const control = await verifyControlFile(name, read, project, seals, new Set(reads.keys()));
+				found.push({ path, kind, diagnostics: control.diagnostics });
+				continue;
+			}
+			if (kind === "control") {
+				const ack = await verifyAckFile(name, read, project, seals);
 				const asked = controlOfAck(name);
 				const controlRead = asked === null ? undefined : reads.get(asked);
 				const fault =
 					asked === null || controlRead === undefined
 						? null
-						: ackFault(viewControlFile(asked, controlRead, project), ack);
+						: ackFault(
+								await verifyControlFile(asked, controlRead, project, seals, new Set(reads.keys())),
+								ack,
+							);
 				const note: Diagnostic[] =
 					fault === null ? [] : [{ code: "control.ack_ignored", severity: "note", message: fault }];
 				found.push({ path, kind: "control-ack", diagnostics: [...ack.diagnostics, ...note] });

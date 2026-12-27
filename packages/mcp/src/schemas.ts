@@ -2253,12 +2253,12 @@ export const controlListSchema = exact<ControlListArgs>()(
 			.array(z.enum(CONTROL_STATES as unknown as [ControlState, ...ControlState[]]))
 			.readonly()
 			.describe(
-				"Only controls in these states: pending, unsupported, accepted, refused, withdrawn, done, blocked; all when left out.",
+				"Only controls in these states: pending, unsupported, accepted, refused, withdrawn, done, blocked, unverified; all when left out.",
 			)
 			.exactOptional(),
 		runner: text
 			.describe(
-				"For a harness checking in: your runner's name (herdr), as your attempts name it. Lists only your attempts' controls and answers runner with to_answer, to_start, to_stop and blocked; without issue or execution, records the check-in once the list succeeds.",
+				"For a harness checking in: your runner's name (herdr), as your attempts name it. Lists only your attempts' controls and answers runner with to_answer, to_start, to_stop, blocked and unverified; without issue or execution, records the check-in once the list succeeds.",
 			)
 			.exactOptional(),
 		instance: text

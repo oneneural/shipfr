@@ -6,11 +6,21 @@
 		},
 		".shipfr/controls/ATL-1-e1-c1-ack.md": {
 			"valid": true,
-			"diagnostics": []
+			"diagnostics": [
+				{
+					"code": "control.ack_ignored",
+					"severity": "note"
+				}
+			]
 		},
 		".shipfr/controls/ATL-1-e1-c1.md": {
 			"valid": true,
-			"diagnostics": []
+			"diagnostics": [
+				{
+					"code": "control.unverified",
+					"severity": "note"
+				}
+			]
 		},
 		".shipfr/evidence/ATL-1-ev1.md": {
 			"valid": true,

@@ -312,7 +312,7 @@ export async function showExecution(
 		requests.requests,
 		attempts,
 	);
-	return withControls(shown, await attemptControls({ content, claims }, project, file.uid));
+	return withControls(shown, await attemptControls({ content, claims, seals }, project, file.uid));
 }
 
 /** An execution's controls (ADR 0030) on its result, when it has any. */

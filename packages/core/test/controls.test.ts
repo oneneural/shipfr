@@ -65,6 +65,11 @@ function error<T>(outcome: Outcome<T>): ShipfrError {
 	return outcome.error;
 }
 
+/** A file's seal: what it covers is tested in control-seals.test.ts. */
+function sealOf(text: string): string {
+	return /\nseal: "(hmac-sha256:[0-9a-f]{64})"\n/.exec(text)?.[1] ?? "no seal";
+}
+
 describe("cancel and retry write control files (SHIP-335.4)", () => {
 	it("writes a cancel exactly as ADR 0030 shows, pending for a runner that lists it", async () => {
 		const t = atlas();
@@ -104,6 +109,7 @@ describe("cancel and retry write control files (SHIP-335.4)", () => {
 				'actor: "lee"',
 				'via: "web"',
 				'created_at: "2026-12-07T10:40:00Z"',
+				`seal: "${sealOf(text)}"`,
 				"---",
 				"The tests hang on the port clash.",
 				"",
@@ -238,7 +244,8 @@ describe("acknowledgements (SHIP-335.4)", () => {
 				author: RUNNER,
 			}),
 		);
-		expect(t.control("ATL-42-e1-c1-ack.md")).toBe(
+		const text = t.control("ATL-42-e1-c1-ack.md");
+		expect(text).toBe(
 			[
 				"---",
 				"schema_version: 1",
@@ -252,6 +259,7 @@ describe("acknowledgements (SHIP-335.4)", () => {
 				'actor: "claude-2"',
 				'via: "mcp claude-code"',
 				'created_at: "2026-12-07T10:41:12Z"',
+				`seal: "${sealOf(text)}"`,
 				"---",
 				"",
 			].join("\n"),
