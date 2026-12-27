@@ -22,7 +22,12 @@ import {
 	type ResolutionOutcome,
 	type WithdrawRequestInput,
 } from "@shipfr/contracts";
-import { formatNewFile, parseSource, resolutionSealMessage } from "@shipfr/markdown";
+import {
+	formatNewFile,
+	parseSource,
+	resolutionSealMessage,
+	trimBlankLines,
+} from "@shipfr/markdown";
 import { AGENT_NAME } from "./agents.ts";
 import { shownClaim } from "./claims.ts";
 import { publish } from "./events.ts";
@@ -908,10 +913,7 @@ export function parseBody(given: unknown, field: string, noun: string): Outcome<
 	if (typeof given !== "string") {
 		return failure("invalid_input", `${noun}'s text is a string.`, { details: { field } });
 	}
-	const text = given
-		.replace(/\r\n?/g, "\n")
-		.replace(/^(?:[ \t]*\n)+/, "")
-		.replace(/(?:\n[ \t]*)+$/, "");
+	const text = trimBlankLines(given.replace(/\r\n?/g, "\n"));
 	if (text.trim() === "") return success("");
 	const bytes = encoder.encode(text).length;
 	if (bytes > REQUEST_BODY_MAX) {

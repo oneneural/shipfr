@@ -7,6 +7,7 @@ import {
 	type Outcome,
 	type ProjectDetail,
 } from "@shipfr/contracts";
+import { trimBlankLines } from "@shipfr/markdown";
 import { AGENT_NAME } from "./agents.ts";
 import { ownedText, ownsProjectUid, type ProjectOwner } from "./forks.ts";
 import {
@@ -171,19 +172,16 @@ export function viewComment(
 		session: value("session"),
 		createdAt: value("created_at"),
 		replyTo: value("reply_to"),
-		body: trimBlankLines(source.body),
+		body: trimmedText(source.body),
 		diagnostics: ordered,
 		valid: !hasError(ordered),
 	};
 }
 
 /** The text without blank lines at its start and end, line endings as `\n` (ADR 0015's texts). */
-function trimBlankLines(text: string): string {
-	return text
-		.replace(/\r\n/g, "\n")
-		.replace(/^(?:[ \t]*\n)+/, "")
-		.replace(/(?:\n[ \t]*)+$/, "")
-		.replace(/^[ \t]*$/, "");
+function trimmedText(text: string): string {
+	const trimmed = trimBlankLines(text.replace(/\r\n/g, "\n"));
+	return /^[ \t]*$/.test(trimmed) ? "" : trimmed;
 }
 
 /** Whether a file name may hold one of the issue's comments: its ID, `-c`, a number, in any case. */

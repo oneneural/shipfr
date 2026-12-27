@@ -9,6 +9,7 @@ import {
 	type Outcome,
 	type ProjectDetail,
 } from "@shipfr/contracts";
+import { trimBlankLines } from "@shipfr/markdown";
 import { AGENT_NAME } from "./agents.ts";
 import { type CommentFile, nextCommentId, viewComment } from "./comments.ts";
 import { publish } from "./events.ts";
@@ -255,10 +256,7 @@ function parseCommentBody(body: unknown): Outcome<string> {
 			details: { field: "body" },
 		});
 	}
-	const text = body
-		.replace(/\r\n?/g, "\n")
-		.replace(/^(?:[ \t]*\n)+/, "")
-		.replace(/(?:\n[ \t]*)+$/, "");
+	const text = trimBlankLines(body.replace(/\r\n?/g, "\n"));
 	if (text.trim() === "") {
 		return failure("invalid_input", "The comment is empty: give its text.", {
 			hint: "Give the text as an argument, with --body-file <path>, or on standard input with --body-file -.",

@@ -37,6 +37,7 @@ import {
 	type NestedValue,
 	parseSource,
 	revisionOf,
+	trimBlankLines,
 } from "@shipfr/markdown";
 import { viewComment } from "./comments.ts";
 import { slugOf } from "./create-issue.ts";
@@ -1179,10 +1180,7 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 					);
 					return;
 				}
-				const text = (record.body?.text ?? "")
-					.replace(/\r\n?/g, "\n")
-					.replace(/^(?:[ \t]*\n)+/, "")
-					.replace(/(?:\n[ \t]*)+$/, "");
+				const text = trimBlankLines((record.body?.text ?? "").replace(/\r\n?/g, "\n"));
 				if (text.trim() === "") {
 					fail("the comment has no text; ShipFR keeps no empty comment.", "body");
 					return;

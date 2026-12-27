@@ -17,7 +17,7 @@ import {
 	PRIORITIES,
 	type ProjectDetail,
 } from "@shipfr/contracts";
-import { bodyLines, revisionOf } from "@shipfr/markdown";
+import { bodyLines, revisionOf, trimBlankLines } from "@shipfr/markdown";
 import { BUNDLE_KINDS, parseBundle } from "./bundle-check.ts";
 import { type CommentFile, viewComment } from "./comments.ts";
 import { readCriteria } from "./criteria.ts";
@@ -410,10 +410,7 @@ function plainJson(value: unknown): unknown {
 
 /** A comment's text as the import compares it: line feeds, without blank lines before or after. */
 function commentText(body: string): string {
-	return body
-		.replace(/\r\n?/g, "\n")
-		.replace(/^(?:[ \t]*\n)+/, "")
-		.replace(/(?:\n[ \t]*)+$/, "");
+	return trimBlankLines(body.replace(/\r\n?/g, "\n"));
 }
 
 interface SplitCriteria {

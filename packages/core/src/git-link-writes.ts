@@ -18,6 +18,7 @@ import {
 	PULL_REQUEST_STATES,
 	type PullRequestState,
 } from "@shipfr/contracts";
+import { trimBlankLines, withoutEnding } from "@shipfr/markdown";
 import { AGENT_NAME } from "./agents.ts";
 import { publish } from "./events.ts";
 import type { ProjectOwner } from "./forks.ts";
@@ -871,7 +872,7 @@ function sameFacts(facts: TargetFacts, previous: GitLinkView): boolean {
 		facts.paths.length === previous.paths.length &&
 		facts.paths.every((path, i) => path === previous.paths[i]) &&
 		// A read note has no final newline; a written one does.
-		(facts.note === null || facts.note.replace(/\n+$/, "") === previous.note)
+		(facts.note === null || withoutEnding(facts.note, "\n") === previous.note)
 	);
 }
 
@@ -1176,10 +1177,7 @@ function parseNote(note: unknown): Outcome<string | null> {
 	if (note === undefined) return success(null);
 	if (typeof note !== "string")
 		return invalid("note", "A Git link's note is Markdown text, as a string.");
-	const text = note
-		.replace(/\r\n?/g, "\n")
-		.replace(/^(?:[ \t]*\n)+/, "")
-		.replace(/(?:\n[ \t]*)+$/, "");
+	const text = trimBlankLines(note.replace(/\r\n?/g, "\n"));
 	if (text.trim() === "") return success(null);
 	const bytes = encoder.encode(text).length;
 	if (bytes > GIT_LINK_NOTE_MAX) {

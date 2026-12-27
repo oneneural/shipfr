@@ -1,4 +1,4 @@
-import { parseDocument, readHeadings, readTaskItems } from "@shipfr/markdown";
+import { endRunStart, parseDocument, readHeadings, readTaskItems } from "@shipfr/markdown";
 import type { MarkdownSplit } from "./import-config.ts";
 import {
 	type FileRecord,
@@ -238,9 +238,10 @@ function keyLines(section: string, known: (name: string) => boolean): Map<string
 
 /** A body without the blank lines at its start and end, and without the line break that ends it; null when empty. */
 function tidy(text: string): string | null {
-	const out = text
-		.replace(/^(?:[ \t]*(?:\r\n|\r|\n))+/, "")
-		.replace(/(?:\r\n|\r|\n)[ \t\r\n]*$/, "");
+	const kept = text.replace(/^(?:[ \t]*(?:\r\n|\r|\n))+/, "");
+	const blanks = endRunStart(kept, " \t\r\n");
+	const end = kept.slice(blanks).search(/[\r\n]/);
+	const out = end === -1 ? kept : kept.slice(0, blanks + end);
 	return out.trim() === "" ? null : out;
 }
 

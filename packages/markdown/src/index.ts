@@ -108,6 +108,12 @@ export {
 	startsWithBlock,
 } from "./sections.ts";
 export {
+	endRunStart,
+	trimBlankLines,
+	withoutClosingHashes,
+	withoutEnding,
+} from "./text-ends.ts";
+export {
 	isRecordTarget,
 	resolveWikiTarget,
 	type WikiDocument,
