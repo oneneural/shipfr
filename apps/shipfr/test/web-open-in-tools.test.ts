@@ -61,6 +61,40 @@ function oneCheckout(): { m: ReturnType<typeof machine>; web: string; records: s
 	return { m, web, records };
 }
 
+/** Keeps each key the page gets and whether something took it, on every page loaded from here on. */
+const keepKeys = (page: Page): Promise<unknown> =>
+	page.addInitScript(
+		`globalThis.keys = []; addEventListener("keydown", (event) => {
+			const key = { key: event.key, taken: null };
+			globalThis.keys.push(key);
+			setTimeout(() => { key.taken = event.defaultPrevented; });
+		}, true);`,
+	);
+
+/**
+ * Waits for what O brings. When it doesn't come, the failure says how far O got: the keys the page got and whether
+ * they were taken (`keepKeys`), what the menu and the notice show, and whether the menu's code has loaded.
+ */
+async function broughtByO(page: Page, selector: string): Promise<void> {
+	try {
+		await page.waitForSelector(selector);
+	} catch (error) {
+		const seen = await js(
+			page,
+			`JSON.stringify({
+				path: location.pathname,
+				keys: globalThis.keys,
+				menu: document.querySelector("${MENU}")?.textContent ?? null,
+				notice: document.querySelector("[data-open-in-said]")?.textContent ?? null,
+				code: performance.getEntriesByType("resource")
+					.filter(({ name }) => /\\/open-in-[^/]*\\.js/.test(name))
+					.map(({ responseEnd, responseStatus }) => ({ loaded: responseEnd > 0, status: responseStatus })),
+			})`,
+		).catch((reason: unknown) => `the page can't say: ${String(reason)}`);
+		throw new Error(`O didn't bring ${selector}. The page: ${seen}`, { cause: error });
+	}
+}
+
 async function write(page: Page, wording: string): Promise<void> {
 	await page.fill("[data-wording]", wording);
 	await page.click("[data-wording-save]");
@@ -379,6 +413,7 @@ describe.skipIf(browser === null)("your tools and your prompt (SHIP-420)", () =>
 			const { address } = await startService(m);
 			const { page, context } = await open(ISSUE, { origin: address });
 			await context.addCookies([tools("claude-code")]);
+			await keepKeys(page);
 			await page.reload();
 			await page.waitForSelector("[data-open-issue] [data-open-in]");
 			let go: () => void = () => undefined;
@@ -390,7 +425,7 @@ describe.skipIf(browser === null)("your tools and your prompt (SHIP-420)", () =>
 				await route.continue();
 			});
 			await page.keyboard.press("o");
-			await page.waitForSelector('[data-open-in-said="looking"]');
+			await broughtByO(page, '[data-open-in-said="looking"]');
 			// Another press while it looks asks nothing more.
 			await page.keyboard.press("o");
 			await page.keyboard.press("g");
@@ -401,13 +436,22 @@ describe.skipIf(browser === null)("your tools and your prompt (SHIP-420)", () =>
 			await closed(page);
 			expect(await asked(page)).toStrictEqual([]);
 
-			// A failed read is the menu's to say.
+			// A failed read is the menu's to say. This answer is one the page doesn't ask for again: after a lost one, O's read
+			// and then the menu's each try three times more, 14 s in all.
 			await page.unroute("**/listExecutions");
 			await page.goto(`${address}${ISSUE}`);
 			await page.waitForSelector("[data-open-issue] [data-open-in]");
-			await page.route("**/listExecutions", (route) => route.abort());
+			await page.route("**/listExecutions", (route) =>
+				route.fulfill({
+					status: 503,
+					json: {
+						ok: false,
+						error: { code: "project.unavailable", message: "The project's folder is missing." },
+					},
+				}),
+			);
 			await page.keyboard.press("o");
-			await page.waitForSelector(`${MENU} [role="alert"]`);
+			await broughtByO(page, `${MENU} [role="alert"]`);
 			expect(await asked(page)).toStrictEqual([]);
 		},
 	);
