@@ -51,6 +51,7 @@ export function canSave(draft: Draft): boolean {
  * Saves the draft; true once it landed. A lost answer is sent once more with the same key, so it lands once. A file
  * that changed since is read again: when the text is still the one the person started from, something else in the file
  * changed, and the save is sent again at the new revision (ADR 0020, answer 1-A); when it isn't, theirs is a conflict.
+ * One save runs at a time: one asked for meanwhile goes out after it, and only when it landed (SHIP-705).
  */
 export function textSaver(draft: DraftHolder, file: () => TextFile): () => Promise<boolean> {
 	const send = async (text: string): Promise<boolean> => {
@@ -104,9 +105,26 @@ export function textSaver(draft: DraftHolder, file: () => TextFile): () => Promi
 			return refuse({ kind: "failed", message, lost: false }, message);
 		}
 	};
-	return async () => {
+	// The save under way, and the text another one was asked for meanwhile: it goes out when this one lands.
+	let running: Promise<boolean> | null = null;
+	let asked: string | null = null;
+	const run = async (first: string): Promise<boolean> => {
+		for (let text = first; ; text = asked) {
+			asked = null;
+			if (!(await send(text))) return false;
+			if (asked === null || asked === draft.now().base.source) return true;
+		}
+	};
+	return () => {
 		const now = draft.now();
-		if (!canSave(now) || now.phase.kind === "saving") return false;
-		return send(now.text);
+		if (running !== null) {
+			asked = now.text;
+			return running;
+		}
+		if (!canSave(now)) return Promise.resolve(false);
+		running = run(now.text).finally(() => {
+			running = null;
+		});
+		return running;
 	};
 }

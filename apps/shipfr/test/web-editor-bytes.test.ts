@@ -60,4 +60,36 @@ describe.skipIf(browser === null)("a document's bytes through the editor (SHIP-2
 		expect(readFileSync(join(folder, "crlf.md"), "utf8")).toBe("# A\r\n\r\nOne.\r\n\r\nTwo.\r\n");
 		await context.close();
 	});
+
+	it("text saved with Mod+S while a save is under way is in the file, without another press (SHIP-705)", async () => {
+		const { page, context, folder, url } = await projectWith({ "guide.md": "One.\r\n" });
+		await editDoc(page, url("guide.md"));
+		// The first save's answer waits until the second was asked for.
+		let letGo = (): void => undefined;
+		const held = new Promise<void>((resolve) => {
+			letGo = resolve;
+		});
+		let sent = 0;
+		await page.route("**/v1/updateDoc", async (route) => {
+			sent += 1;
+			if (sent === 1) await held;
+			await route.continue();
+		});
+		await put(page, 4);
+		await page.keyboard.type(" Two.");
+		await page.keyboard.press("ControlOrMeta+s");
+		await shows(
+			page,
+			`document.querySelector("[data-doc-save-state]")?.dataset.docSaveState === "saving"`,
+		);
+		await page.keyboard.type(" Three.");
+		await page.keyboard.press("ControlOrMeta+s");
+		letGo();
+		await expect
+			.poll(() => readFileSync(join(folder, "guide.md"), "utf8"))
+			.toBe("One. Two. Three.\r\n");
+		await shows(page, `document.querySelector("[data-doc-unsaved]") === null`);
+		expect(sent).toBe(2);
+		await context.close();
+	});
 });

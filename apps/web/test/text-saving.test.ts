@@ -162,4 +162,64 @@ describe("saving a text", () => {
 		expect(await archived.save()).toBe(false);
 		expect(archived.sends).toHaveLength(1);
 	});
+
+	it("saves the text a save was asked for while one was under way, once that one lands (SHIP-705)", async () => {
+		const t = open();
+		let answer = (): void => undefined;
+		t.next.push(async (write) => {
+			await new Promise<void>((resolve) => {
+				answer = resolve;
+			});
+			return write();
+		});
+		t.type("Two.");
+		const first = t.save();
+		t.type("Three.");
+		const second = t.save();
+		t.type("Three. Not yet");
+		answer();
+		expect(await Promise.all([first, second])).toStrictEqual([true, true]);
+		expect(t.sends.map(({ text, revision }) => [text, revision])).toStrictEqual([
+			["Two.", "r1"],
+			["Three.", "r2"],
+		]);
+		expect(t.file()?.source).toBe("Three.");
+		// What was typed after the second press isn't saved, and stays unsaved.
+		expect(t.draft()).toMatchObject({ text: "Three. Not yet", base: { source: "Three." } });
+	});
+
+	it("saves the text back to what it was when that was asked for while a save was under way", async () => {
+		const t = open();
+		t.type("Two.");
+		const first = t.save();
+		t.type("One.");
+		expect(await Promise.all([first, t.save()])).toStrictEqual([true, true]);
+		expect(t.file()?.source).toBe("One.");
+	});
+
+	it("sends nothing more when the save under way fails or meets a change, and keeps the text", async () => {
+		const failed = open();
+		failed.next.push(async () => failed.failure({ code: "internal", message: "No space left." }));
+		failed.type("Two.");
+		const one = failed.save();
+		failed.type("Three.");
+		expect(await Promise.all([one, failed.save()])).toStrictEqual([false, false]);
+		expect(failed.sends).toHaveLength(1);
+		expect(failed.draft()).toMatchObject({
+			text: "Three.",
+			phase: { kind: "failed", message: "No space left." },
+		});
+		// The next press sends what is there.
+		expect(await failed.save()).toBe(true);
+		expect(failed.file()?.source).toBe("Three.");
+
+		const changed = open();
+		changed.type("Two.");
+		changed.put("Theirs.");
+		const two = changed.save();
+		changed.type("Three.");
+		expect(await Promise.all([two, changed.save()])).toStrictEqual([false, false]);
+		expect(changed.draft()).toMatchObject({ text: "Three.", phase: { kind: "conflict" } });
+		expect(changed.file()?.source).toBe("Theirs.");
+	});
 });
