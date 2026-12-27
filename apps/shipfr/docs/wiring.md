@@ -72,6 +72,8 @@ Tests can also pass:
 
 Every client this app makes for the local service: `createLocalClient`, over a `fetch` of its own on `node:http` whose agent asks no proxy, whatever the environment and Node's options say ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.md#2026-12-26-calls-to-the-service-never-go-through-a-proxy-ship-513)). It keeps its connections for the next call. A test fails on another source file here that calls the service its own way.
 
+It sends a call the service refused because it couldn't check who is calling (`owner_unchecked`, [the owner check](../../../packages/service/docs/http-api.md#the-owner-check)) once more: the same request, key included, under the same time limit, and not once the caller has cancelled. Nothing ran the first time, so a write is safe to send again. No other refusal is sent again, and `packages/client` itself never retries.
+
 ### `src/routed-api.ts`
 
 The `ShipfrApi` the CLI gets.

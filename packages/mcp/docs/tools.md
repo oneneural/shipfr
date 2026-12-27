@@ -579,6 +579,7 @@ One that was sent and lost its answer (a reset, a 30 s timeout) may have been ap
 `issue_claim` (with or without `start`), `issue_renew` and `issue_release` are sent once more the same way: a repeat by the same holder changes nothing more.
 Before that one resend the server waits, for up to 5 s, until the service that lost the answer answers its status again or is gone: a service killed mid-call looks alive for a moment, and a resend sent to it then would be lost too.
 A keyed call lost twice is `service.unavailable` too.
+A call the service refused because it couldn't check who is calling (`service.refused`, `details.reason: "owner_unchecked"`) wasn't carried out, so any call, a write without a key too, is sent once more. Refused again, it is the answer, `retryable: true`. Another user's refusal (`reason: "owner"`) is never sent again.
 A newer service is used as it is.
 An older one is replaced when ShipFR started it in the background and no claim is live ([the rule](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-26-a-service-of-another-version-ship-421)). Otherwise it is used, and the session's first answer has a `service.version_mismatch` warning that says why it stays and what to do.
 A call the older service lacks is the error `service.version_mismatch` (`details`: `needs`, `supported`, `reason: "older_service"`), and nothing is sent.

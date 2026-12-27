@@ -340,7 +340,9 @@ export {
 	type ErrorCategory,
 	type ErrorCode,
 	isCategory,
+	isOwnerUnchecked,
 	isRetryable,
+	OWNER_UNCHECKED,
 	type ShipfrError,
 } from "./errors.ts";
 export {

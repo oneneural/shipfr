@@ -169,7 +169,7 @@ const CHECK_STATUSES: readonly number[] = [400, 401, 403, 422, 500];
 /** What the service's own checks answer at a status, beside the categories that have it. */
 const CHECK_FAILURES: Readonly<Record<number, string>> = {
 	401: "`service.refused`: no valid token for the route, or a credential in the URL",
-	403: "`service.refused`: a foreign Host, Origin or peer, another user on this machine, or a page off loopback on a route for this machine only; `access.read_only`: the read token on a write",
+	403: "`service.refused`: a foreign Host, Origin or peer, another user on this machine, a caller the service couldn't check (`owner_unchecked`: nothing ran, so send it again once), or a page off loopback on a route for this machine only; `access.read_only`: the read token on a write",
 	413: "`limit.exceeded`: a body over `limits.request_bytes`",
 };
 

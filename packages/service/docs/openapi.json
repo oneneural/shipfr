@@ -64,7 +64,7 @@
             }
           }
         },
-        "description": "A failure: `service.refused`: a foreign Host, Origin or peer, another user on this machine, or a page off loopback on a route for this machine only; `access.read_only`: the read token on a write.",
+        "description": "A failure: `service.refused`: a foreign Host, Origin or peer, another user on this machine, a caller the service couldn't check (`owner_unchecked`: nothing ran, so send it again once), or a page off loopback on a route for this machine only; `access.read_only`: the read token on a write.",
         "headers": {
           "ShipFR-API-Version": {
             "$ref": "#/components/headers/ApiVersion"

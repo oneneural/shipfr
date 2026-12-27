@@ -10,6 +10,7 @@ const TITLE: Readonly<Record<Away, string>> = {
 	stopped: "ShipFR stopped",
 	unreachable: "Can't reach ShipFR",
 	refused: "ShipFR turned this page away",
+	unchecked: "ShipFR couldn't check who is calling",
 	incompatible: "ShipFR was updated",
 	other: "Another program or another ShipFR answers here",
 	unsure: "A ShipFR answers here again",
@@ -70,6 +71,8 @@ function wordsFor(away: Away, unsaved: boolean): string {
 			return `Nothing can be saved until it runs again.${kept} Start it at this address, and this page goes on.`;
 		case "refused":
 			return `The service doesn't answer this address any more.${kept} See its addresses on the machine that runs it.`;
+		case "unchecked":
+			return `Nothing can be saved until it can: a busy machine may need a moment.${kept} This page goes on once it is let in.`;
 		case "incompatible":
 			return unsaved
 				? "This page is too old to save to it. Copy what you typed, then reload."

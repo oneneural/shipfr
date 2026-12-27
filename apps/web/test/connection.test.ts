@@ -266,3 +266,32 @@ test("a write whose answer was lost says so, and goes again under its first key"
 	expect(await create("k3")).toEqual(ok("another"));
 	expect(keys).toEqual(["k1", "k1", "k3"]);
 });
+
+test("says that the service couldn't check who calls, never that it is another's, and goes on once it can", async () => {
+	const unchecked = {
+		code: "service.refused",
+		message: "ShipFR couldn't check who is calling.",
+		details: { reason: "owner_unchecked" },
+	} as const;
+	const p = open("own");
+	await tick();
+	p.now().options.onEvent(READY);
+	await tick();
+
+	// The stream drops, and the page's ask for its key is refused so too.
+	p.service.key = { ok: false, error: unchecked };
+	p.now().options.onDrop?.();
+	await tick();
+	expect(page.connectionNow()).toMatchObject({ connection: "stopped", away: "unchecked" });
+	p.now().end({ reason: "refused", cursor: undefined, error: unchecked });
+	await tick();
+	expect(page.connectionNow()).toMatchObject({ connection: "stopped", away: "unchecked" });
+
+	await tick();
+	expect(p.streams).toHaveLength(2);
+	p.service.key = ok({ key: "own" });
+	p.now().options.onEvent(READY);
+	await tick();
+	expect(page.connectionNow()).toMatchObject({ connection: "live", away: null });
+	p.controller.abort();
+});

@@ -27,6 +27,11 @@ describe("accessOf", () => {
 		expect(accessOf(new ApiError(refused("peer")))).toBe("refused");
 	});
 
+	it("tells a service that couldn't check who calls from one that turned the page away (SHIP-564)", () => {
+		expect(accessOf(new ApiError(refused("owner_unchecked")))).toBe("unchecked");
+		expect(accessOf(new ApiError(refused("owner")))).toBe("refused");
+	});
+
 	it("keeps a route that needs the token, and other failures, where they happened", () => {
 		expect(accessOf(new ApiError(refused("token")))).toBe("error");
 		expect(accessOf(new Error("boom"))).toBe("error");
@@ -58,6 +63,8 @@ describe("retries", () => {
 		expect(retries(1, new Error("boom"))).toBe(true);
 		expect(retries(2, locked)).toBe(false);
 		expect(retries(0, new ApiError(refused("origin")))).toBe(false);
+		// The person tries that one again: the page doesn't by itself.
+		expect(retries(0, new ApiError(refused("owner_unchecked")))).toBe(false);
 		expect(
 			retries(0, new ApiError({ code: "service.unavailable", message: "down" } as ShipfrError)),
 		).toBe(false);

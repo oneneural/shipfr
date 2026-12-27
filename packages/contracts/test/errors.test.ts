@@ -5,7 +5,9 @@ import {
 	ERROR_CATEGORY,
 	type ErrorCode,
 	HTTP_STATUS,
+	isOwnerUnchecked,
 	isRetryable,
+	OWNER_UNCHECKED,
 	SERVICE_STATUS_ROUTE,
 	SERVICE_STOP_ROUTE,
 	SIMPLE_WORKFLOW,
@@ -25,11 +27,22 @@ describe("error codes", () => {
 
 	it("marks only a held lock, an unreachable service and an export whose files changed as retryable", () => {
 		const codes = Object.keys(ERROR_CATEGORY) as ErrorCode[];
-		expect(codes.filter(isRetryable)).toStrictEqual([
+		expect(codes.filter((code) => isRetryable({ code }))).toStrictEqual([
 			"export.changed",
 			"store.locked",
 			"service.unavailable",
 		]);
+	});
+
+	it("marks a refusal as retryable only when the service couldn't check who called", () => {
+		const refused = (reason: string) => ({ code: "service.refused", details: { reason } }) as const;
+		expect(isRetryable(refused(OWNER_UNCHECKED))).toBe(true);
+		for (const reason of ["owner", "token", "host", "origin", "peer", "local_only"]) {
+			expect(isRetryable(refused(reason))).toBe(false);
+		}
+		expect(isOwnerUnchecked({ code: "io.failure", details: { reason: OWNER_UNCHECKED } })).toBe(
+			false,
+		);
 	});
 });
 

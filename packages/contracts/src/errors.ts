@@ -270,6 +270,17 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 
 const CATEGORIES: ReadonlySet<unknown> = new Set<ErrorCategory>(Object.values(ERROR_CATEGORY));
 
+/**
+ * The `details.reason` of a `service.refused` whose service couldn't tell which OS user called (ADR 0033): its check
+ * failed or ran out of time. It refused the call before reading it, so nothing ran, and the same call may pass.
+ */
+export const OWNER_UNCHECKED = "owner_unchecked";
+
+/** Whether a call was refused only because the service couldn't check who called. */
+export function isOwnerUnchecked(error: Pick<ShipfrError, "code" | "details">): boolean {
+	return error.code === "service.refused" && error.details?.reason === OWNER_UNCHECKED;
+}
+
 /** Codes where trying the same call again later can succeed without changing anything. */
 const RETRYABLE: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
 	"store.locked",
@@ -277,8 +288,9 @@ const RETRYABLE: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
 	"export.changed",
 ]);
 
-export function isRetryable(code: ErrorCode): boolean {
-	return RETRYABLE.has(code);
+/** Whether trying the same call again later can succeed without changing anything. */
+export function isRetryable(error: Pick<ShipfrError, "code" | "details">): boolean {
+	return RETRYABLE.has(error.code) || isOwnerUnchecked(error);
 }
 
 export interface ShipfrError {

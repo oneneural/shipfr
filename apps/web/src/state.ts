@@ -1,9 +1,10 @@
-import type {
-	Outcome,
-	ProjectLocation,
-	ProjectState,
-	ProjectSummary,
-	ShipfrError,
+import {
+	isOwnerUnchecked,
+	type Outcome,
+	type ProjectLocation,
+	type ProjectState,
+	type ProjectSummary,
+	type ShipfrError,
 } from "@shipfr/contracts";
 
 /** A failed call, carrying the service's typed error so screens can branch on its code. */
@@ -26,14 +27,16 @@ export async function unwrap<T>(outcome: Promise<Outcome<T>>): Promise<T> {
 /**
  * What a failed call means for the whole app. There is no sign-in (ADR 0023), so:
  * - `refused`: the service turned this page away (its address, origin or network isn't one the service answers);
+ * - `unchecked`: the service couldn't check who is calling (ADR 0033), so the person may try again;
  * - `unreachable`: nothing answers, so the service isn't running;
  * - `error`: anything else, shown where it happened (a route that needs the token, or this machine, among them).
  */
-export type Access = "refused" | "unreachable" | "error";
+export type Access = "refused" | "unchecked" | "unreachable" | "error";
 
 export function accessOf(error: unknown): Access {
 	if (!(error instanceof ApiError)) return "error";
 	const { code, details } = error.error;
+	if (isOwnerUnchecked(error.error)) return "unchecked";
 	// A route only this machine's pages may call (ADR 0034) is that action's error: the page keeps the board.
 	if (
 		code === "service.refused" &&
@@ -54,7 +57,8 @@ const SETTLED: ReadonlySet<string> = new Set(["project.unavailable"]);
 
 /**
  * Whether a failed read is tried again: at most twice, and only when the failure may pass. A service that refused the
- * page or stopped won't answer a retry either, nor will an unavailable project.
+ * page or stopped won't answer a retry either, nor will an unavailable project. One that couldn't check who calls is the
+ * person's to try again: each try costs the busy machine another check.
  */
 export function retries(failures: number, error: unknown): boolean {
 	if (failures >= 2 || accessOf(error) !== "error") return false;

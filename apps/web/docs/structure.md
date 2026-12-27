@@ -92,7 +92,7 @@ Vite (Rolldown) with the React plugin, React 19, TanStack Router (routes in code
 
 ## No sign-in
 
-The app never sees the token and never signs in ([ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)): the service answers its same-origin requests on ADR 0020's browser routes. A request refused for its address, origin or network (`service.refused` with `details.reason` `host`, `origin` or `peer`), or an event stream that ends refused, shows "ShipFR turned this page away" with `shipfr open` to copy; a route that needs the token is an error where it happened. Before the page has read its projects, a stopped or missing service takes the whole page too (`unavailable.tsx`). After that the app stays drawn, under [a notice](#when-the-service-goes-away).
+The app never sees the token and never signs in ([ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)): the service answers its same-origin requests on ADR 0020's browser routes. A request refused for its address, origin or network (`service.refused` with `details.reason` `host`, `origin` or `peer`), or an event stream that ends refused, shows "ShipFR turned this page away" with `shipfr open` to copy; one refused because the service couldn't check who is calling (`owner_unchecked`) shows "ShipFR couldn't check who is calling" with Try again, which reloads. No call is sent again by itself; only the event stream asks again, 0.5 s to 5 s apart as after any refusal, and the page goes on when it is let in; a route that needs the token is an error where it happened. Before the page has read its projects, a stopped or missing service takes the whole page too (`unavailable.tsx`). After that the app stays drawn, under [a notice](#when-the-service-goes-away).
 
 ## A project's issues
 
@@ -673,6 +673,7 @@ A service can stop, or be replaced by a newer one ([ADR 0004](../../../docs/adr/
 | Another key, or none | `other` | Sends nothing, and waits for its own |
 | A ShipFR, on a page that never had a key | `unsure` | Asks: Go on, or Reload |
 | A service that refuses this page | `refused` | Waits |
+| A service that couldn't check who is calling | `unchecked` | Waits, and goes on once it is let in |
 
 A page without a key is one at a plain `http://` network address, or one whose `browser.key` is damaged. It goes on by itself only when the same run of the service takes its event stream up again.
 

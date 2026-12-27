@@ -396,7 +396,7 @@ function useOrder<L, R extends Ranked>(projectUid: string, order: Order<L, R>): 
 						);
 						return;
 					}
-					putBack(rankRefusal(error, label), isRetryable(error.code) ? "failed" : "refused");
+					putBack(rankRefusal(error, label), isRetryable(error) ? "failed" : "refused");
 					return;
 				}
 				if (revision !== null) {

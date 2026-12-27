@@ -14,6 +14,7 @@ import {
 	MAX_REQUEST_BYTES,
 	OPENAPI_ROUTE,
 	type Outcome,
+	OWNER_UNCHECKED,
 	SERVICE_STATUS_ROUTE,
 	SERVICE_STOP_ROUTE,
 	type ServiceStatus,
@@ -38,6 +39,7 @@ import { type FromOffMachine, fromOffMachine } from "./off-machine.ts";
 import {
 	type ConnectionEnds,
 	createOwnerCheck,
+	errorCode,
 	type OwnerAnswer,
 	type OwnerCheck,
 	type OwnerConnection,
@@ -149,10 +151,18 @@ type Via = "token" | "read" | "browser";
 
 /**
  * Why a request was refused, in `details.reason`: no valid token for its route, a foreign Host, a foreign page, (on
- * the local network) a peer outside it, a connection from this machine that isn't the owner's (ADR 0033), or a page
- * off loopback asking for what this machine's own pages alone may read or change (ADR 0034).
+ * the local network) a peer outside it, a connection from this machine that isn't the owner's or whose user couldn't
+ * be checked (ADR 0033), or a page off loopback asking for what this machine's own pages alone may read or change
+ * (ADR 0034).
  */
-type RefusedReason = "token" | "host" | "origin" | "peer" | "owner" | "local_only";
+type RefusedReason =
+	| "token"
+	| "host"
+	| "origin"
+	| "peer"
+	| "owner"
+	| typeof OWNER_UNCHECKED
+	| "local_only";
 
 /** Old sign-in links (`/signin?code=...&to=...`, ADR 0007) still work: they redirect to their page (ADR 0023). */
 const OLD_SIGN_IN_ROUTE = "/signin";
@@ -177,7 +187,8 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 	const ownerCheck =
 		options.ownerCheck ??
 		createOwnerCheck({ uid: options.ownerUid, account: options.ownerAccount });
-	// One answer per connection: a browser's keep-alive connection is checked once, not on every request.
+	// One answer per connection: a browser's keep-alive connection is checked once, not on every request. An answer that
+	// couldn't tell isn't kept, so the next request on the connection is checked again.
 	const callers = new WeakMap<NodeSocket, Promise<OwnerAnswer | { readonly kind: "elsewhere" }>>();
 	// A failed check is logged once per cause, so a refused flood doesn't fill the log.
 	const failures = new Set<string>();
@@ -247,18 +258,21 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		try {
 			return (await isThisMachine(ends)) ? await check(ends) : { kind: "elsewhere" };
 		} catch (error) {
-			return { kind: "failed", cause: error instanceof Error ? error.message : String(error) };
+			// Never the error's own words, which could name a process or a command line.
+			return { kind: "failed", cause: `the check threw (${errorCode(error) ?? "no code"})` };
 		}
 	};
 	/**
 	 * Whether a connection may call the service: another machine's (which ADR 0022's rules judge), or the owner's. Asked
-	 * once per socket, fail closed (ADR 0033).
+	 * once per socket, and again only after a check that couldn't tell; fail closed (ADR 0033). What it answers is why
+	 * not: another user's, or one it couldn't check.
 	 */
 	const mayCall = async (
 		socket: NodeSocket | undefined,
 		ends: OwnerConnection | undefined,
-	): Promise<boolean> => {
-		if (ownerCheck === undefined) return true;
+	): Promise<"yes" | "owner" | typeof OWNER_UNCHECKED> => {
+		if (ownerCheck === undefined) return "yes";
+		const start = performance.now();
 		let answer: ReturnType<typeof judge> | undefined;
 		if (socket === undefined || ends === undefined) {
 			answer = Promise.resolve({ kind: "failed", cause: "the request came on no socket" });
@@ -270,11 +284,18 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 			}
 		}
 		const found = await answer;
-		if (found.kind === "failed" && !failures.has(found.cause)) {
+		if (found.kind !== "failed") return found.kind === "other" ? "owner" : "yes";
+		if (socket !== undefined && callers.get(socket) === answer) callers.delete(socket);
+		if (!failures.has(found.cause)) {
 			failures.add(found.cause);
-			log("owner", `check failed: ${found.cause}`);
+			const each = (found.tools ?? []).map(({ tool, ms }) => `${tool} ${ms} ms`).join(", ");
+			const after = Math.round(performance.now() - start);
+			log(
+				"owner",
+				`check failed after ${after} ms: ${found.cause}${each === "" ? "" : ` (${each})`}`,
+			);
 		}
-		return found.kind === "owner" || found.kind === "elsewhere";
+		return OWNER_UNCHECKED;
 	};
 
 	/**
@@ -384,13 +405,24 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 		}
 		// A connection from this machine must be the owner's, with the token or without, for the API and the pages alike
 		// (ADR 0033). Another machine keeps ADR 0022's rules.
-		if (!(await mayCall(socket, ends))) {
+		const may = await mayCall(socket, ends);
+		if (may === "owner") {
 			return refuse(
 				c,
 				403,
 				"owner",
 				"This ShipFR belongs to another user on this machine.",
 				"Run your own: shipfr service start.",
+			);
+		}
+		// Not known to be another user's, so it isn't called that. Nothing has been read yet, so the call never ran.
+		if (may === OWNER_UNCHECKED) {
+			return refuse(
+				c,
+				403,
+				OWNER_UNCHECKED,
+				"ShipFR couldn't check who is calling, so it refused the call. Nothing was read or changed.",
+				"Try again: on a busy machine the check can run out of time. If it keeps failing, `service.log` in ShipFR's data folder says why.",
 			);
 		}
 		// A credential is never read from a URL (ADR 0033): one in the query string is refused, after the peer and the

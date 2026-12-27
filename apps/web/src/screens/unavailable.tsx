@@ -1,12 +1,17 @@
 import type { ReactElement } from "react";
 import { Mark } from "../components/brand.tsx";
 import { CopyCommand } from "../components/copy-command.tsx";
+import { Button } from "../components/ui/button.tsx";
 import type { Away } from "../connection.ts";
 
 const TEXT: Readonly<Record<Away, { title: string; body: string }>> = {
 	refused: {
 		title: "ShipFR turned this page away",
 		body: "The local service doesn't answer this address. Run shipfr open on the machine that runs ShipFR to see its addresses.",
+	},
+	unchecked: {
+		title: "ShipFR couldn't check who is calling",
+		body: "It refused this page, and nothing was read or changed. Try again: on a busy machine the check can run out of time. If it keeps failing, service.log in ShipFR's data folder says why.",
 	},
 	stopped: {
 		title: "ShipFR stopped",
@@ -32,7 +37,8 @@ const TEXT: Readonly<Record<Away, { title: string; body: string }>> = {
 
 /**
  * In place of the app while no service has let this page read its projects: what happened, and the one command that
- * fixes it. A page already drawn keeps what it shows, under a notice (`components/service-notice.tsx`).
+ * fixes it, or Try again where that is all there is to do. A page already drawn keeps what it shows, under a notice
+ * (`components/service-notice.tsx`).
  */
 export function Unavailable({ reason }: { reason: Away }): ReactElement {
 	const { title, body } = TEXT[reason];
@@ -44,7 +50,18 @@ export function Unavailable({ reason }: { reason: Away }): ReactElement {
 					<h1 className="font-semibold text-xl">{title}</h1>
 					<p className="text-muted-foreground">{body}</p>
 				</div>
-				<CopyCommand command="shipfr open" />
+				{reason === "unchecked" ? (
+					<Button
+						variant="outline"
+						className="self-start"
+						data-try-again=""
+						onClick={() => window.location.reload()}
+					>
+						Try again
+					</Button>
+				) : (
+					<CopyCommand command="shipfr open" />
+				)}
 			</div>
 		</main>
 	);

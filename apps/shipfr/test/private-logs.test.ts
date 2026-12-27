@@ -241,7 +241,7 @@ describe("service.log (AC-1)", () => {
 		expect(written).toContain(
 			"service: could not watch the projects: watch: a failure with [redacted:github_token]",
 		);
-		expect(written).toContain("owner: check failed: ");
+		expect(written).toMatch(/owner: check failed after \d+ ms: /);
 		expect(written).toContain("[redacted:github_token]");
 		expect(written).toContain("[redacted:private_key]");
 		expect(written).toContain("[redacted:shipfr_credential]");

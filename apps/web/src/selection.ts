@@ -300,7 +300,7 @@ export function bulkCallFailed(scope: BulkScope, error: ShipfrError): BulkReport
 			scope.items.length === 0
 				? []
 				: [{ count: scope.items.length, message: refusal.message, reasons: refusal.reasons }],
-		retry: isRetryable(error.code) ? scope.refs : [],
+		retry: isRetryable(error) ? scope.refs : [],
 	};
 }
 
