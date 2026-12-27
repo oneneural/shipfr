@@ -1,5 +1,5 @@
-import { fromMarkdown } from "mdast-util-from-markdown";
-import { toString as plainOf } from "mdast-util-to-string";
+import { type TextBlock, type TopItem, type UnclosedBlock, visitText } from "./blocks.ts";
+import { headingReader, isTopHeading } from "./heading-text.ts";
 
 /**
  * A heading written in a Markdown body (ADR 0027, append under a heading): an ATX heading (`## Install`) or a setext one
@@ -19,46 +19,31 @@ export interface BodyHeading {
 	readonly endLine: number;
 }
 
-/** As much of an mdast node as these readers use. */
-interface BlockNode {
-	readonly type: string;
-	readonly depth?: number | undefined;
-	readonly position?:
-		| {
-				readonly start: { readonly line: number; readonly offset?: number | undefined };
-				readonly end: { readonly line: number; readonly offset?: number | undefined };
-		  }
-		| undefined;
-}
-
 /** Nothing can be a heading without one of these: a body without them is never parsed. */
 const MAY_HEAD = /#|^ {0,3}(?:=+|-+)[ \t]*$/m;
 const MAY_FENCE = /^ {0,3}(?:`{3,}|~{3,})/m;
-const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
-const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 
 /**
  * Every heading at the top level of a Markdown body, in order (CommonMark, as `parseDocument` reads bodies). Headings
- * inside code, HTML, quotes or lists are not the body's sections, so they are left out. Reads only.
+ * inside code, HTML, quotes or lists are not the body's sections, so they are left out. One with a line under it starts
+ * with the link definitions right before it, if any. Reads only.
  */
 export function readHeadings(body: string): BodyHeading[] {
 	if (!MAY_HEAD.test(body)) return [];
-	const headings: BodyHeading[] = [];
-	for (const node of fromMarkdown(body).children) {
-		const position = (node as BlockNode).position;
-		if (node.type !== "heading" || position === undefined) continue;
-		const { start, end } = position;
-		if (start.offset === undefined || end.offset === undefined) continue;
-		headings.push({
-			level: node.depth,
-			text: plainOf(node).trim(),
-			start: start.offset,
-			end: end.offset,
-			line: start.line,
-			endLine: end.line,
-		});
-	}
-	return headings;
+	const blocks: TextBlock[] = [];
+	visitText(body, (block) => {
+		if (isTopHeading(block)) blocks.push(block);
+		return false;
+	});
+	const texts = headingReader(body)(blocks);
+	return blocks.map(({ level, lines, end, line, endLine }, index) => ({
+		level,
+		text: texts[index] ?? "",
+		start: lines[0] ?? 0,
+		end,
+		line,
+		endLine,
+	}));
 }
 
 /**
@@ -67,23 +52,20 @@ export function readHeadings(body: string): BodyHeading[] {
  * closes where its container ends, so it is not one. Reads only.
  */
 export function openFence(body: string): number | null {
-	if (!MAY_FENCE.test(body)) return null;
-	for (const node of fromMarkdown(body).children) {
-		const position = (node as BlockNode).position;
-		if (node.type !== "code" || position === undefined) continue;
-		const { start, end } = position;
-		if (start.offset === undefined || end.offset === undefined) continue;
-		const lines = body.slice(start.offset, end.offset).split(/\r?\n/);
-		const opening = FENCE_OPEN.exec(lines[0] ?? "")?.[1];
-		// Indented code has no fence to leave open.
-		if (opening === undefined) continue;
-		const closing =
-			lines.length > 1 ? FENCE_CLOSE.exec(lines[lines.length - 1] ?? "")?.[1] : undefined;
-		const closed =
-			closing !== undefined && closing[0] === opening[0] && closing.length >= opening.length;
-		if (!closed) return start.line;
-	}
-	return null;
+	const open = MAY_FENCE.test(body) ? unclosed(body) : null;
+	return open?.kind === "fence" ? open.line : null;
+}
+
+/**
+ * The first line of a block at the top level of a Markdown body that would take in a heading written after it, though
+ * a blank line comes between: a fence, or HTML such as a comment, never closed. Null when there is none. Reads only.
+ */
+export function openBlock(body: string): number | null {
+	return unclosed(body)?.line ?? null;
+}
+
+function unclosed(body: string): UnclosedBlock | null {
+	return visitText(body, () => false);
 }
 
 /**
@@ -115,39 +97,24 @@ const TASK_LINE = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+)\[([ xX])\](?=[ \t]|$)[ \
 export function readTaskItems(body: string): TaskItem[] {
 	if (!/\[[ xX]\]/.test(body)) return [];
 	const items: TaskItem[] = [];
-	for (const node of fromMarkdown(body).children) {
-		if (node.type !== "list") continue;
-		for (const item of node.children) {
-			const position = (item as BlockNode).position;
-			if (position === undefined) continue;
-			const { start, end } = position;
-			if (start.offset === undefined || end.offset === undefined) continue;
-			const lineStart = Math.max(
-				body.lastIndexOf("\n", start.offset - 1),
-				body.lastIndexOf("\r", start.offset - 1),
-			);
-			const from = lineStart + 1;
-			const lines = linesOf(body.slice(from, end.offset));
-			const first = lines[0];
-			if (first === undefined) continue;
-			const task = TASK_LINE.exec(first.text);
-			if (task === null) continue;
-			const indent = (task[1] ?? "").length + (task[2] ?? "").length + widthOf(task[3] ?? "");
-			const nested = lines.slice(1).map((l) => ({ ...l, text: unindent(l.text, indent) }));
-			while (nested.length > 0 && (nested.at(-1)?.text ?? "").trim() === "") nested.pop();
-			items.push({
-				checked: task[4] !== " ",
-				text: first.text.slice(task[0].length).trimEnd(),
-				nested: nested
-					.map((l, i) => (i === nested.length - 1 ? l.text : l.text + l.ending))
-					.join(""),
-				start: from,
-				end: end.offset,
-				line: start.line,
-				endLine: end.line,
-			});
-		}
-	}
+	const add = ({ start, end, line, endLine }: TopItem): void => {
+		const [first, ...rest] = linesOf(body.slice(start, end));
+		const task = first === undefined ? null : TASK_LINE.exec(first.text);
+		if (first === undefined || task === null) return;
+		const indent = (task[1] ?? "").length + (task[2] ?? "").length + widthOf(task[3] ?? "");
+		const nested = rest.map((l) => ({ ...l, text: unindent(l.text, indent) }));
+		while (nested.length > 0 && (nested.at(-1)?.text ?? "").trim() === "") nested.pop();
+		items.push({
+			checked: task[4] !== " ",
+			text: first.text.slice(task[0].length).trimEnd(),
+			nested: nested.map((l, i) => (i === nested.length - 1 ? l.text : l.text + l.ending)).join(""),
+			start,
+			end,
+			line,
+			endLine,
+		});
+	};
+	visitText(body, () => false, add);
 	return items;
 }
 

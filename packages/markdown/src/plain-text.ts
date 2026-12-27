@@ -1,3 +1,4 @@
+import { codeCloser, finder } from "./link-syntax.ts";
 import { atxHeading } from "./text-ends.ts";
 
 /** A heading of a body's plain text: where its text is (`[at, end)` in UTF-16 code units), its level and its text. */
@@ -221,41 +222,18 @@ function rewrite(
 	return out + text.slice(kept);
 }
 
-/**
- * Finds the next `wanted` at or after a place, remembering the last answer: asked for places in order, it reads the
- * text once, where a search from each opener would read the rest of a long line again each time.
- */
-function finder(text: string, wanted: string): (from: number) => number {
-	let asked = 0;
-	let found = text.indexOf(wanted);
-	return (from) => {
-		if (from < asked || (found !== -1 && found < from)) found = text.indexOf(wanted, from);
-		asked = from;
-		return found;
-	};
-}
-
 /** The line with each code span replaced by what `hold` gives for its code; null keeps the span as written. */
 function withoutCode(line: string, hold: (code: string) => string | null): string {
 	if (!line.includes("`")) return line;
-	// A span is closed by the next run of exactly as many backticks: the runs of each length, in order.
-	const runs = new Map<number, { readonly starts: number[]; next: number }>();
-	for (const { index, 0: ticks } of line.matchAll(/`+/g)) {
-		const same = runs.get(ticks.length);
-		if (same === undefined) runs.set(ticks.length, { starts: [index], next: 0 });
-		else same.starts.push(index);
-	}
+	const closes = codeCloser(line);
 	let start = 0;
 	return rewrite(line, "`", (at) => {
 		// Unclosed, a run is tried again from its next backtick, as a shorter one: its end stays.
 		if (at >= start) start = at;
 		while (line[start] === "`") start += 1;
 		const length = start - at;
-		const same = runs.get(length);
-		if (same === undefined) return null;
-		while ((same.starts[same.next] ?? line.length) < start) same.next += 1;
-		const close = same.starts[same.next];
-		if (close === undefined) return null;
+		const close = closes(length, start);
+		if (close === -1) return null;
 		const end = close + length;
 		return { text: hold(line.slice(start, close)) ?? line.slice(at, end), end };
 	});

@@ -496,9 +496,11 @@ function planIssue(
 	const lines = bodyLines(body);
 	const edits: BodyLineEdit[] = [];
 	const byLine = new Map<number, TextSplice[]>();
+	// The splices are in order, and so are the lines.
+	let index = 0;
 	for (const splice of rewrite.splices) {
-		const index = lines.findIndex((line) => splice.start >= line.start && splice.end <= line.end);
-		if (index < 0) {
+		while (index < lines.length - 1 && splice.start > (lines[index]?.end ?? 0)) index += 1;
+		if (splice.end > (lines[index]?.end ?? -1)) {
 			unwritable.push({
 				line: source.bodyLine + lineCount(body.slice(0, splice.start)),
 				why: "its address spans lines",
@@ -514,9 +516,11 @@ function planIssue(
 			end: splice.end - line.start,
 			text: splice.text,
 		});
-		byLine.set(index, [...(byLine.get(index) ?? []), splice]);
+		const same = byLine.get(index);
+		if (same === undefined) byLine.set(index, [splice]);
+		else same.push(splice);
 	}
-	for (const [index, splices] of [...byLine].sort((a, b) => a[0] - b[0])) {
+	for (const [index, splices] of byLine) {
 		const line = lines[index];
 		if (line === undefined) continue;
 		const text = body.slice(line.start, line.end);

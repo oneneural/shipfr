@@ -42,8 +42,8 @@ function byScanner(body: string): string {
 	const labels: string[] = [];
 	visitText(body, ({ kind, level, depth, text }) => {
 		const marked = kind === "heading" && /^#+(?:[ \t]|$)/.test(text());
-		const found = marked ? { labels: [], end: 0 } : definitionsAt(text());
-		for (const label of found.labels) {
+		const found = marked ? { definitions: [], end: 0 } : definitionsAt(text());
+		for (const { label } of found.definitions) {
 			labels.push(
 				label
 					.replace(/[\t\n ]+/g, " ")

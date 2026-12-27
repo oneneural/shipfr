@@ -28,7 +28,7 @@ export {
 	renderContextPack,
 } from "./context-pack.ts";
 export { controlAckSealMessage, controlSealMessage } from "./control-seal.ts";
-export { coveringBlock, type Description, readDescription } from "./description.ts";
+export { type Description, readDescription } from "./description.ts";
 export { type EditDocumentInput, type EditDocumentResult, editDocument } from "./edit-document.ts";
 export {
 	type EditListItemsInput,
@@ -80,6 +80,7 @@ export {
 } from "./format-new-file.ts";
 export {
 	type BodyHeading,
+	openBlock,
 	openFence,
 	readHeadings,
 	readTaskItems,

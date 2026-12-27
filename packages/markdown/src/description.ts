@@ -1,5 +1,4 @@
 import { CRITERIA_SECTION_LABEL, SECTION_SHORT_NAMES } from "@shipfr/contracts";
-import { fromMarkdown } from "mdast-util-from-markdown";
 import { bodyLines } from "./body-lines.ts";
 import { type BodySection, readSections, sectionKey } from "./sections.ts";
 
@@ -55,16 +54,4 @@ export function readDescription(body: string): Description {
 	while (to > from && blank(to - 1)) to -= 1;
 	if (from === to) from = to = 0;
 	return { text: lines.slice(from, to).join("\n"), from, to, limit, section: own?.title ?? null };
-}
-
-/**
- * The first line of the top-level block that starts before `line` and runs over it, by the parser that draws a body: an
- * HTML comment never closed takes in every heading after it, which `readSections` doesn't see. Null when none does.
- */
-export function coveringBlock(body: string, line: number): number | null {
-	for (const { position } of fromMarkdown(body).children) {
-		if (position === undefined || position.start.line > line) continue;
-		if (position.end.line > line) return position.start.line - 1;
-	}
-	return null;
 }

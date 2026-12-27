@@ -1,4 +1,6 @@
 import {
+	type BodyLink,
+	type BodyWikiLink,
 	readLinks,
 	readWikiLinks,
 	resolveWikiTarget,
@@ -161,12 +163,19 @@ function destinationOf(
  * - A wiki link by path is rewritten when its document moves; by name when its document moves and the name changes,
  *   or when the name would lead elsewhere after the rename (written as the new name when that is unique, else as the
  *   path). A record ID link is left alone.
+ * - Links whose new text would not read back as meant are not written: the text gets no splice, and each is unwritable.
  */
 export function rewriteLinks(text: string, links: RenameLinks): LinkRewrite {
 	const splices: TextSplice[] = [];
 	const unwritable: UnwritableLink[] = [];
 	const rebased = links.newBase !== links.base;
-	for (const link of readLinks(text, { images: rebased })) {
+	const bodyLinks = readLinks(text, { images: true });
+	const wikiLinks = readWikiLinks(text);
+	/** Each link and wiki link that changes, by where it starts: `[[a]](b.md)` is one of each. */
+	const meantLinks = new Map<number, Meant>();
+	const meantWikiLinks = new Map<number, Meant>();
+	for (const link of bodyLinks) {
+		if (link.kind === "image" && !rebased) continue;
 		const raw = link.url.trim();
 		const at = raw.search(/[?#]/);
 		const address = at < 0 ? raw : raw.slice(0, at);
@@ -210,8 +219,17 @@ export function rewriteLinks(text: string, links: RenameLinks): LinkRewrite {
 			end: link.start + destination.end,
 			text: next,
 		});
+		meantLinks.set(link.start, {
+			line: link.line,
+			isIt: (url) => {
+				const read = url.trim();
+				const stop = read.search(/[?#]/);
+				const leads = resolveAddress(stop < 0 ? read : read.slice(0, stop), links.newBase);
+				return leads.ok && leads.path === target && (stop < 0 ? "" : read.slice(stop)) === suffix;
+			},
+		});
 	}
-	for (const link of readWikiLinks(text)) {
+	for (const link of wikiLinks) {
 		if (link.target === "") continue;
 		const before = resolveWikiTarget(link.target, links.before);
 		if (before.kind !== "document" || before.by === "id") continue;
@@ -250,9 +268,86 @@ export function rewriteLinks(text: string, links: RenameLinks): LinkRewrite {
 			end: link.start + 2 + lead + trimmed.length,
 			text: next,
 		});
+		meantWikiLinks.set(link.start, {
+			line: link.line,
+			isIt: (said) => said === next.normalize("NFC"),
+		});
 	}
 	splices.sort((a, b) => a.start - b.start);
-	return { splices, unwritable };
+	if (
+		splices.length === 0 ||
+		saysWhatIsMeant(text, splices, [bodyLinks, meantLinks], [wikiLinks, meantWikiLinks])
+	) {
+		return { splices, unwritable };
+	}
+	const why = "with the new path, the text would not have the same links";
+	const lines = [...meantLinks.values(), ...meantWikiLinks.values()].map(({ line }) => line);
+	for (const line of lines.sort((a, b) => a - b)) unwritable.push({ line, why });
+	return { splices: [], unwritable };
+}
+
+/** A link a rename changes. */
+interface Meant {
+	readonly line: number;
+	/** Whether the address or wiki target it has in the new text is the meant one. */
+	readonly isIt: (said: string) => boolean;
+}
+
+/**
+ * Reads the text the splices make: whether it has the same links, in the same order and places, the changed ones with
+ * their meant addresses and targets, and all others with their own. A rename writes no text that hasn't (SHIP-726): a
+ * new path can hold characters that mean something in a link, and a splice at a wrong place would damage the file.
+ */
+function saysWhatIsMeant(
+	text: string,
+	splices: readonly TextSplice[],
+	[bodyLinks, meantLinks]: readonly [readonly BodyLink[], ReadonlyMap<number, Meant>],
+	[wikiLinks, meantWikiLinks]: readonly [readonly BodyWikiLink[], ReadonlyMap<number, Meant>],
+): boolean {
+	const next = spliced(text, splices);
+	const movedTo = placesAfter(splices);
+	const isKept = (was: Placed, now: Placed | undefined): now is Placed =>
+		now?.start === movedTo(was.start) && now.end === movedTo(was.end) && now.line === was.line;
+	const nextLinks = readLinks(next, { images: true });
+	const nextWikiLinks = readWikiLinks(next);
+	return (
+		nextLinks.length === bodyLinks.length &&
+		nextWikiLinks.length === wikiLinks.length &&
+		bodyLinks.every((was, index) => {
+			const now = nextLinks[index];
+			if (now === undefined || !isKept(was, now) || now.kind !== was.kind) return false;
+			return meantLinks.get(was.start)?.isIt(now.url) ?? now.url === was.url;
+		}) &&
+		wikiLinks.every((was, index) => {
+			const now = nextWikiLinks[index];
+			if (now === undefined || !isKept(was, now)) return false;
+			if (now.section !== was.section || now.label !== was.label) return false;
+			return meantWikiLinks.get(was.start)?.isIt(now.target) ?? now.target === was.target;
+		})
+	);
+}
+
+type Placed = Pick<BodyLink, "start" | "end" | "line">;
+
+/** Where a place outside every splice is once they are made; they are in order. */
+function placesAfter(splices: readonly TextSplice[]): (at: number) => number {
+	/** How far the text after each splice moves. */
+	const shifts: number[] = [];
+	let shift = 0;
+	for (const { start, end, text } of splices) {
+		shift += text.length - (end - start);
+		shifts.push(shift);
+	}
+	return (at) => {
+		let low = 0;
+		let high = splices.length;
+		while (low < high) {
+			const middle = (low + high) >> 1;
+			if ((splices[middle]?.end ?? 0) <= at) low = middle + 1;
+			else high = middle;
+		}
+		return at + (shifts[low - 1] ?? 0);
+	};
 }
 
 /**

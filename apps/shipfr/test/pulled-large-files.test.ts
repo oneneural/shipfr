@@ -144,4 +144,17 @@ describe("another project and the service go on after a pull of", () => {
 		p.ran(p.mine, "issue", "comments", "ATL-1");
 		await goesOn(p);
 	});
+
+	it("documents and an issue with very many brackets or deep lists, among links", async () => {
+		const p = await pulledProject();
+		const links = "[the plan](plan.md) and [[plan]]\n\n";
+		p.pull("docs/brackets.md", `# Brackets\n\n${links}[a]: b\n\n${"[a][".repeat(200_000)}\n`);
+		p.pull("docs/deep.md", `# Deep\n\n${links}${"- ".repeat(50_000)}x\n`);
+		const issue = p.only(".shipfr/issues");
+		p.pull(issue, `${p.theirFile(issue).trimEnd()}\n\n${links}${"[".repeat(500_000)}\n`);
+		expect(p.ran(p.mine, "doc", "show", "docs/plan.md")).toContain("docs/brackets.md");
+		p.ran(p.mine, "issue", "show", "ATL-1");
+		p.ran(p.other, "search", "Somewhere", "--all");
+		await goesOn(p);
+	});
 });

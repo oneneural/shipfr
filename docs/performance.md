@@ -256,6 +256,12 @@ In a fork, `project/fork` reads every record under `.shipfr/`, and parses only t
 `--links` reads every document of the ten projects for the record link audit, which is why it is opt-in.
 The other rows of that run aren't recorded here: other work shared the machine during it, and its CLI rows ran slower than in the results above.
 
+### A document's links
+
+Measured 2026-12-27 on the same machine: `readLinks` of a changelog of 400 KB (short items, a link in every second one) in a new process takes 0.34 s of CPU.
+The Markdown library's tree of the whole body, which gave the links before, takes 28 s for the same text; each change of the file costs this once.
+At the largest size, 1 MiB, no shape we tried takes over about 1 s for its links and wiki links together.
+
 ### Long lists
 
 A project keeps its Done issues, so its page used to get slower with every issue finished: it drew every row, and drew them all again when an issue opened, the selection moved or a filter changed.

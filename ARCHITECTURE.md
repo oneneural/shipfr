@@ -115,7 +115,7 @@ When the service starts, and before the next write to a project, an unfinished j
 ## Source-preserving edits
 
 - Frontmatter is parsed with the `yaml` package's document model, which keeps comments, key order and scalar style. Only the changed value is rewritten; every other byte stays.
-- Bodies are parsed with mdast for positions of headings, sections and links. An edit splices a byte range of the original; a syntax tree is never serialised back.
+- Bodies are read line by line for the positions of headings, sections and links; mdast reads a heading's text. An edit splices a byte range of the original; a syntax tree is never serialised back.
 - Syntax ShipFR doesn't understand stays in the file untouched. A malformed file gets a diagnostic, and only unsafe writes to it are refused.
 
 What an edit may change is the [editing profile](packages/markdown/docs/editing-profile.md).
