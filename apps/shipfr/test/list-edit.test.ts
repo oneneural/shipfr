@@ -5,6 +5,7 @@ import type { IssueEdit, IssueShow } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { readOnlyFolder } from "../../../test/read-only-folder.ts";
 import { failed, fixtureBytes, machine, snapshot, success } from "./harness.ts";
+import { saidBy, turn } from "./racing.ts";
 import { tilded } from "./tilde.ts";
 
 // Set SHIPFR_UPDATE_GOLDEN=1 to write missing golden files; read every new one against its fixture before committing.
@@ -596,18 +597,22 @@ describe("shipfr issue edit: labels, estimate and body", () => {
 			const file = join(atlas, ISSUES, "ATL-42-add-email-sign-in.md");
 			const rev = revision(readFileSync(file));
 			const [a, b] = await Promise.all([
-				m.run(
-					["issue", "edit", "ATL-42", "--add-label", "from-a", "--expected-revision", rev],
-					atlas,
+				turn(() =>
+					m.run(
+						["issue", "edit", "ATL-42", "--add-label", "from-a", "--expected-revision", rev],
+						atlas,
+					),
 				),
-				m.run(
-					["issue", "edit", "ATL-42", "--body-file", "-", "--expected-revision", rev],
-					atlas,
-					undefined,
-					"From B\n",
+				turn(() =>
+					m.run(
+						["issue", "edit", "ATL-42", "--body-file", "-", "--expected-revision", rev],
+						atlas,
+						undefined,
+						"From B\n",
+					),
 				),
 			]);
-			expect([a.code, b.code].sort()).toStrictEqual([0, 4]);
+			expect([a.code, b.code].sort(), saidBy(a, b)).toStrictEqual([0, 4]);
 			const text = readFileSync(file, "utf8");
 			if (a.code === 0) {
 				expect(text).toContain("  - from-a\n");

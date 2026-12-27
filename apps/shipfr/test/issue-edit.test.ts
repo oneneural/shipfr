@@ -7,6 +7,7 @@ import type { FileOps } from "@shipfr/store";
 import { describe, expect, it } from "vitest";
 import { readOnlyFolder } from "../../../test/read-only-folder.ts";
 import { failed, fixtureBytes, machine, snapshot, success } from "./harness.ts";
+import { saidBy, turn } from "./racing.ts";
 import { tilded } from "./tilde.ts";
 
 const revision = (bytes: Uint8Array): string =>
@@ -390,17 +391,21 @@ describe("shipfr issue edit --status", () => {
 			const file = join(atlas, ISSUES, "ATL-43-show-trip-dates-in-the-header.md");
 			const rev = revision(readFileSync(file));
 			const [a, b] = await Promise.all([
-				m.run(
-					["issue", "edit", "ATL-43", "--status", "review", "--expected-revision", rev, "--json"],
-					atlas,
+				turn(() =>
+					m.run(
+						["issue", "edit", "ATL-43", "--status", "review", "--expected-revision", rev, "--json"],
+						atlas,
+					),
 				),
-				m.run(
-					["issue", "edit", "ATL-43", "--status", "done", "--expected-revision", rev, "--json"],
-					atlas,
+				turn(() =>
+					m.run(
+						["issue", "edit", "ATL-43", "--status", "done", "--expected-revision", rev, "--json"],
+						atlas,
+					),
 				),
 			]);
 			const codes = [a.code, b.code].sort();
-			expect(codes).toStrictEqual([0, 4]);
+			expect(codes, saidBy(a, b)).toStrictEqual([0, 4]);
 			const winner = a.code === 0 ? "review" : "done";
 			const loser = a.code === 0 ? b : a;
 			expect(failed(loser).error.code).toBe("conflict.stale_revision");

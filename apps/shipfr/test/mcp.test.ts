@@ -38,6 +38,7 @@ import { bindTestPort, testPorts } from "../../../test/ports.ts";
 import { parentOf, runningServices } from "../../../test/services.ts";
 import { machine, snapshot, VERSION } from "./harness.ts";
 import { IN_ZONE, localDate } from "./noon-zone.ts";
+import { turn } from "./racing.ts";
 import {
 	alive,
 	bin,
@@ -724,16 +725,20 @@ describe("one service for every agent (AC4)", () => {
 				const revision = data(await call<IssueShow>(a, "issue_show", { ref: "ATL-42" })).issue
 					.revision;
 				const [ra, rb] = await Promise.all([
-					call<IssueEdit>(a, "issue_edit", {
-						ref: "ATL-42",
-						expected_revision: revision,
-						title: `A ${round}`,
-					}),
-					call<IssueEdit>(b, "issue_edit", {
-						ref: "ATL-42",
-						expected_revision: revision,
-						title: `B ${round}`,
-					}),
+					turn(() =>
+						call<IssueEdit>(a, "issue_edit", {
+							ref: "ATL-42",
+							expected_revision: revision,
+							title: `A ${round}`,
+						}),
+					),
+					turn(() =>
+						call<IssueEdit>(b, "issue_edit", {
+							ref: "ATL-42",
+							expected_revision: revision,
+							title: `B ${round}`,
+						}),
+					),
 				]);
 				const outcomes = [ra, rb].map((r) => (r.ok ? "ok" : r.error.code)).sort();
 				expect(outcomes).toStrictEqual(["conflict.stale_revision", "ok"]);

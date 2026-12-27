@@ -9,6 +9,7 @@ import type {
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { failed, machine, success } from "./harness.ts";
+import { saidBy, turn } from "./racing.ts";
 
 // SHIP-300.4, ADR 0021: comments from the CLI, one file each in .shipfr/comments/, read by issue show, issue
 // comments, the context pack and search.
@@ -69,9 +70,12 @@ describe("issue comment", () => {
 	it("keeps every comment when writers comment on one issue at once (AC-5)", async () => {
 		const { project, comment } = await atlas();
 		const runs = await Promise.all(
-			Array.from({ length: 6 }, (_, i) => comment(["ATL-42", `Writer ${i + 1}.`])),
+			Array.from({ length: 6 }, (_, i) => turn(() => comment(["ATL-42", `Writer ${i + 1}.`]))),
 		);
-		expect(runs.map((run) => run.code)).toStrictEqual([0, 0, 0, 0, 0, 0]);
+		expect(
+			runs.map((run) => run.code),
+			saidBy(...runs),
+		).toStrictEqual([0, 0, 0, 0, 0, 0]);
 		const ids = runs.map((run) => success<CommentAdd>(run).data.comment.id).sort();
 		expect(ids).toStrictEqual([
 			"ATL-42-c1",
