@@ -174,6 +174,17 @@ describe("headings and open blocks of made-up texts", () => {
 	});
 });
 
+it("a NUL in a heading's text is U+FFFD, with markup and without, as the library's tree has it", () => {
+	const body = "## \0\n\n# a\0b\n\n# *a\0*\n\nc\0\n===\n";
+	expect(readHeadings(body)).toStrictEqual(headingsByTree(body));
+	expect(readHeadings(body).map(({ text }) => text)).toStrictEqual([
+		"\uFFFD",
+		"a\uFFFDb",
+		"a\uFFFD",
+		"c\uFFFD",
+	]);
+});
+
 describe("task items of made-up texts", () => {
 	const pieces =
 		"- |- [ ] |* [x] |1. [ ] |2. |[ ]|a|a|b c|> |# |===|<div>|  |  |    |\t| |[a]: u|```\ncode\n```|\n- [ ] a|\n  - [x] b"
@@ -208,10 +219,7 @@ describe("the time to read headings, open blocks and task items", () => {
 		["quotes in quotes", `# a\n\n${fill("> ")}x\n\n${FENCE}`],
 		["brackets", `# a\n\n${fill("[a][")}\n\n${FENCE}`],
 		["one long heading", `# ${fill("[a][")}\n\n${FENCE}`],
-		[
-			"many headings",
-			`${Array.from({ length: 16_000 }, (_, i) => `# *${i}*`).join("\n")}\n${FENCE}`,
-		],
+		["many tasks", `${fill("- [ ] a\n")}\n${FENCE}`],
 		["a changelog", `${fill("## 1.2.3\n\n- one change\n- another\n\n")}\n${FENCE}`],
 	])("is in proportion to the text: %s", (_, body) => {
 		const plain = cpuOf(() => body.split("").length);
@@ -220,5 +228,15 @@ describe("the time to read headings, open blocks and task items", () => {
 			1,
 		);
 		expect(read).toBeLessThan(plain * 60 + 1500);
+	});
+
+	it("is in proportion to how many headings have markup", () => {
+		// The library reads each one's text, so this reader is compared with itself: eight times as many, eight times as long.
+		const read = (count: number) => {
+			const body = Array.from({ length: count }, (_, i) => `# *${i}*`).join("\n");
+			return cpuOf(() => readHeadings(body));
+		};
+		read(500);
+		expect(read(8000)).toBeLessThan(read(1000) * 20 + 200);
 	});
 });

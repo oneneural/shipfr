@@ -51,7 +51,8 @@ function textsOf(
 		const text = block.text();
 		const underlined = !/^#{1,6}(?:[ \t]|$)/.test(text);
 		// At the top level a line has no marks before it, so the body has the text as it is, line breaks included.
-		const whole = body.slice(block.lines[0], block.lines.at(-1));
+		// The library reads a NUL as U+FFFD.
+		const whole = body.slice(block.lines[0], block.lines.at(-1)).replaceAll("\0", "\uFFFD");
 		const written = underlined ? whole.slice(ownStart(whole, text)) : whole;
 		if (!underlined && NO_TEXT.test(whole)) texts.push("");
 		else if (!MARKUP.test(written)) {
