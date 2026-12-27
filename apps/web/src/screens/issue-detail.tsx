@@ -8,9 +8,11 @@ import type {
 	EpicLink,
 	IssueGitLinks as GitLinks,
 	IssueEvidence,
+	IssueListItem,
 	IssueSummary,
 	LinkedDocument,
 	MilestoneLink,
+	MilestoneSummary,
 	ReleaseLink,
 	IssueReviews as Reviews,
 	ShippedIn,
@@ -26,6 +28,7 @@ import {
 	issueQuery,
 	issueRequestsQuery,
 	issuesQuery,
+	milestonesQuery,
 	projectsQuery,
 	releasesQuery,
 } from "../api.ts";
@@ -46,7 +49,7 @@ import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
 import { type CycleChoice, cycleChoices } from "../cycles.ts";
 import { type IssueEdits, useIssueEdits } from "../editing.ts";
-import { type EditField, fieldValue, suggestions } from "../edits.ts";
+import { type EditField, fieldValue, suggestions, typeChoices, valueText } from "../edits.ts";
 import { type EpicChoice, epicChoices } from "../epics.ts";
 import { fileName, isFileRef } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
@@ -213,7 +216,14 @@ export interface Editing extends IssueEdits {
 	readonly cycles: readonly CycleChoice[];
 	/** The project's releases the Release picker offers (ADR 0031): only planned ones can be picked. */
 	readonly releases: readonly ReleaseChoice[];
-	/** Related issues and the duplicate (ADR 0031). */
+	/** The types the Type picker offers: those in use, then the usual ones (ADR 0017). */
+	readonly types: readonly string[];
+	/** The project's milestones, in its order; undefined until they are read. */
+	readonly milestones: readonly MilestoneSummary[] | undefined;
+	/** The project's issues, which name a parent; undefined until they are read. */
+	readonly issues: readonly IssueListItem[] | undefined;
+	readonly projectUid: string;
+	/** Related issues and the duplicate (ADR 0031), what it waits on (ADR 0013) and its documents (ADR 0010). */
 	readonly linking: Linking;
 }
 
@@ -237,6 +247,8 @@ export function useEditing(
 	const cycles = useMemo(() => cycleChoices(cycleList ?? []), [cycleList]);
 	const releaseList = useQuery(releasesQuery(projectUid)).data?.releases;
 	const releases = useMemo(() => releaseChoices(releaseList ?? []), [releaseList]);
+	const milestones = useQuery(milestonesQuery(projectUid)).data?.milestones;
+	const types = useMemo(() => typeChoices(issues ?? []), [issues]);
 	// An archived project's issues are read, never written (ADR 0013).
 	const archived = useQuery(projectsQuery).data?.projects.some(
 		(project) => project.uid === projectUid && isArchived(project),
@@ -274,8 +286,53 @@ export function useEditing(
 		(issue.id ?? issue.uid) !== null &&
 		archived !== true;
 	return editable
-		? { ...edits, assignees, delegates, labels, epics, cycles, releases, linking }
+		? {
+				...edits,
+				assignees,
+				delegates,
+				labels,
+				epics,
+				cycles,
+				releases,
+				types,
+				milestones,
+				issues,
+				projectUid,
+				linking,
+			}
 		: null;
+}
+
+/** What a record's UID stands for in a conflict, from what the pickers know; null when they don't. */
+function recordName(editing: Editing, field: EditField, uid: string): string | null {
+	const named = (
+		records:
+			| readonly {
+					readonly uid: string | null;
+					readonly id: string | null;
+					readonly title: string | null;
+			  }[]
+			| undefined,
+	): string | null => {
+		const found = records?.find((record) => record.uid === uid);
+		return found === undefined
+			? null
+			: [found.id, found.title].filter((each) => each !== null).join(" ");
+	};
+	switch (field) {
+		case "parent":
+			return named(editing.issues);
+		case "milestone":
+			return named(editing.milestones);
+		case "epic":
+			return named(editing.epics);
+		case "cycle":
+			return named(editing.cycles);
+		case "release":
+			return named(editing.releases);
+		default:
+			return null;
+	}
 }
 
 /** Under an edited field: why its last edit didn't land, or its conflict to settle. */
@@ -297,15 +354,30 @@ export function FieldExtras({
 				theirs={fieldValue(issue, field)}
 				by={lastChangeBy(issue.uid)}
 				states={states}
+				name={(uid) => recordName(editing, field, uid)}
 				onKeepMine={editing.keepMine}
 				onTakeTheirs={editing.takeTheirs}
 			/>
 		);
 	}
-	if (editing.notice?.field === field) {
-		return <FieldNoticeView notice={editing.notice} onDismiss={editing.dismiss} />;
-	}
-	return null;
+	const notice = editing.notices.find((each) => each.field === field);
+	if (notice === undefined) return null;
+	return (
+		<FieldNoticeView
+			notice={notice}
+			kept={
+				notice.kept === undefined
+					? undefined
+					: {
+							text: valueText(field, notice.kept.value, states, (uid) =>
+								recordName(editing, field, uid),
+							),
+							onTryAgain: () => editing.tryAgain(field),
+						}
+			}
+			onDismiss={() => editing.dismiss(field)}
+		/>
+	);
 }
 
 /** The pane's and the page's words for an issue that is gone. */

@@ -1,5 +1,9 @@
 import {
+	BLOCKED_TYPE_LABEL,
+	type BlockedType,
 	type EditIssueInput,
+	type Estimate,
+	type IssueDetail,
 	type IssueEdit,
 	type IssueStatus,
 	type IssueSummary,
@@ -11,8 +15,9 @@ import {
 import { statusLabel } from "./statuses.ts";
 
 /**
- * The fields the browser edits in place (ADR 0020); `epic`, `cycle` and `release` are the issue's `epic_uid`,
- * `cycle_uid` and `release_uid` (ADR 0031).
+ * The fields the browser edits in place (ADR 0020); `parent`, `milestone`, `epic`, `cycle` and `release` are the
+ * issue's `parent_uid`, `milestone_uid` (ADR 0017), `epic_uid`, `cycle_uid` and `release_uid` (ADR 0031), and `blocked`
+ * is its block as one value (ADR 0012).
  */
 export type EditField =
 	| "title"
@@ -23,13 +28,29 @@ export type EditField =
 	| "labels"
 	| "epic"
 	| "cycle"
-	| "release";
+	| "release"
+	| "type"
+	| "parent"
+	| "milestone"
+	| "due"
+	| "estimate"
+	| "blocked";
+
+/** Why an issue is blocked and what unblocks it (ADR 0012): a part is null when the file has none, or none ShipFR can read. */
+export interface Block {
+	readonly type: BlockedType | null;
+	readonly reason: string | null;
+	/** Who acts next. */
+	readonly owner: string | null;
+	/** What unblocks it. */
+	readonly next: string | null;
+}
 
 /**
- * A field's value as the page holds it: a title or status, a priority, assignee or delegate (null for none), or the
- * labels.
+ * A field's value as the page holds it: a title or status, a priority, assignee or delegate (null for none), the
+ * labels, an estimate, or a block (null while it isn't blocked).
  */
-export type FieldValue = string | null | readonly string[];
+export type FieldValue = string | null | readonly string[] | Estimate | Block;
 
 export const FIELD_LABEL: Readonly<Record<EditField, string>> = {
 	title: "Title",
@@ -41,14 +62,55 @@ export const FIELD_LABEL: Readonly<Record<EditField, string>> = {
 	epic: "Epic",
 	cycle: "Cycle",
 	release: "Release",
+	type: "Type",
+	parent: "Parent",
+	milestone: "Milestone",
+	due: "Due date",
+	estimate: "Estimate",
+	blocked: "Block",
 };
 
-export function fieldValue(issue: IssueSummary, field: EditField): FieldValue {
+/** An issue as the page has it: a list's row, or the full read, which has every field. */
+type AnyIssue = IssueSummary & Partial<Pick<IssueDetail, DetailKey>>;
+type DetailKey = "type" | "parent_uid" | "milestone_uid" | "due" | "estimate";
+
+/** The fields a list's row doesn't have. */
+const NOT_IN_A_ROW: readonly EditField[] = ["due", "estimate"];
+
+/** Whether the issue, as it was read, says what `field` is: a list's row says nothing of a due date or an estimate. */
+function tells(issue: IssueSummary, field: EditField): boolean {
+	return !NOT_IN_A_ROW.includes(field) || field in issue;
+}
+
+export function fieldValue(issue: AnyIssue, field: EditField): FieldValue {
+	switch (field) {
+		case "type":
+		case "due":
+		case "estimate":
+			return issue[field] ?? null;
+		case "parent":
+			return issue.parent_uid ?? null;
+		case "milestone":
+			return issue.milestone_uid ?? null;
+		case "blocked":
+			return blockOf(issue);
+	}
 	// An issue in no epic has no `epic_uid` key at all (ADR 0031).
 	if (field === "epic") return epicUidOf(issue);
 	if (field === "cycle") return cycleUidOf(issue);
 	if (field === "release") return releaseUidOf(issue);
 	return issue[field];
+}
+
+/** Why the issue is blocked; null while it isn't, whatever its file still has from an earlier block. */
+export function blockOf(issue: IssueSummary): Block | null {
+	if (!issue.blocked) return null;
+	return {
+		type: issue.blocked_type,
+		reason: issue.blocked_reason,
+		owner: issue.blocked_owner,
+		next: issue.blocked_next_action,
+	};
 }
 
 /** The UID of the epic an issue is in, or null: a list row and a full read carry it, absent when none (ADR 0031). */
@@ -69,12 +131,29 @@ export function releaseUidOf(issue: IssueSummary): string | null {
 	return (issue as IssueSummary & { readonly release_uid?: string | null }).release_uid ?? null;
 }
 
-/** The issue as it reads with `field` set to `value`: what the page shows while the write is on its way. */
+/**
+ * The issue as it reads with `field` set to `value`: what the page shows while the write is on its way. A list's row
+ * stays without a field it doesn't have.
+ */
 export function withField<T extends IssueSummary>(
 	issue: T,
 	field: EditField,
 	value: FieldValue,
 ): T {
+	if (!tells(issue, field)) return issue;
+	if (field === "parent") return { ...issue, parent_uid: value };
+	if (field === "milestone") return { ...issue, milestone_uid: value };
+	if (field === "blocked") {
+		const block = value as Block | null;
+		return {
+			...issue,
+			blocked: block !== null,
+			blocked_type: block?.type ?? null,
+			blocked_reason: block?.reason ?? null,
+			blocked_owner: block?.owner ?? null,
+			blocked_next_action: block?.next ?? null,
+		};
+	}
 	if (field === "epic") {
 		const { epic_uid: _left, ...rest } = issue as T & { readonly epic_uid?: string | null };
 		return (value === null ? rest : { ...rest, epic_uid: value }) as unknown as T;
@@ -95,35 +174,117 @@ export function sameValue(a: FieldValue, b: FieldValue): boolean {
 		if (!Array.isArray(a) || !Array.isArray(b) || a.length !== b.length) return false;
 		return a.every((entry, index) => entry === b[index]);
 	}
+	if (isRecord(a) && isRecord(b)) {
+		const keys = new Set([...Object.keys(a), ...Object.keys(b)]);
+		return [...keys].every((key) => Reflect.get(a, key) === Reflect.get(b, key));
+	}
 	return a === b;
 }
 
+const isRecord = (value: FieldValue): value is Estimate | Block =>
+	typeof value === "object" && value !== null && !Array.isArray(value);
+
+const BLOCK_KEYS = {
+	type: "blocked_type",
+	reason: "blocked_reason",
+	owner: "blocked_owner",
+	next: "blocked_next_action",
+} as const satisfies Readonly<Record<keyof Block, keyof EditIssueInput>>;
+
 /**
- * The edit's own key, as `editIssue` takes it: labels as the whole new list (ADR 0020), the epic and the release by
- * their UID or null (ADR 0031).
+ * The edit's own key, as `editIssue` takes it: labels as the whole new list (ADR 0020), a parent, a milestone, an epic,
+ * a cycle and a release by their UID or null (ADR 0017, ADR 0031). A new block is sent whole; of one that changed, only
+ * the parts that differ from what the person `saw`, so a part of the file the page can't read stays as it is.
  */
-export function editInput(field: EditField, value: FieldValue): Partial<EditIssueInput> {
+export function editInput(
+	field: EditField,
+	value: FieldValue,
+	saw: FieldValue = null,
+): Partial<EditIssueInput> {
+	if (field === "blocked") {
+		if (value === null) return { blocked: false };
+		const now = value as Block;
+		const before = saw as Block | null;
+		const parts = (Object.keys(BLOCK_KEYS) as (keyof Block)[]).filter(
+			(part) => before === null || now[part] !== before[part],
+		);
+		return {
+			blocked: true,
+			...Object.fromEntries(parts.map((part) => [BLOCK_KEYS[part], now[part]])),
+		};
+	}
 	return { [field]: value } as Partial<EditIssueInput>;
 }
 
-/** A value in words, for the conflict view. */
+/** An estimate in words, as the CLI prints it. */
+export function estimateText({ value, unit }: Estimate): string {
+	return `${value} ${unit}`;
+}
+
+/** A block in words, on one line. */
+function blockText({ type, reason, owner, next }: Block): string {
+	const why = type === null ? "Type unspecified" : BLOCKED_TYPE_LABEL[type];
+	return [
+		reason === null ? why : `${why}: ${reason.replace(/\.$/, "")}`,
+		...(next === null ? [] : [`Next action: ${next.replace(/\.$/, "")}`]),
+		...(owner === null ? [] : [`Next by: ${owner}`]),
+	].join(". ");
+}
+
+/** What each field says when it has no value. */
+const NONE_TEXT: Readonly<Record<EditField, string>> = {
+	title: "None",
+	status: "None",
+	priority: "No priority",
+	assignee: "Unassigned",
+	delegate: "No delegate",
+	labels: "No labels",
+	epic: "No epic",
+	cycle: "No cycle",
+	release: "No release",
+	type: "No type",
+	parent: "No parent",
+	milestone: "No milestone",
+	due: "No due date",
+	estimate: "No estimate",
+	blocked: "Not blocked",
+};
+
+/** A value in words, for the conflict view; `name` says what a record's UID stands for, when it is known. */
 export function valueText(
 	field: EditField,
 	value: FieldValue,
 	states: readonly WorkflowState[],
+	name: (uid: string) => string | null = () => null,
 ): string {
-	if (Array.isArray(value)) return value.length === 0 ? "No labels" : value.join(", ");
-	if (value === null) {
-		if (field === "delegate") return "No delegate";
-		if (field === "epic") return "No epic";
-		if (field === "cycle") return "No cycle";
-		if (field === "release") return "No release";
-		return field === "priority" ? "No priority" : field === "assignee" ? "Unassigned" : "None";
-	}
+	if (Array.isArray(value)) return value.length === 0 ? NONE_TEXT.labels : value.join(", ");
+	if (value === null) return NONE_TEXT[field];
+	if (field === "estimate") return estimateText(value as Estimate);
+	if (field === "blocked") return blockText(value as Block);
 	const text = value as string;
 	if (field === "status") return statusLabel(text, states);
 	if (field === "priority") return PRIORITY_LABEL[text as Priority] ?? text;
-	return text;
+	return name(text) ?? text;
+}
+
+/** A type as the file will hold it: core takes one in any case and writes it in lowercase (ADR 0017). */
+export function typeSlug(typed: string): string {
+	return typed.trim().toLowerCase();
+}
+
+/** The types ADR 0017 names; the format has no list of them, and any other can be typed. */
+const USUAL_TYPES = ["feature", "bug", "chore", "docs"] as const;
+
+/** The types the picker offers: those the project's issues have, the most used first, then the usual ones. */
+export function typeChoices(
+	issues: readonly { readonly type?: string | null }[],
+): readonly string[] {
+	const uses = new Map<string, number>();
+	for (const { type } of issues) if (type != null) uses.set(type, (uses.get(type) ?? 0) + 1);
+	const used = [...uses]
+		.sort(([a, x], [b, y]) => y - x || a.localeCompare(b))
+		.map(([type]) => type);
+	return [...used, ...USUAL_TYPES.filter((type) => !uses.has(type))];
 }
 
 /**
@@ -169,6 +330,8 @@ export function firstSend(
 	| { readonly kind: "send"; readonly revision: string }
 	| { readonly kind: "recheck" | "no_revision" } {
 	if (server === null || server.revision === null) return { kind: "no_revision" };
+	// A list's row doesn't say, and "none" would write over a value the person never saw.
+	if (!tells(server, field)) return { kind: "recheck" };
 	if (!sameValue(fieldValue(server, field), seen)) return { kind: "recheck" };
 	return { kind: "send", revision: server.revision };
 }
@@ -195,8 +358,12 @@ export function reopenNotice(
 	};
 }
 
-/** The words for a refused edit of `issue` (its ID). */
-export function editRefusal(error: ShipfrError, issue: string): EditRefusal {
+/** The words for a refused edit of `field` of `issue` (its ID). */
+export function editRefusal(
+	error: ShipfrError,
+	issue: string,
+	field: EditField = "status",
+): EditRefusal {
 	if (error.code === "workflow.transition_refused") {
 		const reasons = Array.isArray(error.details?.reasons)
 			? (error.details.reasons as readonly { readonly message?: unknown }[])
@@ -212,7 +379,7 @@ export function editRefusal(error: ShipfrError, issue: string): EditRefusal {
 		const via = typeof error.details?.via === "string" ? ` (${error.details.via})` : "";
 		return {
 			kind: "claimed",
-			message: `${actor}${via} holds ${issue}'s claim, so only they can change its status.`,
+			message: `${actor}${via} holds ${issue}'s claim, so only they can ${field === "blocked" ? "block or unblock it" : "change its status"}.`,
 			reasons: [],
 		};
 	}

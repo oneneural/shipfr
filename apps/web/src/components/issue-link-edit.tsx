@@ -4,8 +4,15 @@ import { AlertTriangle, Info, X } from "lucide-react";
 import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
 import { isAway } from "../connection.ts";
 import { cn } from "../lib/cn.ts";
-import { type LinkChange, type LinkNotice, sendLink } from "../linking.ts";
+import {
+	LINK_LINE,
+	type LinkChange,
+	type LinkLine,
+	type LinkNotice,
+	sendLink,
+} from "../linking.ts";
 import { typedIn, useUnsaved } from "../unsaved.ts";
+import { KeptValue } from "./kept-value.tsx";
 
 /** How long a link's notice stays: long enough to read its sentence. */
 const NOTICE_MS = 8_000;
@@ -13,26 +20,44 @@ const NOTICE_MS = 8_000;
 /** Linking the issue a URL names (ADR 0031): related issues and its duplicate, with what the last change said. */
 export interface Linking {
 	readonly link: (change: LinkChange) => void;
-	readonly notice: LinkNotice | null;
-	readonly dismiss: () => void;
+	/** What the last change said, and any other line's that still keeps one to send again. */
+	readonly notices: readonly LinkNotice[];
+	readonly dismiss: (line: LinkLine) => void;
 }
 
 export function useLinking(projectUid: string, issueRef: string): Linking {
 	const queryClient = useQueryClient();
-	const [notice, setNotice] = useState<LinkNotice | null>(null);
+	const [notices, setNotices] = useState<readonly LinkNotice[]>([]);
 	useEffect(() => {
-		if (notice === null) return;
-		const timer = setTimeout(() => setNotice(null), NOTICE_MS);
+		if (notices.every(({ kept }) => kept !== undefined)) return;
+		const timer = setTimeout(
+			() => setNotices((all) => all.filter(({ kept }) => kept !== undefined)),
+			NOTICE_MS,
+		);
 		return () => clearTimeout(timer);
-	}, [notice]);
+	}, [notices]);
+	const tell = useCallback((line: LinkLine, notice: LinkNotice | null): void => {
+		setNotices((all) => [
+			...all.filter((each) => each.line !== line && each.kept !== undefined),
+			...(notice === null ? [] : [notice]),
+		]);
+	}, []);
 	const link = useCallback(
 		(change: LinkChange): void => {
-			setNotice(null);
-			sendLink(queryClient, projectUid, issueRef, change, setNotice);
+			const line = LINK_LINE[change.kind];
+			setNotices((all) =>
+				all.flatMap((each) => {
+					if (each.line !== line) return each.kept === undefined ? [] : [each];
+					return each.kept?.change === change
+						? [{ ...each, kept: { ...each.kept, sending: true } }]
+						: [];
+				}),
+			);
+			sendLink(queryClient, projectUid, issueRef, change, (notice) => tell(line, notice));
 		},
-		[queryClient, projectUid, issueRef],
+		[queryClient, projectUid, issueRef, tell],
 	);
-	return { link, notice, dismiss: () => setNotice(null) };
+	return { link, notices, dismiss: (line) => tell(line, null) };
 }
 
 /** An issue as a link change names it: its readable ID (another project's resolves by its key), else its UID. */
@@ -114,21 +139,29 @@ export function RemoveLink({
 			title={label}
 			data-link-remove={label}
 			onClick={onRemove}
-			className="ml-auto inline-flex size-5 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
+			className="ml-auto inline-flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground hover:bg-accent hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring"
 		>
 			<X className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
 		</button>
 	);
 }
 
+const LINE_LABEL: Readonly<Record<LinkLine, string>> = {
+	related: "Related",
+	duplicate: "Duplicate of",
+	waits: "Waits on",
+	documents: "Docs",
+};
+
 /** What the last link change said: why it didn't land, or that it was already so. */
 export function LinkNoticeView({
 	notice,
-	onDismiss,
+	linking,
 }: {
 	notice: LinkNotice;
-	onDismiss: () => void;
+	linking: Linking;
 }): ReactElement {
+	const { kept } = notice;
 	return (
 		<div
 			role="status"
@@ -148,11 +181,21 @@ export function LinkNoticeView({
 					aria-hidden="true"
 				/>
 			)}
-			<span className="min-w-0 flex-1 break-words">{notice.message}</span>
+			<span className="flex min-w-0 flex-1 flex-col gap-1">
+				<span className="wrap-anywhere">{notice.message}</span>
+				{kept === undefined ? null : (
+					<KeptValue
+						what={LINE_LABEL[notice.line]}
+						text={kept.text}
+						sending={kept.sending}
+						onTryAgain={() => linking.link(kept.change)}
+					/>
+				)}
+			</span>
 			<button
 				type="button"
 				aria-label="Dismiss"
-				onClick={onDismiss}
+				onClick={() => linking.dismiss(notice.line)}
 				className="shrink-0 text-muted-foreground hover:text-foreground"
 			>
 				<X className="size-3.5" strokeWidth={1.5} aria-hidden="true" />

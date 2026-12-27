@@ -58,6 +58,8 @@ const HELD: ReadonlyMap<string, number> = new Map([
 	["components/edit-fields.tsx", 2],
 	// The draft is comment-draft.ts's, which holds it.
 	["components/comment-field.tsx", 1],
+	// The due date, the estimate, and the one input the block's three texts are drawn with.
+	["components/field-forms.tsx", 3],
 	["components/issue-evidence.tsx", 2],
 	["components/issue-git-links.tsx", 3],
 	["components/issue-link-edit.tsx", 1],

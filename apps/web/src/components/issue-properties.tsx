@@ -11,6 +11,7 @@ import {
 	AlertTriangle,
 	CalendarRange,
 	ChevronDown,
+	ChevronsUpDown,
 	FileText,
 	Flag,
 	Layers,
@@ -18,13 +19,32 @@ import {
 	Plus,
 	Rocket,
 } from "lucide-react";
-import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
+import {
+	type ReactElement,
+	type ReactNode,
+	type RefObject,
+	useEffect,
+	useLayoutEffect,
+	useRef,
+	useState,
+} from "react";
 import { datesText } from "../cycles.ts";
 import { REFUSAL_TEXT } from "../docs.ts";
-import { cycleUidOf, epicUidOf, releaseUidOf } from "../edits.ts";
+import {
+	type Block,
+	blockOf,
+	cycleUidOf,
+	type EditField,
+	epicUidOf,
+	estimateText,
+	fieldValue,
+	releaseUidOf,
+	typeSlug,
+} from "../edits.ts";
 import { fullTime, holderVia, shortTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useNow } from "../lib/hooks.ts";
+import type { LinkLine } from "../linking.ts";
 import { categoryOf, RELEASE_STATUS_LABEL, shippedInText } from "../releases.ts";
 import { type Editing, FieldExtras, type Shown } from "../screens/issue-detail.tsx";
 import { statusLabel, useStates } from "../statuses.ts";
@@ -37,8 +57,11 @@ import {
 	PriorityPicker,
 	ReleasePicker,
 	StatusPicker,
+	TextPicker,
 } from "./edit-fields.tsx";
-import { AddLink, LinkNoticeView, linkRef, RemoveLink } from "./issue-link-edit.tsx";
+import { BlockEditor, DueEditor, EstimateEditor, hasTyped } from "./field-forms.tsx";
+import { DocumentPicker, IssuePicker, MilestonePicker } from "./find-picker.tsx";
+import { AddLink, type Linking, LinkNoticeView, linkRef, RemoveLink } from "./issue-link-edit.tsx";
 import { PriorityIcon, priorityText } from "./priority-icon.tsx";
 import { StatusIcon } from "./status-icon.tsx";
 import { Button } from "./ui/button.tsx";
@@ -46,16 +69,25 @@ import { Menu, MenuContent, MenuItem, MenuTrigger } from "./ui/menu.tsx";
 import { Popover, PopoverContent, PopoverTrigger } from "./ui/popover.tsx";
 
 /** What "Add property" can show: each is left out of the rail while it is empty. */
-type Addable = "delegate" | "labels" | "epic" | "cycle" | "release" | "related" | "duplicate";
+type Addable = Exclude<EditField, "title" | "status" | "priority" | "assignee"> | LinkLine;
 
+/** In the order the lines have. */
 const ADDABLE_LABEL: Readonly<Record<Addable, string>> = {
+	blocked: "Blocked",
+	type: "Type",
 	delegate: "Delegate",
 	labels: "Labels",
+	parent: "Parent",
+	milestone: "Milestone",
 	epic: "Epic",
 	cycle: "Cycle",
 	release: "Release",
+	estimate: "Estimate",
+	due: "Due date",
+	waits: "Waits on",
 	related: "Related issue",
 	duplicate: "Duplicate of",
+	documents: "Document",
 };
 
 /**
@@ -85,6 +117,8 @@ export function IssueProperties({
 	const [adding, setAdding] = useState<Addable | null>(null);
 	const [keepStatus, setKeepStatus] = useState(false);
 	const add = useRef<HTMLButtonElement>(null);
+	const lines = useRef<HTMLDivElement>(null);
+	useFocusKept(lines, add);
 	const wasAdding = useRef(false);
 	useEffect(() => {
 		// Nothing was picked, so its line went and took focus along.
@@ -116,22 +150,36 @@ export function IssueProperties({
 	const releaseName =
 		releaseLink?.version ?? releaseChoice?.version ?? releaseLink?.id ?? releaseChoice?.id ?? null;
 
-	const addable: Addable[] =
+	const unset = (field: EditField): boolean =>
+		read !== null && fieldValue(read.issue, field) === null;
+	/** Whether an empty property can be added: a project with no epic, say, is never offered one (ADR 0031). */
+	const offered: Readonly<Record<Addable, boolean>> = {
+		blocked: unset("blocked"),
+		type: unset("type"),
+		delegate: unset("delegate"),
+		labels: issue.labels.length === 0,
+		parent: unset("parent"),
+		milestone: unset("milestone") && (editing?.milestones?.length ?? 0) > 0,
+		epic: unset("epic") && (editing?.epics.length ?? 0) > 0,
+		cycle: unset("cycle") && (editing?.cycles.length ?? 0) > 0,
+		release: unset("release") && (editing?.releases.length ?? 0) > 0,
+		estimate: unset("estimate"),
+		due: unset("due"),
+		waits: read?.blockers.length === 0,
+		related: true,
+		duplicate: read?.duplicateOf === null,
+		documents: read?.documents.length === 0,
+	};
+	const addable =
 		editing === null || read === null
 			? []
-			: [
-					...(issue.delegate === null ? (["delegate"] as const) : []),
-					...(issue.labels.length === 0 ? (["labels"] as const) : []),
-					// Epics, cycles and releases are optional: a project without one is never offered it (ADR 0031).
-					...(epicUid === null && editing.epics.length > 0 ? (["epic"] as const) : []),
-					...(cycleUid === null && editing.cycles.length > 0 ? (["cycle"] as const) : []),
-					...(releaseUid === null && editing.releases.length > 0 ? (["release"] as const) : []),
-					"related",
-					...(read.duplicateOf === null ? (["duplicate"] as const) : []),
-				];
+			: (Object.keys(ADDABLE_LABEL) as Addable[]).filter((field) => offered[field]);
+	/** Whether a field's line is there: it has a value, is being added, or has something to say. */
+	const shows = (field: Exclude<Addable, LinkLine>): boolean =>
+		(read !== null && !unset(field)) || adding === field || tells(editing, field);
 
 	return (
-		<div data-properties="" className="flex flex-col">
+		<div ref={lines} data-properties="" className="flex flex-col">
 			<Group>
 				<Property label="Status">
 					{editing === null ? (
@@ -148,7 +196,7 @@ export function IssueProperties({
 					)}
 					<FieldExtras editing={editing} field="status" issue={issue} />
 				</Property>
-				<BlockedLines issue={issue} />
+				<BlockedLines issue={issue} editing={editing} arriving={arriving("blocked")} says />
 				<Property label="Priority">
 					{editing === null ? (
 						<Plain>
@@ -177,6 +225,26 @@ export function IssueProperties({
 					)}
 					<FieldExtras editing={editing} field="assignee" issue={issue} />
 				</Property>
+				{shows("type") ? (
+					<Property label="Type">
+						{editing === null ? (
+							<Plain>{read?.issue.type}</Plain>
+						) : (
+							<TextPicker
+								field="type"
+								label="Type"
+								value={read?.issue.type ?? null}
+								choices={editing.types.map((type) => ({ value: type, hint: null }))}
+								placeholder="feature, bug…"
+								onPick={(type, seen) =>
+									editing.edit("type", type === null ? null : typeSlug(type), seen)
+								}
+								arriving={arriving("type")}
+							/>
+						)}
+						<FieldExtras editing={editing} field="type" issue={issue} />
+					</Property>
+				) : null}
 				{issue.delegate !== null || adding === "delegate" || tells(editing, "delegate") ? (
 					<Property label="Delegate">
 						{editing === null ? (
@@ -222,32 +290,22 @@ export function IssueProperties({
 				) : null}
 			</Group>
 			<Group>
-				{read?.parent == null ? null : (
-					<Property label="Parent">
-						<IssueLinks issues={[read.parent]} project={project} kind="parent" />
-					</Property>
-				)}
-				{read?.milestone == null ? null : (
-					<Property label="Milestone">
-						{read.milestone.resolved && read.milestone.id !== null ? (
-							<Link
-								to="/projects/$ref/milestones/$milestone"
-								params={{ ref: project, milestone: read.milestone.id }}
-								data-milestone={read.milestone.id}
-								title={titled(read.milestone.id, read.milestone.title)}
-								className={VALUE_LINK}
-							>
-								<ValueIcon icon={Flag} done={read.milestone.status === "done"} />
-								<span className="truncate">{read.milestone.title ?? read.milestone.id}</span>
-								{read.milestone.status === "done" ? <Aside>Done</Aside> : null}
-							</Link>
-						) : (
-							<Unresolved data={{ "data-milestone": "" }} uid={read.milestone.uid}>
-								Not a milestone of this project
-							</Unresolved>
-						)}
-					</Property>
-				)}
+				{read !== null && shows("parent") ? (
+					<ParentLine
+						read={read}
+						project={project}
+						editing={editing}
+						arriving={arriving("parent")}
+					/>
+				) : null}
+				{read !== null && shows("milestone") ? (
+					<MilestoneLine
+						read={read}
+						project={project}
+						editing={editing}
+						arriving={arriving("milestone")}
+					/>
+				) : null}
 				{epicUid !== null || adding === "epic" || tells(editing, "epic") ? (
 					<Property label="Epic">
 						<span className="flex min-w-0 items-center">
@@ -399,31 +457,60 @@ export function IssueProperties({
 						</ul>
 					</Property>
 				)}
-				{read?.issue.estimate ? (
+				{read !== null && shows("estimate") ? (
 					<Property label="Estimate">
-						<Plain>
-							{read.issue.estimate.value} {read.issue.estimate.unit}
-						</Plain>
+						{editing === null ? (
+							<Plain>
+								{read.issue.estimate === null ? null : estimateText(read.issue.estimate)}
+							</Plain>
+						) : (
+							<EstimateEditor
+								value={read.issue.estimate}
+								name={`Estimate: ${read.issue.estimate === null ? "None" : estimateText(read.issue.estimate)}`}
+								trigger={
+									read.issue.estimate === null ? <Unset /> : estimateText(read.issue.estimate)
+								}
+								onSave={(estimate, seen) => editing.edit("estimate", estimate, seen)}
+								arriving={arriving("estimate")}
+							/>
+						)}
+						<FieldExtras editing={editing} field="estimate" issue={read.issue} />
 					</Property>
 				) : null}
-				{read?.issue.due ? (
+				{read !== null && shows("due") ? (
 					<Property label="Due">
-						<Plain>{read.issue.due}</Plain>
+						{editing === null ? (
+							<Plain>{read.issue.due}</Plain>
+						) : (
+							<DueEditor
+								value={read.issue.due}
+								name={`Due date: ${read.issue.due ?? "None"}`}
+								trigger={read.issue.due ?? <Unset />}
+								onSave={(due, seen) => editing.edit("due", due, seen)}
+								arriving={arriving("due")}
+							/>
+						)}
+						<FieldExtras editing={editing} field="due" issue={read.issue} />
 					</Property>
 				) : null}
 			</Group>
 			<Group>
-				{read === null || read.blockers.length === 0 ? null : (
-					<Property label="Waits on">
-						<IssueLinks issues={read.blockers} project={project} kind="blocked-by" />
-					</Property>
+				{read === null ? null : (
+					<WaitsLine
+						read={read}
+						project={project}
+						editing={editing}
+						arriving={arriving("waits")}
+						says
+					/>
 				)}
 				{read === null || read.blocks.length === 0 ? null : (
 					<Property label="Blocks">
 						<IssueLinks issues={read.blocks} project={project} kind="blocks" />
 					</Property>
 				)}
-				{read !== null && (read.related.length > 0 || adding === "related") ? (
+				{read !== null &&
+				(read.related.length > 0 || adding === "related" || says(linking, "related")) ? (
 					<Property label="Related">
 						{read.related.length === 0 ? null : (
 							<IssueLinks
@@ -445,9 +532,11 @@ export function IssueProperties({
 								onLeave={() => setAdding(null)}
 							/>
 						)}
+						<LinkExtras linking={linking} line="related" />
 					</Property>
 				) : null}
-				{read !== null && (read.duplicateOf !== null || adding === "duplicate") ? (
+				{read !== null &&
+				(read.duplicateOf !== null || adding === "duplicate" || says(linking, "duplicate")) ? (
 					<Property label="Duplicate of">
 						{read.duplicateOf !== null ? (
 							<IssueLinks
@@ -460,7 +549,7 @@ export function IssueProperties({
 										: () => linking.link({ kind: "duplicate", ref: null })
 								}
 							/>
-						) : linking === null ? null : (
+						) : linking === null || adding !== "duplicate" ? null : (
 							<span>
 								<AddLink
 									label="Mark a duplicate of"
@@ -484,6 +573,7 @@ export function IssueProperties({
 								</label>
 							</span>
 						)}
+						<LinkExtras linking={linking} line="duplicate" />
 					</Property>
 				) : null}
 				{read === null || read.duplicates.length === 0 ? null : (
@@ -491,19 +581,46 @@ export function IssueProperties({
 						<IssueLinks issues={read.duplicates} project={project} kind="duplicates" />
 					</Property>
 				)}
-				{read === null || read.documents.length === 0 ? null : (
+				{read !== null &&
+				(read.documents.length > 0 || adding === "documents" || says(linking, "documents")) ? (
 					<Property label="Docs">
-						<ul className="flex flex-col">
-							{read.documents.map((document) => (
-								<LinkedDocRow key={document.path} document={document} project={project} />
-							))}
-						</ul>
+						<div className="flex min-w-0 items-start">
+							{read.documents.length === 0 ? null : (
+								<ul data-linked-docs="" className="flex min-w-0 flex-1 flex-col">
+									{read.documents.map((document) => (
+										<LinkedDocRow
+											key={document.path}
+											document={document}
+											project={project}
+											onRemove={
+												linking === null
+													? undefined
+													: () => linking.link({ kind: "undocument", ref: document.path })
+											}
+										/>
+									))}
+								</ul>
+							)}
+							{editing === null ||
+							(read.documents.length === 0 && adding !== "documents") ? null : (
+								<DocumentPicker
+									projectUid={editing.projectUid}
+									left={read.documents.map(({ path }) => path)}
+									field="documents"
+									name="Link a document"
+									label="Link a document"
+									placeholder="Title, ID or path…"
+									trigger={read.documents.length === 0 ? <Unset /> : <Another />}
+									beside={read.documents.length > 0}
+									onPick={(path) => editing.linking.link({ kind: "document", ref: path })}
+									arriving={arriving("documents")}
+								/>
+							)}
+						</div>
+						<LinkExtras linking={linking} line="documents" />
 					</Property>
-				)}
+				) : null}
 			</Group>
-			{linking?.notice == null ? null : (
-				<LinkNoticeView notice={linking.notice} onDismiss={linking.dismiss} />
-			)}
 			{read === null && !final ? <Waiting lines={2} /> : null}
 			{addable.length === 0 ? null : (
 				<AddProperty buttonRef={add} addable={addable} onAdd={setAdding} />
@@ -551,11 +668,261 @@ export function IssueProperties({
 }
 
 /** Whether the field has something to say (a refusal, a conflict), so its line stays though it is empty. */
-function tells(
-	editing: Editing | null,
-	field: "delegate" | "labels" | "epic" | "cycle" | "release",
-): boolean {
-	return editing?.notice?.field === field || editing?.conflict?.field === field;
+function tells(editing: Editing | null, field: EditField): boolean {
+	return (
+		editing?.conflict?.field === field ||
+		editing?.notices.some((notice) => notice.field === field) === true
+	);
+}
+
+/** The same for a line of links. */
+function says(linking: Linking | null, line: LinkLine): boolean {
+	return linking?.notices.some((notice) => notice.line === line) === true;
+}
+
+/** What the last change of this line's links said, under them. */
+function LinkExtras({
+	linking,
+	line,
+}: {
+	linking: Linking | null;
+	line: LinkLine;
+}): ReactElement | null {
+	const notice = linking?.notices.find((each) => each.line === line);
+	return linking == null || notice === undefined ? null : (
+		<LinkNoticeView notice={notice} linking={linking} />
+	);
+}
+
+/** An empty value while its editor is open to fill it. */
+function Unset(): ReactElement {
+	return <span className="text-muted-foreground">None</span>;
+}
+
+/** The mark of the button that adds one more to a line of links. */
+function Another(): ReactElement {
+	return <Plus className="size-3.5" strokeWidth={1.5} aria-hidden="true" />;
+}
+
+/** The mark of the picker beside a value that is a link. */
+function Change(): ReactElement {
+	return <ChevronsUpDown className="size-3.5" strokeWidth={1.5} aria-hidden="true" />;
+}
+
+/**
+ * Keeps focus near where it was when what had it goes away: a property cleared, a block or a link removed. It goes to
+ * the line's own editor while the line stays, else to `fallback`. A press elsewhere, or focus moved on, ends it.
+ */
+function useFocusKept(
+	within: RefObject<HTMLElement | null>,
+	fallback: RefObject<HTMLElement | null>,
+): void {
+	const held = useRef<{ readonly element: HTMLElement; readonly line: Element | null } | null>(
+		null,
+	);
+	useEffect(() => {
+		const onFocus = (event: FocusEvent): void => {
+			const { target } = event;
+			held.current =
+				target instanceof HTMLElement && within.current?.contains(target) === true
+					? { element: target, line: target.closest("[data-property]") }
+					: null;
+		};
+		const onPress = (event: PointerEvent): void => {
+			if (!(event.target instanceof Node) || within.current?.contains(event.target) !== true) {
+				held.current = null;
+			}
+		};
+		document.addEventListener("focusin", onFocus);
+		document.addEventListener("pointerdown", onPress, true);
+		return () => {
+			document.removeEventListener("focusin", onFocus);
+			document.removeEventListener("pointerdown", onPress, true);
+		};
+	}, [within]);
+	useLayoutEffect(() => {
+		const was = held.current;
+		if (was === null || was.element.isConnected || document.activeElement !== document.body) return;
+		held.current = null;
+		const next =
+			was.line?.isConnected === true ? was.line.querySelector<HTMLElement>("[data-edit]") : null;
+		(next ?? fallback.current)?.focus({ preventScroll: true });
+	});
+}
+
+type Read = Extract<Shown, { readonly kind: "full" }>;
+
+interface LineProps {
+	readonly read: Read;
+	readonly project: string;
+	readonly editing: Editing | null;
+	readonly arriving?: Arriving | undefined;
+}
+
+/** The parent (ADR 0017): a link to it, and the picker that moves the issue under another one or none. */
+function ParentLine({ read, project, editing, arriving }: LineProps): ReactElement {
+	const uid = read.issue.parent_uid ?? null;
+	const row = editing?.issues?.find((issue) => issue.uid === uid);
+	// The read says it until the page has changed it; the list knows the new one meanwhile.
+	const parent: Blocker | null =
+		uid === null
+			? null
+			: read.parent?.uid === uid
+				? read.parent
+				: row === undefined
+					? null
+					: { uid, resolved: true, id: row.id, title: row.title, status: row.status };
+	const name =
+		uid === null
+			? "None"
+			: parent === null
+				? uid
+				: parent.resolved
+					? titled(parent.id, parent.title)
+					: "Not in this project";
+	return (
+		<Property label="Parent">
+			<span className="flex min-w-0 items-center">
+				{uid === null ? null : parent === null ? (
+					<Unnamed uid={uid} />
+				) : (
+					<span className="min-w-0 flex-1">
+						<IssueLinks issues={[parent]} project={project} kind="parent" />
+					</span>
+				)}
+				{editing === null ? null : (
+					<IssuePicker
+						projectUid={editing.projectUid}
+						value={uid}
+						none="No parent"
+						left={read.issue.uid === null ? [] : [read.issue.uid]}
+						field="parent"
+						name={`Parent: ${name}`}
+						label="Find the parent"
+						placeholder="ID or words of its title…"
+						trigger={uid === null ? <Unset /> : <Change />}
+						beside={uid !== null}
+						onPick={(parentRef, seen) => editing.edit("parent", parentRef, seen)}
+						arriving={arriving}
+					/>
+				)}
+			</span>
+			<FieldExtras editing={editing} field="parent" issue={read.issue} />
+		</Property>
+	);
+}
+
+/** The milestone (ADR 0017): a link to it, and the picker beside it. */
+function MilestoneLine({ read, project, editing, arriving }: LineProps): ReactElement {
+	const uid = read.issue.milestone_uid ?? null;
+	const link = read.milestone?.uid === uid ? read.milestone : null;
+	const choice = editing?.milestones?.find((milestone) => milestone.uid === uid);
+	const id = link?.id ?? choice?.id ?? null;
+	const title = link?.title ?? choice?.title ?? id;
+	const done = (link?.status ?? choice?.status) === "done";
+	const name =
+		uid === null
+			? "None"
+			: link?.resolved === false
+				? "Not a milestone of this project"
+				: (title ?? uid);
+	return (
+		<Property label="Milestone">
+			<span className="flex min-w-0 items-center">
+				{uid === null ? null : link?.resolved === false ? (
+					<Unresolved data={{ "data-milestone": "" }} uid={uid}>
+						Not a milestone of this project
+					</Unresolved>
+				) : id === null ? (
+					<Unnamed uid={uid} />
+				) : (
+					<Link
+						to="/projects/$ref/milestones/$milestone"
+						params={{ ref: project, milestone: id }}
+						data-milestone={id}
+						title={titled(id, title)}
+						className={VALUE_LINK}
+					>
+						<ValueIcon icon={Flag} done={done} />
+						<span className="truncate">{title}</span>
+						{done ? <Aside>Done</Aside> : null}
+					</Link>
+				)}
+				{editing === null ? null : (
+					<MilestonePicker
+						milestones={editing.milestones}
+						value={uid}
+						field="milestone"
+						name={`Milestone: ${name}`}
+						label="Find a milestone"
+						placeholder="ID or words of its title…"
+						trigger={uid === null ? <Unset /> : <Change />}
+						beside={uid !== null}
+						onPick={(milestone, seen) => editing.edit("milestone", milestone, seen)}
+						arriving={arriving}
+					/>
+				)}
+			</span>
+			<FieldExtras editing={editing} field="milestone" issue={read.issue} />
+		</Property>
+	);
+}
+
+/** What the issue waits on (ADR 0013), each with ×, and the picker that adds one; nothing while there is none. */
+function WaitsLine({
+	read,
+	project,
+	editing,
+	arriving,
+	says: here = false,
+}: LineProps & {
+	/** What the last change said is under this line, not somewhere else. */
+	readonly says?: boolean;
+}): ReactElement | null {
+	const { blockers } = read;
+	const linking = editing?.linking ?? null;
+	const told = here && says(linking, "waits");
+	if (blockers.length === 0 && arriving === undefined && !told) return null;
+	return (
+		<Property label="Waits on">
+			<div className="flex min-w-0 items-start">
+				{blockers.length === 0 ? null : (
+					<div className="min-w-0 flex-1">
+						<IssueLinks
+							issues={blockers}
+							project={project}
+							kind="blocked-by"
+							// By UID, as the file has it: one that names nothing any more can go too.
+							onRemove={
+								linking === null ? undefined : (b) => linking.link({ kind: "unwait", ref: b.uid })
+							}
+						/>
+					</div>
+				)}
+				{editing === null || (blockers.length === 0 && arriving === undefined) ? null : (
+					<IssuePicker
+						projectUid={editing.projectUid}
+						left={[
+							...(read.issue.uid === null ? [] : [read.issue.uid]),
+							...blockers.map((b) => b.uid),
+						]}
+						across
+						field="waits"
+						name="Wait on an issue"
+						label="Find an issue to wait on"
+						placeholder="ID or words of its title…"
+						trigger={blockers.length === 0 ? <Unset /> : <Another />}
+						beside={blockers.length > 0}
+						onPick={(ref) => {
+							if (ref !== null) editing.linking.link({ kind: "wait", ref });
+						}}
+						arriving={arriving}
+					/>
+				)}
+			</div>
+			{here ? <LinkExtras linking={linking} line="waits" /> : null}
+		</Property>
+	);
 }
 
 /** What a picker beside its value's link is called: the value, that it names nothing here, or that it is being read. */
@@ -592,7 +959,10 @@ export function PropertyChips({
 	const states = useStates();
 	const [open, setOpen] = useState(false);
 	const issue = shown?.issue;
-	const waitsOn = shown?.kind === "full" ? shown.blockers : [];
+	const read = shown?.kind === "full" ? shown : null;
+	const button = useRef<HTMLButtonElement>(null);
+	const blocks = useRef<HTMLDListElement>(null);
+	useFocusKept(blocks, button);
 	return (
 		<section
 			aria-label="Properties"
@@ -631,8 +1001,16 @@ export function PropertyChips({
 					/>
 				</div>
 			)}
-			<Popover open={open} onOpenChange={setOpen}>
+			<Popover
+				open={open}
+				onOpenChange={(next, details) => {
+					// A form opened from here holds what is typed in it: only Esc or its Cancel lets that go.
+					if (!next && details.reason !== "escape-key" && hasTyped()) details.cancel();
+					else setOpen(next);
+				}}
+			>
 				<PopoverTrigger
+					ref={button}
 					render={
 						<Button variant="ghost" size="sm" data-properties-open="" disabled={shown === null} />
 					}
@@ -651,23 +1029,19 @@ export function PropertyChips({
 			{/* What needs the person is never only behind Properties: a block, and why an edit didn't land. */}
 			{issue === undefined || open ? null : (
 				<>
-					{issue.blocked || waitsOn.length > 0 ? (
-						<dl data-property-blocked="" className="flex w-full flex-col">
-							<BlockedLines issue={issue} />
-							{waitsOn.length === 0 ? null : (
-								<Property label="Waits on">
-									<IssueLinks issues={waitsOn} project={project} kind="blocked-by" />
-								</Property>
-							)}
+					{issue.blocked || (read !== null && read.blockers.length > 0) ? (
+						<dl ref={blocks} data-property-blocked="" className="flex w-full flex-col">
+							<BlockedLines issue={issue} editing={editing} />
+							{read === null ? null : <WaitsLine read={read} project={project} editing={editing} />}
 						</dl>
 					) : null}
 					<div className="w-full empty:hidden">
 						{EDITABLE.map((field) => (
 							<FieldExtras key={field} editing={editing} field={field} issue={issue} />
 						))}
-						{editing?.linking?.notice == null ? null : (
-							<LinkNoticeView notice={editing.linking.notice} onDismiss={editing.linking.dismiss} />
-						)}
+						{editing?.linking?.notices.map((notice) => (
+							<LinkNoticeView key={notice.line} notice={notice} linking={editing.linking} />
+						))}
 					</div>
 				</>
 			)}
@@ -685,35 +1059,127 @@ const EDITABLE = [
 	"epic",
 	"cycle",
 	"release",
-] as const;
+	"type",
+	"parent",
+	"milestone",
+	"due",
+	"estimate",
+	"blocked",
+] as const satisfies readonly EditField[];
 
 const CHIP = "inline-flex h-7 max-w-48 items-center gap-1.5 truncate rounded-sm border px-2.5";
 
-/** ADR 0012: the type, note, next action and who acts next; none of them mean anything while it isn't blocked. */
-function BlockedLines({ issue }: { issue: Shown["issue"] }): ReactElement | null {
-	if (!issue.blocked) return null;
+/**
+ * ADR 0012: the type, note, next action and who acts next; none of them mean anything while it isn't blocked. Each line
+ * opens the one form at its own part, and Unblock is beside the first.
+ */
+function BlockedLines({
+	issue,
+	editing,
+	arriving,
+	says: here = false,
+}: {
+	issue: Shown["issue"];
+	editing: Editing | null;
+	arriving?: Arriving | undefined;
+	/** What the last change said is under this line, not somewhere else. */
+	says?: boolean;
+}): ReactElement | null {
+	const block = blockOf(issue);
+	if (editing === null) return block === null ? null : <BlockedRead block={block} />;
+	const told = here && tells(editing, "blocked");
+	if (block === null && arriving === undefined && !told) return null;
+	const type =
+		block === null
+			? null
+			: block.type === null
+				? "Type unspecified"
+				: BLOCKED_TYPE_LABEL[block.type];
+	const save = (next: Block, seen: Block | null): void => editing.edit("blocked", next, seen);
+	return (
+		<>
+			<Property label="Blocked">
+				<span className="relative block">
+					<BlockEditor
+						value={block}
+						name={`Blocked: ${[type ?? "None", block?.reason].filter((each) => each != null).join(", ")}`}
+						trigger={
+							block === null ? (
+								<Unset />
+							) : (
+								<span className="flex min-w-0 flex-col py-1">
+									<span className="pr-18 text-destructive">{type}</span>
+									{/* A space between them, for whoever hears the two as one. */ " "}
+									{block.reason === null ? null : (
+										<span className="wrap-anywhere">{block.reason}</span>
+									)}
+								</span>
+							)
+						}
+						onSave={save}
+						arriving={arriving}
+					/>
+					{block === null ? null : (
+						<Button
+							variant="ghost"
+							size="sm"
+							// Over the end of the first line, so the reason under it has the whole width.
+							className="absolute top-0 right-0"
+							data-unblock=""
+							onClick={() => editing.edit("blocked", null, block)}
+						>
+							Unblock
+						</Button>
+					)}
+				</span>
+				{told ? <FieldExtras editing={editing} field="blocked" issue={issue} /> : null}
+			</Property>
+			{block?.next == null ? null : (
+				<Property label="Next action">
+					<BlockEditor
+						value={block}
+						first="next"
+						name={`Next action: ${block.next}`}
+						trigger={<span className="wrap-anywhere py-1">{block.next}</span>}
+						onSave={save}
+					/>
+				</Property>
+			)}
+			{block?.owner == null ? null : (
+				<Property label="Next by">
+					<BlockEditor
+						value={block}
+						first="owner"
+						name={`Next by: ${block.owner}`}
+						trigger={<span className="wrap-anywhere">{block.owner}</span>}
+						onSave={save}
+					/>
+				</Property>
+			)}
+		</>
+	);
+}
+
+/** The same lines, only read. */
+function BlockedRead({ block }: { block: Block }): ReactElement {
 	return (
 		<>
 			<Property label="Blocked">
 				<span className="flex flex-col py-1">
 					<span className="text-destructive">
-						{issue.blocked_type === null
-							? "Type unspecified"
-							: BLOCKED_TYPE_LABEL[issue.blocked_type]}
+						{block.type === null ? "Type unspecified" : BLOCKED_TYPE_LABEL[block.type]}
 					</span>
-					{issue.blocked_reason === null ? null : (
-						<span className="break-words">{issue.blocked_reason}</span>
-					)}
+					{block.reason === null ? null : <span className="break-words">{block.reason}</span>}
 				</span>
 			</Property>
-			{issue.blocked_next_action === null ? null : (
+			{block.next === null ? null : (
 				<Property label="Next action">
-					<span className="block break-words py-1">{issue.blocked_next_action}</span>
+					<span className="block break-words py-1">{block.next}</span>
 				</Property>
 			)}
-			{issue.blocked_owner === null ? null : (
+			{block.owner === null ? null : (
 				<Property label="Next by">
-					<Plain>{issue.blocked_owner}</Plain>
+					<Plain>{block.owner}</Plain>
 				</Property>
 			)}
 		</>
@@ -749,7 +1215,10 @@ function AddProperty({
 				Add property
 			</MenuTrigger>
 			{/* After a pick, focus is the new line's to take: given back to the button first, it would close that line. */}
-			<MenuContent className="min-w-44" finalFocus={() => !forPick.current}>
+			<MenuContent
+				className="max-h-(--available-height) min-w-44 overflow-y-auto"
+				finalFocus={() => !forPick.current}
+			>
 				{addable.map((field) => (
 					<MenuItem
 						key={field}
@@ -817,6 +1286,19 @@ function Reading(): ReactElement {
 		<span data-reading="" className="flex min-h-7 flex-1 items-center">
 			<span className="sr-only">Reading…</span>
 			<span aria-hidden="true" className="h-3 w-24 rounded-sm bg-muted" />
+		</span>
+	);
+}
+
+/** A record whose name isn't read yet: its ID, since nothing says yet that it is missing. */
+function Unnamed({ uid }: { uid: string }): ReactElement {
+	return (
+		<span
+			data-reading=""
+			title={uid}
+			className="min-w-0 flex-1 truncate font-mono text-muted-foreground text-xs"
+		>
+			{uid}
 		</span>
 	);
 }
@@ -996,10 +1478,16 @@ function CrossLink({ issue: b }: { issue: Blocker }): ReactElement {
 function LinkedDocRow({
 	document,
 	project,
+	onRemove,
 }: {
 	document: LinkedDocument;
 	project: string;
+	onRemove?: (() => void) | undefined;
 }): ReactElement {
+	const remove =
+		onRemove === undefined ? null : (
+			<RemoveLink label={`Remove ${document.path}`} onRemove={onRemove} />
+		);
 	if (!document.resolved) {
 		const why = document.reason === null ? "not a document" : REFUSAL_TEXT[document.reason];
 		return (
@@ -1018,11 +1506,12 @@ function LinkedDocRow({
 					<span className="break-all font-mono text-[12px]">{document.path}</span>
 					<span className="block text-xs">{why}</span>
 				</span>
+				{remove}
 			</li>
 		);
 	}
 	return (
-		<li className="min-w-0">
+		<li className="flex min-w-0 items-center">
 			<Link
 				to="/projects/$ref/docs/$"
 				params={{ ref: project, _splat: document.path }}
@@ -1037,6 +1526,7 @@ function LinkedDocRow({
 				/>
 				<span className="min-w-0 truncate">{document.title ?? document.path}</span>
 			</Link>
+			{remove}
 		</li>
 	);
 }

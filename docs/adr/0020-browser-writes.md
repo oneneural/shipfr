@@ -382,3 +382,9 @@ The same day the browser's document save changed in one way: a save over a file 
 - **What the page shows as sent is what the service answered,** never the text it holds.
 - **API 1.5:** `author` of `addComment` became optional, since a page leaves it out. Core still refuses any other call without one.
 - **Not on the list:** changing or removing a comment. No client can.
+
+## 2026-12-27: the page edits every field of an issue (SHIP-430.1)
+
+Within `editIssue` the web now also sends `type`, `parent`, `milestone`, `due`, `estimate`, the block (`blocked` and its four parts), and the changes to what an issue waits on and to its documents. The method was on the list and never restricted the fields, so the list, the checks and the service stay as they are.
+
+The rules above hold for each: the shown revision, a key per change, and a field changed meanwhile is a conflict. A claim held by somebody else refuses a block or an unblock, as it refuses a status, and the page offers no override. A refusal that may pass, such as a service that couldn't check who calls ([ADR 0033](0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md)), keeps what the person gave beside its words, for any field or link: nothing goes again until they press Try again.

@@ -4,6 +4,9 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## Unreleased
 
+- Set every field of an issue in the web app, on its page and in the pane beside the list, by mouse or by keyboard alone: type, parent, milestone, due date, estimate, what it waits on (another project's issue too) and its documents. What ShipFR refuses is said under the field, and what you typed stays there with Try again when the same change can still go through.
+- Block an issue in the web app with a type, a reason, the next action and who acts next, and unblock it with one press. Its status stays.
+
 ## 0.13.0-beta.10 (2026-12-27)
 
 **Update soon** if you pull or clone projects that other people write to. A file or a symbolic link that came with a `git pull` could hold up ShipFR in all your projects, show an agent files from outside the project, or tell your agent to stop.

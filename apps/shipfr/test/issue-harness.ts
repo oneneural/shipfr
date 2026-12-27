@@ -183,9 +183,9 @@ export async function openRecord(page: Page, name: string): Promise<void> {
 	await page.waitForSelector(`${record} [data-record-content]`, { state: "visible" });
 }
 
-/** axe finds nothing on the page as it is. */
-export async function accessible(page: Page, where: string): Promise<void> {
-	const found = await axeViolations(page);
+/** axe finds nothing on the page as it is, `except` for what that selector names. */
+export async function accessible(page: Page, where: string, except?: string): Promise<void> {
+	const found = await axeViolations(page, except);
 	const lines = found.map((v) => `${v.impact} ${v.rule} (${v.help}):\n  ${v.targets.join("\n  ")}`);
 	expect(lines, where).toStrictEqual([]);
 }
