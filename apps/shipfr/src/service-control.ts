@@ -7,6 +7,7 @@ import {
 	API_VERSION,
 	type Diagnostic,
 	type ImageReader,
+	isOwnerUnchecked,
 	type LogSink,
 	type Outcome,
 	type ServiceControl,
@@ -116,8 +117,11 @@ const WAIT_MS = 10_000;
  */
 const STOP_WAIT_MS = 60_000;
 const POLL_MS = 50;
-/** How long a status check waits for the service to answer. */
-const PROBE_TIMEOUT_MS = 2_000;
+/**
+ * How long a status check waits for the service to answer: longer than two owner checks that run out of their 2 s
+ * (ADR 0033), the first and the one retry, so that the service's own words are heard.
+ */
+const PROBE_TIMEOUT_MS = 5_000;
 
 /** What is there now: a service that answers, files and nothing answering, or a live lock that doesn't answer. */
 type Probe =
@@ -133,7 +137,9 @@ type Probe =
 			readonly message: string;
 			/** The lock was written where this process can't look, so waiting tells nothing more (SHIP-399). */
 			readonly elsewhere: boolean;
-	  };
+	  }
+	/** It answers, and couldn't check who asks (ADR 0033), the second time too: its own words say what to do. */
+	| { readonly kind: "unchecked"; readonly error: ShipfrError };
 
 /** A read-only probe's (ADR 0035): a running service whose record has no read token, which it never sends the token. */
 type NoReadToken = { readonly kind: "no_read_token"; readonly record: ServiceRecord };
@@ -200,6 +206,7 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 		});
 		const outcome = await client.status();
 		if (outcome.ok) return { kind: "running", record, status: fromAnyVersion(outcome.value) };
+		if (isOwnerUnchecked(outcome.error)) return { kind: "unchecked", error: outcome.error };
 		if (neverSent(outcome)) {
 			if (state.answersHere) return { kind: "stopped", state, unreachable: true };
 			// Its address is on another computer, or in another network of this one: silence here proves nothing.
@@ -427,6 +434,7 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 				return startOver(before.record, before.status, input, askedBy);
 			}
 			if (before.kind === "busy") return unresponsive(before, files);
+			if (before.kind === "unchecked") return { ok: false, error: before.error };
 			if (deps.execPath === undefined || deps.entry === undefined) {
 				return failure("internal", "This shipfr can't start a background service.");
 			}
@@ -460,9 +468,11 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 			});
 			child.unref();
 			const deadline = Date.now() + WAIT_MS;
+			let unchecked: ShipfrError | undefined;
 			while (Date.now() < deadline) {
 				await sleep(POLL_MS);
 				const now = await probe();
+				unchecked = now.kind === "unchecked" ? now.error : undefined;
 				// Another start won the race with a service from before the read token.
 				if (now.kind === "no_read_token") return noRead(now.record);
 				if (now.kind === "running") {
@@ -473,6 +483,8 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 				}
 				if (exited !== undefined) break;
 			}
+			// It runs, and until the end couldn't check who asks.
+			if (exited === undefined && unchecked !== undefined) return { ok: false, error: unchecked };
 			const tail = await files.readLogTail(5);
 			// The service's own words for a taken port (ADR 0022), or one the system refuses (ADR 0036), rather
 			// than "exited".
@@ -511,6 +523,7 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 				const now = await settle();
 				if (now.kind === "no_read_token") return noRead(now.record);
 				if (now.kind === "busy") return unresponsive(now, files);
+				if (now.kind === "unchecked") return { ok: false, error: now.error };
 				// The settings the next start uses, read now: a running service reports the ones it started with.
 				const saved = await settings.read();
 				const status =
@@ -538,6 +551,7 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 					if (before.kind === "no_read_token") return noRead(before.record);
 					if (before.kind === "running") return already(before.status);
 					if (before.kind === "busy") return unresponsive(before, files);
+					if (before.kind === "unchecked") return { ok: false, error: before.error };
 					await files.removeStale({ unreachable: before.unreachable });
 					const events = createEventLog();
 					const stalls =
@@ -609,6 +623,7 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 						const now = await settle();
 						if (now.kind === "no_read_token") return noRead(now.record);
 						if (now.kind === "running") return already(now.status);
+						if (now.kind === "unchecked") return { ok: false, error: now.error };
 						return now.kind === "busy"
 							? unresponsive(now, files)
 							: failure(
@@ -632,6 +647,7 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 			return guard(async () => {
 				const before = await settle();
 				if (before.kind === "busy") return unresponsive(before, files);
+				if (before.kind === "unchecked") return { ok: false, error: before.error };
 				if (before.kind === "stopped") {
 					const removed = await files.removeStale({ unreachable: before.unreachable });
 					return success({
@@ -651,6 +667,7 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 				if (!start.ok) return start;
 				const now = await probe();
 				if (now.kind === "no_read_token") return noRead(now.record);
+				if (now.kind === "unchecked") return { ok: false, error: now.error };
 				if (now.kind !== "running") {
 					return failure("service.unavailable", "The service stopped right after it started.", {
 						hint: "Run `shipfr open` again.",

@@ -1,5 +1,6 @@
 import { Agent, type IncomingMessage, request } from "node:http";
 import { createServiceClient, type ServiceClient, type ServiceClientOptions } from "@shipfr/client";
+import { isOwnerUnchecked, type ShipfrError } from "@shipfr/contracts";
 
 // Every call from this process to the local service, made here so that it goes straight to it (SHIP-513, ADR 0003). The
 // global `fetch`, and node:http's own agent, send even a call to 127.0.0.1 to a proxy when Node is told to use the
@@ -97,7 +98,42 @@ function bodyOf(
 	);
 }
 
-/** A client for the running service of this machine: the only one this app makes (`local-client.test.ts`). */
+/**
+ * `send`, and once more when the service refused the request only because it couldn't check who called (ADR 0033): it
+ * does so before any route runs and before it reads the body, so nothing ran, and a write sent again is written once.
+ * It is the same request, its body and idempotency key included, under the caller's one signal, so its time limit
+ * covers both. No other refusal is sent again, another user's least of all.
+ */
+function againWhenUnchecked(send: typeof fetch): typeof fetch {
+	return async (input, init) => {
+		const first = await send(input, init);
+		if (first.status !== 403) return first;
+		const text = await first.text();
+		if (saysUnchecked(text)) {
+			init?.signal?.throwIfAborted();
+			return send(input, init);
+		}
+		return new Response(text, { status: first.status, headers: first.headers });
+	};
+}
+
+/** Whether an answer's text is the refusal of a call whose user the service couldn't check. */
+function saysUnchecked(text: string): boolean {
+	try {
+		const { error } = JSON.parse(text) as { error?: ShipfrError };
+		return error !== undefined && isOwnerUnchecked(error);
+	} catch {
+		return false;
+	}
+}
+
+/**
+ * A client for the running service of this machine: the only one this app makes (`local-client.test.ts`), so the CLI,
+ * MCP and the `service` commands all send a call again once when the service couldn't check who called.
+ */
 export function createLocalClient(options: ServiceClientOptions): ServiceClient {
-	return createServiceClient({ fetch: localFetch, ...options });
+	return createServiceClient({
+		...options,
+		fetch: againWhenUnchecked(options.fetch ?? localFetch),
+	});
 }

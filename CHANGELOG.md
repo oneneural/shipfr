@@ -23,6 +23,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - Fixed: a symbolic link that leads out of a project is told by its own text, for documents and images too, so ShipFR never looks at what it leads to. Links to a folder inside the project, a `~/ShipFR` that is a link and Git worktrees work as before.
 - Fixed: a file with very many keys, mounts or empty lines, or with a very long line, no longer holds up your other projects, and a long document no longer slows every list of documents. Such a file is read in time in proportion to its size.
 - When one file keeps the service busy, its log and a command that gets no answer from it name the file and its project.
+- Fixed: on a slow machine, Windows most of all, ShipFR no longer says it belongs to another user when it only couldn't check in time who is calling. It says that, and that nothing was read or changed; the command line and your agents try once more by themselves, and the web app offers Try again. Another user is refused as before.
 
 ## 0.13.0-beta.9 (2026-12-27)
 

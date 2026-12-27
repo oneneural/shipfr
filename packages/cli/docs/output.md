@@ -2063,8 +2063,10 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
 - `service.unavailable` (`store_unavailable`): a request to the running service got no answer (a reset, a 30 s timeout, or an answer that isn't ShipFR's), so it may have been applied; or a `service` command found a service lock whose service doesn't answer and whose process still runs or can't be judged from here (ShipFR never kills it, nor removes its files).
   `details.pid` and `details.host` are the process that wrote the lock, and the hint names the files there are to delete once no service runs.
   Retryable once checked; `details.sent` says whether the request left.
-- `service.refused` (`store_unavailable`): the service refused the request: no or a wrong token (or, from a browser, no valid session), or a foreign Host or Origin, or on a network address a peer outside the local network; `details.reason` is `token`, `host`, `origin` or `peer`.
-  The CLI reads the token from the service's own record, so this means another program's request or a record replaced by hand.
+- `service.refused` (`store_unavailable`): the service refused the request: no or a wrong token (or, from a browser, no valid session), or a foreign Host or Origin, or on a network address a peer outside the local network; `details.reason` is `token`, `host`, `origin`, `peer`, `owner` or `owner_unchecked`.
+  `owner`: the service belongs to another user on this machine. `owner_unchecked`: the service couldn't check who is calling, as on a busy machine, so it refused and nothing was read or changed; retryable, the only reason that is.
+  The CLI sends such a call once more by itself, so this is what the second try got; `service.log` says why ([the owner check](../../service/docs/http-api.md#the-owner-check)).
+  The CLI reads the token from the service's own record, so `token` means another program's request or a record replaced by hand.
 - `service.version_mismatch` (`store_unavailable`): MCP, or the [read-only](#read-only) CLI: the running service has another API major, is older and lacks this call (`details.reason: "older_service"`), or, read-only, has no read token (`"no_read_token"`), so the call was not sent and nothing was written.
   The hint says what changes it: usually `shipfr service stop`, and the next call starts this version.
   For other CLI commands it is a warning, as it is on an answer from an older service: a command that service lacks or would answer wrongly (`import backlog-md` before API 1.4), or any with another API major, runs in-process.

@@ -145,7 +145,7 @@ export function createRunner(io: CliIo, json: boolean): Runner {
 						category,
 						message: error.message,
 						hint: error.hint ?? null,
-						retryable: isRetryable(error.code),
+						retryable: isRetryable(error),
 						details: error.details ?? {},
 					},
 				};

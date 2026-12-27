@@ -149,6 +149,83 @@ describe("a call to the local service", () => {
 		});
 	});
 
+	/** The service's refusal of a call for `reason`, as it answers it. */
+	const refusal = (reason: string): string =>
+		JSON.stringify({
+			ok: false,
+			error: { code: "service.refused", message: "No.", details: { reason } },
+		});
+
+	it("goes again once, the same request, when the service couldn't check who called (SHIP-564)", async () => {
+		const seen: unknown[] = [];
+		const { address } = await serve(async (request, response) => {
+			seen.push([request.method, request.url, request.headers, await bodyOf(request)]);
+			if (seen.length > 1) response.end(ok("made"));
+			else response.writeHead(403).end(refusal("owner_unchecked"));
+		});
+		const made = await createLocalClient({ address, token: "tk" }).createIssue({
+			scope: { cwd: "/" },
+			title: "Ünï",
+			idempotency_key: "key-1",
+		});
+		expect(made).toStrictEqual({ ok: true, value: "made", warnings: [] });
+		expect(seen).toHaveLength(2);
+		expect(seen[1]).toStrictEqual(seen[0]);
+	});
+
+	it("goes again once and not twice, and never for another refusal", async () => {
+		for (const [reason, times] of [
+			["owner_unchecked", 2],
+			["owner", 1],
+			["token", 1],
+			["origin", 1],
+		] as const) {
+			let calls = 0;
+			const { address } = await serve((_, response) => {
+				calls += 1;
+				response.writeHead(403).end(refusal(reason));
+			});
+			const outcome = await createLocalClient({ address, token: "tk" }).listProjects();
+			expect(outcome).toMatchObject({
+				ok: false,
+				error: { code: "service.refused", details: { reason } },
+			});
+			expect([reason, calls]).toStrictEqual([reason, times]);
+		}
+	});
+
+	it("doesn't go again once the caller has cancelled it, and one time limit covers both tries", async () => {
+		const stop = new AbortController();
+		let calls = 0;
+		const { address } = await serve((_, response) => {
+			calls += 1;
+			// The second try gets no answer.
+			if (calls === 1) response.writeHead(403).end(refusal("owner_unchecked"));
+		});
+		const late = await createLocalClient({
+			address,
+			token: "tk",
+			timeoutMs: 200,
+		}).listProjects();
+		expect(late).toMatchObject({
+			error: { message: expect.stringContaining("gave no answer within 0.2 s") },
+		});
+		expect(calls).toBe(2);
+		// Cancelled as the refusal arrives: the event stream ends as aborted, and nothing is sent again.
+		let opened = 0;
+		const cancelled = await createLocalClient({
+			address,
+			token: "tk",
+			fetch: async () => {
+				opened += 1;
+				stop.abort();
+				return new Response(refusal("owner_unchecked"), { status: 403 });
+			},
+		}).subscribe({ signal: stop.signal, onEvent: () => undefined });
+		expect(cancelled.reason).toBe("aborted");
+		expect(opened).toBe(1);
+	});
+
 	it("follows the event stream, each event as it comes, and closes it when the caller stops", async () => {
 		let closed: (() => void) | undefined;
 		const gone = new Promise<void>((resolve) => {

@@ -1,5 +1,12 @@
 import { answerLost, type ServiceClient } from "@shipfr/client";
-import type { Outcome, ServiceEvent, ServiceStatus, ShipfrError, WebKey } from "@shipfr/contracts";
+import {
+	isOwnerUnchecked,
+	type Outcome,
+	type ServiceEvent,
+	type ServiceStatus,
+	type ShipfrError,
+	type WebKey,
+} from "@shipfr/contracts";
 import { useSyncExternalStore } from "react";
 import { accessOf, type Connection } from "./state.ts";
 
@@ -17,11 +24,19 @@ import { accessOf, type Connection } from "./state.ts";
  * - `stopped`: the service said it is stopping;
  * - `unreachable`: nothing that is ShipFR answers;
  * - `refused`: the service turned this page away (its address, origin or network);
+ * - `unchecked`: the service couldn't check who is calling (ADR 0033), as on a busy machine;
  * - `incompatible`: a service answers that doesn't serve this page's API version, so the page must be loaded again;
  * - `other`: what answers doesn't have this page's browser key;
  * - `unsure`: a ShipFR answers, and this page never had a key to know it by, so the person says whether to go on.
  */
-export type Away = "stopped" | "unreachable" | "refused" | "incompatible" | "other" | "unsure";
+export type Away =
+	| "stopped"
+	| "unreachable"
+	| "refused"
+	| "unchecked"
+	| "incompatible"
+	| "other"
+	| "unsure";
 
 export interface ServiceConnection {
 	/** The connection as the status bar shows it. */
@@ -133,6 +148,8 @@ async function compareKey(): Promise<Recognised> {
 	if (told.ok) return told.value.key === own ? "same" : "other";
 	if (told.error.code === "service.unavailable") return "unreachable";
 	if (told.error.code === "api.version_unsupported") return "incompatible";
+	// It never looked at the request, so it says nothing of whose ShipFR this is.
+	if (isOwnerUnchecked(told.error)) return "unchecked";
 	return "other";
 }
 
@@ -344,7 +361,8 @@ function awayOf(
 ): Away {
 	if (end.reason === "stopped") return "stopped";
 	if (end.reason === "unavailable") return "unreachable";
-	return end.error.code === "api.version_unsupported" ? "incompatible" : "refused";
+	if (end.error.code === "api.version_unsupported") return "incompatible";
+	return isOwnerUnchecked(end.error) ? "unchecked" : "refused";
 }
 
 function sleep(ms: number, signal: AbortSignal): Promise<void> {
@@ -387,6 +405,7 @@ interface LostWrite {
  *
  * A write whose answer was lost may have been saved. The same write made again, now or once the service answers, goes
  * under the same idempotency key, so it is never done twice, and until then its answer stays "it may have been".
+ * That holds too when the service refuses the next try because it couldn't check who called.
  */
 export function whileAnswering(client: ServiceClient): ServiceClient {
 	const lost = new Map<string, LostWrite>();
@@ -408,6 +427,10 @@ export function whileAnswering(client: ServiceClient): ServiceClient {
 				if (noAnswer && !doubted && askKey !== null) {
 					doubt();
 					void mayAsk();
+				}
+				// This try never ran (ADR 0033), which says nothing of the lost one before it: that may have been saved.
+				if (before !== undefined && !outcome.ok && isOwnerUnchecked(outcome.error)) {
+					return before.outcome;
 				}
 				if (write !== null) {
 					if (noAnswer) lost.set(write.same, { key: before?.key ?? write.key, outcome });

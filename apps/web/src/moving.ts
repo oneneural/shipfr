@@ -333,7 +333,7 @@ export function useStatusMoves(projectUid: string): StatusMoves {
 						);
 						return;
 					}
-					putBack(editRefusal(error, label), isRetryable(error.code) ? "failed" : "refused");
+					putBack(editRefusal(error, label), isRetryable(error) ? "failed" : "refused");
 					return;
 				}
 				if (revision !== null) {

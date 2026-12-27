@@ -127,7 +127,7 @@ function Shell(): ReactElement {
 	if (list === undefined) {
 		const access = projects.isError ? accessOf(projects.error) : null;
 		if (live.away !== null) return <Unavailable reason={live.away} />;
-		if (access === "refused" || access === "unreachable") return <Unavailable reason={access} />;
+		if (access !== null && access !== "error") return <Unavailable reason={access} />;
 	}
 	// The project in view: the one the URL is in, or the one the search view is scoped to.
 	const ref = params.ref ?? searchProject;

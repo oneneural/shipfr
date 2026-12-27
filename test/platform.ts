@@ -112,6 +112,7 @@ export const PLATFORM_AREAS: readonly {
 			"packages/service/test/owner-windows.test.ts",
 			"packages/store/test/browser-key.test.ts",
 			"apps/shipfr/test/owner-second-user.test.ts",
+			"apps/shipfr/test/owner-unchecked.test.ts",
 		],
 	},
 ];

@@ -248,7 +248,7 @@ describe("the owner check on Linux, from /proc/net/tcp and tcp6", () => {
 		});
 		expect(await check({ tcp: HEAD4 })({ ...conn6, remoteAddress: "fe80::1%eth0" })).toStrictEqual({
 			kind: "failed",
-			cause: "an address it can't read (fe80::1%eth0)",
+			cause: "an address it can't read",
 		});
 	});
 
@@ -409,7 +409,7 @@ describe("the owner check on macOS, from lsof", () => {
 			kind: "failed",
 			cause: "lsof took too long",
 		});
-		expect(await as({ kind: "error", message: "EPERM" })).toStrictEqual({
+		expect(await as({ kind: "error", code: "EPERM" })).toStrictEqual({
 			kind: "failed",
 			cause: "lsof failed (EPERM)",
 		});
@@ -507,6 +507,72 @@ describe("the owner check on Windows, from netstat and tasklist (ADR 0036)", () 
 		return Object.assign(run, { calls });
 	}
 	const ran = (stdout: string, code = 0): ToolResult => ({ kind: "ran", code, stdout });
+	/** A failed answer without how long each tool took, which differs on every run. */
+	const untimed = (answer: OwnerAnswer): object => {
+		if (answer.kind !== "failed") return answer;
+		const { tools: _, ...rest } = answer;
+		return rest;
+	};
+
+	it("never runs a tool without a limit: Node reads 0 as none, so what is left is rounded up", async () => {
+		const clock = [0, 0, 1999.7, 1999.7, 1999.7, 1999.8];
+		const run = tools(ran(NETSTAT));
+		const check = windowsOwnerCheck(ACCOUNT, { run, now: () => clock.shift() ?? 1999.8 });
+		expect(await check(conn4)).toStrictEqual({ kind: "owner" });
+		expect(run.calls.map(([tool, , limit]) => [tool, limit])).toStrictEqual([
+			["netstat", 2000],
+			["tasklist", 1],
+		]);
+	});
+
+	it("says how long each tool took when it can't tell, for the log", async () => {
+		const clock = [0, 0, 1810, 1810, 1810, 2000];
+		const slow = windowsOwnerCheck(ACCOUNT, {
+			run: tools(ran(NETSTAT), { kind: "timeout" }),
+			now: () => clock.shift() ?? 2000,
+		});
+		expect(await slow(conn4)).toStrictEqual({
+			kind: "failed",
+			cause: "tasklist took too long",
+			tools: [
+				{ tool: "netstat", ms: 1810 },
+				{ tool: "tasklist", ms: 190 },
+			],
+		});
+	});
+
+	it(
+		"never says a command line, a PID or an account when a tool is killed or says too much",
+		spawns,
+		async () => {
+			const root = mkdtempSync(join(tmpdir(), "shipfr-owner-killed-"));
+			try {
+				mkdirSync(join(root, "System32"));
+				const file = (tool: string): string =>
+					join(root, "System32", process.platform === "win32" ? tool : `${tool}.exe`);
+				program(file("netstat"), `process.stdout.write(${JSON.stringify(NETSTAT)});`);
+				program(file("tasklist"), "process.stdout.write('x'.repeat(17 * 1024 * 1024));");
+				const run = windowsTools({ SystemRoot: root });
+				const said = await windowsOwnerCheck(ACCOUNT, { run, timeoutMs: PROCESS_TIMEOUT })(conn4);
+				expect(untimed(said)).toStrictEqual({
+					kind: "failed",
+					cause: "tasklist failed (ERR_CHILD_PROCESS_STDIO_MAXBUFFER)",
+				});
+				if (process.platform !== "win32") {
+					program(file("tasklist"), "process.kill(process.pid, 'SIGKILL');");
+					const killed = await windowsOwnerCheck(ACCOUNT, { run, timeoutMs: PROCESS_TIMEOUT })(
+						conn4,
+					);
+					expect(untimed(killed)).toStrictEqual({
+						kind: "failed",
+						cause: "tasklist failed (SIGKILL)",
+					});
+				}
+			} finally {
+				rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+			}
+		},
+	);
 
 	it(
 		"runs whoami, netstat and tasklist from the system folder, never from the PATH (SHIP-364.28)",
@@ -658,8 +724,8 @@ describe("the owner check on Windows, from netstat and tasklist (ADR 0036)", () 
 	});
 
 	it("fails closed: no row, a tool missing, failing or too slow, the 2 s spent, a closed socket", async () => {
-		const check = (netstat: ToolResult, tasklist?: ToolResult) =>
-			windowsOwnerCheck(ACCOUNT, { run: tools(netstat, tasklist) })(conn4);
+		const check = async (netstat: ToolResult, tasklist?: ToolResult) =>
+			untimed(await windowsOwnerCheck(ACCOUNT, { run: tools(netstat, tasklist) })(conn4));
 		expect(await check(ran("  Proto  Local Address\r\n"))).toStrictEqual({
 			kind: "failed",
 			cause: "no socket row for the connection",
@@ -680,7 +746,7 @@ describe("the owner check on Windows, from netstat and tasklist (ADR 0036)", () 
 			kind: "failed",
 			cause: "tasklist took too long",
 		});
-		expect(await check(ran(NETSTAT), { kind: "error", message: "EPERM" })).toStrictEqual({
+		expect(await check(ran(NETSTAT), { kind: "error", code: "EPERM" })).toStrictEqual({
 			kind: "failed",
 			cause: "tasklist failed (EPERM)",
 		});
@@ -693,7 +759,10 @@ describe("the owner check on Windows, from netstat and tasklist (ADR 0036)", () 
 			},
 			timeoutMs: 1,
 		});
-		expect(await spent(conn4)).toStrictEqual({ kind: "failed", cause: "netstat took too long" });
+		expect(untimed(await spent(conn4))).toStrictEqual({
+			kind: "failed",
+			cause: "netstat took too long",
+		});
 		expect(slow.calls.map(([tool]) => tool)).toStrictEqual(["netstat"]);
 		expect(
 			await windowsOwnerCheck(ACCOUNT, { run: tools(ran(NETSTAT)) })({ localPort: SERVICE_PORT }),
@@ -727,10 +796,14 @@ describe("the service refuses another user on this machine (ADR 0033)", () => {
 		connections?: ConnectionEnds,
 		own: readonly string[] = [],
 	) {
+		const ran: string[] = [];
 		const api = Object.fromEntries(
 			Object.keys(API_ROUTES).map((name) => [
 				name,
-				async (): Promise<Outcome<string>> => ({ ok: true, value: name, warnings: [] }),
+				async (): Promise<Outcome<string>> => {
+					ran.push(name);
+					return { ok: true, value: name, warnings: [] };
+				},
 			]),
 		) as unknown as ShipfrApi;
 		const asked: OwnerConnection[] = [];
@@ -744,8 +817,14 @@ describe("the service refuses another user on this machine (ADR 0033)", () => {
 			token: TOKEN,
 			port: () => PORT,
 			status,
-			onStop: () => undefined,
+			onStop: () => void ran.push("stop"),
 			user: "dana",
+			browserKey: {
+				read: async () => {
+					ran.push("key");
+					return { ok: true, value: { key: "k" }, warnings: [] };
+				},
+			},
 			ownerCheck,
 			log: logLines(lines).log,
 			...(network
@@ -772,7 +851,7 @@ describe("the service refuses another user on this machine (ADR 0033)", () => {
 				{ headers },
 				on === null ? {} : { incoming: { socket: on } },
 			);
-		return { app, send, socket, asked, lines };
+		return { app, send, socket, asked, lines, ran };
 	}
 
 	const refusal = async (response: Response) => {
@@ -840,39 +919,155 @@ describe("the service refuses another user on this machine (ADR 0033)", () => {
 		expect(asked).toHaveLength(2);
 	});
 
-	it("refuses when the check fails, and logs each cause once", async () => {
+	/** What a caller is told when the check couldn't tell who they are. */
+	const UNCHECKED = {
+		status: 403,
+		code: "service.refused",
+		reason: "owner_unchecked",
+		message:
+			"ShipFR couldn't check who is calling, so it refused the call. Nothing was read or changed.",
+		hint: "Try again: on a busy machine the check can run out of time. If it keeps failing, `service.log` in ShipFR's data folder says why.",
+	};
+	/** A log line without how long the check took. */
+	const untimed = (line: string): string => line.replace(/after \d+ ms/, "after N ms");
+
+	it("says so when the check can't tell, never that it is another user's, and logs each cause once", async () => {
 		let cause = "can't read /proc/net/tcp (EACCES)";
 		const { send, socket, lines } = setup(() => ({ kind: "failed", cause }));
 		for (let i = 0; i < 3; i += 1) {
-			expect(await refusal(await send("/v1/service", socket()))).toMatchObject({
-				status: 403,
-				reason: "owner",
-			});
+			expect(await refusal(await send("/v1/service", socket()))).toStrictEqual(UNCHECKED);
 		}
 		cause = "no socket row for the connection";
 		await send("/v1/service", socket());
 		await send("/v1/service", socket());
-		expect(lines).toStrictEqual([
-			"owner: check failed: can't read /proc/net/tcp (EACCES)",
-			"owner: check failed: no socket row for the connection",
+		expect(lines.map(untimed)).toStrictEqual([
+			"owner: check failed after N ms: can't read /proc/net/tcp (EACCES)",
+			"owner: check failed after N ms: no socket row for the connection",
 		]);
+	});
+
+	it("logs which tool ran out of time and how long each took, once per cause whatever the times", async () => {
+		let ms = 1810;
+		const { send, socket, lines } = setup(() => {
+			ms += 1;
+			return {
+				kind: "failed",
+				cause: "tasklist took too long",
+				tools: [
+					{ tool: "netstat", ms },
+					{ tool: "tasklist", ms: 190 },
+				],
+			};
+		});
+		await send("/v1/service", socket());
+		await send("/v1/service", socket());
+		expect(lines.map(untimed)).toStrictEqual([
+			"owner: check failed after N ms: tasklist took too long (netstat 1811 ms, tasklist 190 ms)",
+		]);
+	});
+
+	it("checks a connection again after a check that couldn't tell, and keeps the answer once it can", async () => {
+		const answers: OwnerAnswer[] = [{ kind: "failed", cause: "slow" }, { kind: "owner" }];
+		const { send, socket, asked } = setup(() => answers.shift() ?? { kind: "other" });
+		const kept = socket();
+		expect(await refusal(await send("/v1/service", kept))).toStrictEqual(UNCHECKED);
+		for (let i = 0; i < 3; i += 1) expect((await send("/v1/service", kept)).status).toBe(200);
+		expect(asked).toHaveLength(2);
+	});
+
+	it("never lets another user in by making the check slow: refused each time, on one connection or many", async () => {
+		// Every other check runs out of time; the ones that can tell say another user.
+		let turn = 0;
+		const { send, socket, asked, ran } = setup(() => {
+			turn += 1;
+			return turn % 2 === 1 ? { kind: "failed", cause: "slow" } : { kind: "other" };
+		});
+		const kept = socket();
+		const reasons: unknown[] = [];
+		for (let i = 0; i < 4; i += 1) reasons.push(await refusal(await send("/v1/service", kept)));
+		expect(reasons).toMatchObject([
+			{ status: 403, reason: "owner_unchecked" },
+			{ status: 403, reason: "owner" },
+			{ status: 403, reason: "owner" },
+			{ status: 403, reason: "owner" },
+		]);
+		expect(asked).toHaveLength(2);
+		for (let i = 0; i < 4; i += 1) {
+			expect((await send("/v1/service", socket())).status).toBe(403);
+		}
+		expect(asked).toHaveLength(6);
+		expect(ran).toStrictEqual([]);
+	});
+
+	it("gives requests that wait on one connection's check the one answer", async () => {
+		const { send, socket, asked } = setup(() => ({ kind: "failed", cause: "slow" }));
+		const kept = socket();
+		const both = await Promise.all([send("/v1/service", kept), send("/v1/service", kept)]);
+		expect(both.map(({ status }) => status)).toStrictEqual([403, 403]);
+		expect(asked).toHaveLength(1);
+	});
+
+	it.each([
+		["can't tell", { kind: "failed", cause: "slow" }, "owner_unchecked"],
+		["says another user", { kind: "other" }, "owner"],
+	] as const)("runs nothing on any route when the check %s (AC-4)", async (_, answer, reason) => {
+		const { app, socket, ran } = setup(() => answer);
+		const host = `http://127.0.0.1:${PORT}`;
+		const auth = { authorization: `Bearer ${TOKEN}` };
+		const page = { origin: host, "sec-fetch-site": "same-origin" };
+		// Every route the app has, as it registered them, and what it answers besides.
+		const routes = new Set(
+			app.routes
+				.filter(({ method }) => method !== "ALL")
+				.map(({ method, path }) => `${method} ${path === "*" ? "/projects/ATL" : path}`),
+		);
+		for (const path of Object.values(API_ROUTES)) expect(routes).toContain(`POST ${path}`);
+		for (const more of ["GET /", "GET /v1/none", "POST /v1/none"]) routes.add(more);
+		for (const route of routes) {
+			const [method = "", path = ""] = route.split(" ");
+			for (const as of [auth, page]) {
+				let bodyRead = false;
+				const body = new ReadableStream(
+					{
+						pull(controller) {
+							bodyRead = true;
+							controller.enqueue(new TextEncoder().encode("{}"));
+							controller.close();
+						},
+					},
+					{ highWaterMark: 0 },
+				);
+				const response = await app.request(
+					`${host}${path}`,
+					{
+						method,
+						headers: { ...as, "content-type": "application/json" },
+						...(method === "GET" ? {} : { body, duplex: "half" }),
+					} as RequestInit,
+					{ incoming: { socket: socket() } },
+				);
+				const told = await refusal(response);
+				if (told.status !== 403 || told.reason !== reason || bodyRead) {
+					expect({ route, bodyRead, ...told }).toMatchObject({
+						status: 403,
+						reason,
+						bodyRead: false,
+					});
+				}
+			}
+		}
+		expect(ran).toStrictEqual([]);
 	});
 
 	it("refuses when the check throws, and a request that came on no socket", async () => {
 		const { send, socket, lines } = setup(() => {
-			throw new Error("boom");
+			throw Object.assign(new Error("tasklist /fi PID eq 5120 failed"), { code: "EPERM" });
 		});
-		expect(await refusal(await send("/v1/service", socket()))).toMatchObject({
-			status: 403,
-			reason: "owner",
-		});
-		expect(await refusal(await send("/v1/service", null))).toMatchObject({
-			status: 403,
-			reason: "owner",
-		});
-		expect(lines).toStrictEqual([
-			"owner: check failed: boom",
-			"owner: check failed: the request came on no socket",
+		expect(await refusal(await send("/v1/service", socket()))).toStrictEqual(UNCHECKED);
+		expect(await refusal(await send("/v1/service", null))).toStrictEqual(UNCHECKED);
+		expect(lines.map(untimed)).toStrictEqual([
+			"owner: check failed after N ms: the check threw (EPERM)",
+			"owner: check failed after N ms: the request came on no socket",
 		]);
 	});
 
@@ -930,12 +1125,13 @@ describe("the service refuses another user on this machine (ADR 0033)", () => {
 		);
 		const reset: OwnerConnection = { localAddress: "127.0.0.1", localPort: PORT };
 		const page = { origin: `http://127.0.0.1:${PORT}`, "sec-fetch-site": "same-origin" };
-		expect(await refusal(await send("/v1/service", reset, { headers: page }))).toMatchObject({
-			status: 403,
-			reason: "owner",
-		});
+		expect(await refusal(await send("/v1/service", reset, { headers: page }))).toStrictEqual(
+			UNCHECKED,
+		);
 		expect(asked).toHaveLength(1);
-		expect(lines).toStrictEqual(["owner: check failed: the connection has no address"]);
+		expect(lines.map(untimed)).toStrictEqual([
+			"owner: check failed after N ms: the connection has no address",
+		]);
 	});
 
 	it("judges a connection by the ends it opened with, kept when it opened", async () => {

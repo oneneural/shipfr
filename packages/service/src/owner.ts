@@ -1,4 +1,4 @@
-import { execFile } from "node:child_process";
+import { type ExecFileException, execFile } from "node:child_process";
 import { readFile } from "node:fs/promises";
 import { endianness, platform, tmpdir, userInfo } from "node:os";
 import { windowsTool } from "@shipfr/store";
@@ -9,12 +9,18 @@ import { windowsTool } from "@shipfr/store";
  *
  * - `owner`: the connection's other end belongs to the owner;
  * - `other`: it belongs to someone else (on macOS: it isn't among the owner's sockets);
- * - `failed`: the check couldn't tell, so the connection is refused too (fail closed), with the cause for the log.
+ * - `failed`: the check couldn't tell, so the connection is refused too (fail closed), with the cause for the log and,
+ *   where more than one tool was asked, how long each took. The cause is fixed words and a code: no process, account or
+ *   command line, and nothing a caller could vary to fill the log, which has each cause once.
  */
 export type OwnerAnswer =
 	| { readonly kind: "owner" }
 	| { readonly kind: "other" }
-	| { readonly kind: "failed"; readonly cause: string };
+	| {
+			readonly kind: "failed";
+			readonly cause: string;
+			readonly tools?: readonly { readonly tool: string; readonly ms: number }[];
+	  };
 
 /** One connection as the service's socket sees it: the peer is `remote`, the service's end is `local`. */
 export interface OwnerConnection {
@@ -135,7 +141,7 @@ export function procOwnerCheck(
 			const peer6 = ipv6Bytes(peer);
 			const service6 = ipv6Bytes(service);
 			if (peer6 === undefined || service6 === undefined) {
-				return { kind: "failed", cause: `an address it can't read (${ends.peer})` };
+				return { kind: "failed", cause: "an address it can't read" };
 			}
 			tables.push(["tcp6", hex6(peer6, little), hex6(service6, little)]);
 		}
@@ -200,7 +206,8 @@ export type LsofResult =
 	| { readonly kind: "ran"; readonly code: number; readonly stdout: string }
 	| { readonly kind: "missing" }
 	| { readonly kind: "timeout" }
-	| { readonly kind: "error"; readonly message: string };
+	/** The system error's code or the signal that ended it, never its message, which repeats the command line. */
+	| { readonly kind: "error"; readonly code: string };
 
 /** Runs `lsof` with these arguments. */
 export type LsofRunner = (args: readonly string[]) => Promise<LsofResult>;
@@ -236,7 +243,7 @@ export function lsofOwnerCheck(
 			case "timeout":
 				return { kind: "failed", cause: "lsof took too long" };
 			case "error":
-				return { kind: "failed", cause: `lsof failed (${result.message})` };
+				return { kind: "failed", cause: `lsof failed (${result.code})` };
 			default:
 				if (lsofHolds(result.stdout, `${peer}:${ends.peerPort}`, service)) return { kind: "owner" };
 				if (result.code === 0 || (result.code === 1 && result.stdout.trim() === "")) {
@@ -273,16 +280,24 @@ function runLsof(timeoutMs: number): LsofRunner {
 				"/usr/sbin/lsof",
 				args,
 				{ timeout: timeoutMs, encoding: "utf8", maxBuffer: 4 * 1024 * 1024 },
-				(error, stdout) => {
-					if (error === null) return resolve({ kind: "ran", code: 0, stdout });
-					const { code, killed } = error as { code?: unknown; killed?: boolean };
-					if (code === "ENOENT") return resolve({ kind: "missing" });
-					if (killed === true) return resolve({ kind: "timeout" });
-					if (typeof code === "number") return resolve({ kind: "ran", code, stdout });
-					resolve({ kind: "error", message: String(code ?? error.message) });
-				},
+				(error, stdout) => resolve(ranOf(error, stdout)),
 			);
 		});
+}
+
+/**
+ * How a tool `execFile` ran ended. Node's own message is never taken: it repeats the command line, which on Windows
+ * names the caller's process and the owner's account. A system error's code comes first, since too much output also
+ * counts as killed.
+ */
+function ranOf(error: ExecFileException | null, stdout: string): LsofResult {
+	if (error === null) return { kind: "ran", code: 0, stdout };
+	const { code, killed, signal } = error;
+	if (code === "ENOENT") return { kind: "missing" };
+	if (typeof code === "string") return { kind: "error", code };
+	if (killed === true) return { kind: "timeout" };
+	if (typeof code === "number") return { kind: "ran", code, stdout };
+	return { kind: "error", code: signal ?? "no exit code" };
 }
 
 /** How a Windows tool answered: its output and exit code, or that it isn't there or took too long. */
@@ -300,54 +315,69 @@ export type WindowsToolRunner = (
  * administrator rights; the row whose local end is the peer's and whose remote end is the service's is the peer's
  * socket, and its PID the peer's process. `tasklist /fi "PID eq <pid>" /fi "USERNAME eq <owner>"` lists that process
  * only if it runs as the owner: another user's, or one whose user `tasklist` can't read, isn't listed. Both runs share
- * one 2 s deadline; past it, a tool missing or failing, or no row, the check fails closed.
+ * one 2 s deadline; past it, a tool missing or failing, or no row, the check fails closed, saying how long each took.
  */
 export function windowsOwnerCheck(
 	account: string,
-	options: { readonly run?: WindowsToolRunner; readonly timeoutMs?: number } = {},
+	options: {
+		readonly run?: WindowsToolRunner;
+		readonly timeoutMs?: number;
+		/** Tests only: the clock the deadline and the tools' times are read from, in milliseconds. */
+		readonly now?: () => number;
+	} = {},
 ): OwnerCheck {
 	const run = options.run ?? windowsTools();
 	const budget = options.timeoutMs ?? WINDOWS_TIMEOUT_MS;
+	const now = options.now ?? (() => performance.now());
 	return async (connection) => {
 		const ends = endsOf(connection);
 		if (ends === undefined) return { kind: "failed", cause: "the connection has no address" };
-		const start = Date.now();
-		const left = (): number => budget - (Date.now() - start);
+		const start = now();
+		const tools: { tool: string; ms: number }[] = [];
+		const ask = async (
+			tool: "netstat" | "tasklist",
+			args: readonly string[],
+		): Promise<ToolResult> => {
+			const asked = now();
+			// Rounded up: Node takes whole milliseconds, and 0 as no limit at all.
+			const result = await run(tool, args, Math.ceil(budget - (asked - start)));
+			tools.push({ tool, ms: Math.round(now() - asked) });
+			return result;
+		};
+		const failed = (cause: string): OwnerAnswer => ({ kind: "failed", cause, tools });
 		const peer = unmapped(ends.peer);
 		const service = unmapped(ends.service);
 		const table = ipv4Bytes(peer) === undefined ? "TCPv6" : "TCP";
-		const netstat = await run("netstat", ["-ano", "-p", table], left());
-		const failed = toolFailure("netstat", netstat);
-		if (failed !== undefined) return failed;
-		if (netstat.kind !== "ran") return { kind: "failed", cause: "netstat failed" };
+		const netstat = await ask("netstat", ["-ano", "-p", table]);
+		if (netstat.kind !== "ran" || netstat.code !== 0) return failed(whyNot("netstat", netstat));
 		const pid = netstatPid(netstat.stdout, [peer, ends.peerPort], [service, ends.servicePort]);
-		if (pid === undefined) return { kind: "failed", cause: "no socket row for the connection" };
-		if (left() <= 0) return { kind: "failed", cause: "netstat took too long" };
-		const tasklist = await run(
-			"tasklist",
-			["/fi", `PID eq ${pid}`, "/fi", `USERNAME eq ${account}`, "/fo", "csv", "/nh"],
-			left(),
-		);
-		const refused = toolFailure("tasklist", tasklist);
-		if (refused !== undefined) return refused;
-		if (tasklist.kind !== "ran") return { kind: "failed", cause: "tasklist failed" };
+		if (pid === undefined) return failed("no socket row for the connection");
+		if (now() - start >= budget) return failed("netstat took too long");
+		const tasklist = await ask("tasklist", [
+			"/fi",
+			`PID eq ${pid}`,
+			"/fi",
+			`USERNAME eq ${account}`,
+			"/fo",
+			"csv",
+			"/nh",
+		]);
+		if (tasklist.kind !== "ran" || tasklist.code !== 0) return failed(whyNot("tasklist", tasklist));
 		return tasklistHas(tasklist.stdout, pid) ? { kind: "owner" } : { kind: "other" };
 	};
 }
 
-/** Why a tool's answer can't be used; undefined when it ran and exited 0. */
-function toolFailure(tool: string, result: ToolResult): OwnerAnswer | undefined {
+/** Why the answer of a tool that didn't run and exit 0 can't be used. */
+function whyNot(tool: string, result: ToolResult): string {
 	switch (result.kind) {
 		case "missing":
-			return { kind: "failed", cause: `${tool} is not there` };
+			return `${tool} is not there`;
 		case "timeout":
-			return { kind: "failed", cause: `${tool} took too long` };
+			return `${tool} took too long`;
 		case "error":
-			return { kind: "failed", cause: `${tool} failed (${result.message})` };
+			return `${tool} failed (${result.code})`;
 		default:
-			return result.code === 0
-				? undefined
-				: { kind: "failed", cause: `${tool} failed (exit ${result.code})` };
+			return `${tool} failed (exit ${result.code})`;
 	}
 }
 
@@ -429,14 +459,7 @@ export function windowsTools(
 					encoding: "utf8",
 					maxBuffer: 16 * 1024 * 1024,
 				},
-				(error, stdout) => {
-					if (error === null) return resolve({ kind: "ran", code: 0, stdout });
-					const { code, killed } = error as { code?: unknown; killed?: boolean };
-					if (code === "ENOENT") return resolve({ kind: "missing" });
-					if (killed === true) return resolve({ kind: "timeout" });
-					if (typeof code === "number") return resolve({ kind: "ran", code, stdout });
-					resolve({ kind: "error", message: String(code ?? error.message) });
-				},
+				(error, stdout) => resolve(ranOf(error, stdout)),
 			);
 		});
 	};
@@ -507,7 +530,8 @@ function port4(port: number): string {
 	return port.toString(16).toUpperCase().padStart(4, "0");
 }
 
-function errorCode(error: unknown): string | undefined {
+/** A system error's code, such as `EACCES`; undefined for any other error. */
+export function errorCode(error: unknown): string | undefined {
 	const code = (error as { code?: unknown } | null)?.code;
 	return typeof code === "string" ? code : undefined;
 }

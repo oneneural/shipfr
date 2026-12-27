@@ -28,4 +28,4 @@ Transport failures are outcomes, never throws:
 | Connection refused | `service.unavailable`, `details.sent: false` |
 | A reset, a timeout, or an answer that is not an `Outcome` | `service.unavailable`, `details.sent: true`; the request may have been applied, so the client never sends it again; `answerLost(outcome)` says so, and the caller may resend a write that carries an idempotency key (MCP does once). A reset or close before any answer also has `details.closed: true` |
 | A stopping service's refusal | its own `service.unavailable` outcome, `details: { sent: false, reason: "stopping" }`: nothing ran, so `neverSent(outcome)` is true |
-| 401 or 403 | the service's own `service.refused` outcome |
+| 401 or 403 | the service's own `service.refused` outcome. With `details.reason` `owner_unchecked` nothing ran (`isOwnerUnchecked` in contracts), so the caller may send it again; `apps/shipfr` does once |
