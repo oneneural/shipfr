@@ -7,6 +7,7 @@ import type { Envelope, IssueShow, NextIssue, Outcome, ReadyList } from "@shipfr
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { machine, snapshot, success } from "./harness.ts";
+import { turn } from "./racing.ts";
 import { bin, serviceFiles, shipfr, startService } from "./service-harness.ts";
 
 // SHIP-273.4: `shipfr issue next` and `next --claim` (ADR 0013): the first ready issue, and taking it with a claim in
@@ -252,8 +253,8 @@ describe("two agents asking at once never get the same issue (AC3)", () => {
 		const { m, dir } = await queue(40);
 		for (let round = 0; round < 20; round += 1) {
 			const answers = await Promise.all([
-				racing(["next", "--claim"], dir, m, "left"),
-				racing(["next", "--claim"], dir, m, "right"),
+				turn(() => racing(["next", "--claim"], dir, m, "left")),
+				turn(() => racing(["next", "--claim"], dir, m, "right")),
 			]);
 			expect(answers.map((a) => a.code)).toStrictEqual([0, 0]);
 			const taken = answers.map((a) => data(a.envelope).issue?.id).sort();
@@ -270,8 +271,8 @@ describe("two agents asking at once never get the same issue (AC3)", () => {
 		for (let round = 0; round < 20; round += 1) {
 			await create(m, dir, round + 1);
 			const answers = await Promise.all([
-				racing(["next", "--claim"], dir, m, "left"),
-				racing(["next", "--claim"], dir, m, "right"),
+				turn(() => racing(["next", "--claim"], dir, m, "left")),
+				turn(() => racing(["next", "--claim"], dir, m, "right")),
 			]);
 			const won = answers.filter((a) => a.envelope.ok);
 			const lost = answers.filter((a) => !a.envelope.ok);
@@ -305,8 +306,8 @@ describe("two agents asking at once never get the same issue (AC3)", () => {
 		const two = await mcp(m, dir, "ship-cx", "agent-two");
 		for (let round = 0; round < 20; round += 1) {
 			const answers = await Promise.all([
-				tool(one, "issue_next", { claim: true }),
-				tool(two, "issue_next", { claim: true }),
+				turn(() => tool(one, "issue_next", { claim: true })),
+				turn(() => tool(two, "issue_next", { claim: true })),
 			]);
 			const taken = answers.map((a) => data(a).issue?.id);
 			expect(new Set(taken)).toStrictEqual(
@@ -323,8 +324,8 @@ describe("two agents asking at once never get the same issue (AC3)", () => {
 		for (let round = 0; round < 20; round += 1) {
 			await create(m, dir, round + 1);
 			const answers = await Promise.all([
-				tool(one, "issue_next", { claim: true }),
-				tool(two, "issue_next", { claim: true }),
+				turn(() => tool(one, "issue_next", { claim: true })),
+				turn(() => tool(two, "issue_next", { claim: true })),
 			]);
 			const won = answers.filter((a) => a.ok);
 			expect(won).toHaveLength(1);

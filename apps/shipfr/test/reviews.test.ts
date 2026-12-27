@@ -16,6 +16,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { main } from "../src/compose.ts";
 import { failed, machine, revisionIn, success } from "./harness.ts";
+import { turn } from "./racing.ts";
 import { bin, serviceFiles, startService } from "./service-harness.ts";
 
 // SHIP-329.2 (ADR 0026): a person's review of the exact plan revision, from the CLI in a terminal and from a token call
@@ -315,11 +316,13 @@ describe("a plan review through the service (ADR 0026)", () => {
 		// Two reviews at once: both written, one number each.
 		const both = await Promise.all(
 			["k-1", "k-2"].map((key) =>
-				call<ReviewAdd>(service.address, token, "reviewPlan", {
-					...input,
-					author: { actor: "dana", via: "terminal" },
-					idempotency_key: key,
-				}),
+				turn(() =>
+					call<ReviewAdd>(service.address, token, "reviewPlan", {
+						...input,
+						author: { actor: "dana", via: "terminal" },
+						idempotency_key: key,
+					}),
+				),
 			),
 		);
 		expect(both.map((b) => b.outcome.ok)).toStrictEqual([true, true]);

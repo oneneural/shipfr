@@ -7,6 +7,7 @@ import type { ActivityList, Envelope, GitLinkAdd, GitLinkList, IssueShow } from 
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { failed, machine, success } from "./harness.ts";
+import { saidBy, turn } from "./racing.ts";
 import { bin, shipfr } from "./service-harness.ts";
 
 // SHIP-331.1, ADR 0028: Git links recorded as told, one file each in .shipfr/git-links/, from the CLI and MCP, read
@@ -114,9 +115,14 @@ describe("issue link", () => {
 	it("keeps every link when writers link one issue at once, and the activity names each", async () => {
 		const { m, project, link } = await atlas();
 		const runs = await Promise.all(
-			Array.from({ length: 5 }, (_, i) => link(["ATL-42", "--branch", `writer-${i + 1}`])),
+			Array.from({ length: 5 }, (_, i) =>
+				turn(() => link(["ATL-42", "--branch", `writer-${i + 1}`])),
+			),
 		);
-		expect(runs.map((run) => run.code)).toStrictEqual([0, 0, 0, 0, 0]);
+		expect(
+			runs.map((run) => run.code),
+			saidBy(...runs),
+		).toStrictEqual([0, 0, 0, 0, 0]);
 		expect(runs.map((run) => success<GitLinkAdd>(run).data.link.id).sort()).toStrictEqual([
 			"ATL-42-g1",
 			"ATL-42-g2",

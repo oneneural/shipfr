@@ -6,6 +6,7 @@ import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { machine, VERSION } from "./harness.ts";
+import { saidBy, turn } from "./racing.ts";
 import { tilded } from "./tilde.ts";
 
 // The built `shipfr` binary, run as a person or a script would. `pnpm check` builds before it tests.
@@ -26,18 +27,22 @@ function shipfrAsync(
 	cwd: string,
 	home: string,
 	data: string,
-): Promise<{ code: number | null; stdout: string }> {
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
 	return new Promise((resolve, reject) => {
 		const child = spawn(process.execPath, [bin, ...args], {
 			cwd,
 			env: childEnv({ PATH: process.env.PATH, HOME: home, SHIPFR_HOME: data, NO_COLOR: "1" }),
 		});
 		let stdout = "";
+		let stderr = "";
 		child.stdout.on("data", (chunk: Buffer) => {
 			stdout += chunk.toString("utf8");
 		});
+		child.stderr.on("data", (chunk: Buffer) => {
+			stderr += chunk.toString("utf8");
+		});
 		child.on("error", reject);
-		child.on("close", (code) => resolve({ code, stdout }));
+		child.on("close", (code) => resolve({ code, stdout, stderr }));
 	});
 }
 
@@ -113,14 +118,16 @@ describe("the shipfr binary", () => {
 			const file = join(atlas, ".shipfr", "issues", "ATL-43-show-trip-dates-in-the-header.md");
 			const rev = `sha256:${createHash("sha256").update(readFileSync(file)).digest("hex")}`;
 			const edit = (status: string) =>
-				shipfrAsync(
-					["issue", "edit", "ATL-43", "--status", status, "--expected-revision", rev, "--json"],
-					atlas,
-					m.home,
-					m.data,
+				turn(() =>
+					shipfrAsync(
+						["issue", "edit", "ATL-43", "--status", status, "--expected-revision", rev, "--json"],
+						atlas,
+						m.home,
+						m.data,
+					),
 				);
 			const [a, b] = await Promise.all([edit("review"), edit("done")]);
-			expect([a.code, b.code].sort()).toStrictEqual([0, 4]);
+			expect([a.code, b.code].sort(), saidBy(a, b)).toStrictEqual([0, 4]);
 			const loser = a.code === 4 ? a : b;
 			expect(JSON.parse(loser.stdout)).toMatchObject({
 				ok: false,
@@ -138,9 +145,14 @@ describe("the shipfr binary", () => {
 			const atlas = m.project("atlas");
 			shipfr(["project", "add"], atlas, m.home, m.data);
 			const create = (title: string) =>
-				shipfrAsync(["issue", "create", "--title", title, "--json"], atlas, m.home, m.data);
+				turn(() =>
+					shipfrAsync(["issue", "create", "--title", title, "--json"], atlas, m.home, m.data),
+				);
 			const runs = await Promise.all([create("Left"), create("Right"), create("Middle")]);
-			expect(runs.map((run) => run.code)).toStrictEqual([0, 0, 0]);
+			expect(
+				runs.map((run) => run.code),
+				saidBy(...runs),
+			).toStrictEqual([0, 0, 0]);
 			const ids = runs.map((run) => JSON.parse(run.stdout).data.issue.id as string);
 			expect([...ids].sort()).toStrictEqual(["ATL-44", "ATL-45", "ATL-46"]);
 			const issues = join(atlas, ".shipfr", "issues");

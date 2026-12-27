@@ -27,6 +27,9 @@ On a busy one (another checkout's `pnpm check`, a build), the repo's `test/budge
 A missed budget names the load and the stretched value.
 Unit tests never use it: they compare CPU time or wait on a lock, a promise or a fake clock.
 
+Commands that race on one project start together, each through `turn` (`racing.ts`): a write waits 2 s for the one that holds the project's lock, and a busy machine can hold it for longer.
+`turn` sends the same command again after `store.locked`, and only then, so exit 6 is never a pass and a lost change still fails; `saidBy` puts every writer's output in the assertion's message.
+
 ## Two clocks
 
 `machine().run` runs in-process on a fixed clock (2026-11-29T12:00:00.500Z), so its output and files are the same every day; a service a test starts, and every process it spawns, keeps the real clock.

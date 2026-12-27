@@ -22,6 +22,7 @@ import { expectPrivate } from "../../../test/private.ts";
 import { unlistableFolder } from "../../../test/read-only-folder.ts";
 import { main } from "../src/compose.ts";
 import { machine, snapshot } from "./harness.ts";
+import { turn } from "./racing.ts";
 import {
 	alive,
 	bin,
@@ -369,8 +370,8 @@ describe("simultaneous claims give one owner (AC2)", () => {
 		const two = await mcp(m, atlas, "ship-cx", "agent-two");
 		for (let round = 0; round < 20; round += 1) {
 			const answers = await Promise.all([
-				tool(one, "issue_claim", { ref: "ATL-42" }),
-				tool(two, "issue_claim", { ref: "ATL-42" }),
+				turn(() => tool(one, "issue_claim", { ref: "ATL-42" })),
+				turn(() => tool(two, "issue_claim", { ref: "ATL-42" })),
 			]);
 			const won = answers.filter((a) => a.ok);
 			const lost = answers.filter((a) => !a.ok);
@@ -395,8 +396,8 @@ describe("simultaneous claims give one owner (AC2)", () => {
 		// No service: two processes claim in-process, racing on runtime.sqlite.
 		for (let round = 0; round < 5; round += 1) {
 			const answers = await Promise.all([
-				racing(["issue", "claim", "ATL-41"], atlas, m, "left"),
-				racing(["issue", "claim", "ATL-41"], atlas, m, "right"),
+				turn(() => racing(["issue", "claim", "ATL-41"], atlas, m, "left")),
+				turn(() => racing(["issue", "claim", "ATL-41"], atlas, m, "right")),
 			]);
 			expect(answers.filter((a) => a.ok)).toHaveLength(1);
 			const winner = answers[0]?.ok ? "left" : "right";
@@ -413,8 +414,8 @@ describe("simultaneous claims give one owner (AC2)", () => {
 		const agent = await mcp(m, atlas, "ship-cx", "agent");
 		for (let round = 0; round < 20; round += 1) {
 			const [cli, viaMcp] = await Promise.all([
-				racing(["issue", "claim", "ATL-42"], atlas, m, "ship-cl"),
-				tool(agent, "issue_claim", { ref: "ATL-42" }),
+				turn(() => racing(["issue", "claim", "ATL-42"], atlas, m, "ship-cl")),
+				turn(() => tool(agent, "issue_claim", { ref: "ATL-42" })),
 			]);
 			expect([cli.ok, viaMcp.ok].filter(Boolean)).toHaveLength(1);
 			const loser = cli.ok ? viaMcp : cli;

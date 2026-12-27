@@ -16,6 +16,7 @@ import type {
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { machine } from "./harness.ts";
+import { turn } from "./racing.ts";
 import { bin, shipfr, startService } from "./service-harness.ts";
 
 // SHIP-289.1 (ADR 0018): the manual order from the binary as people run it: `issue rank` from a project folder, the
@@ -65,7 +66,10 @@ function files(w: W): Map<string, string> {
 }
 
 /** Runs the binary without waiting, as a second terminal would. */
-function running(w: W, args: readonly string[]): Promise<{ code: number | null; stdout: string }> {
+function running(
+	w: W,
+	args: readonly string[],
+): Promise<{ code: number | null; stdout: string; stderr: string }> {
 	return new Promise((resolve) => {
 		const child = spawn(process.execPath, [bin, ...args, "--json"], {
 			cwd: w.atlas,
@@ -81,7 +85,11 @@ function running(w: W, args: readonly string[]): Promise<{ code: number | null; 
 		child.stdout.on("data", (chunk: Buffer) => {
 			stdout += chunk.toString();
 		});
-		child.on("close", (code) => resolve({ code, stdout }));
+		let stderr = "";
+		child.stderr.on("data", (chunk: Buffer) => {
+			stderr += chunk.toString();
+		});
+		child.on("close", (code) => resolve({ code, stdout, stderr }));
 	});
 }
 
@@ -338,8 +346,8 @@ describe("milestone rank (SHIP-347.1)", () => {
 		const w = milestones();
 		await startService(w.m);
 		const [a, b] = await Promise.all([
-			running(w, ["milestone", "rank", "m-5", "--after", "m-1"]),
-			running(w, ["milestone", "rank", "m-4", "--after", "m-1"]),
+			turn(() => running(w, ["milestone", "rank", "m-5", "--after", "m-1"])),
+			turn(() => running(w, ["milestone", "rank", "m-4", "--after", "m-1"])),
 		]);
 		expect(a.code, a.stdout).toBe(0);
 		expect(b.code, b.stdout).toBe(0);
@@ -355,8 +363,8 @@ describe("two processes at once", () => {
 		await startService(w.m);
 		for (let round = 0; round < 3; round += 1) {
 			const [a, b] = await Promise.all([
-				running(w, ["issue", "rank", "ATL-46", "--after", "ATL-9"]),
-				running(w, ["issue", "rank", "ATL-45", "--after", "ATL-9"]),
+				turn(() => running(w, ["issue", "rank", "ATL-46", "--after", "ATL-9"])),
+				turn(() => running(w, ["issue", "rank", "ATL-45", "--after", "ATL-9"])),
 			]);
 			expect(a.code, a.stdout).toBe(0);
 			expect(b.code, b.stdout).toBe(0);

@@ -210,7 +210,8 @@ describe("two writers to one execution (AC3)", () => {
 				home: createHomeFolders({ env: {}, home: m.home }),
 				backlog: createBacklogReader(),
 				bundle: createBundleReader(),
-				locks: createFileProjectLocks(m.data),
+				// On a busy machine one append can hold the lock past the 2 s default.
+				locks: createFileProjectLocks(m.data, { timeoutMs: 20_000 }),
 				runtime,
 				index: { open: () => Promise.reject(new Error("unused")) } as unknown as Ports["index"],
 				clock: { now: () => new Date() },

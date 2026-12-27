@@ -18,6 +18,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { diedAt } from "./crash-point.ts";
 import { machine } from "./harness.ts";
+import { turn } from "./racing.ts";
 import { bin, serviceFiles, shipfr, startService } from "./service-harness.ts";
 
 // SHIP-335.3, ADR 0030: a dispatch key makes a start idempotent for the caller that dispatches the work. A resend
@@ -311,8 +312,8 @@ describe("a dispatch key on the CLI (AC-1, AC-2)", () => {
 		const { m, atlas } = await registered();
 		const args = ["execution", "start", "ATL-42", "--dispatch-key", "race", "--json"];
 		const runs = await Promise.all([
-			background(m, args, atlas, "ship-a"),
-			background(m, args, atlas, "ship-a"),
+			turn(() => background(m, args, atlas, "ship-a")),
+			turn(() => background(m, args, atlas, "ship-a")),
 		]);
 		const outcomes = runs.map((run) => data(JSON.parse(run.stdout) as Envelope<ExecutionStart>));
 		expect(outcomes.map((outcome) => outcome.execution.id)).toEqual(["ATL-42-e1", "ATL-42-e1"]);

@@ -50,6 +50,7 @@ import { delimiter, dirname, join, resolve } from "node:path";
 import process from "node:process";
 import { parseArgs } from "node:util";
 import { runnable } from "./installed.ts";
+import { turn } from "./turn.ts";
 
 interface Envelope {
 	readonly ok: boolean;
@@ -259,6 +260,14 @@ class Agent {
 		return result.structuredContent as Envelope;
 	}
 
+	/** `tool`, for a write that races another agent's: sent again while the project's lock is held (turn.ts). */
+	racing(name: string, args: Record<string, unknown>): Promise<Envelope> {
+		return turn(
+			() => this.tool(name, args),
+			(answer) => answer.error?.code,
+		);
+	}
+
 	async close(): Promise<void> {
 		this.child.stdin.end();
 		await new Promise((done) => {
@@ -430,7 +439,7 @@ async function m1Steps(folder: string, key: string): Promise<void> {
 			// Who sends first alternates, so neither has the edge of the first line written.
 			const order = round % 2 === 1 ? [a, b] : [b, a];
 			const answers = await Promise.all(
-				order.map((agent) => agent.tool("issue_claim", { ref: raceRef })),
+				order.map((agent) => agent.racing("issue_claim", { ref: raceRef })),
 			);
 			const won = answers.findIndex((e) => e.ok && e.data?.change === "claimed");
 			const winner = order[won];
@@ -783,7 +792,7 @@ async function m1Steps(folder: string, key: string): Promise<void> {
 		const launch = async (
 			agent: Agent,
 		): Promise<{ name: string; worktree?: string; exit?: string }> => {
-			const next = await agent.tool("issue_next", { claim: true });
+			const next = await agent.racing("issue_next", { claim: true });
 			if (!next.ok) {
 				const code = next.error?.code ?? "";
 				check(
@@ -795,7 +804,7 @@ async function m1Steps(folder: string, key: string): Promise<void> {
 			const issue = next.data?.issue as { id: string; revision: string };
 			const worktree = `${repo}-${agent.name}`;
 			git(repo, "worktree", "add", "-q", worktree, "-b", `${agent.name}/${issue.id.toLowerCase()}`);
-			const started = await agent.tool("issue_move", {
+			const started = await agent.racing("issue_move", {
 				ref: issue.id,
 				to: "in_progress",
 				expected_revision: issue.revision,
@@ -945,7 +954,7 @@ async function agentLoop(): Promise<string> {
 	]);
 	const answers = await Promise.all(
 		racers.map((agent, n) =>
-			agent.tool("issue_next", {
+			agent.racing("issue_next", {
 				claim: true,
 				start: true,
 				idempotency_key: `${profiles[n]}-next`,

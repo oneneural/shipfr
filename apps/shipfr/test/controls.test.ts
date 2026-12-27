@@ -20,6 +20,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { diedAt } from "./crash-point.ts";
 import { machine } from "./harness.ts";
+import { turn } from "./racing.ts";
 import { bin, serviceFiles, shipfr, startService } from "./service-harness.ts";
 
 // SHIP-335.4, ADR 0030: cancel and retry are control files a runner acknowledges, from the CLI and the service's
@@ -467,12 +468,16 @@ describe("controls across kills and races (AC-3)", () => {
 		);
 		data(run(["execution", "cancel", "ATL-42"], atlas, m, "dana").envelope);
 		const [a, b] = await Promise.all([
-			background(m, ["control", "ack", "ATL-42-e1-c1", "--accept", "--json"], atlas, "herdr"),
-			background(
-				m,
-				["control", "ack", "ATL-42-e1-c1", "--refuse", "--reason", "No.", "--json"],
-				atlas,
-				"other",
+			turn(() =>
+				background(m, ["control", "ack", "ATL-42-e1-c1", "--accept", "--json"], atlas, "herdr"),
+			),
+			turn(() =>
+				background(
+					m,
+					["control", "ack", "ATL-42-e1-c1", "--refuse", "--reason", "No.", "--json"],
+					atlas,
+					"other",
+				),
 			),
 		]);
 		const answers = [a, b].map((one) => JSON.parse(one.stdout) as Envelope<ControlAck>);

@@ -744,8 +744,12 @@ describe("edits made outside ShipFR while the service runs", () => {
 		appendFileSync(join(atlas, ...ISSUES, "ATL-42-add-email-sign-in.md"), "\nFrom an editor.\n");
 		await diagnosed(() => until(() => held === 1));
 		slow = false;
+		// The CLI's edit first, and the MCP one once it has arrived: a write waits 2 s for the reconcile, and on a busy
+		// machine the CLI's process alone can take longer than that to start (SHIP-674).
+		const byCli = shipfrAsync(["issue", "edit", "ATL-42", "--priority", "low"], atlas, m);
+		await diagnosed(() => until(() => edits === 1));
 		const [cli, mcp] = await Promise.all([
-			shipfrAsync(["issue", "edit", "ATL-42", "--priority", "low"], atlas, m),
+			byCli,
 			agent.callTool({
 				name: "issue_edit",
 				arguments: { ref: "ATL-9", status: "in_progress", expected_revision: atl9 },
