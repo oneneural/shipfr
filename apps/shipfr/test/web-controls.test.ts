@@ -213,16 +213,15 @@ describe.skipIf(browser === null)("cancel and retry from the web (SHIP-335.6)", 
 				page,
 				`document.querySelector('[data-attempt="ATL-43-e2"]')?.dataset.attemptRetryOf === "ATL-43-e1"`,
 			);
+			// The first attempt's own panel lists e2 too, just before the panel moves to it.
+			await showsLive(
+				page,
+				`document.querySelector('[data-attempt="ATL-43-e2"] a')?.getAttribute("aria-current") === "true"`,
+			);
 			const chain = await js<string>(page, text("[data-attempts]"));
 			expect(chain).toContain("ATL-43-e1");
 			expect(chain).toContain("retry of ATL-43-e1");
 			expect(await js<string>(page, text('[data-attempt="ATL-43-e1"]'))).toContain("Released");
-			expect(
-				await js(
-					page,
-					`document.querySelector('[data-attempt="ATL-43-e2"] a')?.getAttribute("aria-current")`,
-				),
-			).toBe("true");
 			expect(await js(page, "window.__notReloaded === true"), "no reload").toBe(true);
 			expect(shownControl(m, atlas, "ATL-43-e1-c2").control).toMatchObject({
 				state: "done",
