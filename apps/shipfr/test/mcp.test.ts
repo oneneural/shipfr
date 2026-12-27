@@ -37,6 +37,7 @@ import { childEnv } from "../../../test/child-env.ts";
 import { bindTestPort, testPorts } from "../../../test/ports.ts";
 import { parentOf, runningServices } from "../../../test/services.ts";
 import { machine, snapshot, VERSION } from "./harness.ts";
+import { IN_ZONE, localDate } from "./noon-zone.ts";
 import {
 	alive,
 	bin,
@@ -180,9 +181,12 @@ async function retriedIfPortTaken(test: () => Promise<void>): Promise<void> {
  * A registered project whose service the test started itself, through the harness's retry on a taken port; the
  * MCP servers then find it running. Tests of the on-demand start use `registered` and a port of their own.
  */
-async function running(fixture = "atlas"): Promise<{ m: M; project: string }> {
+async function running(
+	fixture = "atlas",
+	env: Readonly<Record<string, string>> = {},
+): Promise<{ m: M; project: string }> {
 	const made = registered(fixture);
-	ports.set(made.m.data, (await startService(made.m)).port);
+	ports.set(made.m.data, (await startService(made.m, env)).port);
 	return made;
 }
 
@@ -1091,7 +1095,8 @@ describe("epics over MCP (ADR 0031)", () => {
 
 describe("cycles over MCP (ADR 0031)", () => {
 	it("creates cycles, puts an issue in the current one, lists phases and edits one, as the CLI sees it", async () => {
-		const { m, project } = await running();
+		// The service derives each phase from today's date, which can't change here while the test runs.
+		const { m, project } = await running("atlas", IN_ZONE);
 		const agent = await connect(m, project);
 		await servicePid(m);
 		const today = localDate(0);
@@ -1148,14 +1153,6 @@ describe("cycles over MCP (ADR 0031)", () => {
 		expect(shown.issues.map((i) => i.id)).toStrictEqual(["ATL-42"]);
 	});
 });
-
-/** The local date `days` from today, YYYY-MM-DD: what a cycle's phase is derived from. */
-function localDate(days: number): string {
-	const at = new Date();
-	at.setDate(at.getDate() + days);
-	const pad = (n: number): string => String(n).padStart(2, "0");
-	return `${at.getFullYear()}-${pad(at.getMonth() + 1)}-${pad(at.getDate())}`;
-}
 
 describe("releases over MCP (ADR 0031)", () => {
 	it("creates a release, plans an issue for it, refuses the ship while it is open, leaves it out and ships, as the CLI sees it", async () => {

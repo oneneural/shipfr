@@ -4,6 +4,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { PROCESS_TIMEOUT } from "../../../test/timeouts.ts";
 import { machine } from "./harness.ts";
+import { localDate } from "./noon-zone.ts";
 import { shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows, showsLive } from "./web-harness.ts";
 
@@ -246,9 +247,11 @@ describe.skipIf(browser === null)("saved views in the browser (ADR 0031)", () =>
 				"Sign in",
 			]);
 			expect(shipfr(["issue", "edit", "ATL-42", "--epic", "epic-1"], atlas, m).code).toBe(0);
-			const today = new Date().toLocaleDateString("sv");
-			const week = new Date(Date.now() + 6 * 86_400_000).toLocaleDateString("sv");
-			expect(shipfr(["cycle", "create", "--starts", today, "--ends", week], atlas, m).code).toBe(0);
+			// Days to spare on both sides, so the cycle is current whatever day it is to the service.
+			const [starts, ends] = [localDate(-3), localDate(3)];
+			expect(shipfr(["cycle", "create", "--starts", starts, "--ends", ends], atlas, m).code).toBe(
+				0,
+			);
 			expect(shipfr(["issue", "edit", "ATL-9", "--cycle", "current"], atlas, m).code).toBe(0);
 			expect(
 				shipfr(["view", "save", "--name", "By UID", "--epic", epic.epic.uid], atlas, m).code,

@@ -31,6 +31,7 @@ Unit tests never use it: they compare CPU time or wait on a lock, a promise or a
 
 `machine().run` runs in-process on a fixed clock (2026-11-29T12:00:00.500Z), so its output and files are the same every day; a service a test starts, and every process it spawns, keeps the real clock.
 A write made in-process that the service later judges by its age (a receipt, kept 7 days; activity, kept 90) would fall out of that window as the calendar moves on, so such a test writes with `runNow`, `run` on the real clock.
+A test that expects a day from the real clock ("Yesterday", a cycle's days left) runs its service or browser in `ZONE`, where it is about noon as the file loads, and takes its dates from `localDate` and `noon` (`noon-zone.ts`), so it never meets a midnight.
 To check that no test depends on today's date, run the suite with every Node process's `Date` moved ahead by a few hundred days (a `--import` preload in `NODE_OPTIONS` that also passes itself to child processes): the browser and file times don't move with it, so a test comparing them with `Date.now()` fails there and only there.
 
 A test of the idle exit holds the service off it with an open event stream (`holdOffIdle`) until its requests went through, so a slow process start can't meet the service as it stops.

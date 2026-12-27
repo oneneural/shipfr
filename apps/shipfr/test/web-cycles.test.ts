@@ -5,14 +5,15 @@ import { axeViolations } from "../../../test/axe.ts";
 import { PROCESS_TIMEOUT } from "../../../test/timeouts.ts";
 import { machine } from "./harness.ts";
 import { openProperty } from "./issue-harness.ts";
+import { IN_ZONE, localDate, ZONE } from "./noon-zone.ts";
 import { shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows } from "./web-harness.ts";
 
 // ADR 0031, "Cycles", in a real browser (web-harness.ts) against the built binary and web build. A project without
 // cycles has no Cycles entry and G then C goes nowhere. With one, the Cycles view groups them by today's local date
-// (the service's clock, so the dates here come from the real one) with progress and days left; New cycle follows the
-// latest one, refuses an overlap with nothing written, and opens the new cycle; Move unfinished reports each issue; an
-// issue's Cycle property puts it in a cycle; and axe finds nothing in light and dark.
+// (the service's real clock, in a zone where it is about noon: noon-zone.ts) with progress and days left; New cycle
+// follows the latest one, refuses an overlap with nothing written, and opens the new cycle; Move unfinished reports
+// each issue; an issue's Cycle property puts it in a cycle; and axe finds nothing in light and dark.
 
 type M = ReturnType<typeof machine>;
 
@@ -27,19 +28,6 @@ function data<T>(m: M, cwd: string, args: readonly string[]): T {
 	const envelope = JSON.parse(run.stdout) as Envelope<T>;
 	if (!envelope.ok) throw new Error(run.stdout);
 	return envelope.data;
-}
-
-/**
- * The time zone every process here runs in: the fixed `Etc/GMT` zone where it is about noon as the file loads, so
- * today's date (the service derives each cycle's phase from it) can't change while the test runs.
- */
-const OFFSET = 12 - new Date().getUTCHours();
-const ZONE = OFFSET >= 0 ? `Etc/GMT-${OFFSET}` : `Etc/GMT+${-OFFSET}`;
-const IN_ZONE = { TZ: ZONE };
-
-/** The date `days` from today in `ZONE`. */
-function localDate(days: number): string {
-	return new Date(Date.now() + OFFSET * 3_600_000 + days * 86_400_000).toISOString().slice(0, 10);
 }
 
 const row = (id: string): string => `document.querySelector('[data-cycle-row="${id}"]')`;
