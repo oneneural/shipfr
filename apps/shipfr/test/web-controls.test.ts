@@ -338,4 +338,49 @@ describe.skipIf(browser === null)("cancel and retry from the web (SHIP-335.6)", 
 		expect(await js(page, `document.querySelector("[data-control]")`)).toBeNull();
 		await accessible(page, "a retry on a canceled issue, dark at 820 px");
 	});
+
+	it.each(["cancel", "retry"] as const)(
+		"asks nothing with an open %s form once another attempt started (SHIP-566)",
+		async (kind) => {
+			const { m, atlas, address, page } = await setup("light", 1440);
+			const agent = await runner(m, atlas, "cancel,retry");
+			await call<IssueClaim>(agent, "issue_claim", { ref: "ATL-43", start: true });
+			let sent = 0;
+			page.on("request", (request) => {
+				if (/\/v1\/(cancel|retry)Execution$/.test(request.url())) sent += 1;
+			});
+			await page.goto(`${address}/projects/ATL/issues/ATL-43`);
+			await shows(page, `document.querySelector('[data-control-button="${kind}"]')`);
+			await page.click(`[data-control-button="${kind}"]`);
+			await shows(page, `document.activeElement?.closest('[data-control-form="${kind}"]')`);
+			await page.keyboard.type("Wrong approach here");
+
+			// The attempt the form is about ends, and the runner starts another.
+			await call(agent, "issue_release", { ref: "ATL-43" });
+			await call<IssueClaim>(agent, "issue_claim", { ref: "ATL-43", start: true });
+			await showsLive(
+				page,
+				`document.querySelector('[data-control-form-problem="moved"]') !== null`,
+			);
+			expect(await js<string>(page, text("[data-control-dialog]"))).toContain(
+				"ATL-43-e2 started since",
+			);
+			expect(await js(page, `document.querySelector("[data-control-submit]").disabled`)).toBe(true);
+			expect(await js(page, `document.querySelector("[data-control-form] textarea").value`)).toBe(
+				"Wrong approach here",
+			);
+			await page.keyboard.press("Control+Enter");
+			await page.click('[data-control-form] button:has-text("Close")');
+			await shows(page, `document.querySelector("[data-control-dialog]") === null`);
+
+			// Opened again, the form is about the new attempt, and that is the one call the page makes.
+			await shows(page, `document.querySelector('[data-control-button="cancel"]')`);
+			await page.click('[data-control-button="cancel"]');
+			await shows(page, `(${text("[data-control-dialog]")}).includes("ATL-43-e2")`);
+			await page.click("[data-control-submit]");
+			await shows(page, `${stateOf("ATL-43-e2-c1")} === "pending"`);
+			expect(sent).toBe(1);
+			expect(shipfr(["control", "list", "--json"], atlas, m).stdout).not.toContain("ATL-43-e1-c1");
+		},
+	);
 });
