@@ -1,4 +1,4 @@
-import { fromMarkdown } from "mdast-util-from-markdown";
+import { isParagraph } from "./blocks.ts";
 import { type BodyLineEdit, bodyLines } from "./body-lines.ts";
 import { withoutClosingHashes } from "./text-ends.ts";
 
@@ -115,8 +115,7 @@ const FOOTNOTE = /^ {0,3}\[\^[^\]\s]+\]:/;
  */
 export function startsWithBlock(lines: readonly string[]): boolean {
 	const [first = "", second = ""] = lines;
-	const block = fromMarkdown(first).children[0];
-	if (block !== undefined && block.type !== "paragraph") return true;
+	if (/[^ \t]/.test(first) && !isParagraph(first)) return true;
 	return FOOTNOTE.test(first) || isTableHead(first, second);
 }
 
