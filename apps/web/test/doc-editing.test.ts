@@ -1,6 +1,14 @@
 import type { DocumentDetail, MountView, ProjectSummary } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
-import { bodyLineOf, editBlock, headingQuery, previewText, versionOf } from "../src/doc-editing.ts";
+import {
+	bodyLineOf,
+	editBlock,
+	headingQuery,
+	lineEndingOf,
+	previewText,
+	sourceToSend,
+	versionOf,
+} from "../src/doc-editing.ts";
 
 const detail = (
 	frontmatter_source: string | null,
@@ -35,6 +43,24 @@ describe("a document's source in the editor (SHIP-305.5)", () => {
 			revision: "sha256:a",
 		});
 		expect(versionOf(detail(null, "One.\r\nTwo.\r\n", "sha256:b")).source).toBe("One.\nTwo.\n");
+	});
+});
+
+describe("a document's line endings (SHIP-704)", () => {
+	const of = (body: string): DocumentDetail => detail(null, body, "sha256:1");
+	const crlf = lineEndingOf(of("# T\r\n\r\nup\r\n"), null);
+
+	it("are remembered once the file has none left: emptied, then written again", () => {
+		expect(crlf).toBe("\r\n");
+		expect(lineEndingOf(of(""), crlf)).toBe("\r\n");
+		expect(sourceToSend("# T\n\nup\n", "", crlf)).toBe("# T\r\n\r\nup\r\n");
+	});
+
+	it("are the file's own to keep while it has any, and those it has now once it changed", () => {
+		expect(sourceToSend("# T\n\nup\n", "# T\n", crlf)).toBe("# T\n\nup\n");
+		expect(lineEndingOf(of("# T\n"), crlf)).toBe("\n");
+		expect(lineEndingOf(detail("---\r\n---\r\n", "", "sha256:1"), null)).toBe("\r\n");
+		expect(sourceToSend("up\ndown", "", null)).toBe("up\ndown");
 	});
 });
 

@@ -132,7 +132,8 @@ What ShipFR writes, by what the file has:
   A heading in the body is never the title (ADR 0001).
 - **A whole source** (`editDocument` with `source`, documents only, [ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-05-the-browser-edits-a-documents-source-ship-3055)): the file's whole text is replaced with the text given, frontmatter included and never parsed, so what was typed is what is written, alone (not with keys or a body).
   The file's BOM stays.
-  The lines the edit left alone, the common leading and trailing lines, keep their own line endings; the new and changed lines between them take the file's first newline (LF in a file with none), so a CRLF file stays CRLF and a file with mixed endings changes only where it was edited.
+  The lines the edit left alone, the common leading and trailing lines, keep their own line endings; the new and changed lines between them take the file's first newline, so a CRLF file stays CRLF and a file with mixed endings changes only where it was edited.
+  A file with no line ending at all (emptied, or a single line) has none to take: the source's own line endings are written as given.
   A lone CR is text. A source that differs from the file only in its line endings is unchanged.
 
 **Line edits of the body** (acceptance criteria and Definition of Done):

@@ -1,9 +1,9 @@
 import type { DocShow } from "@shipfr/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { FileText } from "lucide-react";
-import { type ReactElement, useMemo, useState } from "react";
+import { type ReactElement, useMemo, useRef, useState } from "react";
 import { docQuery, NO_FOLDER, service } from "../api.ts";
-import { previewText, versionOf } from "../doc-editing.ts";
+import { lineEndingOf, previewText, sourceToSend, versionOf } from "../doc-editing.ts";
 import type { ImageSource } from "../images.ts";
 import { cn } from "../lib/cn.ts";
 import { beginProjectSave } from "../saves.ts";
@@ -53,6 +53,8 @@ export function DocEditor({
 	const { document } = shown;
 	const { path } = document;
 	const version = useMemo(() => versionOf(document), [document]);
+	const ending = useRef<string | null>(null);
+	ending.current = lineEndingOf(document, ending.current);
 	const [preview, setPreview] = useState(false);
 	const scope = { cwd: NO_FOLDER, project: projectUid };
 	const { queryKey } = docQuery(projectUid, path);
@@ -60,12 +62,12 @@ export function DocEditor({
 		what: path,
 		record: path,
 		begin: beginProjectSave,
-		async send(base, source, idempotency_key) {
+		async send(base, text, idempotency_key) {
 			const outcome = await service.updateDoc({
 				scope,
 				path,
 				expected_revision: base.revision,
-				source,
+				source: sourceToSend(text, base.source, ending.current),
 				idempotency_key,
 			});
 			if (!outcome.ok) return outcome;

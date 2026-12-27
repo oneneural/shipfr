@@ -61,6 +61,30 @@ describe.skipIf(browser === null)("a document's bytes through the editor (SHIP-2
 		await context.close();
 	});
 
+	it("emptied, saved, undone and saved, a document has the bytes it started with (SHIP-704)", async () => {
+		const files = {
+			"lf.md": RICH,
+			"crlf.md": crlf(RICH),
+			"bom-crlf.md": BOM + crlf(RICH),
+			"no-newline.md": crlf(RICH).trimEnd(),
+		};
+		const { page, context, folder, url } = await projectWith(files);
+		for (const [name, before] of Object.entries(files)) {
+			const now = (): string => readFileSync(join(folder, name)).toString("utf8");
+			await editDoc(page, url(name));
+			await page.keyboard.press("ControlOrMeta+a");
+			await page.keyboard.press("Delete");
+			await page.keyboard.press("ControlOrMeta+s");
+			await expect.poll(now).toBe(before.startsWith(BOM) ? BOM : "");
+			await shows(page, `document.querySelector("[data-doc-unsaved]") === null`);
+			await page.keyboard.press("ControlOrMeta+z");
+			await page.keyboard.press("ControlOrMeta+s");
+			await expect.poll(now, { message: name }).not.toBe(before.startsWith(BOM) ? BOM : "");
+			expect(now(), name).toBe(before);
+		}
+		await context.close();
+	});
+
 	it("text saved with Mod+S while a save is under way is in the file, without another press (SHIP-705)", async () => {
 		const { page, context, folder, url } = await projectWith({ "guide.md": "One.\r\n" });
 		await editDoc(page, url("guide.md"));

@@ -13,6 +13,22 @@ export function versionOf(document: DocumentDetail): TextVersion {
 }
 
 /**
+ * The line ending a document's lines have: its first, or `before` in a file with none left (emptied, or a single line),
+ * which would otherwise forget it (SHIP-704).
+ */
+export function lineEndingOf(
+	document: Pick<DocumentDetail, "frontmatter_source" | "body">,
+	before: string | null,
+): string | null {
+	return `${document.frontmatter_source ?? ""}${document.body}`.match(/\r?\n/)?.[0] ?? before;
+}
+
+/** The text to send over `base`: over one with no line ending it says which to write; else the file keeps its own. */
+export function sourceToSend(text: string, base: string, ending: string | null): string {
+	return ending === null || base.includes("\n") ? text : text.replace(/\n/g, ending);
+}
+
+/**
  * Why a document can't be edited here, in a sentence; null when it can: its mount says it isn't editable (ADR 0017),
  * or its project is archived, of a newer format, invalid or unavailable (core's writable-project rule).
  */

@@ -157,6 +157,17 @@ describe("a document's source (SHIP-305.5)", () => {
 		expect(!withKey.ok && withKey.error.code).toBe("invalid_input");
 	});
 
+	it("writes a source's own line endings into a file that has none: emptied, or a single line (SHIP-704)", () => {
+		for (const source of ["# T\r\n\r\nup\r\n", "# T\n\nup\n", "up\r\ndown", "up\r\n\nmixed\r\n"]) {
+			expect(written("", source)).toBe(source);
+			expect(written("\uFEFF", source)).toBe(`\uFEFF${source}`);
+			expect(written("up", source)).toBe(source);
+		}
+		// A file that has one keeps its own.
+		expect(written("One.\n", "One.\r\nTwo.\r\n")).toBe("One.\nTwo.\n");
+		expect(written("One.\r\n", "One.\nTwo.\n")).toBe("One.\r\nTwo.\r\n");
+	});
+
 	it("keeps emoji, CJK, right-to-left text and combining marks byte for byte", () => {
 		const source = "# 文档 🚀\n\nשלום, éte.\n";
 		expect(written("# Old\n", source)).toBe(source);
