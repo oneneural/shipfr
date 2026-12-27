@@ -11,7 +11,8 @@ import { inJson } from "./tilde.ts";
 // here, a change of whitespace doesn't. Only the machine's folder and the files' modification times differ from run to
 // run, and are replaced. The CLI only: MCP and HTTP answer from the same core results. SHIPFR_GOLDEN_UPDATE=1 records
 // them again. Since then, by decision: a sub-issue's `issue list` row carries its `parent_uid` (SHIP-337.11, call 4-A),
-// so the web can filter by parent as `issue list --parent` does.
+// so the web can filter by parent as `issue list --parent` does; and the row of an issue that waits on others names them
+// in `waits_on` (SHIP-433.3).
 
 const GOLDEN = fileURLToPath(new URL("./fixtures/golden/no-epics/", import.meta.url));
 
