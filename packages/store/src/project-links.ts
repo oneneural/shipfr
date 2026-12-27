@@ -25,6 +25,37 @@ export interface ProjectLinks {
 	linkOut(path: string): LinkOut | null;
 }
 
+/** What is said of one folder for a run of reads: at its start, and again once every read of the run is done. */
+export interface FolderRun {
+	readonly before: LinkOut | null;
+	readonly after: Promise<LinkOut | null>;
+}
+
+/**
+ * Judges a record folder once for all the files read from it in one synchronous run (SHIP-709): a list starts its reads
+ * together, and each reads its file at once, so the folder is asked for the first and the answer goes when the run
+ * ends, before anything else happens. The folder is judged again then, so a link put in its place meanwhile gives
+ * nothing. No answer outlives the run: a pull can turn a folder into a link at any time, and the next read must see it.
+ */
+export function createFolderRuns(
+	rules: LinkRules = {},
+): (root: string, folder: string) => FolderRun {
+	const runs = new Map<string, FolderRun>();
+	return (root, folder) => {
+		const key = `${root}\0${folder}`;
+		const known = runs.get(key);
+		if (known !== undefined) return known;
+		const before = linkOut(root, folder, rules);
+		const after = Promise.resolve().then(() => {
+			runs.delete(key);
+			return before ?? linkOut(root, folder, rules);
+		});
+		const run = { before, after };
+		runs.set(key, run);
+		return run;
+	};
+}
+
 /** More links than this on one way are left out unread: every system gives up near here, Windows at 63. */
 const MOST_LINKS = 40;
 

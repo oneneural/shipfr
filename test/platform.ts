@@ -52,6 +52,7 @@ export const PLATFORM_AREAS: readonly {
 			"packages/store/test/content-store.test.ts",
 			"packages/store/test/machine-paths.test.ts",
 			"packages/store/test/project-links.test.ts",
+			"packages/store/test/folder-looks.test.ts",
 			"packages/store/test/linked-reads.test.ts",
 			"packages/store/test/git-reader.test.ts",
 			"packages/core/test/scope-paths.test.ts",

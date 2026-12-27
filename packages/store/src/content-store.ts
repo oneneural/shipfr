@@ -82,7 +82,7 @@ import { errorCode, ioFailure } from "./io-failure.ts";
 import { createMachinePaths } from "./machine-paths.ts";
 import { createParseCache, EXECUTION_CACHE_BYTES, executionMemory } from "./parse-cache.ts";
 import { createProjectFiles, type ProjectFiles } from "./project-files.ts";
-import { linkOut, type ProjectLinks } from "./project-links.ts";
+import { createFolderRuns, type FolderRun, linkOut, type ProjectLinks } from "./project-links.ts";
 
 /**
  * The most a recovery reads of a file it compares (a temporary file, one placed by an interrupted write): the highest
@@ -112,7 +112,8 @@ export interface ContentStoreOptions {
 
 /**
  * Project files on disk. Reading never writes, creates or touches anything (SHIP-45), and goes through no link that
- * leads out of the project: every look at a project's folder or file asks `linkOut` right before it (SHIP-709).
+ * leads out of the project: every look at a project's folder or file asks `linkOut` right before it, and a run of reads
+ * from one record folder asks once before and once after (SHIP-709).
  */
 export function createFileContentStore({
 	fileOps = nodeFileOps,
@@ -134,8 +135,27 @@ export function createFileContentStore({
 	const linksOf = (root: string): ProjectLinks => ({
 		linkOut: (path) => linkOut(root, path, { places }),
 	});
+	const runOf = createFolderRuns({ places });
 	const readRegular = (root: string, path: string, parse?: Parse): Promise<SourceRead> =>
-		readRegularUpTo(linksOf(root), path, max(), parse);
+		readRegularUpTo(runOf(root, dirname(path)), path, max(), parse);
+	/**
+	 * Each named file of a record folder as `use` takes its bytes (null for one that isn't a regular file, or is over the
+	 * limit), read in one synchronous run: the folder is judged before it, and after it, when a link gives nothing.
+	 */
+	const filesIn = <T>(
+		root: string,
+		folder: string,
+		names: readonly string[],
+		use: (name: string, bytes: Buffer | null) => T,
+	): { readonly kind: "read"; readonly files: T[] } | ReturnType<typeof throughLink> => {
+		const links = linksOf(root);
+		const limit = max();
+		const before = links.linkOut(folder);
+		if (before !== null) return throughLink(before);
+		const files = names.map((name) => use(name, regularFileNow(join(folder, name), limit)));
+		const after = links.linkOut(folder);
+		return after === null ? { kind: "read", files } : throughLink(after);
+	};
 	/** The calls that change the files of the project at `root`: the only ones a write here makes (SHIP-490). */
 	const diskOf = (root: string): ProjectFiles => createProjectFiles(root, fileOps, { places });
 	const readForWrite = (
@@ -507,16 +527,15 @@ export function createFileContentStore({
 
 		async findIssueFiles(root, needle): Promise<IssueFolderRead> {
 			const folder = issuesPath(root);
-			const links = linksOf(root);
-			const listed = await listMarkdown(links, folder);
+			const listed = await listMarkdown(linksOf(root), folder);
 			if (listed.kind !== "read") return listed;
 			const wanted = Buffer.from(needle, "utf8");
 			// Synchronous reads, as for issue lists (ADR 0006): nothing is parsed, so a scan of thousands of files stays cheap.
-			const names = listed.names.filter((name) => {
-				const bytes = regularFileNowUpTo(links, join(folder, name), max());
-				return bytes !== null && bytes.indexOf(wanted) !== -1;
-			});
-			return { kind: "read", names };
+			const found = filesIn(root, folder, listed.names, (name, bytes) =>
+				bytes !== null && bytes.indexOf(wanted) !== -1 ? name : null,
+			);
+			if (found.kind !== "read") return found;
+			return { kind: "read", names: found.files.filter((name) => name !== null) };
 		},
 
 		readIssueFile(root, name): Promise<SourceRead> {
@@ -793,13 +812,10 @@ export function createFileContentStore({
 			const folder = executionsPath(root);
 			const decoder = new TextDecoder();
 			// Reading 2,000 files takes a few milliseconds; parsing them takes about 150 ms (SHIP-335.3).
-			const files = await Promise.all(
-				listed.names.map(async (name) => {
-					const file = await regularFile(root, join(folder, name));
-					return { name, text: file === null ? null : decoder.decode(file.bytes) };
-				}),
-			);
-			return { kind: "read", files };
+			return filesIn(root, folder, listed.names, (name, bytes) => ({
+				name,
+				text: bytes === null ? null : decoder.decode(bytes),
+			}));
 		},
 
 		async readImportConfig(root, name): Promise<SourceRead> {
@@ -1831,15 +1847,24 @@ async function listMarkdown(links: ProjectLinks, folder: string): Promise<IssueF
 	return { kind: "read", names: files.sort() };
 }
 
-/** Reads a regular file that is not a symbolic link, never following one or blocking on a pipe. */
+/**
+ * Reads a regular file that is not a symbolic link, never following one or blocking on a pipe. Nothing is awaited before
+ * the file is read, so the reads a list starts together are one run, for which `folder` was judged.
+ */
 async function readRegularUpTo(
-	links: ProjectLinks,
+	folder: FolderRun,
 	path: string,
 	max: number,
-	parse: Parse = parseSource,
+	parse?: Parse,
 ): Promise<SourceRead> {
-	const link = links.linkOut(dirname(path));
-	if (link !== null) return throughLink(link);
+	if (folder.before !== null) return throughLink(folder.before);
+	const read = regularSourceNow(path, max, parse);
+	const link = await folder.after;
+	return link === null ? read : throughLink(link);
+}
+
+/** The read of `readRegularUpTo`, whose folder was judged. */
+function regularSourceNow(path: string, max: number, parse: Parse = parseSource): SourceRead {
 	try {
 		const info = lstatSync(path);
 		if (info.isSymbolicLink()) {
@@ -2023,12 +2048,14 @@ function isTempOf(file: string, temp: string): boolean {
 	return /^\d+\.[0-9a-f]{8}\.tmp$/.test(temp.slice(file.length + 2));
 }
 
-/** A regular file's bytes (at most `max`), read synchronously without following a link; null when it can't be. */
-function regularFileNowUpTo(links: ProjectLinks, path: string, max: number): Buffer | null {
-	if (links.linkOut(dirname(path)) !== null) return null;
+/**
+ * A regular file's bytes (at most `max`), read synchronously without following a link; null when it can't be. The caller
+ * has judged its folder.
+ */
+function regularFileNow(path: string, max: number): Buffer | null {
 	let fd: number;
 	try {
-		// Without O_NOFOLLOW (Windows), a link is refused by its lstat first, as `readRegularUpTo` does.
+		// Without O_NOFOLLOW (Windows), a link is refused by its lstat first, as `regularSourceNow` does.
 		if (NO_FOLLOW === 0 && lstatSync(path).isSymbolicLink()) return null;
 		fd = openSync(path, constants.O_RDONLY | NO_FOLLOW | NON_BLOCK);
 	} catch {

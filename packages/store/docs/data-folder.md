@@ -174,9 +174,11 @@ Every read, listing, stat, watch and write in a project first asks `linkOut(root
 - **After it:** the system's own real path is still checked for documents and writes, as before.
 - **The answer:** a record folder or the descriptor is `unreadable`, with `link` (its path and its text as written). A mount is `outside_root` and a document `outside_mount`. For the watcher the folder isn't there.
 - **The index:** the rows of a folder linked out go at the next search. The rows of one that can't be listed for another reason (a permission, a network disk) stay.
-- **What remains:** the same moment between a check and its call as [above](#writing-only-inside-the-project).
+- **Once per run of reads:** the record files a list, a show or a search reads from one folder share one judgement of that folder (`createFolderRuns`), and each file still gets its own look.
+  The reads are one synchronous run. The folder is judged again at its end, and a link put there meanwhile makes every read of the run `unreadable`. No answer is kept after the run, so the next read sees what a pull changed.
+- **What remains:** the same moment between a check and its call as [above](#writing-only-inside-the-project), for a record folder as long as one run of reads.
 
-`test/linked-reads.test.ts` runs every method of the store that reads through such links, counts the calls that reach a target, and fails for a method it doesn't know.
+`test/linked-reads.test.ts` runs every method of the store that reads through such links, counts the calls that reach a target, and fails for a method it doesn't know. `test/folder-looks.test.ts` counts the looks at folders, which must not grow with the number of files.
 
 ## Project locks
 
