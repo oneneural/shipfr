@@ -103,9 +103,9 @@ describe("the release-tag script", () => {
 		});
 	});
 
-	it("accepts v0.13.0-beta.9 for this release and refuses the last one's tag", () => {
-		expect(run("v0.13.0-beta.9")).toMatchObject({ status: 0 });
-		expect(run("v0.13.0-beta.8")).toMatchObject({ status: 1 });
+	it("accepts v0.13.0-beta.10 for this release and refuses the last one's tag", () => {
+		expect(run("v0.13.0-beta.10")).toMatchObject({ status: 0 });
+		expect(run("v0.13.0-beta.9")).toMatchObject({ status: 1 });
 	});
 
 	it("exits 1 for any other tag, naming the expected one", () => {
