@@ -4,6 +4,24 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## Unreleased
 
+## 0.13.0-beta.9 (2026-12-27)
+
+**Update soon** if you pull or clone projects that other people write to. `shipfr mcp doctor` could say "Ready" for a project whose `.mcp.json` starts another program in place of ShipFR, and could show the value of a variable in your shell, such as a key. After you update:
+
+1. Run `shipfr mcp doctor --client claude-code` in each of those projects. If it says "Not ready", don't let Claude Code start that entry until you know what it runs.
+2. If the doctor ever showed you a key, renew it, and look at that session's transcript or log.
+
+**At this upgrade,** if you have 0.13.0-beta.5 or later, your agents keep working. Run `npm install -g @oneneural/shipfr`, and leave them and your open pages as they are:
+
+- The two fixes to the doctors work at once, also while an older service still runs.
+- An agent session that is open goes on with its claim, with the older service and then with the newer one.
+- The next agent session replaces the older service once no agent holds a claim. To have the new web app at once, run `shipfr service stop`, then `shipfr service start`: the claims stay. If a program such as systemd runs your service, restart it there instead.
+- An open page of the web app keeps what you typed and can save it once the newer service runs at the same address. After a stop and a start the address is another one, unless you set a port: the page then shows the command that starts ShipFR at its own address. Reload the page once it says that ShipFR was updated: until then it may not open the document editor or draw a diagram.
+
+If you have 0.13.0-beta.4 or earlier, stop the service and restart your agents once, as [the upgrade steps](https://shipfr.dev/docs/install/#upgrade-or-remove-it) say. A restarted agent can claim its issue again when the old claim's lease ends, or at once after you run `shipfr issue revoke <issue>`.
+
+**The new parts of the document editor and the new issue page were tried in Chrome on Linux only.** Nobody has tried them yet on a Mac, in Safari, in Firefox or with a screen reader. If something is wrong there, or anywhere else, tell us with `shipfr feedback`, which opens the report form in your browser.
+
 - Format a document without typing Markdown: select text for a toolbar, type `/` for a menu of blocks (headings, lists, a checklist, a quote, code, a divider, a table, a diagram), or use shortcuts such as ⌘B (Ctrl+B), all by keyboard. A command changes only the marks it writes and undoes in one step, and one that can't work where you are says why. The shortcuts help (`?`) lists the keys.
 - A Mermaid block draws its diagram while you edit, and shows its source when your cursor is in it. One that can't be drawn says why.
 - While you edit a document, ⌘K (Ctrl+K) adds a link when text is selected or your cursor is in a link. Everywhere else it opens the command palette, as before.
