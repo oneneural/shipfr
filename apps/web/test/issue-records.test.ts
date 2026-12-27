@@ -71,8 +71,23 @@ describe("a plan's line (SHIP-433.2)", () => {
 			warnings: [],
 		});
 		expect(planLine(["**Do** it `now`."], reviews("approved"), undefined).text).toBe(
-			"Do it now., approved",
+			"Do it now · approved",
 		);
+	});
+
+	it("parts a plan's own words from its state, however the sentence ends", () => {
+		for (const [words, said] of [
+			["Add a token, then a public route.", "Add a token, then a public route · unreviewed"],
+			["Which one first?", "Which one first? · unreviewed"],
+			["In this order:", "In this order · unreviewed"],
+			["And so on...", "And so on · unreviewed"],
+			["Bump to v1.2.", "Bump to v1.2 · unreviewed"],
+			["`route.`", "route · unreviewed"],
+		] as const) {
+			expect(planLine([words], reviews("unreviewed"), undefined).text).toBe(said);
+		}
+		expect(planLine(["Send it."], null, undefined).text).toBe("Send it");
+		expect(planLine([], reviews("unreviewed"), undefined).text).toBe("unreviewed");
 	});
 
 	it("warns of a stale approval, changes asked for, a review not counted and unreadable reviews", () => {
@@ -108,7 +123,7 @@ describe("the other records' lines", () => {
 		const notes = ["2026-12-24 agent-1: one", "more", "2026-12-20 dana: two"];
 		expect(textLine(notes, "note", "notes").text).toBe("2 notes, 2026-12-24");
 		expect(textLine(["", "- [x] See [the plan](plan.md)."], "note", "notes").text).toBe(
-			"See the plan.",
+			"See the plan",
 		);
 	});
 

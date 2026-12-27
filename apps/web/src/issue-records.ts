@@ -46,7 +46,7 @@ export function countSteps(lines: readonly string[]): number {
 	return numbered > 0 ? numbered : own.filter((each) => /^[-*+] /.test(each)).length;
 }
 
-/** The first line with words, without the marks around them: what a text says it is about. */
+/** The first line with words, without the marks around them or the stop at its end: what a text says it is about. */
 function firstWords(lines: readonly string[]): string {
 	const first = outsideFences(lines).find((each) => /[\p{L}\p{N}]/u.test(each)) ?? "";
 	return first
@@ -54,6 +54,7 @@ function firstWords(lines: readonly string[]): string {
 		.replace(/^\[[ xX]\]\s+/, "")
 		.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
 		.replace(/(\*\*|__|`|~~)/g, "")
+		.replace(/[\s.,:;。]+$/, "")
 		.trim();
 }
 
@@ -79,11 +80,13 @@ export function planLine(
 	const approvedBefore = (reviews?.reviews ?? []).some(
 		(review) => review.decision === "approved" && review.standing === "stale",
 	);
+	const stands = state === null ? null : PLAN_STATE_WORDS[state];
+	const words = steps > 0 || state === "no_plan" ? "" : firstWords(lines);
 	return line(
-		[
-			steps > 0 ? plural(steps, "step") : state === "no_plan" ? null : firstWords(lines),
-			state === null ? null : PLAN_STATE_WORDS[state],
-		],
+		// The plan's own words may hold commas, so its state is parted from them another way.
+		words !== "" && stands !== null
+			? [`${words} · ${stands}`]
+			: [steps > 0 ? plural(steps, "step") : words, stands],
 		[
 			state === "stale"
 				? approvedBefore
