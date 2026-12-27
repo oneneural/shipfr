@@ -83,7 +83,7 @@ export function typeItem(to: AddingTo, text: string): void {
 	change(to, { text, problem: now.waiting.length > 0 ? now.problem : null, added: null });
 }
 
-/** Drops what isn't written: the person said so, or left the page of an issue that is gone. */
+/** Drops everything that isn't written: the person left the page of an issue that is gone. */
 export function dropAdding(to: AddingTo): void {
 	store.set(keyOf(to), EMPTY);
 	holdAdding(to, false);
@@ -169,4 +169,15 @@ export async function sendWaiting(to: AddingTo, send: ItemSend): Promise<void> {
 		change(to, { waiting: rest, text });
 	}
 	change(to, { sending: false, problem });
+}
+
+/**
+ * Drops the first one waiting, which the problem is about, and sends those behind it under their own keys. What is in
+ * the field stays. For one that can't be known to be written, this is the way on.
+ */
+export function dropFirst(to: AddingTo, send: ItemSend): Promise<void> {
+	const { waiting, sending } = store.get(keyOf(to));
+	if (sending) return Promise.resolve();
+	change(to, { waiting: waiting.slice(1), problem: null });
+	return sendWaiting(to, send);
 }

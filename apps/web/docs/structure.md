@@ -529,7 +529,7 @@ The text before the issue's sections, edited where it stands on the page and in 
 On the issue's page and in the pane ([ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-28-the-page-writes-criteria-and-records-ship-429)). Each write is `editIssue` with `criteria` or `section`, never the body, and only the lines that differ change in the file.
 
 - **Adding criteria** (`src/components/criteria-edit.tsx`, `src/criteria-adding.ts`): a field at the end of each section, or the button that starts a section the issue doesn't have. Enter takes the line out of the field, so the next can be typed at once; those taken are sent in turn, each under a key of its own, and core gives the IDs.
-  - A lost answer goes once more under the same key. A second loss leaves the item above the field with Try again, still under that key.
+  - A lost answer goes once more under the same key. A second loss leaves the item above the field with Try again, still under that key, and Discard, which drops that item alone: those behind it go on and the typed line stays.
   - One that is refused goes back into the field, with why. A second quick Enter finds the field empty and does nothing.
 - **Removing one** (`src/criterion-removal.ts`) asks in its row, then strikes it through. On a stale revision the issue is read again: the same words there are removed at the new revision, other words are not, and the row says so.
 - **Editing the plan, the notes or the summary:** Edit on the record's line opens `PartEditor` where the text stands, with the keys, the conflict and the question on leaving that the description has. E stays the description's. An emptied text is refused, since the web removes no record.

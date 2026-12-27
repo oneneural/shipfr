@@ -6,6 +6,7 @@ import {
 	adding,
 	addingKey,
 	dropAdding,
+	dropFirst,
 	sendWaiting,
 	typeItem,
 } from "../src/criteria-adding.ts";
@@ -58,6 +59,7 @@ function open() {
 		type: (text: string) => typeItem(to, text),
 		add: () => addItem(to, send),
 		again: () => sendWaiting(to, send),
+		discard: () => dropFirst(to, send),
 		now: () => adding(key),
 		written: () => [...written.values()],
 		held: () => unsavedNow().find((each) => each.key === key)?.text ?? null,
@@ -150,7 +152,37 @@ describe("criteria being added (SHIP-429)", () => {
 		});
 	});
 
-	it("keeps what waits when the send itself throws, and drops it when the person says so", async () => {
+	it("discards only the one its words are about: those behind it go on, and the typed line stays", async () => {
+		const at = open();
+		const pending = (): Answer => refusal("conflict.idempotency_pending", "Not finished.");
+		at.next.push(pending);
+		at.type("First");
+		const first = at.add();
+		at.type("Second");
+		const second = at.add();
+		at.type("Third");
+		await Promise.all([first, second, at.add()]);
+		at.type("Fou");
+		at.next.push(pending);
+		await at.again();
+		expect(at.now()).toMatchObject({
+			text: "Fou",
+			waiting: [{ text: "First" }, { text: "Second" }, { text: "Third" }],
+			sending: false,
+		});
+		const behind = at
+			.now()
+			.waiting.slice(1)
+			.map(({ key }) => key);
+		const sent = at.keys.length;
+		await at.discard();
+		expect(at.written()).toEqual(["Second", "Third"]);
+		expect(at.keys.slice(sent)).toEqual(behind);
+		expect(at.now()).toMatchObject({ text: "Fou", waiting: [], problem: null, sending: false });
+		expect(at.held()).toBe("Fou");
+	});
+
+	it("keeps what waits when the send itself throws, and drops it when the issue is gone", async () => {
 		const at = open();
 		at.type("First");
 		at.next.push(() => {

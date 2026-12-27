@@ -17,6 +17,7 @@ import {
 	addItem,
 	addingKey,
 	dropAdding,
+	dropFirst,
 	holdAdding,
 	type ItemSend,
 	sendWaiting,
@@ -130,14 +131,13 @@ export function AddCriteria({
 	};
 	const field = useRef<HTMLInputElement>(null);
 	const problemId = useId();
-	const drop = (): void => dropAdding(to);
 
 	// No page shows the text again once its issue is gone: leaving asks first, and then drops it.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: held again whenever what is typed changes.
 	useEffect(() => {
 		holdAdding(to, removed);
 	}, [to, now, removed]);
-	useWhenLeft(removed, drop);
+	useWhenLeft(removed, () => dropAdding(to));
 
 	const { text, waiting, sending, problem, added } = now;
 	const shown = open || text !== "";
@@ -191,7 +191,12 @@ export function AddCriteria({
 							>
 								Try again
 							</Button>
-							<Button size="sm" variant="ghost" data-criterion-drop="" onClick={drop}>
+							<Button
+								size="sm"
+								variant="ghost"
+								data-criterion-drop=""
+								onClick={() => void dropFirst(to, send)}
+							>
 								Discard
 							</Button>
 						</span>

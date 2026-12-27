@@ -116,6 +116,26 @@ describe.skipIf(browser === null)("criteria written on the issue page (SHIP-429)
 		expect(file.read().match(/Only once|Lost twice/g)).toEqual(["Only once", "Lost twice"]);
 	});
 
+	it("discards the one that may have been added, and adds those behind it", async () => {
+		const { page, file } = await openWritten();
+		await page.click('[data-criterion-add="acceptance_criteria"]');
+		await hasFocus(page, AC);
+		await editsSent(page, () => true);
+		for (const each of ["Given up", "Behind it"]) {
+			await page.keyboard.type(each);
+			await page.keyboard.press("Enter");
+		}
+		await page.keyboard.type("Half a li");
+		await page.waitForSelector("[data-criterion-drop]");
+		await page.unroute("**/v1/editIssue");
+		await page.click("[data-criterion-drop]");
+		await shows(page, `document.querySelector("[data-criterion-waiting]") === null`);
+		await shows(page, `document.querySelector("[data-criterion-problem]") === null`);
+		await shows(page, `${item("AC-3")}?.textContent.includes("Behind it")`);
+		expect(await js(page, `document.querySelector(${JSON.stringify(AC)}).value`)).toBe("Half a li");
+		expect(file.read().match(/Given up|Behind it|Half a li/g)).toEqual(["Given up", "Behind it"]);
+	});
+
 	it("says why one is refused at the field, and keeps its words", async () => {
 		const { page, file, before } = await openWritten();
 		await page.click('[data-criterion-add="acceptance_criteria"]');
