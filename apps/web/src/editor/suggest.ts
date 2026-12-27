@@ -84,15 +84,28 @@ function isUnclosed(before: string): boolean {
 	return /(?<!\\)`/.test(text) || /\]\([^()]*$/.test(text) || /<(?:[A-Za-z/!?][^<>]*)?$/.test(text);
 }
 
+/** Whether an odd number of backslashes ends the text, so that what comes next is escaped. */
+function isEscaped(before: string): boolean {
+	let at = before.length;
+	while (before[at - 1] === "\\") at -= 1;
+	return (before.length - at) % 2 === 1;
+}
+
+/** Whether a `[[` before the cursor has no `]` after it: what comes next is in that link. */
+function inWikiLink(before: string): boolean {
+	const at = before.lastIndexOf("[[");
+	return at !== -1 && !before.includes("]", at);
+}
+
 function opensAt(state: EditorState, by: By, from: number, head: number): boolean {
 	const line = state.doc.lineAt(head);
 	const before = line.text.slice(0, from - line.from);
 	const after = state.sliceDoc(head, head + 2);
 	if (by === "wiki") {
 		// `\[[` is text, `![[` an image, and of three brackets the last two are the link's.
-		if (/(?:!|\[)$/.test(before) || (/\\*$/.exec(before)?.[0].length ?? 0) % 2 === 1) return false;
+		if (/(?:!|\[)$/.test(before) || isEscaped(before)) return false;
 		if (after.startsWith("[")) return false;
-	} else if (JOINED.test(before) || GOES_ON.test(after) || /\[\[[^\]]*$/.test(before)) return false;
+	} else if (JOINED.test(before) || GOES_ON.test(after) || inWikiLink(before)) return false;
 	if (isUnclosed(before)) return false;
 	if (nodeAt(state, head, by === "wiki" ? PLAIN : [...PLAIN, "WikiLink"]) !== null) return false;
 	const link = nodeAt(state, head, ["Link"]);

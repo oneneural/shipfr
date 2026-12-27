@@ -150,6 +150,36 @@ describe("when the menu opens", () => {
 			expect(shown(text, typed), `${text} ${typed}`).toBe("closed");
 	});
 
+	it("reads a long line of backslashes or brackets once, not once for each", () => {
+		// CPU time of the key that opens the menu, against the same key after as many letters, in the same run. Read
+		// again from each backslash or bracket, such a line takes about a second.
+		const long = 60_000;
+		const cost = (before: string, key: string): number => {
+			const state = open(`${before}¦`);
+			const start = process.cpuUsage();
+			const now = type(state, key).field(suggesting);
+			const { user, system } = process.cpuUsage(start);
+			if (now === null) throw new Error("closed");
+			return (user + system) / 1000;
+		};
+		const limit = cost(`${"a".repeat(long)} [`, "[") + 400;
+		expect(cost(`${"\\".repeat(long)}x [`, "[")).toBeLessThan(limit);
+		expect(cost(`${"[".repeat(long)}] `, "@")).toBeLessThan(limit);
+	});
+
+	it("knows an escape by the backslashes before it, and an open wiki link by its brackets", () => {
+		for (const [text, typed, expected] of [
+			["\\¦", "[[", "closed"],
+			["\\\\¦", "[[", "5"],
+			["\\\\\\¦", "[[", "closed"],
+			["[[a ¦", "@", "closed"],
+			["[[[a ¦", "@", "closed"],
+			["[[a] ¦", "@", "5"],
+			["[[a]] [[b ¦", "@", "closed"],
+		] as const)
+			expect(shown(text, typed), `${text} ${typed}`).toBe(expected);
+	});
+
 	it("isn't opened by what is pasted, undone or composed", () => {
 		for (const event of ["input.paste", "undo", "input.type.compose", "input.drop"]) {
 			const state = open("¦").update({
