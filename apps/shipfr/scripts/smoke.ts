@@ -34,6 +34,7 @@ import { basename, delimiter, dirname, join, relative, sep } from "node:path";
 import process from "node:process";
 import { fileURLToPath } from "node:url";
 import { compileCacheFolder } from "../src/compile-cache.ts";
+import { nodeWords, unsupportedNodeLine } from "../src/node-version.ts";
 import { installedLayout, npmCommand, runnable, system32, windowsEnv } from "./installed.ts";
 import { PACKAGE_NAME } from "./npm-package.ts";
 import { offlineNpmEnv, packedTarball } from "./offline-install.ts";
@@ -929,13 +930,15 @@ try {
 		publish,
 	);
 
-	// SHIP-309: on a Node older than engines.node, one line on stderr says which one to install and nothing goes to
-	// stdout, before anything is written. This Node reports itself as Node 22, so no other is downloaded; the rest of the
+	// SHIP-309, SHIP-697: on a Node outside engines.node, one line on stderr says which one to install and nothing goes to
+	// stdout, before anything is written. This Node reports itself as each, so no other is downloaded; the rest of the
 	// run shows this Node itself is let through.
 	const range = (manifest.engines as { node?: string } | undefined)?.node ?? "";
-	const minimum = range.replace(">=", "");
-	const needs = (node: string): string =>
-		`error: ShipFR needs Node ${minimum} or later, and this is Node ${node}. Install a newer Node from https://nodejs.org, then run shipfr again.\n`;
+	const nodes = nodeWords(range);
+	check(
+		nodes !== undefined,
+		`its engines.node is ${range}: ${nodes ?? "a range the entry can't read"}`,
+	);
 	const cacheRoot = compileCacheFolder({ env: {}, platform: process.platform, home }) ?? "";
 	const refusedOn = (node: string, how: string, run: (args: readonly string[]) => Run): void => {
 		for (const args of [["--version"], ["project", "list", "--json"], ["mcp", "start"]]) {
@@ -943,18 +946,20 @@ try {
 			check(
 				old.code === 1 &&
 					old.stdout === "" &&
-					old.stderr === needs(node) &&
+					old.stderr === `${unsupportedNodeLine(node, range)}\n` &&
 					!existsSync(data) &&
 					!existsSync(cacheRoot),
-				`shipfr ${args.join(" ")} on Node ${node} (${how}) names Node ${minimum} in one line on stderr, exit 1, and writes nothing`,
+				`shipfr ${args.join(" ")} on Node ${node} (${how}) names ${nodes} in one line on stderr, exit 1, and writes nothing`,
 				old,
 			);
 		}
 	};
-	const olderEnv = { ...shipfrEnv, NODE_OPTIONS: reportsNode("22.0.0") };
-	refusedOn("22.0.0", "as this Node reports itself", (args) => shipfr(args, home, "", olderEnv));
-	// A GitHub runner's tool cache holds real older Nodes: run each on the installed entry.
-	const oldNodes = cachedOldNodes(process.env.RUNNER_TOOL_CACHE, minimum);
+	for (const node of ["22.0.0", "25.9.0", "26.0.0"]) {
+		const env = { ...shipfrEnv, NODE_OPTIONS: reportsNode(node) };
+		refusedOn(node, "as this Node reports itself", (args) => shipfr(args, home, "", env));
+	}
+	// A GitHub runner's tool cache holds real ones: run each on the installed entry.
+	const oldNodes = cachedOldNodes(process.env.RUNNER_TOOL_CACHE, range);
 	for (const { version: node, path: file } of oldNodes) {
 		refusedOn(node, "a real one", (args) => {
 			const command = [join(pkg, "dist", "bin.js"), ...args];
@@ -974,7 +979,9 @@ try {
 		});
 	}
 	if (oldNodes.length === 0) {
-		process.stdout.write("  --  no real older Node to run it on (RUNNER_TOOL_CACHE holds none)\n");
+		process.stdout.write(
+			"  --  no real unsupported Node to run it on (RUNNER_TOOL_CACHE holds none)\n",
+		);
 	}
 
 	// --version

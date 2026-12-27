@@ -3,7 +3,7 @@ export { AGENT_NAME } from "./agents.ts";
 export { entryNameProblem, nameTooLong, UNRESTORABLE_BACKUP_HINT } from "./backup-names.ts";
 export { watchMountOf } from "./docs.ts";
 export { appendEntry, type PostedEntry } from "./execution-writes.ts";
-export { folderCheck, NODE_MIN, nodeCheck, pathCheck } from "./health.ts";
+export { folderCheck, NODE_RANGE, NODE_WORDS, nodeCheck, pathCheck } from "./health.ts";
 export { type StartSettle, settleOnStart } from "./journal.ts";
 export {
 	grouped,

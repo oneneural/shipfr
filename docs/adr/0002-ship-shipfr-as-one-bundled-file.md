@@ -1,6 +1,6 @@
 # ADR 0002: Ship shipfr as one bundled file
 
-- **Status:** Accepted, 2026-11-30. Amended 2026-12-05 by SHIP-307 ([the package runs on Node 24.16.0 or later](#2026-12-05-the-package-runs-on-node-24160-or-later-ship-307)) and 2026-12-06 by SHIP-148.4 ([the bundle is an entry and the code it loads](#2026-12-06-the-bundle-is-an-entry-and-the-code-it-loads-ship-1484)). Amended 2026-12-09 by ADR 0036 ([npm, the beta's version and the Release](#2026-12-09-npm-the-betas-version-and-the-release-adr-0036)) and 2026-12-25 by SHIP-309 ([the entry refuses an older Node](#2026-12-25-the-entry-refuses-an-older-node-ship-309)) and SHIP-148.5 ([the bundle is ASCII](#2026-12-25-the-bundle-is-ascii-ship-1485)).
+- **Status:** Accepted, 2026-11-30. Amended 2026-12-05 by SHIP-307 ([the package runs on Node 24.16.0 or later](#2026-12-05-the-package-runs-on-node-24160-or-later-ship-307)) and 2026-12-06 by SHIP-148.4 ([the bundle is an entry and the code it loads](#2026-12-06-the-bundle-is-an-entry-and-the-code-it-loads-ship-1484)). Amended 2026-12-09 by ADR 0036 ([npm, the beta's version and the Release](#2026-12-09-npm-the-betas-version-and-the-release-adr-0036)) and 2026-12-25 by SHIP-309 ([the entry refuses an older Node](#2026-12-25-the-entry-refuses-an-older-node-ship-309)) and SHIP-148.5 ([the bundle is ASCII](#2026-12-25-the-bundle-is-ascii-ship-1485)). Amended 2026-12-28 by SHIP-697 ([not on Node 25 or 26.0](#2026-12-28-not-on-node-25-or-260-ship-697)).
 - **Date:** 2026-11-30
 - **Task:** SHIP-9.5, the Read slice's pre-release (SHIP-9)
 - **Deciders:** the maintainers
@@ -120,3 +120,20 @@ Checked with official nodejs.org builds (linux-x64, each against its SHASUMS256)
 **What it costs.** A process starts about 1 ms later, of about 107 ms ([measured](../performance.md#the-bundles-source)). Dropping JSDoc without the escapes would start 1.2 ms sooner than before, but keep two bytes a character.
 
 **Alternatives.** Minifying drops the comments too, but costs readable stack traces ([consequences](#consequences)). A pass of our own over the output would repeat what the bundler does.
+
+## 2026-12-28: Not on Node 25 or 26.0 (SHIP-697)
+
+The package runs on Node 24 (24.16.0 or later) or Node 26.1.0 or later: `engines.node` is `^24.16.0 || >=26.1.0`. "24.16.0 or later" in the sections above also let in 25 and 26.0, where no command ran.
+
+**Why.** `crypto.randomUUIDv7` came to the 24 line in 24.16.0 and to the 26 line in 26.1.0, and never to 25. On 25.9.0 and 26.0.0 the entry's check passed, and `compose.js` then failed to link with a `SyntaxError` and a stack. Node 25 has had its last release, and 26.0 has newer 26s that run, so ShipFR says no clearly there and adds no UUIDv7 of its own.
+
+**What changes.**
+
+- The entry still judges by the version alone, from the one range in `package.json`, which npm warns by too. Looking for the function instead would be a second rule, to change by hand each time the range does.
+- Only the numbers count: a nightly or a pre-release counts as its release, so one of Node 27 runs. npm reads the range alike, but for a pre-release of 24.16.0 or 26.1.0 itself, which it warns about.
+- The pack takes `>=X.Y.Z`, with any older majors before it as `^X.Y.Z`, oldest first, and fails on any other form, which the entry couldn't read. The bundle's build target stays the oldest Node, `node24.16.0`.
+- `shipfr doctor` judges by core's own copy of the range, since core can't read the package and the entry can load nothing of core's. One table of versions holds the two together (`apps/shipfr/test/nodes.ts`), and a test holds every page that names the Nodes to the same words.
+
+**Checked** with official nodejs.org builds (linux-x64, each against its SHASUMS256): 25.9.0 and 26.0.0 print the line, and 24.16.0, 24.24.0, 26.1.0 and 26.15.1 run. Every built-in those Nodes have was compared with what the bundle calls: `randomUUIDv7` is the only one it uses that a Node between 24.16.0 and 26.15.1 lacks.
+
+**Alternatives.** Making the UUIDv7 in ShipFR's own code would run on 25 and 26.0 too, for a line that has ended and a release nobody has to stay on.

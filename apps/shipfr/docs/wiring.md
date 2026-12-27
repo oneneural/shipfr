@@ -12,10 +12,10 @@ The service serves the web app from `web/` beside `dist/`: `apps/shipfr/web/`, w
 ### `src/bin.ts`
 
 The only file of the app that reads `process`: argv, cwd, env, standard input and output.
-It first checks this Node against the package's `engines.node` (`src/node-version.ts`): on an older one it prints [one line on stderr](../../../packages/cli/docs/output.md#exit-1) and exits 1.
+It first checks this Node against the package's `engines.node` (`src/node-version.ts`): on one outside it, it prints [one line on stderr](../../../packages/cli/docs/output.md#exit-1) and exits 1.
 Then it turns on Node's compile cache (`src/compile-cache.ts`) and imports `compose.ts` and everything behind it, so the cache covers all of that code and the next command starts faster.
 It imports nothing else statically, and the pack fails if the entry grows past those three files.
-The three must load on the old Nodes they refuse, so they take Node's modules by default import (`import fs from "node:fs"`): a named import that Node lacks fails before any code runs. The pack fails on a named one.
+The three must load on the Nodes they refuse, so they take Node's modules by default import (`import fs from "node:fs"`): a named import that Node lacks fails before any code runs. The pack fails on a named one.
 It makes the log funnel (`src/log-funnel.ts`) over the process's stderr in the process's mode (`logModeOf`: the service's for `service start --foreground`, MCP's for `mcp start`, the CLI's otherwise), passes it to `main`, and sends an `uncaughtException` or `unhandledRejection` through it as one `crash` line, written synchronously, then exits with 1 as Node would.
 In the service and MCP it also routes the console and Node's warnings through the funnel (`routeConsole`), and `compose.ts` sends the CLI's stderr in the service through it (`funnelledOutput`).
 
@@ -160,7 +160,7 @@ Bundles and packs the tarball:
 
 ### `scripts/smoke.ts`
 
-Installs a tarball offline, checks its manifest, that `npm publish --dry-run --tag latest --access public` passes on it and that a Node too old is told so (`old-node.ts`), and runs, with outbound network denied (`sandbox-exec` on macOS, `unshare` on Linux):
+Installs a tarball offline, checks its manifest, that `npm publish --dry-run --tag latest --access public` passes on it and that a Node it doesn't run on is told so (`old-node.ts`), and runs, with outbound network denied (`sandbox-exec` on macOS, `unshare` on Linux):
 
 - the Read journey, field edits, a clear, labels, an estimate, a body edit, a move with `project relocate`, a closed pipe and a quoted `no`;
 - dependencies and blocks, workflows with gated moves, acceptance criteria and issue creation;
@@ -213,7 +213,7 @@ Without Chrome the browser parts go through the CLI and are named as skipped (sm
 
 ### `scripts/old-node.ts`
 
-What `smoke.ts` and `test/old-node.test.ts` share to run `shipfr` on a Node that is too old without downloading one: a preload that makes this Node report an older version and refuse to load `compose.js`, and the real older Nodes in a GitHub runner's tool cache.
+What `smoke.ts` and `test/old-node.test.ts` share to run `shipfr` on a Node the package doesn't run on without downloading one: a preload that makes this Node report another version and refuse to load `compose.js`, and the real ones in a GitHub runner's tool cache.
 It also finds the named imports the pack refuses in the entry.
 
 ### `scripts/offline-install.ts`

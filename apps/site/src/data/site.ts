@@ -9,7 +9,7 @@ export const SITE = {
 	/** "Send feedback" outside the docs: GitHub's issue chooser, the bug and feature forms and Discussions. */
 	feedback: "https://github.com/oneneural/shipfr/issues/new/choose",
 	install: "npm install -g @oneneural/shipfr",
-	nodeNote: "Needs Node 24.16 or later. macOS, Linux and Windows.",
+	nodeNote: "Needs Node 24 (24.16.0 or later) or Node 26.1.0 or later. macOS, Linux and Windows.",
 	headline: "Plan, document and ship with your coding agents.",
 	line: "Issues, docs and decisions in one place. A powerful agent harness for solo developers building complex software.",
 	kicker: "Plans are cheap. This ship is for real.",

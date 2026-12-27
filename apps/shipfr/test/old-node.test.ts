@@ -4,70 +4,76 @@ import process from "node:process";
 import { describe, expect, it } from "vitest";
 import { cachedOldNodes, namedImports, reportsNode } from "../scripts/old-node.ts";
 import { compileCacheFolder } from "../src/compile-cache.ts";
-import { oldNodeLine } from "../src/node-version.ts";
+import { nodeWords, unsupportedNodeLine } from "../src/node-version.ts";
 import { machine, VERSION } from "./harness.ts";
+import { SUPPORTED_NODES, UNSUPPORTED_NODES } from "./nodes.ts";
 import { bin, shipfr } from "./service-harness.ts";
 
-// SHIP-309: on a Node older than the package's `engines.node`, `shipfr` says which one it needs, in one line on stderr,
-// before it loads anything that Node can't. The real old Nodes are docs/releasing.md's; here this Node reports itself
-// as an older one.
+// SHIP-309, SHIP-697: on a Node outside the package's `engines.node`, `shipfr` says which ones it runs on, in one line
+// on stderr, before it loads anything that Node can't. The real ones are docs/releasing.md's; here this Node reports
+// itself as another.
 
 const { engines } = JSON.parse(
 	readFileSync(new URL("../package.json", import.meta.url), "utf8"),
 ) as { engines: { node: string } };
-const MINIMUM = engines.node.slice(2);
+const MINIMUM = "24.16.0";
 const line = (node: string): string =>
-	`error: ShipFR needs Node ${MINIMUM} or later, and this is Node ${node}. Install a newer Node from https://nodejs.org, then run shipfr again.`;
+	`error: ShipFR needs Node 24 (24.16.0 or later) or Node 26.1.0 or later, and this is Node ${node}. Install one of these from https://nodejs.org, then run shipfr again.`;
 
-describe("oldNodeLine", () => {
-	it.each(["16.20.2", "22.24.0", "24.0.0", "24.15.9", "9.99.99"])("refuses Node %s", (node) => {
-		expect(oldNodeLine(node, engines.node)).toBe(line(node));
+describe("unsupportedNodeLine", () => {
+	it.each(UNSUPPORTED_NODES)("refuses Node %s", (node) => {
+		expect(unsupportedNodeLine(node, engines.node)).toBe(line(node));
 	});
 
-	it.each([
-		MINIMUM,
-		"24.16.1",
-		"24.100.0",
-		"26.0.0",
-		"100.0.0",
-		"27.0.0-nightly2026122512ab34cd56",
-	])("takes Node %s", (node) => {
-		expect(oldNodeLine(node, engines.node)).toBeUndefined();
+	it.each(SUPPORTED_NODES)("takes Node %s", (node) => {
+		expect(unsupportedNodeLine(node, engines.node)).toBeUndefined();
 	});
 
-	it("takes any Node when the minimum or the version can't be read", () => {
-		expect(oldNodeLine("18.0.0", "")).toBeUndefined();
-		expect(oldNodeLine("18.0.0", "^24.16.0")).toBeUndefined();
-		expect(oldNodeLine("", engines.node)).toBeUndefined();
+	it("takes any Node when the range or the version can't be read", () => {
+		for (const range of ["", "24.16.0", ">=24.16", "^24.16.0 || 26.x", ">=24.16.0 <27"])
+			expect(unsupportedNodeLine("18.0.0", range), range).toBeUndefined();
+		expect(unsupportedNodeLine("", engines.node)).toBeUndefined();
+	});
+
+	it("reads a plain minimum too", () => {
+		expect(nodeWords(">=26.1.0")).toBe("Node 26.1.0 or later");
+		expect(unsupportedNodeLine("26.0.0", ">=26.1.0")).toContain("needs Node 26.1.0 or later, and");
+		expect(unsupportedNodeLine("27.0.0", ">=26.1.0")).toBeUndefined();
 	});
 });
 
-describe("the binary on an older Node", () => {
+describe("the binary on a Node it doesn't run on", () => {
 	// ShipFR's own compile cache, so the test sees whether the binary made one.
 	const on = (node: string) => ({ NODE_COMPILE_CACHE: undefined, NODE_OPTIONS: reportsNode(node) });
 
-	it.each(["--version", "project list --json", "mcp start", "service start --foreground"])(
-		"prints one line on stderr, nothing on stdout, and exits 1: %s",
-		(command) => {
-			const m = machine();
-			expect(shipfr(command.split(" "), m.home, m, on("22.24.0"))).toStrictEqual({
-				code: 1,
-				stdout: "",
-				stderr: `${line("22.24.0")}\n`,
-			});
-			// It wrote nothing: no data folder, no compile cache.
-			expect(existsSync(m.data)).toBe(false);
-			const cache = compileCacheFolder({ env: {}, platform: process.platform, home: m.home });
-			expect(existsSync(cache ?? "")).toBe(false);
-		},
-	);
+	it.each([
+		["22.24.0", "--version"],
+		["22.24.0", "project list --json"],
+		["22.24.0", "mcp start"],
+		["22.24.0", "service start --foreground"],
+		["25.9.0", "--version"],
+		["25.9.0", "mcp start"],
+		["26.0.0", "project list --json"],
+		["26.0.0", "mcp start"],
+	])("prints one line on stderr, nothing on stdout, and exits 1: Node %s, %s", (node, command) => {
+		const m = machine();
+		expect(shipfr(command.split(" "), m.home, m, on(node))).toStrictEqual({
+			code: 1,
+			stdout: "",
+			stderr: `${line(node)}\n`,
+		});
+		// It wrote nothing: no data folder, no compile cache.
+		expect(existsSync(m.data)).toBe(false);
+		const cache = compileCacheFolder({ env: {}, platform: process.platform, home: m.home });
+		expect(existsSync(cache ?? "")).toBe(false);
+	});
 
-	it("runs on the minimum", () => {
+	it.each([MINIMUM, "26.1.0"])("runs on Node %s", (node) => {
 		const m = machine();
 		const run = shipfr(["--version"], m.home, m, {
 			NODE_COMPILE_CACHE: undefined,
 			// The same preload, without its refusal to load the rest.
-			NODE_OPTIONS: reportsNode(MINIMUM).replace("%2Fcompose.js", "%2Fnothing.js"),
+			NODE_OPTIONS: reportsNode(node).replace("%2Fcompose.js", "%2Fnothing.js"),
 		});
 		expect(run).toStrictEqual({ code: 0, stdout: `${VERSION}\n`, stderr: "" });
 	});
@@ -104,7 +110,7 @@ describe("the entry's imports", () => {
 });
 
 describe("cachedOldNodes", () => {
-	it("gives the newest Node of each older major in a runner's tool cache", () => {
+	it("gives the newest Node of each major the range leaves out in a runner's tool cache", () => {
 		const cache = join(machine().root, "tool-cache");
 		const put = (version: string): string => {
 			const base = join(cache, "node", version, process.arch);
@@ -114,13 +120,24 @@ describe("cachedOldNodes", () => {
 			writeFileSync(path, "");
 			return path;
 		};
-		const [old22, , old24] = ["22.24.0", "22.9.0", "24.15.0", "24.16.0", "26.13.1"].map(put);
+		const [old22, , old24, , old25, , old26] = [
+			"22.24.0",
+			"22.9.0",
+			"24.15.0",
+			"24.16.0",
+			"25.9.0",
+			"25.8.2",
+			"26.0.0",
+			"26.13.1",
+		].map(put);
 		mkdirSync(join(cache, "node", "20.20.2"), { recursive: true });
-		expect(cachedOldNodes(cache, "24.16.0")).toStrictEqual([
+		expect(cachedOldNodes(cache, engines.node)).toStrictEqual([
 			{ version: "22.24.0", path: old22 },
 			{ version: "24.15.0", path: old24 },
+			{ version: "25.9.0", path: old25 },
+			{ version: "26.0.0", path: old26 },
 		]);
-		expect(cachedOldNodes(undefined, "24.16.0")).toStrictEqual([]);
-		expect(cachedOldNodes(join(cache, "none"), "24.16.0")).toStrictEqual([]);
+		expect(cachedOldNodes(undefined, engines.node)).toStrictEqual([]);
+		expect(cachedOldNodes(join(cache, "none"), engines.node)).toStrictEqual([]);
 	});
 });

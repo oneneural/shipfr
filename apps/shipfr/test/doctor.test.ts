@@ -343,7 +343,7 @@ async function inTerminal(
 }
 
 describe("shipfr doctor: each finding, planted, then fixed", () => {
-	it("install/node: a Node older than 24.16.0 fails with doctor.node_old", async () => {
+	it("install/node: a Node the package doesn't run on fails with doctor.node_old", async () => {
 		const { m, atlas } = await registered();
 		const run = async (node: string): Promise<HealthCheck> => {
 			let stdout = "";
@@ -363,12 +363,14 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 				: (envelope.error.details as { report: HealthReport }).report;
 			return one(report, "node");
 		};
-		expect(await run("v24.15.9")).toMatchObject({
-			group: "install",
-			status: "fail",
-			code: "doctor.node_old",
-			fix: "Install Node 24.16.0 or later.",
-		});
+		for (const node of ["v24.15.9", "v25.9.0"]) {
+			expect(await run(node)).toMatchObject({
+				group: "install",
+				status: "fail",
+				code: "doctor.node_old",
+				fix: "Install Node 24 (24.16.0 or later) or Node 26.1.0 or later.",
+			});
+		}
 		expect(await run("v24.16.0")).toMatchObject({ status: "ok", code: null, fix: null });
 	});
 
