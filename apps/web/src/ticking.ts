@@ -1,5 +1,5 @@
 import { answerLost } from "@shipfr/client";
-import type { IssueShow } from "@shipfr/contracts";
+import type { IssueShow, ShipfrError } from "@shipfr/contracts";
 import { hashKey, useQueryClient } from "@tanstack/react-query";
 import { useEffect, useMemo, useRef, useState } from "react";
 import { issueQuery, NO_FOLDER, service } from "./api.ts";
@@ -20,6 +20,18 @@ const NOTICE_MS = 6_000;
  * A read that lands while ticks are still on their way (a live change from an earlier tick refetches the issue) gets
  * those ticks laid over it again, so a box never flicks back before its write is answered (SHIP-272).
  */
+
+/** What a line of the file says, without its box: the box is what a tick changes. */
+function lineAt(show: IssueShow, line: number): string | undefined {
+	const { body, body_line } = show.issue;
+	if (body === null || body_line === null) return undefined;
+	return body
+		.split("\n")
+		[line - body_line]?.replace(/\[[ xX]\]/, "")
+		.replace(/\r$/, "");
+}
+
+const MOVED: ShipfrError = { code: "conflict.stale_revision", message: "" };
 
 export function useTicking(
 	projectUid: string,
@@ -75,13 +87,24 @@ export function useTicking(
 				set((show) => tickedShow(show, line, checked));
 				setNotice(null);
 				const tick = { line, checked };
+				const text = lineAt(shown, line);
 				pending.current.push(tick);
 				const save = beginSave(projectUid, shown.issue.id ?? issueRef);
 				const answered = (): void => {
 					pending.current = pending.current.filter((entry) => entry !== tick);
 				};
 				enqueueWrite(projectUid, issueRef, async () => {
-					const revision = read()?.issue.revision ?? null;
+					const now = read();
+					const revision = now?.issue.revision ?? null;
+					// A write before this one moved the lines (a description saved meanwhile): the box is read again, not guessed.
+					if (now !== undefined && lineAt(now, line) !== text) {
+						answered();
+						const moved = tickRefusal(MOVED, now.issue.id ?? issueRef, id);
+						save.conflict(moved.message);
+						await queryClient.invalidateQueries({ queryKey });
+						setNotice(moved);
+						return;
+					}
 					const outcome = await service.editIssue({
 						scope: { cwd: NO_FOLDER, project: projectUid },
 						ref: issueRef,

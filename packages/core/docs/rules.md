@@ -131,6 +131,9 @@ The index of core's rules: what each does, the file in `src/` that holds it, and
   The result is the new file as `showIssue` reads it.
 
 - **Editing an issue**: `editIssue` changes any of title, status, priority, assignee, delegate, labels, estimate, due and the body in one write.
+- **The description alone**: `editIssue` takes `description`, the text before the first section read apart, at a revision (`src/description.ts`; not with `body`).
+  `planDescription` replaces the lines that differ and keeps the blank lines around them, then reads the new body again: the description must be the text given.
+  A heading that starts one of those sections, a code block or HTML block left open, and a lone carriage return are refused (`invalid_input`, `details.reason` `section_heading`, `unclosed_fence`, `unclosed_html` or `carriage_return`, with the line).
   The status is a slug or label, written as the slug; the priority is `urgent`, `high`, `medium` or `low` in any case, written lowercase; due is a real `YYYY-MM-DD` date; the delegate is an agent profile name (ADR 0029), written double-quoted; title and assignee are non-empty single lines without control characters or leading or trailing spaces, written exactly as given.
   Labels are a whole new list (`labels`), or labels removed and then appended (`remove_labels`, `add_labels`, matched exactly; adding one already there or removing one that isn't changes nothing); a list left empty is written as `null`.
   The estimate is a number above 0 and `points`, `hours` or `days` (any case, singular or plural, written as the plural).

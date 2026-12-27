@@ -11,6 +11,11 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - The sidebar shows where you are: the current page is scrolled into view, a project's pages come before its saved views, and collapsed it keeps the project's pages as icons with tooltips.
 - On a phone, the issue list's toolbar is one line: Filter, New issue, and everything else in a "..." menu.
 - Skip to content is the first link of every page in the web app.
+- Edit an issue's description in the web app, on its page and in the pane beside the list: press E, choose Edit, or click in the text. It has the editor documents have, and changes no other line of the file. If an agent changed the description meanwhile, you see both texts and keep one; a note, a status or a ticked box it wrote is no conflict.
+- `shipfr activity` and the web app's Activity say when an issue was edited in the browser ("via web"). The first write by this version upgrades the activity log: an older ShipFR started afterwards works as before but shows no activity.
+- A document saved again while its first save was still under way keeps the later text too: the second save is no longer dropped.
+- A document with Windows line endings that you empty, save and undo in the web app keeps its line endings.
+- Saving a document in the web app no longer shows a conflict when its text on disk is still the one you opened.
 
 ## 0.13.0-beta.9 (2026-12-27)
 

@@ -182,7 +182,7 @@ export function DocEditor({
 					</Kbd>
 				</Button>
 			</div>
-			<TextNotices editing={editing} record={path} className="border-b px-6" />
+			<TextNotices editing={editing} record={path} subject="This file" className="border-b px-6" />
 			<div className={cn("flex min-h-0 flex-1", comparing && "grid grid-cols-2")}>
 				<div className={cn("doc-source relative min-h-0 min-w-0 flex-1", preview && "hidden")}>
 					{editing.loadFailed ? (

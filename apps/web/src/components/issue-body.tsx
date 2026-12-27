@@ -50,6 +50,7 @@ import {
 import { useIssueRefs } from "../issue-refs.ts";
 import {
 	type BodyPart,
+	descriptionOf,
 	type IssueParts,
 	issueParts,
 	type PartLines,
@@ -62,6 +63,12 @@ import { isArchived } from "../state.ts";
 import { statusLabel, useStates } from "../statuses.ts";
 import { useTicking } from "../ticking.ts";
 import { AgentWork } from "./agent-work.tsx";
+import {
+	AddDescription,
+	type DescriptionEditing,
+	DescriptionEditor,
+	useClickToEdit,
+} from "./description-editor.tsx";
 import { IssueComments } from "./issue-comments.tsx";
 import { evidenceAnchor, IssueEvidencePanel } from "./issue-evidence.tsx";
 import { IssueGitLinks } from "./issue-git-links.tsx";
@@ -114,6 +121,8 @@ export function IssueBody({
 	projectUid,
 	project,
 	issueRef,
+	description,
+	removed = false,
 }: {
 	shown: Shown;
 	/** The list's row is all there is (a file with no ID or UID, which `showIssue` can't address). */
@@ -123,11 +132,19 @@ export function IssueBody({
 	project: string;
 	/** The issue as the URL names it: the key its read is cached under. */
 	issueRef: string;
+	/** Editing the description in place; without it, it is only read. */
+	description: DescriptionEditing;
+	/** The issue is gone, and shown only while its description is being edited. */
+	removed?: boolean;
 }): ReactElement {
 	const read = shown.kind === "full" ? shown : null;
 	const full = read?.issue ?? null;
 	const body = full?.body ?? null;
 	const parts = useMemo(() => (body === null ? null : issueParts(body)), [body]);
+	const text = useMemo(() => (parts === null ? null : descriptionOf(parts)), [parts]);
+	const words = useRef<HTMLDivElement>(null);
+	const canStart = description.can && description.open === null;
+	useClickToEdit(words, text?.text ?? "", canStart ? description.start : null);
 	const criteria = useMemo(
 		() => (full === null ? null : bodyCriteria(full.criteria, full.body_line)),
 		[full],
@@ -203,14 +220,44 @@ export function IssueBody({
 			) : body === null ? (
 				<p className="text-muted-foreground">The body can't be read until the file is fixed.</p>
 			) : null}
-			{parts?.description == null ? null : (
+			{description.open === null && parts?.description == null && !canStart ? null : (
 				<div
 					id="description"
-					data-toc="Description"
+					tabIndex={-1}
+					data-toc={
+						description.open === null && parts?.description == null ? undefined : "Description"
+					}
 					data-issue-description=""
-					className="scroll-mt-4 outline-none"
+					className="flex scroll-mt-4 flex-col gap-7 outline-none"
 				>
-					<DrawnPart {...drawn} lines={parts.description} name="description" />
+					{description.open !== null ? (
+						<DescriptionEditor
+							projectUid={projectUid}
+							issueRef={issueRef}
+							name={shown.issue.id ?? issueRef}
+							text={text?.text ?? null}
+							revision={full?.revision ?? null}
+							removed={removed}
+							images={images}
+							description={description}
+						/>
+					) : text?.own != null ? (
+						<div ref={words} data-description-text="" className={cn(canStart && "cursor-text")}>
+							<DrawnPart {...drawn} lines={text.own} name="description" />
+						</div>
+					) : canStart ? (
+						<AddDescription onStart={() => description.start()} />
+					) : null}
+					{text?.rest == null ? null : (
+						<div data-description-further="">
+							{description.open === null ? null : (
+								<p className="mb-2 text-muted-foreground text-xs">
+									Further down in the file, and not edited here:
+								</p>
+							)}
+							<DrawnPart {...drawn} lines={text.rest} name="further" />
+						</div>
+					)}
 				</div>
 			)}
 			{parts === null

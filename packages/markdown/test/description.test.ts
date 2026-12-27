@@ -25,6 +25,28 @@ describe("readDescription (SHIP-427)", () => {
 		expect(of(`Why.\n\n## ${heading}\n\nx\n`)).toMatchObject({ text: "Why.", limit: 2 });
 	});
 
+	it.each([
+		["plan ##", "## plan ##  "],
+		["spaces around the name", "##   PLAN   "],
+	])("ends at %s", (_name, heading) => {
+		expect(of(`Why.\n\n${heading}\n\nx\n`)).toMatchObject({ text: "Why.", limit: 2 });
+	});
+
+	it.each([
+		["a setext heading", "Plan\n----"],
+		["no space after the marks", "##Plan"],
+		["a tab after the marks", "##\tPlan"],
+		["a heading in a quote", "> ## Plan"],
+		["a heading in a list", "- ## Plan"],
+		["a deeper heading", "### Plan"],
+		["an indented heading", " ## Plan"],
+	])("goes on past %s, which no reader takes for the section", (_name, heading) => {
+		expect(of(`Why.\n\n${heading}\n\nx\n`)).toMatchObject({
+			text: `Why.\n\n${heading}\n\nx`,
+			section: null,
+		});
+	});
+
 	it("goes on past other headings, and is the whole body when it has no such section", () => {
 		const body = "# Title\n\nWhy.\n\n## Risks\n\nSome.\n";
 		expect(of(body)).toMatchObject({

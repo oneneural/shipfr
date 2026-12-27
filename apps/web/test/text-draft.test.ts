@@ -49,6 +49,15 @@ describe("a change on disk while editing (AC-5)", () => {
 		expect(draftStep.read(draft, v1)).toBe(draft);
 	});
 
+	it("takes the same file's text when it reads as less than was saved, and keeps what was typed since", () => {
+		// A code block closed in the text gives the sections after it back: they are no part of it any more.
+		const sent = { source: "```\ncode\n```\n\n## Notes", revision: "sha256:7" };
+		const read = { source: "```\ncode\n```", revision: "sha256:7" };
+		expect(draftStep.read(openDraft(sent), read)).toMatchObject({ base: read, text: read.source });
+		const more = draftStep.edit(openDraft(sent), `${sent.source} more`);
+		expect(draftStep.read(more, read)).toMatchObject({ base: read, text: more.text, theirs: null });
+	});
+
 	it("isn't theirs to settle when only another part of the file changed: a save goes over the new revision", () => {
 		const elsewhere = { ...v1, revision: "sha256:9" };
 		const draft = draftStep.read(edited("Mine.\n"), elsewhere);

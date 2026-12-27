@@ -167,6 +167,7 @@ import {
 import { StatesContext, statusLabel, viewStates } from "../statuses.ts";
 import { type Direction, movesOnTheirWay, offerUndo, type UndoReport } from "../undo.ts";
 import { useUndoing } from "../undoing.ts";
+import { useAnyUnsavedHere } from "../unsaved.ts";
 import {
 	backlogStates,
 	type IssueScope,
@@ -223,7 +224,7 @@ export function ProjectIssues({
 	project,
 	scope,
 	openRef,
-	view,
+	view: chosenView,
 	savedView,
 }: {
 	project: ProjectSummary;
@@ -239,6 +240,11 @@ export function ProjectIssues({
 	/** How an open issue shows (the `shipfr_issue_view` switch, `issue-view.ts`). */
 	view: IssueView;
 }): ReactElement {
+	// Page or pane, as chosen: a change waits while something typed in the open one isn't saved, since it would go with it.
+	const typing = useAnyUnsavedHere();
+	const heldView = useRef(chosenView);
+	if (!typing) heldView.current = chosenView;
+	const view = heldView.current;
 	const ref = projectRef(project);
 	const name = projectName(project);
 	const navigate = useNavigate();

@@ -146,6 +146,40 @@ export function issueParts(body: string): IssueParts {
 	return { description: written ? { ranges, without: [] } : null, parts, lines };
 }
 
+/** What a person edits as the description (SHIP-427), and what the page shows with it. */
+export interface DescriptionText {
+	/** Its lines joined by LF, without the blank lines around them: what the editor holds and a save sends. */
+	readonly text: string;
+	/** Its first line that isn't blank, and the line after its last; both 0 when there is none. */
+	readonly from: number;
+	readonly to: number;
+	/** The lines to draw: those before the first part shown apart; null when they are blank. */
+	readonly own: PartLines | null;
+	/** What stands further down the file and in no part (`## Risks` after the notes): shown, and not edited here. */
+	readonly rest: PartLines | null;
+}
+
+/** The description of a body that was cut, by core's rule (`readDescription` in `packages/markdown`). */
+export function descriptionOf({ description, lines }: IssueParts): DescriptionText {
+	const written = ({ from, to }: LineRange): boolean =>
+		lines.slice(from, to).some((line) => line.trim() !== "");
+	const ranges = (description?.ranges ?? []).filter(written);
+	const own = ranges.find((range) => range.from === 0);
+	const rest = ranges.filter((range) => range !== own);
+	const kept = (some: readonly LineRange[]): PartLines | null =>
+		some.length === 0 ? null : { ranges: some, without: [] };
+	let { from, to } = own ?? { from: 0, to: 0 };
+	while (from < to && lines[from]?.trim() === "") from += 1;
+	while (to > from && lines[to - 1]?.trim() === "") to -= 1;
+	return {
+		text: lines.slice(from, to).join("\n"),
+		from,
+		to,
+		own: kept(own === undefined ? [] : [own]),
+		rest: kept(rest),
+	};
+}
+
 /** A part's own lines, without the headings the page draws. */
 export function partText(parts: IssueParts, part: PartLines): string[] {
 	return part.ranges.flatMap(({ from, to }) =>
@@ -158,4 +192,13 @@ export function startsIn(part: PartLines, line: number): boolean {
 	return (
 		!part.without.includes(line) && part.ranges.some(({ from, to }) => line >= from && line < to)
 	);
+}
+
+/**
+ * The description as it was typed when that is what the file holds, else as the file has it. The blank lines around a
+ * description aren't its own, so a save leaves out the ones typed; the text being written keeps them.
+ */
+export function asTyped(held: string, typed: string): string {
+	const own = typed.replace(/^(?:[^\S\n]*\n)+/, "").replace(/(?:\n[^\S\n]*)+$/, "");
+	return (own.trim() === "" ? "" : own) === held ? typed : held;
 }

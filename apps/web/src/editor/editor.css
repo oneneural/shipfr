@@ -629,3 +629,47 @@
 .lv .lv-table-menu button span {
 	font-size: 12px;
 }
+
+/*
+ * In a page, where the text stands (an issue's description): at the size of an issue's rendered body, as tall as its
+ * text, with the host's padding. The page scrolls, not the editor.
+ */
+.lv-inline .lv.cm-editor {
+	height: auto;
+	font-size: 13px;
+}
+.lv-inline .lv.cm-editor .cm-scroller {
+	overflow: visible;
+	line-height: 24px;
+}
+.lv-inline .lv.cm-editor .cm-content {
+	min-height: 72px;
+	padding: 0;
+}
+.lv-inline .lv .lv-h1 {
+	font-size: 15px;
+	line-height: 24px;
+}
+.lv-inline .lv .lv-h2 {
+	font-size: 13px;
+	line-height: 24px;
+}
+.lv-inline .lv .lv-task {
+	height: 24px;
+}
+.lv-inline .lv .lv-task input {
+	margin-top: 5px;
+}
+.lv-inline .lv .lv-find {
+	padding: 0 0 8px;
+}
+/* There is no margin inside, so a table's button stands on the host's border, clear of the first cell. */
+.lv-inline .lv.cm-editor .lv-table-button {
+	margin-left: -28px;
+	border: 1px solid var(--border);
+	background: var(--background);
+}
+.lv-inline .lv .lv-table-button:hover,
+.lv-inline .lv .lv-table-button[aria-expanded="true"] {
+	background: var(--muted);
+}

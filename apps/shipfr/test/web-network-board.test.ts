@@ -1,6 +1,6 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { Envelope, IssueList, MilestoneList, ViewShow } from "@shipfr/contracts";
+import type { ActivityList, Envelope, IssueList, MilestoneList, ViewShow } from "@shipfr/contracts";
 import type { Browser, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { skipped } from "../../../test/skips.ts";
@@ -279,6 +279,33 @@ describe.skipIf(browser === null)("the board at the machine's network address (S
 			] as const) {
 				expect(await answer(method, input), method).toBe("401 token");
 			}
+		},
+	);
+
+	it.skipIf(why !== undefined)(
+		skipped("edits an issue's description, and is told no folder by it (SHIP-427)", why),
+		spawns,
+		async () => {
+			const { m, page, refused, issueFile, atlas, data } = await board(
+				"/projects/ATL/issues/ATL-43",
+			);
+			const file = issueFile("ATL-43");
+			const answers: string[] = [];
+			page.on("response", async (response) => {
+				if (response.url().endsWith("/v1/editIssue")) answers.push(await response.text());
+			});
+			await page.waitForSelector("[data-description-edit], [data-description-add]");
+			await page.keyboard.press("e");
+			await page.waitForSelector("[data-description-editor]");
+			await page.keyboard.type("See /etc/hosts. ");
+			await page.keyboard.press("ControlOrMeta+s");
+			await until(() => readFileSync(file, "utf8").includes("See /etc/hosts. "));
+			await until(() => answers.length === 1);
+			expect(answers[0]).not.toContain(atlas);
+			expect(answers[0]).not.toContain(m.home);
+			const { entries } = data<ActivityList>("activity", "--kind", "issue.edited");
+			expect(entries[0]).toMatchObject({ via: "web", issue: { id: "ATL-43" } });
+			expect(refused()).toStrictEqual([]);
 		},
 	);
 });

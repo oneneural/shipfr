@@ -39,6 +39,11 @@ const OPEN_LAYER =
 export const SAVE_KEYS = (): string =>
 	/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘S" : "Ctrl S";
 
+/** A field beside the editor (a comment, a title): Escape there is that field's. */
+const inAnotherField = (target: EventTarget | null): boolean =>
+	target instanceof HTMLElement &&
+	target.closest("input:not([type=checkbox]), textarea, select, [contenteditable=true]") !== null;
+
 export interface TextEditing {
 	readonly draft: Draft;
 	readonly dirty: boolean;
@@ -57,6 +62,8 @@ export interface TextEditing {
 	/** Stops editing, asking first when that would drop text. */
 	readonly leave: () => void;
 	readonly compare: (on: boolean) => void;
+	/** Closes the editor once nothing in it is unsaved, saving first when something is. */
+	readonly done: () => void;
 	readonly keepMine: () => void;
 	readonly takeTheirs: () => void;
 	/** The question `leave` asks, to be drawn with the editor. */
@@ -78,6 +85,8 @@ export function useTextEditing({
 	label,
 	attributes,
 	finds,
+	at,
+	foot,
 	onClose,
 }: {
 	file: TextFile;
@@ -93,6 +102,10 @@ export function useTextEditing({
 	attributes: Readonly<Record<string, string>>;
 	/** Whether Mod+F outside the editor opens its find bar: where the editor alone is shown. */
 	finds: boolean;
+	/** Where the cursor starts; at the text's start, without moving the page, when left out. */
+	at?: number;
+	/** A bar over the window's foot, which the cursor stays above. */
+	foot?: RefObject<HTMLElement | null>;
 	onClose: () => void;
 }): TextEditing {
 	const [draft, setDraft] = useState<Draft>(() => openDraft(version));
@@ -112,7 +125,7 @@ export function useTextEditing({
 	const lookups = useEditorLookups(issueRefs, images);
 	const conflict = draft.phase.kind === "conflict";
 	const comparing = draft.theirs !== null && (conflict || compared);
-	const now = { file, onClose, lookups, label, attributes, finds: finds && !comparing };
+	const now = { file, onClose, lookups, label, attributes, at, foot, finds: finds && !comparing };
 	const latest = useRef(now);
 	latest.current = now;
 
@@ -152,9 +165,10 @@ export function useTextEditing({
 						{ key: "Escape", run: leave },
 					],
 					attributes: latest.current.attributes,
+					covered: () => latest.current.foot?.current?.offsetHeight ?? 0,
 				});
 				editor.current = mounted;
-				mounted.focus();
+				mounted.focus(latest.current.at);
 			},
 			() => {
 				if (!cancelled) setLoadFailed(true);
@@ -187,7 +201,7 @@ export function useTextEditing({
 				void save();
 				return;
 			}
-			if (document.querySelector(OPEN_LAYER) !== null) return;
+			if (document.querySelector(OPEN_LAYER) !== null || inAnotherField(event.target)) return;
 			if (mod && !event.shiftKey && event.key.toLowerCase() === "f" && latest.current.finds) {
 				event.preventDefault();
 				editor.current?.find();
@@ -219,6 +233,13 @@ export function useTextEditing({
 		editor.current?.focus();
 		if (conflict) void save();
 	};
+	const done = (): void => {
+		if (!isDirty(current.current)) onClose();
+		else
+			void save().then((landed) => {
+				if (landed && !isDirty(current.current)) latest.current.onClose();
+			});
+	};
 	const takeTheirs = (): void => {
 		step(draftStep.takeTheirs);
 		setCompared(false);
@@ -237,6 +258,7 @@ export function useTextEditing({
 		save,
 		leave,
 		compare: setCompared,
+		done,
 		keepMine,
 		takeTheirs,
 		question: (
@@ -268,9 +290,9 @@ export function saveStateText(draft: Draft): string {
 		case "failed":
 			return `Not saved: ${draft.phase.message}`;
 		case "conflict":
-			return "Not saved: the file changed on disk since you opened it.";
+			return "Not saved: it changed on disk since you opened it.";
 		case "gone":
-			return "Not saved: the file was removed or moved.";
+			return "Not saved: it was removed or moved.";
 		case "read_only":
 			return `Not saved: ${draft.phase.message}`;
 	}
@@ -288,11 +310,14 @@ export function saveWentWrong(draft: Draft): boolean {
 export function TextNotices({
 	editing,
 	record,
+	subject,
 	className,
 }: {
 	editing: TextEditing;
 	/** What is gone when the file is: a document's path, an issue's ID. */
 	record: string;
+	/** What changed on disk, as a sentence starts with it: `This file`, `The description`. */
+	subject: string;
 	className?: string;
 }): ReactElement | null {
 	const { draft } = editing;
@@ -346,7 +371,7 @@ export function TextNotices({
 			className={cn(bar, "flex flex-wrap items-center gap-x-3 gap-y-2")}
 		>
 			<span className="min-w-0 flex-1 basis-60">
-				This file changed on disk since you opened it. Your text is kept.
+				{subject} changed on disk since you opened it. Your text is kept.
 			</span>
 			<Button variant="outline" size="sm" onClick={() => editing.compare(true)}>
 				Compare
@@ -382,24 +407,25 @@ export function TextCompare({
 			className={cn("flex min-h-0 min-w-0 flex-col", className)}
 		>
 			<div className="flex shrink-0 flex-wrap items-center gap-2 border-b px-4 py-2 text-sm">
-				<span className="min-w-0 flex-1 font-medium">
+				<span className="min-w-0 flex-1 basis-44 font-medium">
 					{conflict ? "Not saved: changed since you opened it" : "Changed on disk"}
 				</span>
-				<Button variant="outline" size="sm" data-text-take-theirs="" onClick={editing.takeTheirs}>
-					Take theirs
-				</Button>
-				<Button size="sm" data-text-keep-mine="" onClick={editing.keepMine}>
-					Keep mine
-				</Button>
-				{conflict ? null : (
-					<Button variant="ghost" size="sm" onClick={() => editing.compare(false)}>
-						Close
+				<div className="flex items-center gap-2">
+					<Button variant="outline" size="sm" data-text-take-theirs="" onClick={editing.takeTheirs}>
+						Take theirs
 					</Button>
-				)}
+					<Button size="sm" data-text-keep-mine="" onClick={editing.keepMine}>
+						Keep mine
+					</Button>
+					{conflict ? null : (
+						<Button variant="ghost" size="sm" onClick={() => editing.compare(false)}>
+							Close
+						</Button>
+					)}
+				</div>
 			</div>
 			<p className="shrink-0 px-4 pt-2 text-muted-foreground text-xs">
-				Another client or an editor changed the file. Lines marked − are only in theirs, + only in
-				yours.
+				Another client or an editor changed it. Lines marked − are only in theirs, + only in yours.
 			</p>
 			<pre
 				data-text-theirs=""

@@ -88,7 +88,15 @@ export const draftStep = {
 		const draft: Draft =
 			read.phase.kind === "gone" ? { ...read, phase: { kind: "editing" } } : read;
 		if (version.revision === draft.base.revision) {
-			return draft.theirs === null ? draft : { ...draft, theirs: null };
+			const same = version.source === draft.base.source;
+			if (same) return draft.theirs === null ? draft : { ...draft, theirs: null };
+			// The same file, read as less than was sent: a code block closed in it gave its sections back.
+			return {
+				...draft,
+				base: version,
+				text: isDirty(draft) ? draft.text : version.source,
+				theirs: null,
+			};
 		}
 		// Another part of the file changed, not this text: a save goes over the new revision.
 		if (version.source === draft.base.source || version.source === draft.text) {

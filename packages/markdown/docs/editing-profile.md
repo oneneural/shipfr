@@ -152,6 +152,15 @@ and `sectionTextProblem(lines)` finds a heading or an open fence in new text tha
 
 Numbers are written as the shortest decimal that reads back as the same number (`3`, `2.5`). Booleans are written plain, `true` or `false` (ShipFR's `blocked`, ADR 0012); a value that already reads as the same boolean (`True`) is left alone.
 
+### An issue's description
+
+`readDescription` gives the text before the first section read apart, with the lines it covers and what of the body stands after it that no section holds.
+
+- **A section starts** at a line that begins with `## ` and names, in any case, `Acceptance criteria`, `Definition of done`, `Plan`, `Notes` or `Summary` (or Backlog.md's `Implementation Plan`, `Implementation Notes` or `Final Summary`, when the body has no section of the short name).
+  Spaces around the name and closing `#`s don't count, so `## plan ##` starts one.
+  `##Plan`, `Plan` over a line of dashes, a heading of another level, an indented one, and one inside a quote, a list or a code block start none.
+- **An edit replaces only the lines that differ.** The blank lines around the description stay, also when it is emptied, and new lines take the file's newline.
+
 ## What is refused
 
 These files are well-formed but are not edited, because the change can't be made without touching bytes that are not the value. Each returns `refused` with a diagnostic naming the line and, for a key, the key (`key`).

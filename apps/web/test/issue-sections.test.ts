@@ -1,12 +1,14 @@
 import { readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
-import { readSections as coreSections } from "@shipfr/markdown";
+import { readSections as coreSections, readDescription } from "@shipfr/markdown";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
 import { Markdown } from "../src/components/markdown.tsx";
 import {
+	asTyped,
 	type BodyPart,
+	descriptionOf,
 	issueParts,
 	linesOf,
 	type PartLines,
@@ -46,6 +48,15 @@ const AWKWARD: Readonly<Record<string, string>> = {
 	"a setext heading": "Title\n===\n\nwords\n\n## Notes\n\nNoted\n---\n\nmore notes\n",
 	"a lone carriage return": "one\rtwo\n## Plan\rtail\n",
 	"no final line break": "## Notes\nlast line",
+	"a setext section name": "Why\n\nPlan\n----\n\nsteps\n\n## Notes\n\nx\n",
+	"no space after the marks": "Why\n\n##Plan\n\nsteps\n\n## Notes\n\nx\n",
+	"closing marks and spaces": "Why\n\n## plan ##  \n\nsteps\n",
+	"spaces around the name": "Why\n\n##   PLAN   \n\nsteps\n",
+	"a tab after the marks": "Why\n\n##\tPlan\n\nsteps\n\n## Notes\n\nx\n",
+	"a heading in a list": "- ## Plan\n\n  steps\n\n1. ## Notes\n\nWhy\n",
+	"a deeper heading": "Why\n\n### Plan\n\nsteps\n\n## Notes\n\nx\n",
+	"further down": "\n\nWhy\n\n\n## Notes\n\nx\n\n## Risks\n\nsome\n",
+	"only further down": "\n## Notes\n\nx\n\n# After\n\nsome\n",
 	indented: " ## Plan\n\nnot a section\n\n## Notes\nyes\n",
 };
 
@@ -206,5 +217,42 @@ describe("an issue's body in parts (SHIP-433.2)", () => {
 		expect(issueParts("\n## Notes\n\nx\n").description).toBeNull();
 		expect(issueParts("").description).toBeNull();
 		expect(issueParts("Text\n").description).not.toBeNull();
+	});
+});
+
+describe("the description a person edits (SHIP-427)", () => {
+	it("is the one core writes, in every body", () => {
+		for (const [name, body] of bodies) {
+			const { text, from, to } = descriptionOf(issueParts(body));
+			const core = readDescription(body);
+			expect({ text, from, to }, name).toStrictEqual({
+				text: core.text,
+				from: core.from,
+				to: core.to,
+			});
+		}
+	});
+
+	it("says what stands further down the file apart", () => {
+		const parts = issueParts(AWKWARD["further down"] ?? "");
+		const { own, rest, text } = descriptionOf(parts);
+		expect(text).toBe("Why");
+		expect(own?.ranges).toStrictEqual([{ from: 0, to: 5 }]);
+		expect(rest === null ? null : partText(parts, rest)).toStrictEqual(["## Risks", "", "some"]);
+		expect(descriptionOf(issueParts(AWKWARD["only further down"] ?? ""))).toMatchObject({
+			text: "",
+			own: null,
+			rest: { ranges: [{ from: 5, to: 8 }] },
+		});
+	});
+});
+
+describe("asTyped (SHIP-427)", () => {
+	it("keeps the blank lines typed around the text the file holds, and takes any other text", () => {
+		expect(asTyped("Why.\n\nMore.", "\n Why.\n\nMore.\n  \n")).toBe("Why.\n\nMore.");
+		expect(asTyped(" Why.", "\n Why.\n  \n")).toBe("\n Why.\n  \n");
+		expect(asTyped("", "\n  \n")).toBe("\n  \n");
+		expect(asTyped("Theirs.", "Why.\n")).toBe("Theirs.");
+		expect(asTyped("Theirs.", "")).toBe("Theirs.");
 	});
 });
