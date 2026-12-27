@@ -120,8 +120,11 @@ function shipfr<T>(
 	});
 }
 
-/** An MCP session on the service, each of its requests on a connection of its own; `sent` holds the bodies. */
-async function session(cwd: string, files: ReturnType<typeof createServiceFiles>) {
+/**
+ * An MCP session on the service; `sent` holds each request's body, or `undefined`. It keeps its connections, as every
+ * ShipFR client does. With `closing`, each request has a connection of its own, and so a check.
+ */
+async function session(cwd: string, files: ReturnType<typeof createServiceFiles>, closing = false) {
 	const sent: string[] = [];
 	const { api } = mcpApi({
 		files,
@@ -131,6 +134,7 @@ async function session(cwd: string, files: ReturnType<typeof createServiceFiles>
 		log: () => undefined,
 		fetch: (input, init) => {
 			sent.push(String(init?.body));
+			if (!closing) return localFetch(input, init);
 			const headers = { ...(init?.headers as Record<string, string>), connection: "close" };
 			return localFetch(input, { ...init, headers });
 		},
@@ -234,7 +238,7 @@ describe("a call whose user the service couldn't check", spawns, () => {
 		const m = machine();
 		const project = await atlas(m);
 		const { asked, files } = await serving(m, [SLOW, OWNER, SLOW, SLOW]);
-		const agent = await session(project, files);
+		const agent = await session(project, files, true);
 		expect((await agent.call("issue_list")).ok).toBe(true);
 		expect([asked.count, agent.sent.length]).toStrictEqual([2, 2]);
 		expect(failure(await agent.call("issue_list"))).toStrictEqual(UNCHECKED);
@@ -291,6 +295,31 @@ describe("a call whose user the service couldn't check", spawns, () => {
 		expect(agent.sent).toHaveLength(2);
 		expect(agent.sent[1] === agent.sent[0]).toBe(true);
 		expect(JSON.parse(agent.sent[1] ?? "")).toMatchObject({ idempotency_key: "mcp-1" });
+		expect(issuesWith(project, "long-body-mark")).toHaveLength(1);
+	});
+
+	it("writes a create once from MCP when the refusal may be lost with its connection (AC-4)", async () => {
+		// Closing, the service resets a connection whose long body it hasn't read, and Windows can drop the refusal with
+		// it. MCP then takes the answer as lost: it asks for the status and sends the keyed call again.
+		const m = machine();
+		const project = await atlas(m);
+		const { files } = await serving(
+			m,
+			[SLOW],
+			() => new Promise((resolve) => setTimeout(() => resolve(OWNER), 50)),
+		);
+		const agent = await session(project, files, true);
+		const made = await agent.call<IssueCreate>("issue_create", {
+			title: "Long",
+			body: LONG,
+			idempotency_key: "mcp-2",
+		});
+		expect(made).toMatchObject({ ok: true });
+		expect(agent.sent.length).toBeGreaterThanOrEqual(2);
+		expect(agent.sent.length).toBeLessThanOrEqual(3);
+		const bodies = new Set(agent.sent.filter((body) => body !== "undefined"));
+		expect(bodies.size).toBe(1);
+		expect(JSON.parse([...bodies][0] ?? "")).toMatchObject({ idempotency_key: "mcp-2" });
 		expect(issuesWith(project, "long-body-mark")).toHaveLength(1);
 	});
 
