@@ -187,6 +187,21 @@ export function partText(parts: IssueParts, part: PartLines): string[] {
 	);
 }
 
+/** The records a person writes on the issue page (SHIP-429), in its order. */
+export const TEXT_RECORDS = ["plan", "notes", "summary"] as const;
+export type TextRecord = (typeof TEXT_RECORDS)[number];
+
+/** A record's text as it is edited: its lines joined by LF, without the blank lines around them; empty for none. */
+export function recordText(parts: IssueParts, name: TextRecord): string {
+	const part = parts.parts.get(name);
+	const lines = part === undefined ? [] : partText(parts, part);
+	let from = 0;
+	let to = lines.length;
+	while (from < to && lines[from]?.trim() === "") from += 1;
+	while (to > from && lines[to - 1]?.trim() === "") to -= 1;
+	return lines.slice(from, to).join("\n");
+}
+
 /** Whether a block that starts on `line` (from 0) is the part's. */
 export function startsIn(part: PartLines, line: number): boolean {
 	return (
@@ -195,8 +210,8 @@ export function startsIn(part: PartLines, line: number): boolean {
 }
 
 /**
- * The description as it was typed when that is what the file holds, else as the file has it. The blank lines around a
- * description aren't its own, so a save leaves out the ones typed; the text being written keeps them.
+ * A text as it was typed when that is what the file holds, else as the file has it. The blank lines around a
+ * description or a record aren't its own, so a save leaves out the ones typed; the text being written keeps them.
  */
 export function asTyped(held: string, typed: string): string {
 	const own = typed.replace(/^(?:[^\S\n]*\n)+/, "").replace(/(?:\n[^\S\n]*)+$/, "");

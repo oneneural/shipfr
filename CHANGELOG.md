@@ -5,6 +5,8 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 ## Unreleased
 
 - Set every field of an issue in the web app, on its page and in the pane beside the list, by mouse or by keyboard alone: type, parent, milestone, due date, estimate, what it waits on (another project's issue too) and its documents. What ShipFR refuses is said under the field, and what you typed stays there with Try again when the same change can still go through.
+- Write an issue's plan, notes and summary in the web app, add a dated note, and add or remove acceptance criteria and Definition of Done items: Enter adds one and you type the next. What an agent writes elsewhere in the issue meanwhile stays, and a change to an approved plan says before you save that its approval ends.
+- Setting an issue's plan, notes or summary, in the web app, the CLI or over MCP, changes only the lines that differ.
 - Block an issue in the web app with a type, a reason, the next action and who acts next, and unblock it with one press. Its status stays.
 - Create an issue with everything in it in the web app: press Shift+C, or Shift+Enter in the quick row to go on with its title. The form takes the description, the acceptance criteria and every field the issue's page has, and writes them in one file at once. When something is refused, nothing is written and all you typed stays.
 - `shipfr issue create --input` and the MCP tool `issue_create` take more fields too: `milestone`, a block, `blocked_by`, `related` and `duplicate_of`.

@@ -95,4 +95,4 @@ A release write that wrote something publishes `project.edited` with `fields: ["
 | `release-views.ts` | `release list` and `show`, with the issues, the notes read and the changelog |
 | `release-writes.ts` | `release create`, `edit`, ship (with its notes), roll back and `regenerate_notes` |
 | `release-notes.ts` | The notes' groups, regenerated notes, and the changelog's order and Markdown |
-| `line-diff.ts` | The line diff shared with plan reviews; past a million cells it shows every line removed, then added |
+| `lineDiff` (`packages/markdown/src/line-diff.ts`) | The line diff shared with plan reviews; past a million cells it shows every line removed, then added |

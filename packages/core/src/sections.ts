@@ -88,7 +88,8 @@ export function parseSectionAsk(given: SectionEditInput): Outcome<SectionAsk> {
 	}
 	// Its size is the file's: the content store refuses a write that would leave the file over `limits.document_bytes`.
 	// Blank lines before the text and line breaks after it are trimmed, so an entry starts on its date line.
-	const trimmed = text.replace(/^(?:[ \t]*(?:\r?\n|\r))+/, "").replace(/(?:\r?\n|\r)+$/, "");
+	const lead = /^(?:[ \t]*(?:\r?\n|\r))+/.exec(text)?.[0] ?? "";
+	const trimmed = text.slice(lead.length).replace(/(?:\r?\n|\r)+$/, "");
 	if (trimmed.trim() === "") {
 		return failure("invalid_input", "The section's text is empty: give the text to write.", {
 			details: { field: "section.text", reason: "empty" },
@@ -98,7 +99,9 @@ export function parseSectionAsk(given: SectionEditInput): Outcome<SectionAsk> {
 	const written = mode === "append" ? entryLines("date who:", lines) : lines;
 	const problem = sectionTextProblem(written);
 	if (problem !== null) {
-		const line = problem.line - (written.length - lines.length);
+		// The line of the text as it was given, the blank ones before it counted.
+		const before = lead.split(/\r?\n|\r/).length - 1;
+		const line = before + problem.line - (written.length - lines.length);
 		return failure(
 			"invalid_input",
 			problem.reason === "heading_in_text"

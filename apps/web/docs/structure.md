@@ -122,6 +122,7 @@ An issue as a page of its own, drawn over the project's list (`src/screens/issue
 - **Body column:** at most 760 px wide: the title, a question that waits, the file's problems, the description, the acceptance criteria and Definition of Done, the sub-issues, the agent work, the records, the comments. A section with nothing in it is only its action, or isn't drawn. The body is parsed once and drawn in parts ([markdown.md](markdown.md#an-issues-body-in-parts)).
 - **Nothing jumps as it opens:** the issue and its requests are asked for at once, and what is under the title is drawn when both are known, so a question never pushes the text down. The text waits 200 ms for the requests at most, once it is read: a slow or failed read of them doesn't hold it back.
 - **The records** (`src/components/issue-record.tsx`, `src/issue-records.ts`): plan, notes, summary, questions, Git links and evidence, one line each that says what it holds (a count, or its first words without the stop at their end, a plan's state after a `·`) and what in it needs the person: a plan unreviewed or stale, evidence that failed or no longer stands, a file that can't be read.
+  - The plan, the notes and the summary are [written there](#writing-criteria-the-plan-notes-and-the-summary); one that is missing is only the button that starts it.
   - A line opens in place and stays open while the page follows its files. Its content is drawn when it first opens.
   - A link to a place in a folded record opens it and goes there: a URL's `#plan-review`, `#evidence-AC-1`, `#git-links` or a heading of the body, and a criterion's mark (`useRecords`).
   - The browser's find reaches a folded record that was opened once (`hidden="until-found"`), not one never opened.
@@ -147,7 +148,7 @@ An issue as a page of its own, drawn over the project's list (`src/screens/issue
 
 ## Writes
 
-The browser creates issues, edits their title, [description](#editing-an-issues-description), every property ([in place](#writes)) and task-list boxes, moves them in the manual order, changes their status from the board, resets a project's claims, creates a project in the home and saves a document's source ([ADR 0020](../../../docs/adr/0020-browser-writes.md), [editing a document](#editing-a-document)). It adds [comments](#writing-a-comment) (`addComment`) and never changes one. It records a person's plan review (`reviewPlan`), a person's observation on acceptance criteria (`addEvidence`) and Git links as told (`addGitLink`: a branch, commit or pull request, marking one merged or removing one), each made as the local user with `via: web`. Every write goes through `@shipfr/client`; the service makes it as the local user and refuses any method outside ADR 0020's list. Nothing else in the app writes.
+The browser creates issues, edits their title, [description](#editing-an-issues-description), [criteria, plan, notes and summary](#writing-criteria-the-plan-notes-and-the-summary), every property ([in place](#writes)) and task-list boxes, moves them in the manual order, changes their status from the board, resets a project's claims, creates a project in the home and saves a document's source ([ADR 0020](../../../docs/adr/0020-browser-writes.md), [editing a document](#editing-a-document)). It adds [comments](#writing-a-comment) (`addComment`) and never changes one. It records a person's plan review (`reviewPlan`), a person's observation on acceptance criteria (`addEvidence`) and Git links as told (`addGitLink`: a branch, commit or pull request, marking one merged or removing one), each made as the local user with `via: web`. Every write goes through `@shipfr/client`; the service makes it as the local user and refuses any method outside ADR 0020's list. Nothing else in the app writes.
 
 - **Quick create** (`src/components/quick-create.tsx`): C, the New issue button or a group's + opens a row at the top of the list with a title and a status (the workflow's first state, or the group's).
   Enter sends `createIssue`; Esc or Cancel closes the row and gives focus back to what had it as the row opened (a row, the New issue button).
@@ -513,7 +514,7 @@ A document's Markdown source, edited in the browser and saved through `updateDoc
 
 ## Editing an issue's description
 
-The text before the issue's sections, edited where it stands on the page and in the pane, and saved through `editIssue` with `description` ([ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-27-the-browser-edits-an-issues-description-ship-427)). It is `src/components/description-editor.tsx` over [the shared save](#a-text-edited-and-saved) and the documents' editor.
+The text before the issue's sections, edited where it stands on the page and in the pane, and saved through `editIssue` with `description` ([ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-27-the-browser-edits-an-issues-description-ship-427)). It is `src/components/description-editor.tsx` over `PartEditor` (`src/components/part-editor.tsx`: the box, the notices, Save and Cancel, which the plan, the notes and the summary use too), [the shared save](#a-text-edited-and-saved) and the documents' editor.
 
 - **What it opens** is `descriptionOf` (`src/issue-sections.ts`): the same text core's `readDescription` gives, which a test holds for every body it knows. Text further down that no section holds is shown under "Further down in the file, and not edited here:".
 - **Opening:** the Edit button beside the text, E, Add a description when there is none, or a click in the text, which puts the cursor at that word (`placeInSource`, `src/text-place.ts`).
@@ -523,9 +524,22 @@ The text before the issue's sections, edited where it stands on the page and in 
 - **While it is open** the issue is kept drawn when its file goes or its project is archived, so the text stays. A checkbox can still be ticked: writes to one issue wait for each other (`enqueueWrite`), and a tick whose line moved meanwhile is refused as stale rather than set on another line.
 - **A refusal** (a heading that starts a section, a code block left open) is said under the text, with what to do instead, as an alert.
 
+## Writing criteria, the plan, notes and the summary
+
+On the issue's page and in the pane ([ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-28-the-page-writes-criteria-and-records-ship-429)). Each write is `editIssue` with `criteria` or `section`, never the body, and only the lines that differ change in the file.
+
+- **Adding criteria** (`src/components/criteria-edit.tsx`, `src/criteria-adding.ts`): a field at the end of each section, or the button that starts a section the issue doesn't have. Enter takes the line out of the field, so the next can be typed at once; those taken are sent in turn, each under a key of its own, and core gives the IDs.
+  - A lost answer goes once more under the same key. A second loss leaves the item above the field with Try again, still under that key.
+  - One that is refused goes back into the field, with why. A second quick Enter finds the field empty and does nothing.
+- **Removing one** (`src/criterion-removal.ts`) asks in its row, then strikes it through. On a stale revision the issue is read again: the same words there are removed at the new revision, other words are not, and the row says so.
+- **Editing the plan, the notes or the summary:** Edit on the record's line opens `PartEditor` where the text stands, with the keys, the conflict and the question on leaving that the description has. E stays the description's. An emptied text is refused, since the web removes no record.
+- **An approved plan** says over its editor that saving a change ends the approval, and its review is hidden meanwhile. After a save the issue's cached read is replaced whole (`src/issue-again.ts`), so an old approval is never drawn over the new text.
+- **Adding a note** is [the comment's field](#writing-a-comment) with another send: an append to the notes, which core dates and names. It needs no revision, so an agent's note meanwhile is no conflict.
+- **Who may:** a claim somebody else holds stops none of it, as in the CLI. An archived, read-only or invalid issue offers none of it.
+
 ## A text edited and saved
 
-One draft, one save and one conflict for every text a person edits: a document and an issue's description. A new one gives a `TextFile` and draws the editor; it decides nothing about lost answers or conflicts.
+One draft, one save and one conflict for every text a person edits: a document, and an issue's description, plan, notes and summary. A new one gives a `TextFile` and draws the editor; it decides nothing about lost answers or conflicts.
 
 | Module | Gives |
 | --- | --- |
@@ -537,6 +551,7 @@ One draft, one save and one conflict for every text a person edits: a document a
 - **A `TextVersion`** is a source and a revision. The source is only the part that is edited, so a change elsewhere in the file gives the same source at another revision.
 - **A lost answer** is sent once more with the same key. A second loss reads the file, and says it may not have been saved unless the file holds the text sent.
 - **A stale revision** reads the file again. The same source is sent again at the new revision with a new key, five times at most; another one is a conflict, shown beside the person's.
+- **Several open at once** (a description and a plan): ⌘S, Esc and ⌘K pressed outside an editor go to the one that had the focus last (`isInFront`).
 - **One save at a time:** one asked for while another is under way goes out after it, with the text as it is then, and only if the first landed.
 - **A change that arrives while the text is open** is taken when nothing is unsaved, and otherwise offered: Compare, Take theirs, Keep mine.
 
@@ -714,12 +729,12 @@ The page never reloads by itself. Reload asks first when anything is unsaved.
 
 ## Writing a comment
 
-The field at the end of an issue's comments, on the page and in the pane ([ADR 0021](../../../docs/adr/0021-comments-are-one-markdown-file-each.md#2026-12-27-comments-written-in-the-web-app-ship-428)). `src/components/comment-field.tsx` draws it and `src/comment-draft.ts` holds the draft and sends it.
+The field at the end of an issue's comments, on the page and in the pane ([ADR 0021](../../../docs/adr/0021-comments-are-one-markdown-file-each.md#2026-12-27-comments-written-in-the-web-app-ship-428)). `src/components/entry-field.tsx` draws it and `src/entry-draft.ts` holds the draft and sends it, for a comment and for [a note](#writing-criteria-the-plan-notes-and-the-summary) alike.
 
 - **A text box first, then the editor.** The box is there at once. When it gets the focus, the documents' editor loads and takes its place, with the text, the cursor and what was typed as one step to undo. It never does so inside a word an input method is writing. If the editor can't load, the box stays and sends.
 - **Keys:** M opens it, Mod+Enter sends (also in a table, a list and code, where it does something else in a document), Escape leaves it and keeps the text. The editor's other keys, its toolbar and [the menu of issues and documents](#editing-a-document) work as in a document: Enter is the menu's while a row is marked, and Mod+Enter sends with the menu open too.
-- **The draft** belongs to the issue's UID and lives as long as the page. J, K, Back and the other view ask nothing; closing or reloading asks. When the issue is gone, the page keeps drawing it (`useCommentKept`) with Copy, and leaving asks, since nothing shows the text again.
-- **Sending** belongs to the draft, not to the field, so it ends rightly after the person went to another issue. One send at a time. A lost answer is asked for again at once under the same key, and that key stays while the text is in the field, a try the service turned away unread included; any other send has a new one. `connection.ts` leaves the key alone (`OWN_KEY`).
+- **The draft** belongs to the issue's UID and lives as long as the page. J, K, Back and the other view ask nothing; closing or reloading asks. When the issue is gone, the page keeps drawing it (`useTypedKept`) with Copy, and leaving asks, since nothing shows the text again.
+- **Sending** belongs to the draft, not to the field, so it ends rightly after the person went to another issue. One send at a time. A lost answer is asked for again at once under the same key, and that key stays while the text is in the field, a try the service turned away unread included; any other send has a new one. `connection.ts` leaves the key alone (`hasOwnKey`).
 - **Landed:** the comment the service answered goes into both cached reads (`addedTo` in `src/comments.ts`), and they are read again. Text typed meanwhile stays in the field.
 - **Refused:** said under the text as an alert, with what to do. A secret asks with the page's one dialog.
 - **The field stays where it is** while the focus is in it, whatever arrives above it (`useHoldStill`, `src/lib/hold-still.ts`).
@@ -730,7 +745,7 @@ The field at the end of an issue's comments, on the page and in the pane ([ADR 0
 
 - **A form holds its text** with `useUnsaved(typedIn(what, text))`, null while there is nothing to save. `settle()` lets it go once it is saved, before the form goes elsewhere.
 - **One question** (`LeaveQuestion`, `components/unsaved.tsx`) covers a link, Back and the palette: it lists what would go, each with Copy, with Keep editing focused. Closing or reloading the tab gets the browser's own.
-- **A draft that outlives its screen** (an answer to a request, a comment, the prompt in Settings) and a dialog that stays open over any screen ask only when the page closes or reloads.
+- **A draft that outlives its screen** (an answer to a request, a comment, a note, a criterion, the prompt in Settings) and a dialog that stays open over any screen ask only when the page closes or reloads.
 - **Not held:** filters, searches and the search in a picker, which save nothing.
 - **A click outside a dialog** doesn't close it while something is unsaved. Esc and Cancel in a small form discard at once.
 - **A new text field** must be held, or say why not: `test/unsaved.test.ts` reads the source and fails on one that does neither.

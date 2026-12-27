@@ -44,6 +44,9 @@ const inAnotherField = (target: EventTarget | null): boolean =>
 	target instanceof HTMLElement &&
 	target.closest("input:not([type=checkbox]), textarea, select, [contenteditable=true]") !== null;
 
+/** The editors open on the page (a description and a record, SHIP-429), the one that had the focus last first. */
+let inFront: readonly object[] = [];
+
 export interface TextEditing {
 	readonly draft: Draft;
 	readonly dirty: boolean;
@@ -66,6 +69,12 @@ export interface TextEditing {
 	readonly done: () => void;
 	readonly keepMine: () => void;
 	readonly takeTheirs: () => void;
+	/**
+	 * Whether the keys pressed outside every editor are this one's: of several open, only the one that had the focus last
+	 * takes them. `toFront` says it has the focus.
+	 */
+	readonly isInFront: () => boolean;
+	readonly toFront: () => void;
 	/** The question `leave` asks, to be drawn with the editor. */
 	readonly question: ReactElement;
 }
@@ -128,6 +137,18 @@ export function useTextEditing({
 	const now = { file, onClose, lookups, label, attributes, at, foot, finds: finds && !comparing };
 	const latest = useRef(now);
 	latest.current = now;
+
+	const [self] = useState(() => ({}));
+	const isInFront = useCallback((): boolean => inFront[0] === self, [self]);
+	const toFront = useCallback((): void => {
+		if (inFront[0] !== self) inFront = [self, ...inFront.filter((each) => each !== self)];
+	}, [self]);
+	useEffect(() => {
+		toFront();
+		return () => {
+			inFront = inFront.filter((each) => each !== self);
+		};
+	}, [self, toFront]);
 
 	useEffect(() => {
 		step((each) => draftStep.read(each, version));
@@ -194,7 +215,7 @@ export function useTextEditing({
 	// dialog that is open takes Escape.
 	useEffect(() => {
 		const onKey = (event: KeyboardEvent): void => {
-			if (event.defaultPrevented || event.isComposing) return;
+			if (event.defaultPrevented || event.isComposing || !isInFront()) return;
 			const mod = (event.metaKey || event.ctrlKey) && !event.altKey;
 			if (mod && event.key.toLowerCase() === "s") {
 				event.preventDefault();
@@ -214,10 +235,10 @@ export function useTextEditing({
 		};
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
-	}, [save, leave]);
+	}, [save, leave, isInFront]);
 
 	// Mod+K is a link's while text is selected or the cursor is in one, and the palette's everywhere else.
-	useShortcuts({ palette: () => editor.current?.link() ?? false });
+	useShortcuts({ palette: () => (isInFront() && editor.current?.link()) || false });
 
 	// Leaving the page (a link, Back, the palette, closing the tab) with unsaved text asks first (`LeaveQuestion`).
 	const dirty = isDirty(draft);
@@ -261,6 +282,8 @@ export function useTextEditing({
 		done,
 		keepMine,
 		takeTheirs,
+		isInFront,
+		toFront,
 		question: (
 			<AlertDialog open={asking} onOpenChange={setAsking}>
 				<DiscardContent

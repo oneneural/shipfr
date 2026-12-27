@@ -2,7 +2,6 @@ import type { IssueSummary } from "@shipfr/contracts";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import { type ReactElement, useEffect, useRef, useState } from "react";
-import { useCommentKept } from "../components/comment-field.tsx";
 import { EditDescriptionButton, useDescriptionEditing } from "../components/description-editor.tsx";
 import { EditableTitle } from "../components/edit-fields.tsx";
 import { IssueBody } from "../components/issue-body.tsx";
@@ -12,8 +11,10 @@ import { IssueStepButtons, type IssueSteps, steppedByButton } from "../component
 import { IssueToc } from "../components/issue-toc.tsx";
 import { OpenInButton } from "../components/open-in-button.tsx";
 import { Button } from "../components/ui/button.tsx";
+import { useTypedKept } from "../entry-send.ts";
 import { fileName } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
+import { useRecordEditing } from "../record-editing.ts";
 import { type IssueScope, SCOPE_LABEL, SCOPE_LIST, VIEW_LIST } from "../view.ts";
 import { FieldExtras, goneText, IssueStates, useEditing, useShownIssue } from "./issue-detail.tsx";
 
@@ -73,8 +74,9 @@ export function IssuePage({
 		editing !== null,
 	);
 	const read = gone || error !== null ? null : shown;
-	const typed = useCommentKept(projectUid, read);
-	const drawn = description.kept ?? read ?? typed;
+	const records = useRecordEditing(read);
+	const typed = useTypedKept(projectUid, read);
+	const drawn = description.kept ?? records.kept ?? read ?? typed;
 	// A sub-issue's breadcrumb goes through its parent, as in Linear.
 	const parent = shown?.kind === "full" ? shown.parent : null;
 
@@ -239,6 +241,7 @@ export function IssuePage({
 									project={project}
 									issueRef={issueRef}
 									description={description}
+									records={records}
 									removed={gone}
 								/>
 							) : gone ? (

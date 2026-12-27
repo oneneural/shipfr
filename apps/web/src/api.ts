@@ -90,17 +90,7 @@ export const issueQuery = (projectUid: string, ref: string) =>
 				ref,
 			});
 			if (!result.ok) throw new ApiError(result.error);
-			// A comments or reviews folder that can't be read is a warning, not a failed read (ADR 0021, ADR 0026): the page
-			// says so.
-			const unreadable = result.warnings.find((w) => w.code === "comments.unreadable");
-			const reviews = result.warnings.find((w) => w.code === "reviews.unreadable");
-			const evidence = result.warnings.find((w) => w.code === "evidence.unreadable");
-			return {
-				...result.value,
-				...(unreadable === undefined ? {} : { comments_unreadable: unreadable.message }),
-				...(reviews === undefined ? {} : { reviews_unreadable: reviews.message }),
-				...(evidence === undefined ? {} : { evidence_unreadable: evidence.message }),
-			};
+			return issueRead(result.value, result.warnings);
 		},
 		// An issue that is gone stays gone: say so at once rather than after retries.
 		retry: waitsForService,
@@ -112,6 +102,23 @@ export type IssueRead = IssueShow & {
 	readonly reviews_unreadable?: string;
 	readonly evidence_unreadable?: string;
 };
+
+/**
+ * A read of an issue, with what couldn't be read of it. A comments or reviews folder that can't be read is a warning,
+ * not a failed read (ADR 0021, ADR 0026): the page says so.
+ */
+export function issueRead(value: IssueShow, warnings: readonly Diagnostic[]): IssueRead {
+	const said = (code: string): string | undefined => warnings.find((w) => w.code === code)?.message;
+	const comments = said("comments.unreadable");
+	const reviews = said("reviews.unreadable");
+	const evidence = said("evidence.unreadable");
+	return {
+		...value,
+		...(comments === undefined ? {} : { comments_unreadable: comments }),
+		...(reviews === undefined ? {} : { reviews_unreadable: reviews }),
+		...(evidence === undefined ? {} : { evidence_unreadable: evidence }),
+	};
+}
 
 /**
  * An issue's plan, its reviews and what changed since the last approval (ADR 0026). Under the issue's key, so a change

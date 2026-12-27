@@ -288,6 +288,11 @@ describe("issue sections: refusals", () => {
 		["an empty name", { name: "  ", mode: "set", text: "x" }, { field: "section.name" }],
 		["empty text", { name: "notes", mode: "append", text: "\n\n" }, { reason: "empty" }],
 		[
+			"a heading after blank lines, by its line in the text as given",
+			{ name: "plan", mode: "set", text: "\n \r\na\n## B\n" },
+			{ field: "section.text", reason: "heading_in_text", line: 4 },
+		],
+		[
 			"a level-2 heading in the text",
 			{ name: "plan", mode: "set", text: "a\n## B\n" },
 			{ reason: "heading_in_text", line: 2 },

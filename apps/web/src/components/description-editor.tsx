@@ -1,34 +1,10 @@
-import type { IssueShow } from "@shipfr/contracts";
-import { useQueryClient } from "@tanstack/react-query";
-import { Pencil, Plus } from "lucide-react";
-import {
-	type ReactElement,
-	type RefObject,
-	useCallback,
-	useEffect,
-	useMemo,
-	useRef,
-	useState,
-} from "react";
-import { issueQuery, NO_FOLDER, service } from "../api.ts";
-import type { ImageSource } from "../images.ts";
-import { asTyped, descriptionOf, issueParts } from "../issue-sections.ts";
-import { cn } from "../lib/cn.ts";
-import { beginSave } from "../saves.ts";
+import { Pencil } from "lucide-react";
+import { type ReactElement, type RefObject, useCallback, useEffect, useRef, useState } from "react";
 import type { Shown } from "../screens/issue-detail.tsx";
 import { keepFocus, useShortcuts } from "../shortcuts.ts";
-import type { TextVersion } from "../text-draft.ts";
 import { placeInSource } from "../text-place.ts";
-import type { TextFile } from "../text-saving.ts";
-import { enqueueWrite } from "../write-queue.ts";
-import {
-	SAVE_KEYS,
-	saveStateText,
-	saveWentWrong,
-	TextCompare,
-	TextNotices,
-	useTextEditing,
-} from "./text-editing.tsx";
+import { AddLine } from "./add-line.tsx";
+import { DESCRIPTION, PartEditor, type PartEditorProps } from "./part-editor.tsx";
 import { Button } from "./ui/button.tsx";
 import { Kbd } from "./ui/kbd.tsx";
 
@@ -107,15 +83,9 @@ export function EditDescriptionButton({
 /** The place to start where an issue has no description. */
 export function AddDescription({ onStart }: { onStart: () => void }): ReactElement {
 	return (
-		<button
-			type="button"
-			data-description-add=""
-			onClick={onStart}
-			className="-mx-1.5 flex h-7 items-center gap-1.5 self-start rounded-sm px-1.5 text-muted-foreground text-sm transition-colors duration-100 ease-out hover:bg-muted hover:text-foreground"
-		>
-			<Plus className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+		<AddLine data-description-add="" onClick={onStart} className="self-start">
 			Add a description
-		</button>
+		</AddLine>
 	);
 }
 
@@ -196,231 +166,23 @@ export function useClickToEdit(
 	}, [root, on]);
 }
 
-/** Errors that mean the project isn't written any more. */
-const READ_ONLY_CODES = new Set(["project.archived", "project.unavailable", "schema.unsupported"]);
-
-/** The description's text in an issue as it was read, at that read's revision; null when it can't be read. */
-function descriptionIn(show: IssueShow): TextVersion | null {
-	const { body, revision } = show.issue;
-	if (body === null || revision === null) return null;
-	return { source: descriptionOf(issueParts(body)).text, revision };
-}
-
-/**
- * How an issue's description is read and sent: alone, in the issue's own queue of writes (ADR 0020). `sent` holds the
- * text as it was typed, whose outer blank lines the file doesn't take.
- */
-function useDescriptionFile(
-	projectUid: string,
-	issueRef: string,
-	name: string,
-	sent: RefObject<string>,
-): TextFile {
-	const queryClient = useQueryClient();
-	return useMemo((): TextFile => {
-		const scope = { cwd: NO_FOLDER, project: projectUid };
-		const { queryKey } = issueQuery(projectUid, issueRef);
-		const read = async (): Promise<TextVersion | "gone" | null> => {
-			const again = await service.showIssue({ scope, ref: issueRef });
-			if (!again.ok) return again.error.code.startsWith("not_found") ? "gone" : null;
-			await queryClient.cancelQueries({ queryKey });
-			// What the page draws beside the issue (its comments' state) comes with its own read.
-			queryClient.setQueryData<IssueShow>(queryKey, (before) => ({ ...before, ...again.value }));
-			void queryClient.invalidateQueries({ queryKey });
-			const now = descriptionIn(again.value);
-			return now && { ...now, source: asTyped(now.source, sent.current) };
-		};
-		return {
-			what: `${name}'s description`,
-			record: name,
-			begin: () => beginSave(projectUid, name),
-			read,
-			send: (base, text, idempotency_key) =>
-				new Promise((resolve, reject) => {
-					enqueueWrite(projectUid, issueRef, async () => {
-						try {
-							const outcome = await service.editIssue({
-								scope,
-								ref: issueRef,
-								expected_revision: base.revision,
-								description: text,
-								idempotency_key,
-							});
-							if (outcome.ok) {
-								sent.current = text;
-								const { revision } = outcome.value;
-								// Read before the queue goes on, so the next write knows the lines as they are now.
-								await read();
-								resolve({ ...outcome, value: { source: text, revision } });
-								return;
-							}
-							const { error } = outcome;
-							// Why the text itself was refused, with what to do instead.
-							const told =
-								error.details?.field === "description" && error.hint !== undefined
-									? { ...error, message: `${error.message} ${error.hint}` }
-									: error;
-							resolve({ ...outcome, error: told });
-						} catch (error) {
-							reject(error);
-						}
-					});
-				}),
-			refusal: ({ code }) =>
-				code.startsWith("not_found") ? "gone" : READ_ONLY_CODES.has(code) ? "read_only" : null,
-		};
-	}, [queryClient, projectUid, issueRef, name, sent]);
-}
-
 /**
  * The description in the documents' editor, where it stands (SHIP-427, decision-97's mockup): the text keeps its place
- * and size in a box a little wider than the column, with what happens to it and Save at its lower edge. Mod+S saves and
- * stays; Save saves and goes back to reading; Escape and Cancel leave, asking first when that drops text.
+ * and size in the shared box (`PartEditor`).
  */
 export function DescriptionEditor({
-	projectUid,
-	issueRef,
-	name,
-	text,
-	revision,
-	removed,
-	images,
 	description,
-}: {
-	projectUid: string;
-	issueRef: string;
-	/** What the issue goes by: its ID, else its UID. */
-	name: string;
-	/** The description as the page read it last, and its file's revision; null when the body can't be read. */
-	text: string | null;
-	revision: string | null;
-	/** The issue is gone from the project. */
-	removed: boolean;
-	images: ImageSource;
+	...issue
+}: Omit<PartEditorProps, "part" | "at" | "onClose" | "className" | "notice"> & {
 	description: DescriptionEditing;
 }): ReactElement {
-	const sent = useRef("");
-	const read = useRef<TextVersion>({ source: "", revision: "" });
-	const version = useMemo((): TextVersion => {
-		if (text !== null && revision !== null) {
-			read.current = { source: asTyped(text, sent.current), revision };
-		}
-		return read.current;
-	}, [text, revision]);
-	const foot = useRef<HTMLDivElement | null>(null);
-	const editing = useTextEditing({
-		file: useDescriptionFile(projectUid, issueRef, name, sent),
-		version,
-		removed,
-		projectUid,
-		images,
-		label: `Description of ${name}`,
-		attributes: { "data-description-editor": "" },
-		finds: false,
-		at: description.open?.at ?? 0,
-		foot,
-		onClose: description.close,
-	});
-	const { draft, dirty, comparing } = editing;
-	// Escape outside the editor is the page's "close the issue": it leaves the editor first.
-	useShortcuts({
-		"list.close": () => {
-			editing.leave();
-			return true;
-		},
-	});
-	const { kind } = draft.phase;
-	const wrong = saveWentWrong(draft);
-	const saved = kind === "saved" && !dirty;
 	return (
-		<section
-			aria-label={`Editing ${name}'s description`}
-			data-description-editing=""
-			className="@container relative -mx-[17px] -my-[13px] rounded-lg border border-field bg-background max-sm:-mx-3"
-		>
-			<TextNotices
-				editing={editing}
-				record={name}
-				subject="The description"
-				className="rounded-t-lg border-b px-4 max-sm:px-3"
-			/>
-			<div className={cn(comparing && "grid @[640px]:grid-cols-2")}>
-				<TextCompare
-					editing={editing}
-					className="max-h-[40vh] border-b @[640px]:order-last @[640px]:max-h-none @[640px]:border-b-0 @[640px]:border-l"
-				/>
-				<div className="lv-inline min-w-0 px-4 py-3 max-sm:px-[11px]">
-					{editing.loadFailed ? (
-						<p role="alert" className="text-muted-foreground">
-							The editor couldn't load. Reload the page to try again.
-						</p>
-					) : null}
-					<div ref={editing.host} />
-				</div>
-			</div>
-			<div
-				ref={foot}
-				className="sticky bottom-0 z-10 rounded-b-lg border-t bg-background px-4 py-2.5 max-sm:px-3"
-			>
-				{wrong ? (
-					<p
-						role="alert"
-						data-description-refused=""
-						// Beside theirs, the comparison says it: here it is only read out.
-						className={cn("mb-2 text-destructive text-sm", comparing && "sr-only")}
-					>
-						{saveStateText(draft)}
-					</p>
-				) : null}
-				<div className="flex items-center gap-3 max-sm:gap-2">
-					<p
-						data-description-state={kind}
-						role="status"
-						className="min-w-0 flex-1 text-muted-foreground text-xs"
-					>
-						{wrong ? null : kind === "saving" || saved ? (
-							saveStateText(draft)
-						) : (
-							<>
-								{dirty ? "Unsaved" : null}
-								<span className="max-sm:hidden">
-									{dirty ? ". " : null}Only the lines you change are rewritten in the file.
-								</span>
-							</>
-						)}
-					</p>
-					<Button
-						variant="ghost"
-						size="sm"
-						data-description-cancel=""
-						onClick={editing.leave}
-						className="gap-2"
-					>
-						{saved ? "Done" : "Cancel"}
-						<Kbd aria-hidden="true" className="max-sm:hidden">
-							Esc
-						</Kbd>
-					</Button>
-					<Button
-						size="sm"
-						data-description-save=""
-						disabled={
-							kind === "saving" || kind === "conflict" || kind === "gone" || kind === "read_only"
-						}
-						onClick={editing.done}
-						className="gap-2"
-					>
-						{kind === "saving" ? "Saving…" : "Save"}
-						<Kbd
-							aria-hidden="true"
-							className="border-primary-foreground/30 bg-transparent text-primary-foreground max-sm:hidden"
-						>
-							{SAVE_KEYS()}
-						</Kbd>
-					</Button>
-				</div>
-			</div>
-			{editing.question}
-		</section>
+		<PartEditor
+			{...issue}
+			part={DESCRIPTION}
+			at={description.open?.at ?? 0}
+			onClose={description.close}
+			className="-mx-[17px] -my-[13px] max-sm:-mx-3"
+		/>
 	);
 }

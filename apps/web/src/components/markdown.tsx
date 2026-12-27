@@ -1299,7 +1299,7 @@ function CriterionItem({
 			data-removed={item.removed ? "true" : "false"}
 			className={cn(
 				BOX_ITEM,
-				"flex items-baseline gap-2",
+				"group/criterion flex items-baseline gap-2",
 				// A row of its own, its mark at the end; under 560 px the mark goes under the text.
 				mark !== undefined &&
 					"border-b border-border/60 py-1.5 leading-6 [&>span:first-child]:top-[11px]",

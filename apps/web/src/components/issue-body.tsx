@@ -3,6 +3,7 @@ import {
 	type ChildrenProgress,
 	CRITERIA_SECTION_LABEL,
 	CRITERIA_SECTIONS,
+	type CriteriaSection,
 	type CriterionEvidence,
 	type RequestView,
 } from "@shipfr/contracts";
@@ -17,6 +18,8 @@ import {
 	ListChecks,
 	Minus,
 	NotebookPen,
+	Pencil,
+	Plus,
 	ScrollText,
 	X,
 } from "lucide-react";
@@ -34,6 +37,9 @@ import { projectsQuery } from "../api.ts";
 import type { TickRefusal } from "../checklist.ts";
 import { controlsWritable, type IssueGate } from "../controls.ts";
 import { type BodyCriteria, type BodyCriterion, bodyCriteria } from "../criteria.ts";
+import { addingKey, isAdding, useAdding } from "../criteria-adding.ts";
+import { entryKey, useEntryDraft } from "../entry-draft.ts";
+import { useSendNote } from "../entry-send.ts";
 import type { ImageSource } from "../images.ts";
 import {
 	type EvidenceMark,
@@ -55,20 +61,31 @@ import {
 	issueParts,
 	type PartLines,
 	partText,
+	recordText,
+	TEXT_RECORDS,
+	type TextRecord,
 } from "../issue-sections.ts";
 import { cn } from "../lib/cn.ts";
 import { useDelayed } from "../lib/hooks.ts";
+import type { RecordEditing } from "../record-editing.ts";
 import type { Shown } from "../screens/issue-detail.tsx";
 import { isArchived } from "../state.ts";
 import { statusLabel, useStates } from "../statuses.ts";
 import { useTicking } from "../ticking.ts";
 import { AgentWork } from "./agent-work.tsx";
 import {
+	AddCriteria,
+	AddCriterionLine,
+	CriterionEnd,
+	useRemoveCriterion,
+} from "./criteria-edit.tsx";
+import {
 	AddDescription,
 	type DescriptionEditing,
 	DescriptionEditor,
 	useClickToEdit,
 } from "./description-editor.tsx";
+import { EntryField } from "./entry-field.tsx";
 import { IssueComments } from "./issue-comments.tsx";
 import { evidenceAnchor, IssueEvidencePanel } from "./issue-evidence.tsx";
 import { IssueGitLinks } from "./issue-git-links.tsx";
@@ -78,13 +95,11 @@ import { PendingRequests, ResolvedRequests, useIssueRequests } from "./issue-req
 import type { IssueRefs } from "./markdown.tsx";
 import { type BoxTicking, type CriterionMark, Markdown } from "./markdown.tsx";
 import { headingLine, isParsed, slugify } from "./markdown-extras.ts";
+import { PartEditor, RECORD_PART } from "./part-editor.tsx";
 import { Problems } from "./problems.tsx";
 import { Progress } from "./progress.tsx";
 import { StatusIcon } from "./status-icon.tsx";
 import { Button } from "./ui/button.tsx";
-
-/** The body's sections that are records: each opens in place from its line. */
-const TEXT_RECORDS = ["plan", "notes", "summary"] as const;
 
 /** Where a link into a record leads, other than to a heading of the body: the panels' own IDs. */
 const PANEL_ANCHORS: ReadonlyMap<string, RecordName> = new Map([
@@ -122,6 +137,7 @@ export function IssueBody({
 	project,
 	issueRef,
 	description,
+	records,
 	removed = false,
 }: {
 	shown: Shown;
@@ -134,7 +150,9 @@ export function IssueBody({
 	issueRef: string;
 	/** Editing the description in place; without it, it is only read. */
 	description: DescriptionEditing;
-	/** The issue is gone, and shown only while its description is being edited. */
+	/** Which of the plan, the notes and the summary are edited in place. */
+	records: RecordEditing;
+	/** The issue is gone, and shown only while something written on it isn't saved. */
 	removed?: boolean;
 }): ReactElement {
 	const read = shown.kind === "full" ? shown : null;
@@ -168,6 +186,8 @@ export function IssueBody({
 	// A request's answer or withdrawal, and a comment, also need a project ShipFR writes (as the inbox): not a read-only
 	// one.
 	const requestsWritable = writable && listed?.state === "ok";
+	const canWrite = description.can && requestsWritable;
+	const name = shown.issue.id ?? issueRef;
 	const states = useStates();
 	const gate: IssueGate | null =
 		read === null
@@ -188,15 +208,22 @@ export function IssueBody({
 			),
 		[read?.evidence],
 	);
+	const remove = useRemoveCriterion(projectUid, issueRef, name);
 	const mark = useCallback<CriterionMark>(
 		(item: BodyCriterion) => {
-			if (item.section !== "acceptance_criteria" || item.removed || item.id === null) return null;
+			if (item.removed || item.id === null) return null;
 			const { id } = item;
-			const criterion = evidenceOf.get(id);
-			if (criterion === undefined) return null;
-			return <EvidenceMarkButton criterion={criterion} onOpen={() => reveal(evidenceAnchor(id))} />;
+			const criterion = item.section === "acceptance_criteria" ? evidenceOf.get(id) : undefined;
+			if (criterion === undefined && !canWrite) return null;
+			return (
+				<CriterionEnd item={item} remove={canWrite ? remove : null}>
+					{criterion === undefined ? null : (
+						<EvidenceMarkButton criterion={criterion} onOpen={() => reveal(evidenceAnchor(id))} />
+					)}
+				</CriterionEnd>
+			);
 		},
-		[evidenceOf, reveal],
+		[evidenceOf, reveal, canWrite, remove],
 	);
 	const drawn = { body: body ?? "", parts, criteria, issueRefs, images, ticking, mark };
 
@@ -235,7 +262,7 @@ export function IssueBody({
 						<DescriptionEditor
 							projectUid={projectUid}
 							issueRef={issueRef}
-							name={shown.issue.id ?? issueRef}
+							name={name}
 							text={text?.text ?? null}
 							revision={full?.revision ?? null}
 							removed={removed}
@@ -261,39 +288,18 @@ export function IssueBody({
 					)}
 				</div>
 			)}
-			{parts === null
-				? null
-				: CRITERIA_SECTIONS.map((section) => {
-						const lines = parts.parts.get(section);
-						if (lines === undefined) return null;
-						const id = sectionId(parts, lines, CRITERIA_SECTION_LABEL[section]);
-						const progress = criteria?.progress[section];
-						return (
-							<section
-								key={section}
-								aria-labelledby={id}
-								data-criteria={section}
-								data-toc={CRITERIA_SECTION_LABEL[section]}
-								data-toc-count={
-									progress === undefined || progress.total === 0
-										? undefined
-										: `${progress.checked}/${progress.total}`
-								}
-								className="@container"
-							>
-								<SectionHeading id={id} title={CRITERIA_SECTION_LABEL[section]}>
-									{progress === undefined || progress.total === 0 ? null : (
-										<Progress
-											checked={progress.checked}
-											total={progress.total}
-											label={`${progress.checked} of ${progress.total} checked`}
-										/>
-									)}
-								</SectionHeading>
-								<DrawnPart {...drawn} lines={lines} name={section} />
-							</section>
-						);
-					})}
+			{parts === null ? null : (
+				<CriteriaSections
+					parts={parts}
+					drawn={drawn}
+					projectUid={projectUid}
+					issueRef={issueRef}
+					issueUid={full?.uid ?? null}
+					name={name}
+					writable={canWrite}
+					removed={removed}
+				/>
+			)}
 			{read === null ? null : (
 				<>
 					{read.children.length > 0 ? (
@@ -313,6 +319,10 @@ export function IssueBody({
 						resolved={requests.resolved}
 						requestsUnreadable={requests.unreadable}
 						writable={writable}
+						canWrite={canWrite}
+						editing={records}
+						removed={removed}
+						name={name}
 						projectUid={projectUid}
 						issueRef={issueRef}
 						opened={opened}
@@ -334,6 +344,103 @@ export function IssueBody({
 				</>
 			)}
 		</div>
+	);
+}
+
+/**
+ * The acceptance criteria and the Definition of Done (ADR 0012), each with the way to add an item. A section the issue
+ * doesn't have is only its button, in one row; it gets its place and its heading once its first item is written.
+ */
+function CriteriaSections({
+	parts,
+	drawn,
+	projectUid,
+	issueRef,
+	issueUid,
+	name,
+	writable,
+	removed,
+}: {
+	parts: IssueParts;
+	drawn: Drawn;
+	projectUid: string;
+	issueRef: string;
+	/** Its UID, which an added item names; null when its file has none. */
+	issueUid: string | null;
+	name: string;
+	writable: boolean;
+	removed: boolean;
+}): ReactElement {
+	const [open, setOpen] = useState<ReadonlySet<CriteriaSection>>(new Set());
+	const onOpen = (section: CriteriaSection, on: boolean): void =>
+		setOpen(
+			(now) => new Set([...now].filter((each) => each !== section).concat(on ? section : [])),
+		);
+	const keyOf = (section: CriteriaSection): string | null =>
+		issueUid === null ? null : addingKey(section, projectUid, issueUid);
+	const typed: Readonly<Record<CriteriaSection, boolean>> = {
+		acceptance_criteria: isAdding(useAdding(keyOf("acceptance_criteria"))),
+		definition_of_done: isAdding(useAdding(keyOf("definition_of_done"))),
+	};
+	const here = CRITERIA_SECTIONS.filter(
+		(section) => parts.parts.has(section) || open.has(section) || typed[section],
+	);
+	const starts =
+		writable && issueUid !== null
+			? CRITERIA_SECTIONS.filter((section) => !here.includes(section)).map((section) => (
+					<AddCriterionLine key={section} section={section} onStart={() => onOpen(section, true)} />
+				))
+			: [];
+	return (
+		<>
+			{here.map((section) => {
+				const lines = parts.parts.get(section);
+				const label = CRITERIA_SECTION_LABEL[section];
+				const id = lines === undefined ? `criteria-${section}` : sectionId(parts, lines, label);
+				const progress = drawn.criteria?.progress[section];
+				const counted = progress !== undefined && progress.total > 0;
+				return (
+					<section
+						key={section}
+						aria-labelledby={id}
+						data-criteria={section}
+						data-toc={label}
+						data-toc-count={counted ? `${progress.checked}/${progress.total}` : undefined}
+						className="@container"
+					>
+						<SectionHeading id={id} title={label}>
+							{counted ? (
+								<Progress
+									checked={progress.checked}
+									total={progress.total}
+									label={`${progress.checked} of ${progress.total} checked`}
+								/>
+							) : null}
+						</SectionHeading>
+						{lines === undefined ? null : <DrawnPart {...drawn} lines={lines} name={section} />}
+						{issueUid === null ? null : (
+							<AddCriteria
+								projectUid={projectUid}
+								issueRef={issueRef}
+								issueUid={issueUid}
+								name={name}
+								section={section}
+								open={open.has(section)}
+								onOpen={(on) => onOpen(section, on)}
+								writable={writable}
+								removed={removed}
+								beside={section === here.at(-1) && starts.length > 0 ? starts : undefined}
+							/>
+						)}
+					</section>
+				);
+			})}
+			{here.length === 0 && starts.length > 0 ? (
+				<div data-criteria-starts="" className="flex flex-wrap items-center gap-x-5">
+					{starts}
+				</div>
+			) : null}
+		</>
 	);
 }
 
@@ -534,6 +641,10 @@ function Records({
 	resolved,
 	requestsUnreadable,
 	writable,
+	canWrite,
+	editing,
+	removed,
+	name: issueName,
 	projectUid,
 	issueRef,
 	opened,
@@ -546,6 +657,12 @@ function Records({
 	resolved: ReturnType<typeof useIssueRequests>["resolved"];
 	requestsUnreadable: string | undefined;
 	writable: boolean;
+	/** Whether the plan, the notes and the summary may be written here now. */
+	canWrite: boolean;
+	editing: RecordEditing;
+	removed: boolean;
+	/** What the issue goes by: its ID, else its UID. */
+	name: string;
 	projectUid: string;
 	issueRef: string;
 	opened: ReadonlySet<RecordName>;
@@ -557,17 +674,84 @@ function Records({
 		const part = parts?.parts.get(name);
 		return parts === null || part === undefined ? [] : partText(parts, part);
 	};
-	const textOf = (name: (typeof TEXT_RECORDS)[number]): ReactNode => {
+	const has = (name: TextRecord): boolean => parts?.parts.has(name) === true;
+	const textOf = (name: TextRecord, notice?: ReactNode): ReactNode => {
+		if (editing.open.has(name)) {
+			return (
+				<PartEditor
+					part={RECORD_PART[name]}
+					projectUid={projectUid}
+					issueRef={issueRef}
+					name={issueName}
+					text={parts === null ? null : recordText(parts, name)}
+					revision={issue.revision}
+					removed={removed}
+					images={drawn.images}
+					at={0}
+					notice={notice}
+					onClose={() => editing.close(name)}
+					className="-mx-[17px] max-sm:-mx-3"
+				/>
+			);
+		}
 		const lines = parts?.parts.get(name);
 		return lines === undefined ? null : <DrawnPart {...drawn} lines={lines} name={name} />;
 	};
+	const start = (name: TextRecord): void => {
+		setOpen(name, true);
+		editing.start(name);
+	};
+	/** At the record's line: Edit while it is open, and that it is edited while it is folded. */
+	const editAction = (name: TextRecord): ReactNode => {
+		if (editing.open.has(name)) {
+			return opened.has(name) ? null : (
+				<span className="text-muted-foreground text-xs">Being edited</span>
+			);
+		}
+		if (!canWrite || !opened.has(name)) return null;
+		return (
+			<Button
+				size="sm"
+				variant="ghost"
+				data-record-edit={name}
+				onClick={() => start(name)}
+				className="gap-2 max-sm:px-1.5"
+			>
+				<Pencil className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+				<span className="max-sm:sr-only">
+					{has(name) ? "Edit" : "Write"}
+					<span className="sr-only"> the {name}</span>
+				</span>
+			</Button>
+		);
+	};
+	const sendNote = useSendNote(projectUid, issueRef);
+	const noteKey = issue.uid === null ? null : entryKey("note", projectUid, issue.uid);
+	const noteTyped = useEntryDraft(noteKey).text.trim() !== "";
+	/** The note's field is asked for: by a button that isn't in it, which then gives it the focus. */
+	const [noteAsked, setNoteAsked] = useState(false);
+	const [noteStarted, setNoteStarted] = useState(false);
+	const noteGiven = useCallback((): void => setNoteAsked(false), []);
+	const askNote = (): void => {
+		setOpen("notes", true);
+		setNoteStarted(true);
+		setNoteAsked(true);
+	};
+	// A note begun before the person went elsewhere is in view when they are back.
+	const [wasTyped] = useState(noteTyped);
+	useEffect(() => {
+		if (wasTyped) setOpen("notes", true);
+	}, [wasTyped, setOpen]);
+	const hasNotes = has("notes") || editing.open.has("notes") || noteStarted || noteTyped;
+	const hasSummary = has("summary") || editing.open.has("summary");
 	const row = (name: RecordName) => ({
 		name,
 		open: opened.has(name),
 		onOpenChange: (open: boolean) => setOpen(name, open),
 	});
 	const hasPlan =
-		parts?.parts.has("plan") === true ||
+		has("plan") ||
+		editing.open.has("plan") ||
 		(reviews !== null && reviews.reviews.length > 0) ||
 		reviewsUnreadable !== undefined;
 	const hasEvidence =
@@ -596,51 +780,85 @@ function Records({
 				icon={ListChecks}
 				line={planLine(linesOfPart("plan"), reviews, reviewsUnreadable)}
 				action={
-					writable && planWaits(reviews) ? (
-						<Button
-							size="sm"
-							variant="outline"
-							data-record-review=""
-							aria-label="Review the plan"
-							onClick={() => (opened.has("plan") ? reveal("plan-review") : setOpen("plan", true))}
-						>
-							Review
-						</Button>
-					) : null
+					<>
+						{editAction("plan")}
+						{writable && planWaits(reviews) && !editing.open.has("plan") ? (
+							<Button
+								size="sm"
+								variant="outline"
+								data-record-review=""
+								aria-label="Review the plan"
+								onClick={() => (opened.has("plan") ? reveal("plan-review") : setOpen("plan", true))}
+							>
+								Review
+							</Button>
+						) : null}
+					</>
 				}
 			>
-				{textOf("plan")}
+				{textOf("plan", reviews?.state === "approved" ? <ApprovalEnds /> : undefined)}
 				{issue.plan === undefined ||
 				(reviews === null && reviewsUnreadable === undefined) ? null : (
-					<IssuePlanReview
-						projectUid={projectUid}
-						issueRef={issueRef}
-						plan={issue.plan}
-						reviews={reviews ?? { state: "no_plan", reviews: [] }}
-						unreadable={reviewsUnreadable}
-						writable={writable}
-					/>
+					// Away while the plan is edited: it is about the plan in the file, not the text above it. What was typed in
+					// it stays.
+					<div hidden={editing.open.has("plan")}>
+						<IssuePlanReview
+							projectUid={projectUid}
+							issueRef={issueRef}
+							plan={issue.plan}
+							reviews={reviews ?? { state: "no_plan", reviews: [] }}
+							unreadable={reviewsUnreadable}
+							writable={writable}
+						/>
+					</div>
 				)}
 			</IssueRecord>
 		) : null,
-		parts?.parts.has("notes") === true ? (
+		hasNotes ? (
 			<IssueRecord
 				key="notes"
 				{...row("notes")}
 				label="Notes"
 				icon={NotebookPen}
 				line={textLine(linesOfPart("notes"), "note", "notes")}
+				action={
+					<>
+						{editAction("notes")}
+						{canWrite && noteKey !== null && !editing.open.has("notes") ? (
+							<Button size="sm" variant="ghost" data-note-add="" onClick={askNote}>
+								<Plus className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+								Add note
+							</Button>
+						) : null}
+					</>
+				}
 			>
 				{textOf("notes")}
+				{issue.uid === null || editing.open.has("notes") || !(canWrite || noteTyped) ? null : (
+					<EntryField
+						kind="note"
+						projectUid={projectUid}
+						issueUid={issue.uid}
+						name={issueName}
+						removed={removed}
+						send={sendNote}
+						asked={noteAsked}
+						onAsked={noteGiven}
+						onEmptied={() => {
+							setNoteStarted(false);
+						}}
+					/>
+				)}
 			</IssueRecord>
 		) : null,
-		parts?.parts.has("summary") === true ? (
+		hasSummary ? (
 			<IssueRecord
 				key="summary"
 				{...row("summary")}
 				label="Summary"
 				icon={ScrollText}
 				line={textLine(linesOfPart("summary"), "entry", "entries")}
+				action={editAction("summary")}
 			>
 				{textOf("summary")}
 			</IssueRecord>
@@ -689,7 +907,37 @@ function Records({
 			</IssueRecord>
 		) : null,
 	].filter((each) => each !== null);
-	const link = hasGit || !writable ? null : git;
+	const startLine = (name: TextRecord, words: string, run: () => void): ReactElement => (
+		<Button
+			key={name}
+			size="sm"
+			variant="ghost"
+			data-record-start={name}
+			// The Git panel's own space above its button, so all stand on one line.
+			className="mt-1"
+			onClick={run}
+		>
+			<Plus strokeWidth={1.5} aria-hidden="true" />
+			{words}
+		</Button>
+	);
+	const starts = canWrite
+		? [
+				hasPlan ? null : startLine("plan", "Write a plan", () => start("plan")),
+				hasNotes || noteKey === null ? null : startLine("notes", "Add a note", askNote),
+				hasSummary ? null : startLine("summary", "Write a summary", () => start("summary")),
+			].filter((each) => each !== null)
+		: [];
+	const gitLink = hasGit || !writable ? null : git;
+	const link =
+		starts.length === 0 ? (
+			gitLink
+		) : (
+			<div data-record-starts="" className="flex flex-wrap items-start gap-1">
+				{starts}
+				{gitLink}
+			</div>
+		);
 	if (rows.length === 0) return link;
 	return (
 		<section
@@ -702,6 +950,25 @@ function Records({
 			<ul className="flex flex-col border-t border-border/60">{rows}</ul>
 			{link}
 		</section>
+	);
+}
+
+/** Said over an approved plan while it is edited, before anything is saved (ADR 0026). */
+function ApprovalEnds(): ReactElement {
+	return (
+		<p
+			role="status"
+			data-plan-approval-ends=""
+			className="flex items-start gap-2 border-b px-4 py-2 text-sm max-sm:px-3"
+		>
+			<AlertTriangle
+				className="mt-0.5 size-4 shrink-0 text-status-progress"
+				strokeWidth={1.5}
+				aria-hidden="true"
+			/>
+			This plan is approved. Saving a change ends its approval, since that holds only for the text
+			that was read.
+		</p>
 	);
 }
 

@@ -33,7 +33,6 @@ import {
 	releasesQuery,
 } from "../api.ts";
 import { lastChangeBy } from "../changes.ts";
-import { useCommentKept } from "../components/comment-field.tsx";
 import {
 	type DescriptionEditing,
 	EditDescriptionButton,
@@ -50,9 +49,11 @@ import { Kbd } from "../components/ui/kbd.tsx";
 import { type CycleChoice, cycleChoices } from "../cycles.ts";
 import { type IssueEdits, useIssueEdits } from "../editing.ts";
 import { type EditField, fieldValue, suggestions, typeChoices, valueText } from "../edits.ts";
+import { useTypedKept } from "../entry-send.ts";
 import { type EpicChoice, epicChoices } from "../epics.ts";
 import { fileName, isFileRef } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
+import { type RecordEditing, useRecordEditing } from "../record-editing.ts";
 import { type ReleaseChoice, releaseChoices } from "../releases.ts";
 import { ApiError, isArchived } from "../state.ts";
 import { StatesContext, useStates, viewStates } from "../statuses.ts";
@@ -432,8 +433,9 @@ export function IssueDetailPanel({
 	const known = gone || error !== null ? null : shown;
 	const editing = useEditing(projectUid, issueRef, known, final);
 	const description = useDescriptionEditing(known, editing !== null);
-	const typed = useCommentKept(projectUid, known);
-	const drawn = description.kept ?? known ?? typed;
+	const records = useRecordEditing(known);
+	const typed = useTypedKept(projectUid, known);
+	const drawn = description.kept ?? records.kept ?? known ?? typed;
 
 	return (
 		<IssueStates states={states}>
@@ -463,6 +465,7 @@ export function IssueDetailPanel({
 							issueRef={issueRef}
 							editing={editing}
 							description={description}
+							records={records}
 							removed={gone}
 						/>
 					) : gone ? (
@@ -488,6 +491,7 @@ function Content({
 	issueRef,
 	editing,
 	description,
+	records,
 	removed,
 }: {
 	shown: Shown;
@@ -497,6 +501,7 @@ function Content({
 	issueRef: string;
 	editing: Editing | null;
 	description: DescriptionEditing;
+	records: RecordEditing;
 	removed: boolean;
 }): ReactElement {
 	const { issue } = shown;
@@ -536,6 +541,7 @@ function Content({
 					project={project}
 					issueRef={issueRef}
 					description={description}
+					records={records}
 					removed={removed}
 				/>
 			</div>

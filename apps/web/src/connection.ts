@@ -1,5 +1,6 @@
 import { answerLost, type ServiceClient } from "@shipfr/client";
 import {
+	type EditIssueInput,
 	isOwnerUnchecked,
 	type Outcome,
 	type ServiceEvent,
@@ -394,11 +395,17 @@ const UNSENT: Outcome<never> = {
 const ALWAYS: ReadonlySet<string | symbol> = new Set(["status", "webKey", "subscribe"]);
 
 /**
- * The writes whose form knows better than their input which are the same one, so they go under the key it gives. A
- * comment (SHIP-428): "+1" said twice on purpose is two, and only its draft can tell that from a lost one sent again.
+ * Whether a write's form knows better than its input which are the same one, so it goes under the key it gives.
+ * What adds a text: "+1" said twice on purpose is two, and only its draft can tell that from a lost one sent again. So
+ * it is for a comment (SHIP-428), and for a note and a criterion (SHIP-429), which go through `editIssue`.
  * A new issue (SHIP-430.2): its draft goes under the lost one's key also when it was changed since (`creating.ts`).
  */
-const OWN_KEY: ReadonlySet<string | symbol> = new Set(["addComment", "createIssue"]);
+function hasOwnKey(method: string | symbol, input: unknown): boolean {
+	if (method === "addComment" || method === "createIssue") return true;
+	if (method !== "editIssue" || typeof input !== "object" || input === null) return false;
+	const { criteria, section } = input as Partial<EditIssueInput>;
+	return criteria?.action === "add" || section?.mode === "append";
+}
 
 interface LostWrite {
 	readonly key: string;
@@ -414,7 +421,7 @@ interface LostWrite {
  * under the same idempotency key, so it is never done twice, and until then its answer stays "it may have been".
  * That holds too when the service refuses the next try because it couldn't check who called. A key whose write stopped
  * halfway (`conflict.idempotency_pending`) can answer so for good: a write under a revision then goes under its new key,
- * since one that was saved has changed the revision. A form that keeps its own key for all this (`OWN_KEY`) is left to it.
+ * since one that was saved has changed the revision. A form that keeps its own key for all this (`hasOwnKey`) is left to it.
  */
 export function whileAnswering(client: ServiceClient): ServiceClient {
 	const lost = new Map<string, LostWrite>();
@@ -423,7 +430,7 @@ export function whileAnswering(client: ServiceClient): ServiceClient {
 			const value: unknown = Reflect.get(target, property, receiver);
 			if (typeof value !== "function" || ALWAYS.has(property)) return value;
 			return async (input?: unknown, ...rest: unknown[]): Promise<unknown> => {
-				const write = OWN_KEY.has(property) ? null : keyed(property, input);
+				const write = hasOwnKey(property, input) ? null : keyed(property, input);
 				const before = write === null ? undefined : lost.get(write.same);
 				if (!(await mayAsk())) return before?.outcome ?? UNSENT;
 				const sent =

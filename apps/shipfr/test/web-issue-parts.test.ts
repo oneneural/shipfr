@@ -202,7 +202,7 @@ describe.skipIf(browser === null)("an issue in parts (SHIP-433.2)", () => {
 			expect(await js(page, `${at(part)} === null`), part).toBe(true);
 		}
 		expect(await js<string>(page, text("[data-issue-body]"))).toMatch(
-			/^Add a descriptionLink a branch, commit or PRComments\s*Comment/,
+			/^Add a descriptionAdd a criterionAdd a Definition of Done itemWrite a planAdd a noteWrite a summaryLink a branch, commit or PRComments\s*Comment/,
 		);
 	});
 
