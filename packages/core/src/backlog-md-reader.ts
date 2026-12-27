@@ -991,8 +991,10 @@ function sectionsOf(body: string): string[] {
 		if (/^<!-- (?:SECTION:[A-Z0-9_]+|AC|DOD):BEGIN -->/.test(line)) inside = true;
 		else if (/^<!-- (?:SECTION:[A-Z0-9_]+|AC|DOD):END -->/.test(line)) inside = false;
 		else if (!inside) {
-			const heading = /^## (.+?)\s*$/.exec(line);
-			if (heading?.[1] !== undefined) found.push(heading[1]);
+			const rest = line.startsWith("## ") ? line.slice(3) : "";
+			// Its text to the last character that isn't a blank; one of blanks alone keeps its first.
+			const heading = rest.trimEnd() || rest.slice(0, 1);
+			if (heading !== "" && !/[\r\u2028\u2029]/.test(heading)) found.push(heading);
 		}
 	}
 	return found;

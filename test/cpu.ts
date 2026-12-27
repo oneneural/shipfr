@@ -12,18 +12,3 @@ export function cpuOf(work: () => unknown, runs = 3): number {
 	}
 	return least;
 }
-
-/**
- * How many times longer `work` takes for a text eight times as long: about 8 when it is in proportion, 64 when it
- * grows with the square. The first size counts as at least 1 ms, so a very quick read can't fail on the clock's steps.
- */
-export function growthOf(work: (size: number) => unknown, size: number): number {
-	const one = Math.max(
-		1,
-		cpuOf(() => work(size)),
-	);
-	return cpuOf(() => work(size * 8), 2) / one;
-}
-
-/** The most `growthOf` a read in proportion to its size may show: between 8 and 64, with room for a loaded machine. */
-export const LINEAR_GROWTH = 24;

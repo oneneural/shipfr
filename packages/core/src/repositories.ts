@@ -46,7 +46,7 @@ export function readRepositories(value: unknown, line: number | undefined): Repo
 		warn("`repositories` is not a list of repositories, so nothing is bound.");
 		return { items: [], diagnostics };
 	}
-	const items: RepositoryItem[] = [];
+	const items = new Map<string, RepositoryItem>();
 	value.forEach((raw: unknown, index) => {
 		const name = `Repository ${index + 1} of \`repositories\``;
 		if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
@@ -68,13 +68,13 @@ export function readRepositories(value: unknown, line: number | undefined): Repo
 				...at,
 			});
 		}
-		if (items.some((other) => other.key === item.key)) {
+		if (items.has(item.key)) {
 			warn(`${name} uses the key \`${item.key}\` of an earlier repository, so it is skipped.`);
 			return;
 		}
-		items.push(item);
+		items.set(item.key, item);
 	});
-	return { items, diagnostics };
+	return { items: [...items.values()], diagnostics };
 }
 
 function readItem(entries: Readonly<Record<string, unknown>>): RepositoryItem | string {
