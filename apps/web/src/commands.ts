@@ -132,20 +132,20 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
 	},
 	{
 		id: "list.down",
-		title: "Next issue",
+		title: "Next in the list",
 		group: "list",
 		keys: [[["J"]], [["ArrowDown"]]],
 		repeats: true,
 	},
 	{
 		id: "list.up",
-		title: "Previous issue",
+		title: "Previous in the list",
 		group: "list",
 		keys: [[["K"]], [["ArrowUp"]]],
 		repeats: true,
 	},
-	{ id: "list.first", title: "First issue", group: "list", keys: [[["Home"]]] },
-	{ id: "list.last", title: "Last issue", group: "list", keys: [[["End"]]] },
+	{ id: "list.first", title: "First in the list", group: "list", keys: [[["Home"]]] },
+	{ id: "list.last", title: "Last in the list", group: "list", keys: [[["End"]]] },
 	{
 		id: "board.left",
 		title: "Column to the left (board)",
@@ -160,7 +160,7 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
 		keys: [[["L"]], [["ArrowRight"]]],
 		repeats: true,
 	},
-	{ id: "list.open", title: "Open the selected issue", group: "list", keys: [[["Enter"]]] },
+	{ id: "list.open", title: "Open the selected one", group: "list", keys: [[["Enter"]]] },
 	{
 		id: "list.close",
 		title: "Close the open issue, or clear the selection",

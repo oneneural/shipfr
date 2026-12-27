@@ -605,7 +605,9 @@ function buildShipfr(ports: Ports): Shipfr {
 			}),
 		listIssues: ({ scope, ...ask }) =>
 			guard(() =>
-				inProject(scope, "read", (project) => listIssues(reader.content, claims, project, ask)),
+				inProject(scope, "read", (project) =>
+					listIssues(reader.content, claims, project, ask, ports.registry),
+				),
 			),
 		// The other issues through the lookup (SHIP-300.3): the search index's rows stand in for unchanged files, and
 		// the rows of files read here are brought up to date; never a project file or the runtime store.

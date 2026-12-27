@@ -35,6 +35,7 @@ import { ViewHeader } from "../components/view-header.tsx";
 import { fullTime, relativeTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useDelayed, useNow } from "../lib/hooks.ts";
+import { HOLDS_SELECTED, type RowProps, useListKeys } from "../list-keys.ts";
 import { projectName, projectRef } from "../state.ts";
 import { useAcrossProjects } from "../workspace-reads.ts";
 
@@ -69,6 +70,7 @@ export function ActivityView({
 		for (const { project: each, list } of across.lists) map.set(each.uid, list.states);
 		return map;
 	}, [across.lists]);
+	const byUid = useMemo(() => new Map(projects?.map((each) => [each.uid, each])), [projects]);
 	const names = useMemo(
 		() =>
 			[...new Set([...namesIn(entries), ...(profiles ?? []).map((profile) => profile.name)])].sort(
@@ -76,6 +78,13 @@ export function ActivityView({
 			),
 		[entries, profiles],
 	);
+	const list = useListKeys({
+		page: `activity ${project?.uid ?? ""}`,
+		keys: entries
+			.filter((entry) => opens(entry, byUid.get(entry.project.uid) ?? null, project === null))
+			.map((entry) => entry.cursor),
+		shownBy: JSON.stringify([params.who, params.kind]),
+	});
 	if (projects === undefined) return null;
 	const first = query.data?.pages[0];
 	const warnings = first?.warnings ?? [];
@@ -173,9 +182,10 @@ export function ActivityView({
 					<Days
 						entries={entries}
 						now={Math.max(now, across.now)}
-						projects={projects}
+						byUid={byUid}
 						showProject={project === null}
 						statesBy={statesBy}
+						rowOf={list.row}
 					/>
 				)}
 				{query.hasNextPage ? (
@@ -325,17 +335,18 @@ function Filters({
 function Days({
 	entries,
 	now,
-	projects,
+	byUid,
 	showProject,
 	statesBy,
+	rowOf,
 }: {
 	entries: readonly ActivityEntry[];
 	now: number;
-	projects: readonly ProjectListItem[];
+	byUid: ReadonlyMap<string, ProjectListItem>;
 	showProject: boolean;
 	statesBy: ReadonlyMap<string, readonly WorkflowState[]>;
+	rowOf: (cursor: string) => RowProps;
 }): ReactElement {
-	const byUid = new Map(projects.map((each) => [each.uid, each]));
 	return (
 		<div className="mt-2">
 			{byDay(entries, now).map(({ day, label, entries: those }) => (
@@ -343,7 +354,7 @@ function Days({
 					<h2 className="font-medium text-muted-foreground text-xs" data-activity-day="">
 						{label}
 					</h2>
-					<ul className="mt-1 border-t text-sm">
+					<ul className="-mx-2 mt-1 border-t text-sm">
 						{those.map((entry) => (
 							<Line
 								key={entry.cursor}
@@ -352,6 +363,7 @@ function Days({
 								project={byUid.get(entry.project.uid) ?? null}
 								showProject={showProject}
 								states={statesBy.get(entry.project.uid)}
+								keys={rowOf(entry.cursor)}
 							/>
 						))}
 					</ul>
@@ -388,12 +400,14 @@ function Line({
 	project,
 	showProject,
 	states,
+	keys,
 }: {
 	entry: ActivityEntry;
 	now: number;
 	project: ProjectListItem | null;
 	showProject: boolean;
 	states: readonly WorkflowState[] | undefined;
+	keys: RowProps;
 }): ReactElement {
 	const who = whoOf(entry);
 	const what = whatOf(entry, states);
@@ -404,7 +418,7 @@ function Line({
 		<li
 			data-activity-entry={entry.cursor}
 			data-activity-kind={entry.kind}
-			className="flex items-start gap-3 border-b py-2.5"
+			className={cn("flex items-start gap-3 border-b px-2 py-2.5", HOLDS_SELECTED)}
 		>
 			<Icon
 				className="mt-0.5 size-4 shrink-0 text-muted-foreground"
@@ -421,9 +435,9 @@ function Line({
 				{who.agent === null ? null : <span className="text-muted-foreground"> ({who.agent})</span>}{" "}
 				<span className="text-muted-foreground">{what.verb}</span>{" "}
 				{showProject && entry.issue === null && entry.document === null ? (
-					<ProjectLink project={project} entry={entry} />
+					<ProjectLink project={project} entry={entry} keys={keys} />
 				) : null}
-				<Item entry={entry} refName={ref} showProject={showProject} project={project} />
+				<Item entry={entry} refName={ref} showProject={showProject} project={project} keys={keys} />
 				{what.after === null ? null : (
 					<>
 						{" "}
@@ -461,18 +475,37 @@ function Line({
 	);
 }
 
+/** Whether an entry links to what it is about (`Item`, `ProjectLink`): one that doesn't is passed over by the keys. */
+function opens(
+	entry: ActivityEntry,
+	project: ProjectListItem | null,
+	showProject: boolean,
+): boolean {
+	if (project === null) return false;
+	if (entry.document !== null) return true;
+	if (entry.issue === null) return showProject;
+	return entry.kind !== "issue.deleted" && (entry.issue.id ?? entry.issue.uid ?? "") !== "";
+}
+
 /** The project an entry names, on the workspace page, for a project change. */
 function ProjectLink({
 	project,
 	entry,
+	keys,
 }: {
 	project: ProjectListItem | null;
 	entry: ActivityEntry;
+	keys: RowProps;
 }): ReactNode {
 	const name = project === null ? (entry.project.key ?? entry.project.uid) : projectName(project);
 	if (project === null) return <span className="font-medium">{name}</span>;
 	return (
-		<Link to="/projects/$ref/overview" params={{ ref: projectRef(project) }} className={LINK}>
+		<Link
+			to="/projects/$ref/overview"
+			params={{ ref: projectRef(project) }}
+			{...keys}
+			className={LINK}
+		>
 			{name}
 		</Link>
 	);
@@ -484,11 +517,13 @@ function Item({
 	refName,
 	showProject,
 	project,
+	keys,
 }: {
 	entry: ActivityEntry;
 	refName: string;
 	showProject: boolean;
 	project: ProjectListItem | null;
+	keys: RowProps;
 }): ReactNode {
 	const prefix = showProject ? (
 		<span className="font-mono text-muted-foreground text-xs">{entry.project.key ?? ""} </span>
@@ -505,6 +540,7 @@ function Item({
 						to="/projects/$ref/docs/$"
 						params={{ ref: refName, _splat: path }}
 						data-activity-item=""
+						{...keys}
 						className={cn(LINK, "font-mono")}
 					>
 						{path}
@@ -526,7 +562,7 @@ function Item({
 			)}
 		</>
 	);
-	if (project === null || entry.kind === "issue.deleted" || id === "") {
+	if (!opens(entry, project, showProject)) {
 		return (
 			<>
 				{prefix}
@@ -541,6 +577,7 @@ function Item({
 				to="/projects/$ref/issues/$issue"
 				params={{ ref: refName, issue: id }}
 				data-activity-item=""
+				{...keys}
 				className={LINK}
 			>
 				{label}

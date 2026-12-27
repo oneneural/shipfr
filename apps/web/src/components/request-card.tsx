@@ -28,6 +28,7 @@ import {
 import { fullTime, relativeTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useStable } from "../lib/hooks.ts";
+import { type RowProps, SELECTED_CARD } from "../list-keys.ts";
 import { useShortcuts } from "../shortcuts.ts";
 import { projectRef } from "../state.ts";
 import { everywhere, holdUnsaved, typedIn } from "../unsaved.ts";
@@ -84,6 +85,7 @@ export function RequestCard({
 	onRefused,
 	onHeld,
 	onSent,
+	keys,
 }: {
 	project: ProjectListItem;
 	request: RequestView;
@@ -104,6 +106,8 @@ export function RequestCard({
 	onHeld?: (held: boolean) => void;
 	/** Told when what was sent from here landed: the card then leaves its list. */
 	onSent?: (said: string) => void;
+	/** Its part in the inbox's keys: J and K select the card, and Enter opens its issue, nothing else. */
+	keys?: RowProps;
 }): ReactElement {
 	const queryClient = useQueryClient();
 	const [step, setStep] = useState<Step>({ kind: "idle" });
@@ -295,10 +299,15 @@ export function RequestCard({
 				data-request={request.id}
 				data-request-state={request.state}
 				data-request-kind={request.kind ?? ""}
-				ref={card}
+				ref={(element) => {
+					card.current = element;
+					keys?.ref(element);
+				}}
 				tabIndex={-1}
+				data-selected={keys?.["data-selected"]}
 				onFocus={() => {
 					focused.current = true;
+					keys?.onFocus();
 				}}
 				onBlur={() => {
 					focused.current = false;
@@ -309,6 +318,7 @@ export function RequestCard({
 					"flex flex-col gap-2 text-sm outline-none",
 					asks ? "rounded-md border border-status-progress bg-card px-4 py-3.5" : "py-3",
 					showIssue && "px-6",
+					keys !== undefined && SELECTED_CARD,
 				)}
 			>
 				<div className="flex items-start gap-3">
@@ -396,6 +406,7 @@ export function RequestCard({
 												issue: request.issue.id ?? request.issue.uid ?? "",
 											}}
 											data-request-issue=""
+											data-row-open=""
 											className="rounded-sm font-mono text-foreground/85 hover:underline focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid"
 										>
 											{project.key ?? project.name} / {request.issue.id ?? request.issue.uid}

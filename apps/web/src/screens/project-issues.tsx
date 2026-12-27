@@ -57,6 +57,7 @@ import { EmptyButtons, EmptyState } from "../components/empty-state.tsx";
 import { ImportCommands } from "../components/import-commands.tsx";
 import { IssueBoard } from "../components/issue-board.tsx";
 import {
+	DisplayChoices,
 	IssueFilterMenu,
 	IssueSortMenu,
 	type MilestoneChoice,
@@ -64,6 +65,7 @@ import {
 import { IssueList, IssueListSkeleton } from "../components/issue-list.tsx";
 import type { IssueSteps } from "../components/issue-steps.tsx";
 import { type HintSpec, KeyHints } from "../components/key-hints.tsx";
+import { MoreMenu } from "../components/more-menu.tsx";
 import { openInDefault } from "../components/open-in-button.tsx";
 import { OrderNotice } from "../components/order-notice.tsx";
 import { Problems } from "../components/problems.tsx";
@@ -72,6 +74,13 @@ import { QuickCreate } from "../components/quick-create.tsx";
 import { SavedViewActions, SaveViewButton } from "../components/saved-view-controls.tsx";
 import { Button } from "../components/ui/button.tsx";
 import { Kbd } from "../components/ui/kbd.tsx";
+import {
+	MenuItem,
+	MenuLabel,
+	MenuRadioGroup,
+	MenuRadioItem,
+	MenuSeparator,
+} from "../components/ui/menu.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
 import { cycleChoices } from "../cycles.ts";
 import {
@@ -107,6 +116,7 @@ import {
 import { cn } from "../lib/cn.ts";
 import { cookieText, cookieValue, writeCookie } from "../lib/cookies.ts";
 import { useDelayed, useNow, useStable, useWidth } from "../lib/hooks.ts";
+import { useListKeys } from "../list-keys.ts";
 import { inWorkOrder } from "../milestones.ts";
 import { useStatusMoves } from "../moving.ts";
 import { IssueDetailPanel, IssuePage } from "../open-issue.ts";
@@ -367,6 +377,8 @@ export function ProjectIssues({
 	);
 	/** The quick create row's status while it is open (C, New issue, or a group's +); null when closed. */
 	const [creating, setCreating] = useState<string | null>(null);
+	/** Whether Save view's dialog is open: its button and the "..." menu open the same one. */
+	const [savingView, setSavingView] = useState(false);
 	// An archived project is read, never written (ADR 0013).
 	const writable = project.state === "ok" && !isArchived(project) && list.data !== undefined;
 	/** The workflow's backlog states: the Backlog view's groups, and none on a workflow without a backlog. */
@@ -529,11 +541,7 @@ export function ProjectIssues({
 		if (takeCreateRequest(project.uid)) setCreating((now) => now ?? createIn);
 	}, [createAsked, project.uid, creatable, createIn]);
 
-	const rows = useRef(new Map<string, HTMLAnchorElement>());
-	const rowRef = useCallback((key: string, element: HTMLAnchorElement | null) => {
-		if (element === null) rows.current.delete(key);
-		else rows.current.set(key, element);
-	}, []);
+	const rows = useRef(new Map<string, HTMLElement>());
 	/** A row to focus as soon as it is drawn: a long list's far rows come a moment after its first (`gradual.ts`). */
 	const focusDrawn = useRef<string | null>(null);
 	const focusRow = useCallback((key: string | null) => {
@@ -917,30 +925,57 @@ export function ProjectIssues({
 		moveTo(key, to);
 		return true;
 	};
-	/** ↑ ↓ (J K), Home and End, and on the board ← → (H L): the selection moves, and focus with it. */
-	const moveKey = (event: KeyboardEvent): boolean => {
-		if (overPage()) {
-			// Over the page J and K go to the next and the previous issue; the arrows scroll. A held key is one step.
-			const by = /^j$/i.test(event.key) ? 1 : /^k$/i.test(event.key) ? -1 : null;
-			if (by === null || !pageOpen) return false;
-			if (!event.repeat && !steps.step(by)) setWalkSaid(steps.place === null ? "" : WALK_END[by]);
-			return true;
-		}
-		const key = board
-			? (boardStep(
-					columns.map((column) => column.issues.map(issueRef)),
-					selected,
-					event.key,
-				) ?? undefined)
-			: flat[
-					moveSelection(event.key, selected === null ? -1 : flat.indexOf(selected), flat.length) ??
-						-1
-				];
-		if (key === undefined) return false;
+	/** The card a key goes to on the board, from the selected one. */
+	const boardKey = (key: string): string | null =>
+		boardStep(
+			columns.map((column) => column.issues.map(issueRef)),
+			selected,
+			key,
+		);
+	/** Over the page J and K go to the next and the previous issue; the arrows scroll. A held key is one step. */
+	const pageKey = (event: KeyboardEvent): boolean => {
+		const by = /^j$/i.test(event.key) ? 1 : /^k$/i.test(event.key) ? -1 : null;
+		if (by === null || !pageOpen) return false;
+		if (!event.repeat && !steps.step(by)) setWalkSaid(steps.place === null ? "" : WALK_END[by]);
+		return true;
+	};
+	/** Selects the row a key moved to. Only the pane follows it; the full page never changes issue from the list. */
+	const selectRow = (key: string): void => {
 		setSelected(key);
-		focusRow(key);
-		// Only the pane follows the selection; the full page never changes issue from the list.
 		if (view === "pane" && open !== null && key !== open) void openIssueAt(key, true);
+	};
+	// ↑ ↓ (J K), Home, End and Enter, and on the board ← → (H L): the hook every list has (SHIP-433.3).
+	const { rowRef } = useListKeys({
+		keys: order,
+		arrows: true,
+		// A row the filter, the sort or the layout took leaves the selection where it is; one an update took, the next.
+		shownBy: `${searchText} ${board ? "board" : "list"}`,
+		before: (event) => {
+			if (!overPage()) return null;
+			return event.key !== "Enter" && pageKey(event);
+		},
+		open: (key, event) => {
+			// A focused row is a link: the browser follows it. Otherwise open the selection.
+			const onRow = event.target instanceof HTMLElement && event.target.closest("[data-issue]");
+			if (onRow || open !== null) return false;
+			void openIssueAt(key, false);
+			return true;
+		},
+		held: {
+			selected,
+			select: selectRow,
+			focus: focusRow,
+			rows,
+			follows: open === null,
+			step: board ? (event) => boardKey(event.key) : undefined,
+		},
+	});
+	const columnStep = (event: KeyboardEvent): boolean => {
+		if (!board || overPage()) return false;
+		const key = boardKey(event.key);
+		if (key === null) return false;
+		selectRow(key);
+		focusRow(key);
 		return true;
 	};
 	/** The issue S, P and A act on: the open one, else the selection, when ShipFR would write it. */
@@ -991,11 +1026,7 @@ export function ProjectIssues({
 		const step =
 			event.key === "ArrowDown" || event.key.toLowerCase() === "j" ? "ArrowDown" : "ArrowUp";
 		const key = board
-			? (boardStep(
-					columns.map((column) => column.issues.map(issueRef)),
-					selected,
-					step,
-				) ?? undefined)
+			? (boardKey(step) ?? undefined)
 			: flat[
 					moveSelection(step, selected === null ? -1 : flat.indexOf(selected), flat.length) ?? -1
 				];
@@ -1051,20 +1082,8 @@ export function ProjectIssues({
 			setCreating((now) => now ?? createIn);
 			return true;
 		},
-		"list.open": (event) => {
-			if (overPage()) return false;
-			// A focused row is a link: the browser follows it. Otherwise open the selection.
-			const onRow = event.target instanceof HTMLElement && event.target.closest("[data-issue]");
-			if (onRow || selected === null || open !== null) return false;
-			void openIssueAt(selected, false);
-			return true;
-		},
-		"list.down": moveKey,
-		"list.up": moveKey,
-		"list.first": moveKey,
-		"list.last": moveKey,
-		"board.left": (event) => board && moveKey(event),
-		"board.right": (event) => board && moveKey(event),
+		"board.left": columnStep,
+		"board.right": columnStep,
 		"issue.status": pickKey("status"),
 		"issue.priority": pickKey("priority"),
 		"issue.assignee": pickKey("assignee"),
@@ -1191,6 +1210,28 @@ export function ProjectIssues({
 	/** The workflow has no backlog state: the Backlog view says so instead of showing an empty list (SHIP-289.6). */
 	const noBacklog = scope === "backlog" && list.data !== undefined && backlog.length === 0;
 	const hasIssues = scopeTotal !== undefined && scopeTotal > 0 && !noBacklog;
+	/** Save view shows on Issues only: Backlog, Blocked and a saved view are views already. */
+	const saveable = writable && savedView === undefined && scope === "all" && hasIssues;
+	/** Whether the page holds a saved view's own controls, whose "..." menu then holds the rest too. */
+	const managesView =
+		saved !== undefined && writable && viewRef(saved) !== null && saved.revision !== null;
+	/** What the "..." menu of a narrow header holds in place of the switch, Undo, Redo and Display. */
+	const moreItems = (
+		<>
+			{!writable || !undoShown ? null : (
+				<UndoItems
+					undo={undoText}
+					redo={redoText}
+					onRun={(direction) => undoMove(direction, false)}
+				/>
+			)}
+			{!hasIssues || scope !== "all" ? null : (
+				<LayoutChoices layout={shownAs} onChange={chooseLayout} />
+			)}
+			{!hasIssues ? null : <DisplayChoices sort={sort} onChange={setSort} writable={writable} />}
+		</>
+	);
+
 	return (
 		<StatesContext.Provider value={states}>
 			<div className="relative flex min-h-0 flex-1 flex-col">
@@ -1201,6 +1242,7 @@ export function ProjectIssues({
 					className={cn("flex min-h-0 flex-1 flex-col", pageOpen && "invisible")}
 				>
 					<ViewHeader
+						folds
 						trail={savedView === undefined ? [name] : [name, "Views"]}
 						title={
 							<span
@@ -1228,7 +1270,7 @@ export function ProjectIssues({
 									onClick={() => setCreating((now) => now ?? createIn)}
 								>
 									<Plus aria-hidden="true" strokeWidth={1.5} />
-									New issue
+									<span className="@max-[440px]/header:sr-only">New issue</span>
 									<Kbd className="@max-[640px]/header:hidden">C</Kbd>
 								</Button>
 							) : null
@@ -1256,8 +1298,14 @@ export function ProjectIssues({
 						{!hasIssues ? null : (
 							<IssueSortMenu sort={sort} onChange={setSort} writable={writable} />
 						)}
-						{!writable || savedView !== undefined || scope !== "all" || !hasIssues ? null : (
-							<SaveViewButton projectUid={project.uid} project={ref} state={viewState} />
+						{!saveable ? null : (
+							<SaveViewButton
+								projectUid={project.uid}
+								project={ref}
+								state={viewState}
+								open={savingView}
+								onOpenChange={setSavingView}
+							/>
 						)}
 						{!writable || !undoShown ? null : (
 							<UndoButtons
@@ -1276,7 +1324,21 @@ export function ProjectIssues({
 								state={viewState}
 								edited={edited}
 								onReset={resetView}
+								more={moreItems}
 							/>
+						)}
+						{managesView || (!hasIssues && !undoShown) ? null : (
+							<MoreMenu>
+								{saveable ? (
+									<>
+										<MenuItem data-more="save-view" onClick={() => setSavingView(true)}>
+											Save view
+										</MenuItem>
+										<MenuSeparator />
+									</>
+								) : null}
+								{moreItems}
+							</MoreMenu>
 						)}
 					</ViewHeader>
 					{saved === undefined || saved.diagnostics.length === 0 ? null : (
@@ -1591,6 +1653,11 @@ function ListHints({
 	return <KeyHints hints={hints} />;
 }
 
+const LAYOUTS = [
+	{ value: "list", label: "List", Icon: List },
+	{ value: "board", label: "Board", Icon: SquareKanban },
+] as const;
+
 /** Wireframe 02's List and Board switch (SHIP-289.4): two toggle buttons, the current one pressed. */
 function LayoutSwitch({
 	layout,
@@ -1599,17 +1666,13 @@ function LayoutSwitch({
 	layout: IssuesLayout;
 	onChange: (layout: IssuesLayout) => void;
 }): ReactElement {
-	const options = [
-		{ value: "list", label: "List", Icon: List },
-		{ value: "board", label: "Board", Icon: SquareKanban },
-	] as const;
 	return (
 		<fieldset
 			aria-label="Show issues as"
 			data-layout-switch=""
-			className="flex items-center rounded-sm border p-0.5"
+			className="flex items-center rounded-sm border p-0.5 @max-[560px]/header:hidden"
 		>
-			{options.map(({ value, label, Icon }) => (
+			{LAYOUTS.map(({ value, label, Icon }) => (
 				<button
 					key={value}
 					type="button"
@@ -1629,6 +1692,57 @@ function LayoutSwitch({
 				</button>
 			))}
 		</fieldset>
+	);
+}
+
+/** The same choice in the "..." menu: a radio each, so a screen reader says which one is on. */
+function LayoutChoices({
+	layout,
+	onChange,
+}: {
+	layout: IssuesLayout;
+	onChange: (layout: IssuesLayout) => void;
+}): ReactElement {
+	return (
+		<>
+			<MenuRadioGroup
+				aria-label="Show issues as"
+				value={layout}
+				onValueChange={(value: IssuesLayout) => onChange(value)}
+			>
+				<MenuLabel>Show issues as</MenuLabel>
+				{LAYOUTS.map(({ value, label, Icon }) => (
+					<MenuRadioItem key={value} value={value} data-more-layout={value}>
+						<Icon className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+						{label}
+					</MenuRadioItem>
+				))}
+			</MenuRadioGroup>
+			<MenuSeparator />
+		</>
+	);
+}
+
+/** Undo and Redo in the "..." menu, each with the move it takes. */
+function UndoItems({
+	undo,
+	redo,
+	onRun,
+}: {
+	undo: string | null;
+	redo: string | null;
+	onRun: (direction: Direction) => void;
+}): ReactElement {
+	return (
+		<>
+			<MenuItem data-more="undo" disabled={undo === null} onClick={() => onRun("undo")}>
+				{undo === null ? "Nothing to undo" : `Undo ${undo}`}
+			</MenuItem>
+			<MenuItem data-more="redo" disabled={redo === null} onClick={() => onRun("redo")}>
+				{redo === null ? "Nothing to redo" : `Redo ${redo}`}
+			</MenuItem>
+			<MenuSeparator />
+		</>
 	);
 }
 
@@ -1657,8 +1771,7 @@ function UndoButtons({
 		<fieldset
 			aria-label="Undo and redo"
 			data-undo-buttons=""
-			// First where the header's controls scroll sideways, so they are in view without scrolling to them.
-			className="flex items-center @max-[500px]/header:order-first"
+			className="flex items-center @max-[560px]/header:hidden"
 		>
 			{buttons.map(({ direction, name, what }) => {
 				const Icon = UNDO_ICON[direction];

@@ -30,6 +30,7 @@ import { PickBox } from "./pick-box.tsx";
 import { Progress } from "./progress.tsx";
 import { DropLine, dropLine, useRowDrag } from "./row-drag.tsx";
 import { StatusIcon } from "./status-icon.tsx";
+import { WaitsBadge } from "./waits-badge.tsx";
 
 /** What the list says about a file that isn't fine, beside its title. */
 const STATE_TEXT = { ok: null, read_only: "Read-only", invalid: "Invalid" } as const;
@@ -141,7 +142,7 @@ export function IssueList({
 				before += group.issues.length;
 				return (
 					<section key={id} aria-labelledby={id}>
-						<h2 id={id} className="flex h-9 items-center gap-2 px-4 pt-2 font-medium text-sm">
+						<h2 id={id} className="flex h-9 items-center gap-2 pr-4 pl-6 pt-2 font-medium text-sm">
 							<StatusIcon status={group.status} />
 							{group.label}
 							<span className="font-normal text-muted-foreground tabular-nums">
@@ -264,7 +265,7 @@ const IssueItem = memo(function IssueItem(props: IssueItemProps): ReactElement {
 					checked={picked}
 					shown={props.picking}
 					onPick={(range) => onPick(ref, range)}
-					className="top-[11px] left-[2px]"
+					className="top-[11px] left-1"
 				/>
 			)}
 			<DropLine at={line} />
@@ -372,6 +373,7 @@ function ListRow({
 							nextAction={issue.blocked_next_action}
 						/>
 					) : null}
+					<WaitsBadge waits={issue.waits_on} />
 					{claim === null ? null : <ClaimBadge claim={claim} />}
 					{progress === null ? null : (
 						<Progress checked={progress.checked} total={progress.total} label={progress.full} />
@@ -461,7 +463,7 @@ function BlockDetail({
 /** Rows in the real layout while the list loads for longer than 150 ms; no spinner. */
 export function IssueListSkeleton(): ReactElement {
 	return (
-		<div className="flex flex-col gap-px px-4 pt-10" aria-hidden="true">
+		<div className="flex flex-col gap-px pr-4 pl-6 pt-10" aria-hidden="true">
 			{["a", "b", "c", "d", "e", "f"].map((key) => (
 				<div key={key} className="flex h-9 items-center gap-3">
 					<span className="size-3.5 rounded-full bg-muted" />

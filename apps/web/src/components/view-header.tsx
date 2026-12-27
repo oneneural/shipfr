@@ -10,6 +10,10 @@ import { cn } from "../lib/cn.ts";
  * puts the controls on a second line; under 500 px that line scrolls sideways, unless it holds something that must be
  * seen (`data-header-wrap`: a changed view's Save, a refusal), and then it wraps. Key chips go under 640 px
  * (`@max-[640px]/header:`).
+ *
+ * A page whose controls fold (`folds`, SHIP-433.3) stays on one line under 560 px instead: its controls join the page's
+ * name and action, those that would not fit move into its "..." menu (`MoreMenu`), and only what must be seen (a filter
+ * that is on, a refusal) takes a line of its own (`order-last`).
  */
 export function ViewHeader({
 	trail,
@@ -17,6 +21,7 @@ export function ViewHeader({
 	heading = true,
 	note,
 	action,
+	folds = false,
 	children,
 }: {
 	/** What the page is in, outermost first: names, or links to them. */
@@ -26,6 +31,8 @@ export function ViewHeader({
 	heading?: boolean;
 	note?: ReactNode;
 	action?: ReactNode;
+	/** Under 560 px the controls share the first line; the page hides those its "..." menu then holds. */
+	folds?: boolean;
 	children?: ReactNode;
 }): ReactElement {
 	const controls = children !== undefined && children !== null;
@@ -40,6 +47,7 @@ export function ViewHeader({
 						!controls && "flex-1",
 						both && "max-w-[35%] @max-[900px]/header:max-w-none @max-[900px]/header:flex-1",
 						!both && "max-w-full",
+						folds && "@max-[560px]/header:flex-1",
 					)}
 				>
 					<ol className="flex min-w-0 items-baseline gap-1.5 text-muted-foreground text-sm">
@@ -82,8 +90,10 @@ export function ViewHeader({
 							both &&
 								"flex-1 @max-[900px]/header:order-last @max-[900px]/header:w-full @max-[900px]/header:flex-none",
 							// Room for a focus ring inside what scrolls.
-							"@max-[500px]/header:-m-1 @max-[500px]/header:max-w-[calc(100%+0.5rem)] @max-[500px]/header:flex-nowrap @max-[500px]/header:overflow-x-auto @max-[500px]/header:overscroll-x-none @max-[500px]/header:p-1 @max-[500px]/header:[scrollbar-width:none] @max-[500px]/header:*:shrink-0",
-							"@max-[500px]/header:has-data-header-wrap:flex-wrap",
+							folds
+								? "@max-[560px]/header:contents"
+								: "@max-[500px]/header:-m-1 @max-[500px]/header:max-w-[calc(100%+0.5rem)] @max-[500px]/header:flex-nowrap @max-[500px]/header:overflow-x-auto @max-[500px]/header:overscroll-x-none @max-[500px]/header:p-1 @max-[500px]/header:[scrollbar-width:none] @max-[500px]/header:*:shrink-0",
+							!folds && "@max-[500px]/header:has-data-header-wrap:flex-wrap",
 						)}
 					>
 						{children}

@@ -19,6 +19,7 @@ import {
 	Info,
 	Layers,
 	ListTodo,
+	type LucideIcon,
 	OctagonAlert,
 	PanelLeftClose,
 	PanelLeftOpen,
@@ -29,7 +30,15 @@ import {
 	Settings,
 	UserRound,
 } from "lucide-react";
-import { type ReactElement, type ReactNode, useMemo } from "react";
+import {
+	type MouseEvent,
+	type ReactElement,
+	type ReactNode,
+	type RefObject,
+	useEffect,
+	useMemo,
+	useRef,
+} from "react";
 import { cyclesQuery, issuesQuery, projectsQuery, releasesQuery } from "../api.ts";
 import {
 	ACTIVITY_HREF,
@@ -87,6 +96,7 @@ export function Sidebar({
 }): ReactElement {
 	useGoKeys(current);
 	const collapsed = useSidebarCollapsed();
+	const scrolls = useOwnScroll();
 	useShortcuts({
 		"sidebar.toggle": () => {
 			toggleSidebar();
@@ -161,11 +171,17 @@ export function Sidebar({
 			</div>
 			<div className="mx-3 mt-2 border-t rail:mx-2" />
 			<ProjectsHeading />
-			<ul className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-2 pb-2 rail:pt-2">
+			<ul
+				ref={scrolls}
+				data-sidebar-scroll=""
+				className="flex min-h-0 flex-1 flex-col gap-px overflow-y-auto px-2 pb-2 rail:pt-2"
+			>
 				{(projects ?? []).map((project) => (
 					<li key={project.uid}>
 						<ProjectLink project={project} current={project.uid === current?.uid} />
-						{project.uid === current?.uid ? <ProjectViews project={project} /> : null}
+						{project.uid === current?.uid ? (
+							<ProjectViews project={project} collapsed={collapsed} />
+						) : null}
 					</li>
 				))}
 				{archived === 0 ? null : (
@@ -322,14 +338,27 @@ function ProjectLink({
 			title={locationText(project)}
 			data-location={project.location}
 			className={cn(
-				"group flex h-8 items-center gap-2 rounded-sm px-2 text-sm transition-colors duration-100 ease-out rail:justify-center",
-				// Its view under it has the bar; the rail shows no views, so there the project has it.
+				"group flex h-8 items-center gap-2 rounded-sm px-2 text-sm transition-colors duration-100 ease-out rail:justify-center rail:px-0.5",
+				// Its page under it has the bar.
 				current
-					? "bg-muted font-medium text-foreground rail:item-highlight"
+					? "bg-muted font-medium text-foreground"
 					: "text-foreground/85 hover:bg-muted/70 hover:text-foreground",
 			)}
 		>
-			<LocationIcon location={project.location} current={current} />
+			{project.key === null ? null : (
+				<span
+					data-rail-key=""
+					aria-hidden="true"
+					className="hidden max-w-full truncate font-mono text-[11px] rail:inline"
+				>
+					{project.key}
+				</span>
+			)}
+			<LocationIcon
+				location={project.location}
+				current={current}
+				className={project.key === null ? undefined : "rail:hidden"}
+			/>
 			<span className="min-w-0 flex-1 truncate rail:sr-only">
 				{projectName(project)}
 				<span className="sr-only">, {LOCATION_LABEL[project.location].toLowerCase()}</span>
@@ -363,19 +392,26 @@ function ProjectLink({
 
 /**
  * Where a project lives (ADR 0016): a house for a folder of the ShipFR home, a folder for one of its own; open and in
- * the accent colour for the current project. The words are in the row's tooltip and for screen readers.
+ * the accent colour for the current project. The words are in the row's tooltip and for screen readers. The rail shows the
+ * project's key in its place.
  */
 function LocationIcon({
 	location,
 	current,
+	className,
 }: {
 	location: ProjectListItem["location"];
 	current: boolean;
+	className?: string | undefined;
 }): ReactElement {
 	const Icon = location === "home" ? House : current ? FolderOpen : Folder;
 	return (
 		<Icon
-			className={cn("size-4 shrink-0", current ? "text-primary" : "text-muted-foreground")}
+			className={cn(
+				"size-4 shrink-0",
+				current ? "text-primary" : "text-muted-foreground",
+				className,
+			)}
 			strokeWidth={1.5}
 			aria-hidden="true"
 		/>
@@ -414,14 +450,97 @@ export function projectViewOf(pathname: string): ProjectView | null {
 }
 
 const VIEW_LINK =
-	"flex h-8 items-center gap-2 rounded-sm px-2 text-sm transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground";
+	"flex h-8 items-center gap-2 rounded-sm px-2 text-sm transition-colors duration-100 ease-out hover:bg-muted/70 hover:text-foreground rail:justify-center";
+
+/** One page of a project, as the sidebar links to it. */
+interface PageEntry {
+	readonly view: ProjectView;
+	readonly to: string;
+	readonly label: string;
+	/** Its name in the tooltip, when it says more than the label. */
+	readonly name?: string;
+	readonly id: string;
+	readonly icon: LucideIcon;
+}
+
+/** A project's pages, in the sidebar's order (wireframes 01 and 04). Cycles and Releases show once there is one. */
+const PAGES: readonly PageEntry[] = [
+	{
+		view: "overview",
+		to: "/projects/$ref/overview",
+		label: "Overview",
+		id: "go.overview",
+		icon: Info,
+	},
+	{ view: "issues", to: "/projects/$ref", label: "Issues", id: "go.issues", icon: ListTodo },
+	{
+		view: "backlog",
+		to: "/projects/$ref/backlog",
+		label: "Backlog",
+		id: "go.backlog",
+		icon: CircleDashed,
+	},
+	{
+		view: "blocked",
+		to: "/projects/$ref/blocked",
+		label: "Blocked",
+		name: "Blocked issues",
+		id: "go.blocked",
+		icon: OctagonAlert,
+	},
+	{
+		view: "milestones",
+		to: "/projects/$ref/milestones",
+		label: "Milestones",
+		id: "go.milestones",
+		icon: Flag,
+	},
+	{ view: "epics", to: "/projects/$ref/epics", label: "Epics", id: "go.epics", icon: Layers },
+	{
+		view: "cycles",
+		to: "/projects/$ref/cycles",
+		label: "Cycles",
+		id: "go.cycles",
+		icon: CalendarRange,
+	},
+	{
+		view: "releases",
+		to: "/projects/$ref/releases",
+		label: "Releases",
+		id: "go.releases",
+		icon: Rocket,
+	},
+	{
+		view: "changelog",
+		to: "/projects/$ref/changelog",
+		label: "Changelog",
+		id: "go.changelog",
+		icon: ScrollText,
+	},
+	{ view: "docs", to: "/projects/$ref/docs", label: "Docs", id: "go.docs", icon: FileText },
+	{ view: "agents", to: "/projects/$ref/agents", label: "Agents", id: "go.agents", icon: Bot },
+	{
+		view: "activity",
+		to: "/projects/$ref/activity",
+		label: "Activity",
+		id: "go.activity",
+		icon: History,
+	},
+];
 
 /**
- * The current project's views, nested under it as in wireframes 01 and 04: Overview, Issues, Backlog, Blocked,
- * Milestones, Epics (ADR 0031), Cycles once the project has one (ADR 0031: they are optional), Releases once it has one, Changelog, Docs, Agents (SHIP-314.1), then Activity (SHIP-314.3). Issues, Backlog and Blocked show how many issues each holds (SHIP-289.6), from the same issue
- * list the project's page reads; Backlog has none when the workflow has no backlog state.
+ * The current project's pages, nested under it, then its saved views (ADR 0031), so a page keeps its place however many
+ * views there are. Issues, Backlog and Blocked show how many issues each holds (SHIP-289.6), from the issue list the
+ * project's page reads; Backlog has none when the workflow has no backlog state. In the rail each page is its icon, with
+ * its name in a tooltip and for screen readers; a saved view shows there only while it is open.
  */
-function ProjectViews({ project }: { project: ProjectListItem }): ReactElement {
+function ProjectViews({
+	project,
+	collapsed,
+}: {
+	project: ProjectListItem;
+	collapsed: boolean;
+}): ReactElement {
 	const view = useRouterState({ select: (state) => projectViewOf(state.location.pathname) });
 	/** The saved view in view, as its URL names it, any case; null on any other page. */
 	const savedShown = useRouterState({
@@ -440,240 +559,186 @@ function ProjectViews({ project }: { project: ProjectListItem }): ReactElement {
 			list.data === undefined ? null : scopeCounts(list.data.issues, viewStates(list.data.states)),
 		[list.data],
 	);
-	const style = (active: boolean): string =>
-		cn(VIEW_LINK, active ? "item-highlight font-medium text-foreground" : "text-foreground/85");
+	const pages = PAGES.filter(
+		(page) =>
+			page.view === view ||
+			((page.view !== "cycles" || hasCycles) && (page.view !== "releases" || hasReleases)),
+	);
+	const countOf = (page: ProjectView): number | undefined =>
+		page === "issues"
+			? counts?.all
+			: page === "backlog"
+				? (counts?.backlog ?? undefined)
+				: page === "blocked"
+					? counts?.blocked
+					: undefined;
 	return (
-		<ul className="mt-px flex flex-col gap-px pl-5 rail:hidden">
-			<li>
-				<Link
-					to="/projects/$ref/overview"
-					params={{ ref }}
-					data-view="overview"
-					aria-current={view === "overview" ? "page" : undefined}
-					aria-keyshortcuts={ariaKeys("go.overview")}
-					title={titled("Overview", "go.overview")}
-					className={style(view === "overview")}
-				>
-					<Info className="size-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
-					Overview
-				</Link>
-			</li>
-			<li>
-				<Link
-					to="/projects/$ref"
-					params={{ ref }}
-					// Issues, Backlog and Blocked come back with their filters, selection and scroll (SHIP-337.12).
-					onClick={recoverOnClick(router, project, "")}
-					activeOptions={{ exact: false }}
-					aria-current={view === "issues" ? "page" : undefined}
-					aria-keyshortcuts={ariaKeys("go.issues")}
-					title={titled("Issues", "go.issues")}
-					className={style(view === "issues")}
-				>
-					<ListTodo className="size-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
-					<span className="flex-1">Issues</span>
-					<ViewCount n={counts?.all} />
-				</Link>
-			</li>
-			<li>
-				<Link
-					to="/projects/$ref/backlog"
-					params={{ ref }}
-					onClick={recoverOnClick(router, project, "backlog")}
-					data-view="backlog"
-					aria-current={view === "backlog" ? "page" : undefined}
-					aria-keyshortcuts={ariaKeys("go.backlog")}
-					title={titled("Backlog", "go.backlog")}
-					className={style(view === "backlog")}
-				>
-					<CircleDashed
-						className="size-4 text-muted-foreground"
-						strokeWidth={1.5}
-						aria-hidden="true"
-					/>
-					<span className="flex-1">Backlog</span>
-					<ViewCount n={counts?.backlog ?? undefined} />
-				</Link>
-			</li>
-			<li>
-				<Link
-					to="/projects/$ref/blocked"
-					params={{ ref }}
-					onClick={recoverOnClick(router, project, "blocked")}
-					data-view="blocked"
-					aria-current={view === "blocked" ? "page" : undefined}
-					aria-keyshortcuts={ariaKeys("go.blocked")}
-					title={titled("Blocked issues", "go.blocked")}
-					className={style(view === "blocked")}
-				>
-					<OctagonAlert
-						className="size-4 text-muted-foreground"
-						strokeWidth={1.5}
-						aria-hidden="true"
-					/>
-					<span className="flex-1">Blocked</span>
-					<ViewCount n={counts?.blocked} />
-				</Link>
-			</li>
-			{savedViews.flatMap((saved) => {
+		<ul data-project-pages="" className="mt-px flex flex-col gap-px pl-5 rail:pl-0">
+			{pages.map((page, place) => {
+				// Issues, Backlog and Blocked come back with their filters, selection and scroll (SHIP-337.12).
+				const back = listOfView(page.view);
+				return (
+					<li key={page.view}>
+						<EntryLink
+							to={page.to}
+							params={{ ref }}
+							current={page.view === view}
+							place={place}
+							collapsed={collapsed}
+							tooltip={titled(page.name ?? page.label, page.id)}
+							icon={page.icon}
+							label={page.label}
+							data-view={page.view}
+							aria-keyshortcuts={ariaKeys(page.id)}
+							{...(back === null ? {} : { onClick: recoverOnClick(router, project, back) })}
+						>
+							<ViewCount n={countOf(page.view)} />
+						</EntryLink>
+					</li>
+				);
+			})}
+			{savedViews.flatMap((saved, i) => {
 				const viewKey = viewRef(saved);
 				if (viewKey === null) return [];
 				const here =
 					savedShown !== null &&
 					(savedShown === saved.id?.toLowerCase() || savedShown === saved.uid?.toLowerCase());
 				return [
-					<li key={saved.uid ?? viewKey}>
-						<Link
+					<li key={saved.uid ?? viewKey} className={here ? undefined : "rail:hidden"}>
+						<EntryLink
 							to={VIEW_LIST}
 							params={{ ref, view: viewKey }}
+							current={here}
+							place={pages.length + i}
+							collapsed={collapsed}
+							tooltip={`Saved view: ${viewName(saved)}`}
+							icon={Bookmark}
+							label={viewName(saved)}
 							data-saved-view={viewKey}
-							aria-current={here ? "page" : undefined}
-							title={`Saved view: ${viewName(saved)}`}
-							className={style(here)}
-						>
-							<Bookmark
-								className="size-4 shrink-0 text-muted-foreground"
-								strokeWidth={1.5}
-								aria-hidden="true"
-							/>
-							<span className="min-w-0 flex-1 truncate">{viewName(saved)}</span>
-						</Link>
+						/>
 					</li>,
 				];
 			})}
-			<li>
-				<Link
-					to="/projects/$ref/milestones"
-					params={{ ref }}
-					data-view="milestones"
-					aria-current={view === "milestones" ? "page" : undefined}
-					aria-keyshortcuts={ariaKeys("go.milestones")}
-					title={titled("Milestones", "go.milestones")}
-					className={style(view === "milestones")}
-				>
-					<Flag className="size-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
-					Milestones
-				</Link>
-			</li>
-			<li>
-				<Link
-					to="/projects/$ref/epics"
-					params={{ ref }}
-					data-view="epics"
-					aria-current={view === "epics" ? "page" : undefined}
-					aria-keyshortcuts={ariaKeys("go.epics")}
-					title={titled("Epics", "go.epics")}
-					className={style(view === "epics")}
-				>
-					<Layers className="size-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
-					Epics
-				</Link>
-			</li>
-			{hasCycles || view === "cycles" ? (
-				<li>
-					<Link
-						to="/projects/$ref/cycles"
-						params={{ ref }}
-						data-view="cycles"
-						aria-current={view === "cycles" ? "page" : undefined}
-						aria-keyshortcuts={ariaKeys("go.cycles")}
-						title={titled("Cycles", "go.cycles")}
-						className={style(view === "cycles")}
-					>
-						<CalendarRange
-							className="size-4 text-muted-foreground"
-							strokeWidth={1.5}
-							aria-hidden="true"
-						/>
-						Cycles
-					</Link>
-				</li>
-			) : null}
-			{hasReleases || view === "releases" ? (
-				<li>
-					<Link
-						to="/projects/$ref/releases"
-						params={{ ref }}
-						data-view="releases"
-						aria-current={view === "releases" ? "page" : undefined}
-						aria-keyshortcuts={ariaKeys("go.releases")}
-						title={titled("Releases", "go.releases")}
-						className={style(view === "releases")}
-					>
-						<Rocket className="size-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
-						Releases
-					</Link>
-				</li>
-			) : null}
-			<li>
-				<Link
-					to="/projects/$ref/changelog"
-					params={{ ref }}
-					data-view="changelog"
-					aria-current={view === "changelog" ? "page" : undefined}
-					aria-keyshortcuts={ariaKeys("go.changelog")}
-					title={titled("Changelog", "go.changelog")}
-					className={style(view === "changelog")}
-				>
-					<ScrollText
-						className="size-4 text-muted-foreground"
-						strokeWidth={1.5}
-						aria-hidden="true"
-					/>
-					Changelog
-				</Link>
-			</li>
-			<li>
-				<Link
-					to="/projects/$ref/docs"
-					params={{ ref }}
-					data-view="docs"
-					aria-current={view === "docs" ? "page" : undefined}
-					aria-keyshortcuts={ariaKeys("go.docs")}
-					title={titled("Docs", "go.docs")}
-					className={style(view === "docs")}
-				>
-					<FileText className="size-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
-					Docs
-				</Link>
-			</li>
-			<li>
-				<Link
-					to="/projects/$ref/agents"
-					params={{ ref }}
-					data-view="agents"
-					aria-current={view === "agents" ? "page" : undefined}
-					aria-keyshortcuts={ariaKeys("go.agents")}
-					title={titled("Agents", "go.agents")}
-					className={style(view === "agents")}
-				>
-					<Bot className="size-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
-					Agents
-				</Link>
-			</li>
-			<li>
-				<Link
-					to="/projects/$ref/activity"
-					params={{ ref }}
-					data-view="activity"
-					aria-current={view === "activity" ? "page" : undefined}
-					aria-keyshortcuts={ariaKeys("go.activity")}
-					title={titled("Activity", "go.activity")}
-					className={style(view === "activity")}
-				>
-					<History className="size-4 text-muted-foreground" strokeWidth={1.5} aria-hidden="true" />
-					Activity
-				</Link>
-			</li>
 		</ul>
 	);
+}
+
+/** A project's page or saved view: its icon and name, the icon alone in the rail, with a tooltip either way. */
+function EntryLink({
+	to,
+	params,
+	current,
+	place,
+	collapsed,
+	tooltip,
+	icon: Icon,
+	label,
+	children,
+	...rest
+}: {
+	to: string;
+	params: Readonly<Record<string, string>>;
+	current: boolean;
+	/** Its index among the entries: an entry added above it moves it. */
+	place: number;
+	collapsed: boolean;
+	tooltip: string;
+	icon: LucideIcon;
+	label: string;
+	children?: ReactNode;
+	onClick?: (event: MouseEvent<HTMLAnchorElement>) => void;
+	"data-view"?: string;
+	"data-saved-view"?: string;
+	"aria-keyshortcuts"?: string | undefined;
+}): ReactElement {
+	const link = useRef<HTMLAnchorElement>(null);
+	useCurrentInView(link, current, `${place} ${collapsed}`);
+	return (
+		<Tooltip content={tooltip}>
+			<Link
+				ref={link}
+				to={to}
+				params={params}
+				// Else the router calls Issues current on every page under its address.
+				activeOptions={{ exact: true }}
+				aria-current={current ? "page" : undefined}
+				className={cn(
+					VIEW_LINK,
+					current ? "item-highlight font-medium text-foreground" : "text-foreground/85",
+				)}
+				{...rest}
+			>
+				<Icon
+					className="size-4 shrink-0 text-muted-foreground"
+					strokeWidth={1.5}
+					aria-hidden="true"
+				/>
+				<span className="min-w-0 flex-1 truncate rail:sr-only">{label}</span>
+				{children}
+			</Link>
+		</Tooltip>
+	);
+}
+
+/** Where the projects list was left when the current entry was last brought into view, in px. */
+let leftAt = 0;
+/** Where the projects list stands, as the person or `useCurrentInView` left it, in px. */
+let stands = 0;
+
+/**
+ * Keeps the projects list where it stands when a page opens: the router puts every list back where it was for that page,
+ * which is right for the page's own lists and wrong for the sidebar, the same on all of them.
+ */
+function useOwnScroll(): RefObject<HTMLUListElement | null> {
+	const router = useRouter();
+	const scrolls = useRef<HTMLUListElement>(null);
+	useEffect(() => {
+		const list = scrolls.current;
+		if (list === null) return;
+		const keep = (): void => {
+			stands = list.scrollTop;
+		};
+		list.addEventListener("scroll", keep, { passive: true });
+		// After the router's own listener, which was there first.
+		const stop = router.subscribe("onRendered", () => {
+			list.scrollTop = stands;
+		});
+		return () => {
+			list.removeEventListener("scroll", keep);
+			stop();
+		};
+	}, [router]);
+	return scrolls;
+}
+
+/**
+ * Brings the current entry into view when it becomes the current one and stands outside the projects list's box, and
+ * again when what is above it moved it (`moved`), unless the person scrolled the list since. It never scrolls at any
+ * other time, so a list the person scrolls stays where they put it.
+ */
+function useCurrentInView(
+	link: RefObject<HTMLAnchorElement | null>,
+	current: boolean,
+	moved: string,
+): void {
+	const before = useRef<string | null>(null);
+	useEffect(() => {
+		const was = before.current;
+		before.current = current ? moved : null;
+		const list = link.current?.closest<HTMLElement>("[data-sidebar-scroll]");
+		if (!current || list === null || list === undefined || was === moved) return;
+		if (was !== null && list.scrollTop !== leftAt) return;
+		link.current?.scrollIntoView({ block: "nearest" });
+		leftAt = list.scrollTop;
+		stands = leftAt;
+	}, [link, current, moved]);
 }
 
 /** A view's issue count in the sidebar, once the list is read; nothing when there is none to give. */
 function ViewCount({ n }: { n: number | undefined }): ReactElement | null {
 	if (n === undefined) return null;
 	return (
-		<span data-view-count="" className="text-muted-foreground text-xs tabular-nums">
+		<span data-view-count="" className="text-muted-foreground text-xs tabular-nums rail:hidden">
 			{n}
 		</span>
 	);
@@ -787,7 +852,6 @@ function SearchLink({ current }: { current: ProjectListItem | undefined }): Reac
 	);
 }
 
-/** Home or My work (SHIP-299.4), as wireframe 06's Inbox and My work: a workspace-wide view, with its G chord. */
 /**
  * The inbox (SHIP-333.3), with how many requests wait across the projects: their reads are under each project's key,
  * so a request asked or answered anywhere moves the count.
@@ -814,6 +878,7 @@ function InboxLink(): ReactElement {
 	);
 }
 
+/** Home or My work (SHIP-299.4), as wireframe 06's Inbox and My work: a workspace-wide view, with its G chord. */
 function WorkspaceLink({
 	to,
 	id,

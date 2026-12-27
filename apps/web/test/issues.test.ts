@@ -1,5 +1,6 @@
 import {
 	type ClaimView,
+	type IssueList,
 	type IssueListItem,
 	type IssueStatus,
 	type LiveClaimList,
@@ -36,6 +37,8 @@ import {
 	toggleValue,
 	valueCounts,
 	visibleLabels,
+	waitingOnProject,
+	waitsText,
 } from "../src/issues.ts";
 
 function issue(
@@ -461,6 +464,54 @@ describe("moveSelection", () => {
 		expect(moveSelection("Enter", 0, 3)).toBeNull();
 		expect(moveSelection("x", 0, 3)).toBeNull();
 		expect(moveSelection("ArrowDown", -1, 0)).toBeNull();
+	});
+});
+
+describe("what a row waits on (SHIP-433.3)", () => {
+	const wait = (id: string | null, project_uid?: string) => ({
+		uid: `u-${id}`,
+		id,
+		...(project_uid === undefined ? {} : { project_uid }),
+	});
+
+	it("names one issue, counts several, and lists every ID for the title", () => {
+		expect(waitsText([wait("ATL-2")])).toStrictEqual({
+			text: "Waits on ATL-2",
+			all: "Waits on ATL-2",
+		});
+		expect(waitsText([wait("ATL-2"), wait("WEB-7", "p-2"), wait(null, "p-3")])).toStrictEqual({
+			text: "Waits on 3 issues",
+			all: "Waits on ATL-2, WEB-7, 1 issue not found here",
+		});
+		expect(waitsText([wait(null)])).toStrictEqual({
+			text: "Waits on 1 issue",
+			all: "Waits on 1 issue not found here",
+		});
+	});
+
+	it("says nothing with none open, or from an older service that has no such field", () => {
+		expect(waitsText([])).toBeNull();
+		expect(waitsText(undefined)).toBeNull();
+	});
+
+	it("reads another project's list again when an issue it names may have changed", () => {
+		const event = (kind: string): ServiceEvent =>
+			({ type: "change", kind, project: { uid: "p-2", key: "WEB", path: "/w" } }) as ServiceEvent;
+		const list = (...waits: ReturnType<typeof wait>[]) =>
+			({ issues: [{ waits_on: waits }, {}] }) as unknown as Pick<IssueList, "issues">;
+		const lists = [
+			["p-1", list(wait("ATL-2"), wait("WEB-7", "p-2"))],
+			["p-2", list(wait("WEB-1"))],
+			["p-3", list(wait("OLD-1", "p-9"))],
+			["p-4", undefined],
+		] as const;
+		for (const kind of ["issue.edited", "issue.deleted", "issue.renamed", "project.archived"]) {
+			expect(waitingOnProject(event(kind), lists), kind).toStrictEqual(["p-1"]);
+		}
+		for (const kind of ["issue.claim_renewed", "execution.updated", "request.created"]) {
+			expect(waitingOnProject(event(kind), lists), kind).toStrictEqual([]);
+		}
+		expect(waitingOnProject({ type: "resync" } as ServiceEvent, lists)).toStrictEqual([]);
 	});
 });
 

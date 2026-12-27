@@ -3,7 +3,7 @@ import type { Outcome, ViewSummary } from "@shipfr/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { useNavigate } from "@tanstack/react-router";
 import { Bookmark, MoreHorizontal } from "lucide-react";
-import { type ReactElement, useId, useRef, useState } from "react";
+import { type ReactElement, type ReactNode, useId, useRef, useState } from "react";
 import type { Said } from "../next-step.ts";
 import { forgetRecentView } from "../recent-views.ts";
 import {
@@ -19,6 +19,7 @@ import { beginProjectSave } from "../saves.ts";
 import { typedIn, useUnsaved } from "../unsaved.ts";
 import { VIEW_LIST } from "../view.ts";
 import { CodedText, Hint } from "./hint.tsx";
+import { MoreMenu } from "./more-menu.tsx";
 import {
 	AlertDialog,
 	AlertDialogClose,
@@ -27,7 +28,7 @@ import {
 	AlertDialogTitle,
 } from "./ui/alert-dialog.tsx";
 import { Button } from "./ui/button.tsx";
-import { Menu, MenuContent, MenuItem, MenuTrigger } from "./ui/menu.tsx";
+import { Menu, MenuContent, MenuItem, MenuSeparator, MenuTrigger } from "./ui/menu.tsx";
 
 // Saved views in the web (ADR 0031): "Save view" in the filter bar of a project's issues, and on a saved view's page
 // "Save changes" and "Save as new view" once its filter, sort or layout changed, with Rename and Remove in its menu.
@@ -166,28 +167,40 @@ function useSaveAsNew(
 	};
 }
 
-/** "Save view" in a project's filter bar: the filter, sort and layout as a new view, which then opens. */
+/**
+ * "Save view" in a project's filter bar: the filter, sort and layout as a new view, which then opens. Whether its dialog
+ * is open is the page's, which opens it from the header's "..." menu too.
+ */
 export function SaveViewButton({
 	projectUid,
 	project,
 	state,
+	open,
+	onOpenChange,
 }: {
 	projectUid: string;
 	/** The project's ref in URLs. */
 	project: string;
 	state: ViewState;
+	open: boolean;
+	onOpenChange: (open: boolean) => void;
 }): ReactElement {
-	const [open, setOpen] = useState(false);
 	const save = useSaveAsNew(projectUid, project, state);
 	return (
 		<>
-			<Button size="sm" variant="ghost" data-save-view="" onClick={() => setOpen(true)}>
+			<Button
+				size="sm"
+				variant="ghost"
+				data-save-view=""
+				className="@max-[560px]/header:hidden"
+				onClick={() => onOpenChange(true)}
+			>
 				<Bookmark aria-hidden="true" strokeWidth={1.5} />
 				Save view
 			</Button>
 			<NameDialog
 				open={open}
-				onOpenChange={setOpen}
+				onOpenChange={onOpenChange}
 				title="Save view"
 				description="The filter, sort and layout, saved in the project as a file in .shipfr/views/. Its issues stay where they are."
 				initial=""
@@ -209,6 +222,7 @@ export function SavedViewActions({
 	state,
 	edited,
 	onReset,
+	more,
 }: {
 	projectUid: string;
 	project: string;
@@ -217,6 +231,8 @@ export function SavedViewActions({
 	edited: boolean;
 	/** Back to the view as saved. */
 	onReset: () => void;
+	/** What the "..." menu of a narrow header holds before the view's own items. */
+	more: ReactNode;
 }): ReactElement | null {
 	const navigate = useNavigate();
 	const queryClient = useQueryClient();
@@ -308,6 +324,17 @@ export function SavedViewActions({
 		await reread();
 	};
 
+	const own = (
+		<>
+			<MenuItem data-view-rename="" disabled={!view.valid} onClick={() => setRenaming(true)}>
+				Rename view
+			</MenuItem>
+			<MenuItem data-view-remove="" onClick={() => setRemoving(true)}>
+				Remove view
+			</MenuItem>
+		</>
+	);
+
 	return (
 		<>
 			{edited && view.valid ? (
@@ -316,21 +343,37 @@ export function SavedViewActions({
 						size="sm"
 						data-header-wrap=""
 						data-view-save-changes=""
+						className="@max-[560px]/header:hidden"
 						disabled={saving}
 						onClick={() => void saveChanges()}
 					>
 						{saving ? "Saving…" : "Save changes"}
 					</Button>
-					<Button size="sm" variant="outline" data-view-save-new="" onClick={() => setAsNew(true)}>
+					<Button
+						size="sm"
+						variant="outline"
+						data-view-save-new=""
+						className="@max-[560px]/header:hidden"
+						onClick={() => setAsNew(true)}
+					>
 						Save as new view
 					</Button>
-					<Button size="sm" variant="ghost" data-view-reset="" onClick={onReset}>
+					<Button
+						size="sm"
+						variant="ghost"
+						data-view-reset=""
+						className="@max-[560px]/header:hidden"
+						onClick={onReset}
+					>
 						Reset
 					</Button>
 				</>
 			) : null}
 			{refusal === null ? null : (
-				<div data-header-wrap="" className="flex basis-full items-center gap-2">
+				<div
+					data-header-wrap=""
+					className="flex basis-full items-center gap-2 @max-[560px]/header:order-last"
+				>
 					<ViewRefusal said={refusal} />
 					{stale ? (
 						<Button
@@ -356,20 +399,32 @@ export function SavedViewActions({
 							variant="ghost"
 							aria-label={`${name}: view options`}
 							data-view-menu=""
+							className="@max-[560px]/header:hidden"
 						/>
 					}
 				>
 					<MoreHorizontal aria-hidden="true" strokeWidth={1.5} />
 				</MenuTrigger>
-				<MenuContent align="end">
-					<MenuItem data-view-rename="" disabled={!view.valid} onClick={() => setRenaming(true)}>
-						Rename view
-					</MenuItem>
-					<MenuItem data-view-remove="" onClick={() => setRemoving(true)}>
-						Remove view
-					</MenuItem>
-				</MenuContent>
+				<MenuContent align="end">{own}</MenuContent>
 			</Menu>
+			<MoreMenu unsaved={edited && view.valid}>
+				{edited && view.valid ? (
+					<>
+						<MenuItem data-more="save-changes" disabled={saving} onClick={() => void saveChanges()}>
+							Save changes
+						</MenuItem>
+						<MenuItem data-more="save-new" onClick={() => setAsNew(true)}>
+							Save as new view
+						</MenuItem>
+						<MenuItem data-more="reset" onClick={onReset}>
+							Reset
+						</MenuItem>
+					</>
+				) : null}
+				{own}
+				<MenuSeparator />
+				{more}
+			</MoreMenu>
 			<NameDialog
 				open={asNew}
 				onOpenChange={setAsNew}

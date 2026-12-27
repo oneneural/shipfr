@@ -1,6 +1,7 @@
-import { onlineManager, useQueryClient } from "@tanstack/react-query";
+import type { IssueList } from "@shipfr/contracts";
+import { onlineManager, type QueryKey, useQueryClient } from "@tanstack/react-query";
 import { useEffect } from "react";
-import { service } from "./api.ts";
+import { issuesQuery, service } from "./api.ts";
 import { noteChange } from "./changes.ts";
 import {
 	follow,
@@ -9,7 +10,11 @@ import {
 	type ServiceConnection,
 	useConnection,
 } from "./connection.ts";
-import { invalidationsFor } from "./issues.ts";
+import { invalidationsFor, waitingOnProject } from "./issues.ts";
+
+/** Whether a query is a project's issue list (`issuesQuery`). */
+const isIssueList = (key: QueryKey): boolean =>
+	key.length === 3 && key[0] === "project" && key[2] === "issues";
 
 /**
  * Follows the service's changes while the app is open: a project change refreshes the project list, and any change
@@ -29,7 +34,19 @@ export function useLive(): ServiceConnection {
 					noteChange(event);
 					const stale = again ? "all" : invalidationsFor(event);
 					if (stale === "all") void queryClient.invalidateQueries();
-					else for (const queryKey of stale) void queryClient.invalidateQueries({ queryKey });
+					else {
+						for (const queryKey of stale) void queryClient.invalidateQueries({ queryKey });
+						// Another project's rows may wait on an issue here (`waits_on`).
+						const lists = queryClient
+							.getQueriesData<IssueList>({ predicate: ({ queryKey }) => isIssueList(queryKey) })
+							.map(([queryKey, list]) => [String(queryKey[1]), list] as const);
+						for (const uid of waitingOnProject(event, lists)) {
+							void queryClient.invalidateQueries({
+								queryKey: issuesQuery(uid).queryKey,
+								exact: true,
+							});
+						}
+					}
 				},
 			},
 			controller.signal,

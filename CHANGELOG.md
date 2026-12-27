@@ -6,6 +6,11 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 - Edit a table where it stands: click in a cell and type. Tab, Enter and the arrow keys move between cells, a button beside each row (or ⌥F10, Alt+F10) adds and deletes rows and columns, and bold, code and links work in a cell. Only the cell you change is changed in the file: ShipFR never lines a table up again.
 - A selection that ends in a table can't break it: what you delete or paste over leaves whole rows, or takes the table away, and one undo brings everything back.
+- J, K and Enter work in every list of the web app: the inbox, agents, activity, milestones, epics, cycles, releases, docs and the overview too. When a change elsewhere takes the selected row away, the next one is selected. In the inbox, Enter opens the issue and never answers for you.
+- A row and a card say which issue theirs waits on, "Waits on ATL-2" or how many, until that is done. `shipfr issue list --json` and the MCP tool `issue_list` give the same as `waits_on`.
+- The sidebar shows where you are: the current page is scrolled into view, a project's pages come before its saved views, and collapsed it keeps the project's pages as icons with tooltips.
+- On a phone, the issue list's toolbar is one line: Filter, New issue, and everything else in a "..." menu.
+- Skip to content is the first link of every page in the web app.
 
 ## 0.13.0-beta.9 (2026-12-27)
 

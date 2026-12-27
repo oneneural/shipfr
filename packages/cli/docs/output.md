@@ -179,6 +179,9 @@ Failure:
 - Each row has `type`, `milestone_uid` and `created_at` as `issue show` gives them, each null when the file has none, so a client (the web's filters and sorts) needs no read per issue. Text output doesn't show them.
   A row of an issue in an [epic](#epics) has its `epic_uid` too; a row of one in none has no such key, so a project without epics answers as before.
   A sub-issue's row has its `parent_uid` too, so a client can filter by parent as `--parent` does; a top-level issue's row has no such key.
+- A row has `waits_on` while a [prerequisite](#dependencies) of it is still open: `[{ "uid": "019b...", "id": "ATL-2" }]`, each once, by the rule `issue ready` uses, so a canceled one counts as done.
+  An issue in another project also has `project_uid`. Its `id` is null when that project is archived, unavailable or not registered here, or when no issue has the UID: it counts as open, and the row says no more of it.
+  The key is absent when nothing is open, on an issue that is itself done or canceled, and while the workflow is invalid. Text output doesn't show it; `issue show` has the titles and statuses.
   When `.shipfr/epics` can't be read, `issue list` and `issue show` still answer, with `meta.warnings` `epics.unreadable` and each `epic_uid` unresolved; only `issue list --epic <ref>` fails.
   A row of an issue in a [cycle](#cycles) has its `cycle_uid` likewise, absent when it is in none; `.shipfr/cycles` that can't be read gives `cycles.unreadable` in the same way.
 

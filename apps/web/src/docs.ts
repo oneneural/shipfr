@@ -96,6 +96,15 @@ export function docTree(documents: readonly DocumentSummary[]): DocNode[] {
 	return nodes(root, "");
 }
 
+/** The tree's rows as shown, top to bottom, by path: a closed folder's children are left out. */
+export function treeRows(nodes: readonly DocNode[], closed: ReadonlySet<string>): string[] {
+	return nodes.flatMap((node) =>
+		node.kind === "folder" && !closed.has(node.path)
+			? [node.path, ...treeRows(node.children, closed)]
+			: [node.path],
+	);
+}
+
 /** The folders that hold `path`, outermost first: `docs/a/b.md` is in `docs` and `docs/a`. */
 export function foldersOf(path: string): string[] {
 	const parts = path.split("/").slice(0, -1);

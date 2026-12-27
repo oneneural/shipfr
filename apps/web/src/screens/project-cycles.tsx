@@ -49,6 +49,7 @@ import { walkOf } from "../issue-walk.ts";
 import { fileName, fullTime, groupIssues } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useDelayed } from "../lib/hooks.ts";
+import { type RowProps, SELECTED_ROW, useListKeys, usePlanRows } from "../list-keys.ts";
 import { milestonePercent, milestoneProgressText } from "../milestones.ts";
 import { newCycle } from "../shortcuts.ts";
 import { ApiError, isArchived, projectName, projectRef } from "../state.ts";
@@ -99,6 +100,12 @@ function CycleList({ project }: { project: ProjectSummary }): ReactElement {
 	const slow = useDelayed(list.isPending, 150);
 	const cycles = list.data?.cycles;
 	const sections = useMemo(() => cycleSections(cycles ?? []), [cycles]);
+	const keys = useListKeys({
+		page: `cycles ${project.uid}`,
+		keys: sections
+			.flatMap((section) => section.cycles)
+			.flatMap((each) => (cycleRef(each) === null ? [] : [each.file])),
+	});
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
 			<ViewHeader
@@ -180,7 +187,7 @@ function CycleList({ project }: { project: ProjectSummary }): ReactElement {
 								<ul>
 									{section.cycles.map((cycle) => (
 										<li key={cycle.file}>
-											<CycleRow cycle={cycle} project={ref} />
+											<CycleRow cycle={cycle} project={ref} keys={keys.row(cycle.file)} />
 										</li>
 									))}
 								</ul>
@@ -193,7 +200,15 @@ function CycleList({ project }: { project: ProjectSummary }): ReactElement {
 	);
 }
 
-function CycleRow({ cycle, project }: { cycle: CycleSummary; project: string }): ReactElement {
+function CycleRow({
+	cycle,
+	project,
+	keys,
+}: {
+	cycle: CycleSummary;
+	project: string;
+	keys: RowProps;
+}): ReactElement {
 	const target = cycleRef(cycle);
 	const troubled = cycle.diagnostics.some((d) => d.severity !== "note");
 	const cells = (
@@ -239,10 +254,12 @@ function CycleRow({ cycle, project }: { cycle: CycleSummary; project: string }):
 			to="/projects/$ref/cycles/$cycle"
 			params={{ ref: project, cycle: target }}
 			data-cycle-row={cycle.id ?? target}
+			{...keys}
 			className={cn(
 				GRID,
 				row,
 				"outline-none hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring",
+				SELECTED_ROW,
 			)}
 		>
 			{cells}
@@ -360,6 +377,10 @@ function CycleContent({
 }): ReactElement {
 	const ref = projectRef(project);
 	const groups = useMemo(() => groupIssues(issues, viewStates(states)), [issues, states]);
+	const rowOf = usePlanRows(
+		`cycle ${project.uid} ${cycle.uid ?? cycle.file}`,
+		groups.flatMap((group) => group.issues),
+	);
 	const walk = useMemo(
 		() =>
 			walkOf(
@@ -463,6 +484,7 @@ function CycleContent({
 												project={ref}
 												data="data-cycle-issue"
 												walk={walk}
+												keys={rowOf(issue)}
 											/>
 										</li>
 									))}

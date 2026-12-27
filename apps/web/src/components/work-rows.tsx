@@ -1,10 +1,10 @@
 import type { IssueListItem, Priority, ProjectListItem, ReadyIssue } from "@shipfr/contracts";
-import { Link, useRouter } from "@tanstack/react-router";
+import { Link } from "@tanstack/react-router";
 import { AlertTriangle } from "lucide-react";
-import { type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import type { ReactElement, ReactNode } from "react";
 import { walkState, walkText } from "../issue-walk.ts";
 import { relativeTime } from "../issues.ts";
-import { keepFocus, useShortcuts } from "../shortcuts.ts";
+import { type RowProps, useListKeys } from "../list-keys.ts";
 import { isHiddenPath, projectRef } from "../state.ts";
 import { EmptyState } from "./empty-state.tsx";
 import { IssueRow } from "./issue-row.tsx";
@@ -28,99 +28,27 @@ export function issueTarget(
 	return { kind: "issue", project, ref: issue.id ?? issue.uid ?? "" };
 }
 
-/** The selection each page left, by its key, so coming back selects the same row. */
-const remembered = new Map<string, string>();
+/** A row's part in the page's list: what `useWorkRows` gives and a row view hands to `WorkRow`. */
+export interface WorkRowKeys {
+	readonly keys: RowProps;
+	/** Whether Tab reaches it: the selected row, else the page's first. */
+	readonly tabbable: boolean;
+	/** The page's issues in order (`issue-walk.ts`): an issue's page goes on through them. */
+	readonly walk: string | undefined;
+}
 
-/** The selection over a page's rows, by their keys, and the keys that move and open it. */
-export function useRowSelection(
+/** The keys over a page's rows (`list-keys.ts`), and what each row is given of them. */
+export function useWorkRows(
 	page: string,
-	keys: readonly string[],
-	targets: readonly RowTarget[],
-): {
-	readonly selected: string | null;
-	readonly rowProps: (key: string) => {
-		readonly selected: boolean;
-		readonly rowRef: (element: HTMLAnchorElement | null) => void;
-		readonly onFocus: () => void;
-		/** The page's issues in order (`issue-walk.ts`): an issue's page goes on through them. */
-		readonly walk: string | undefined;
-	};
-} {
-	const router = useRouter();
-	const walk = useMemo(
-		() =>
-			walkText(
-				targets.flatMap((target) =>
-					target.kind === "issue"
-						? [{ project: projectRef(target.project), issue: target.ref }]
-						: [],
-				),
-			),
-		[targets],
+	rows: readonly { readonly key: string; readonly target: RowTarget }[],
+): (key: string) => WorkRowKeys {
+	const list = useListKeys({ page, keys: rows.map(({ key }) => key), arrows: true });
+	const walk = walkText(
+		rows.flatMap(({ target }) =>
+			target.kind === "issue" ? [{ project: projectRef(target.project), issue: target.ref }] : [],
+		),
 	);
-	const [selected, setSelectedState] = useState<string | null>(() => remembered.get(page) ?? null);
-	// The selection as the last key left it: keys pressed faster than React renders each move from the one before.
-	const at = useRef(selected);
-	const rows = useRef(new Map<string, HTMLAnchorElement>());
-	const latest = useRef({ keys, targets });
-	latest.current = { keys, targets };
-
-	const setSelected = (key: string): void => {
-		at.current = key;
-		remembered.set(page, key);
-		setSelectedState(key);
-	};
-	const select = (index: number): boolean => {
-		const all = latest.current.keys;
-		if (all.length === 0) return false;
-		const key = all[Math.max(0, Math.min(all.length - 1, index))] as string;
-		setSelected(key);
-		const row = rows.current.get(key);
-		row?.focus();
-		row?.scrollIntoView({ block: "nearest" });
-		return true;
-	};
-	const index = (): number => (at.current === null ? -1 : latest.current.keys.indexOf(at.current));
-
-	// Back on the page: the row left selected takes focus again when focus fell to the page.
-	const restored = useRef(false);
-	const present = selected !== null && keys.includes(selected);
-	useEffect(() => {
-		if (restored.current || !present || selected === null) return;
-		restored.current = true;
-		const active = document.activeElement;
-		if (active === null || active === document.body || active.tagName === "MAIN") {
-			rows.current.get(selected)?.focus({ preventScroll: false });
-		}
-	}, [present, selected]);
-
-	useShortcuts({
-		"list.down": () => select(index() + 1),
-		"list.up": () => select(index() === -1 ? 0 : index() - 1),
-		"list.first": () => select(0),
-		"list.last": () => select(latest.current.keys.length - 1),
-		"list.open": () => {
-			const i = index();
-			const target = i === -1 ? undefined : latest.current.targets[i];
-			if (target === undefined) return false;
-			void router.navigate({ ...targetLink(target), state: walkState(walk) }).then(keepFocus);
-			return true;
-		},
-	});
-
-	return {
-		selected,
-		rowProps: (key) => ({
-			// With nothing selected yet, the first row is the one Tab reaches.
-			selected: key === selected,
-			rowRef: (element) => {
-				if (element === null) rows.current.delete(key);
-				else rows.current.set(key, element);
-			},
-			onFocus: () => setSelected(key),
-			walk,
-		}),
-	};
+	return (key) => ({ keys: list.row(key), tabbable: key === list.tabbable, walk });
 }
 
 function targetLink(target: RowTarget) {
@@ -135,10 +63,8 @@ function targetLink(target: RowTarget) {
 /** A row of the page's list: the shared issue row with its project and its time, or a project that can't be read. */
 export function WorkRow({
 	target,
-	selected,
+	keys,
 	tabbable,
-	rowRef,
-	onFocus,
 	walk,
 	icon,
 	id,
@@ -150,14 +76,8 @@ export function WorkRow({
 	time,
 	now,
 	data,
-}: {
+}: WorkRowKeys & {
 	target: RowTarget;
-	selected: boolean;
-	/** Whether Tab reaches it: the selected row, else the page's first. */
-	tabbable: boolean;
-	rowRef: (element: HTMLAnchorElement | null) => void;
-	onFocus: () => void;
-	walk: string | undefined;
 	icon: ReactNode;
 	id: string | null;
 	title: string;
@@ -175,16 +95,14 @@ export function WorkRow({
 		<li>
 			<IssueRow
 				columns="work"
-				selected={selected}
+				selected={keys["data-selected"] !== undefined}
 				link={
 					<Link
 						{...targetLink(target)}
 						state={walkState(walk)}
-						ref={rowRef}
 						tabIndex={tabbable ? 0 : -1}
-						data-selected={selected ? "" : undefined}
 						data-row={id ?? title}
-						onFocus={onFocus}
+						{...keys}
 						{...data}
 					/>
 				}

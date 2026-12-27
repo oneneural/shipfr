@@ -31,6 +31,7 @@ import {
 	type ValueField,
 	valueCounts,
 } from "../issues.ts";
+import { cn } from "../lib/cn.ts";
 import { statusLabel } from "../statuses.ts";
 import {
 	directionLabel,
@@ -304,7 +305,7 @@ export function IssueFilterMenu({
 	});
 
 	return (
-		<div ref={bar} className="flex flex-wrap items-center gap-2">
+		<div ref={bar} className="flex flex-wrap items-center gap-2 @max-[560px]/header:contents">
 			<Menu open={open} onOpenChange={onOpenChange}>
 				<MenuTrigger data-issue-filter="" aria-keyshortcuts="F" className={FILTER_TRIGGER}>
 					<ListFilter className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
@@ -433,32 +434,41 @@ export function IssueFilterMenu({
 					)}
 				</MenuContent>
 			</Menu>
-			{chips.map((chip, index) => (
-				<Chip
-					key={chip.key}
-					field={chip.key}
-					label={chip.label}
-					onRemove={() => {
-						// Focus goes to the next chip's ×, else the previous one's, else the Filter button.
-						const next = chips[index + 1] ?? chips[index - 1];
-						afterRemoval(chip.key, next?.key ?? null);
-						onChange({ ...filter, ...chip.cleared });
-					}}
-				/>
-			))}
-			{on ? (
-				<button
-					type="button"
-					data-filter-clear=""
-					onClick={() => {
-						afterRemoval("clear", null);
-						onChange(NO_FILTER);
-					}}
-					className="rounded-sm px-1 text-muted-foreground text-xs underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
-				>
-					Clear
-				</button>
-			) : null}
+			{/* On one line with the rest until the header folds; then on a line of their own, under it. */}
+			<div
+				data-filter-chips=""
+				className={cn(
+					"contents @max-[560px]/header:order-last @max-[560px]/header:w-full @max-[560px]/header:flex-wrap @max-[560px]/header:items-center @max-[560px]/header:gap-2",
+					on ? "@max-[560px]/header:flex" : "@max-[560px]/header:hidden",
+				)}
+			>
+				{chips.map((chip, index) => (
+					<Chip
+						key={chip.key}
+						field={chip.key}
+						label={chip.label}
+						onRemove={() => {
+							// Focus goes to the next chip's ×, else the previous one's, else the Filter button.
+							const next = chips[index + 1] ?? chips[index - 1];
+							afterRemoval(chip.key, next?.key ?? null);
+							onChange({ ...filter, ...chip.cleared });
+						}}
+					/>
+				))}
+				{on ? (
+					<button
+						type="button"
+						data-filter-clear=""
+						onClick={() => {
+							afterRemoval("clear", null);
+							onChange(NO_FILTER);
+						}}
+						className="rounded-sm px-1 text-muted-foreground text-xs underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
+					>
+						Clear
+					</button>
+				) : null}
+			</div>
 		</div>
 	);
 }
@@ -589,65 +599,79 @@ export function IssueSortMenu({
 	/** Whether the project's order could be changed here: the menu then says that a sort turns it off. */
 	writable: boolean;
 }): ReactElement {
+	return (
+		<Menu>
+			<MenuTrigger data-issue-sort="" className={cn(FILTER_TRIGGER, "@max-[560px]/header:hidden")}>
+				<ArrowDownUp className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+				{sort.key === "manual" ? "Display" : `${SORT_LABEL[sort.key]}`}
+			</MenuTrigger>
+			<MenuContent className="min-w-56" align="end">
+				<DisplayChoices sort={sort} onChange={onChange} writable={writable} />
+			</MenuContent>
+		</Menu>
+	);
+}
+
+/** Display's choices, as its menu and the header's "..." menu hold them: the order, its direction, how issues open. */
+export function DisplayChoices({
+	sort,
+	onChange,
+	writable,
+}: {
+	sort: IssueSort;
+	onChange: (sort: IssueSort) => void;
+	writable: boolean;
+}): ReactElement {
 	const manual = sort.key === "manual";
 	const issueView = useIssueView();
 	return (
-		<Menu>
-			<MenuTrigger data-issue-sort="" className={FILTER_TRIGGER}>
-				<ArrowDownUp className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
-				{manual ? "Display" : `${SORT_LABEL[sort.key]}`}
-			</MenuTrigger>
-			<MenuContent className="min-w-56" align="end">
-				<MenuLabel>Order by</MenuLabel>
-				<MenuRadioGroup
-					value={sort.key}
-					onValueChange={(key: SortKey) => onChange(key === sort.key ? sort : sortOn(key))}
-				>
-					{SORT_KEYS.map((key) => (
-						<MenuRadioItem key={key} value={key} closeOnClick={false} data-sort={key}>
-							{SORT_LABEL[key]}
-						</MenuRadioItem>
-					))}
-				</MenuRadioGroup>
-				{manual ? null : (
-					<>
-						<MenuSeparator />
-						<MenuLabel>Direction</MenuLabel>
-						<MenuRadioGroup
-							value={sort.direction}
-							onValueChange={(direction: SortDirection) => onChange({ ...sort, direction })}
-						>
-							{directionsOf(sort.key).map((direction) => (
-								<MenuRadioItem
-									key={direction}
-									value={direction}
-									closeOnClick={false}
-									data-sort-direction={direction}
-								>
-									{directionLabel(sort.key, direction)}
-								</MenuRadioItem>
-							))}
-						</MenuRadioGroup>
-						{writable ? (
-							<p className="max-w-56 px-2 pt-2 pb-1 text-muted-foreground text-xs">
-								Reordering is off while sorted by {SORT_LABEL[sort.key]}.
-							</p>
-						) : null}
-					</>
-				)}
-				<MenuSeparator />
-				<MenuLabel>Open issues</MenuLabel>
-				<MenuRadioGroup
-					value={issueView}
-					onValueChange={(view: IssueView) => chooseIssueView(view)}
-				>
-					{ISSUE_VIEWS.map(({ view, label }) => (
-						<MenuRadioItem key={view} value={view} data-issue-view={view}>
-							{label}
-						</MenuRadioItem>
-					))}
-				</MenuRadioGroup>
-			</MenuContent>
-		</Menu>
+		<>
+			<MenuLabel>Order by</MenuLabel>
+			<MenuRadioGroup
+				value={sort.key}
+				onValueChange={(key: SortKey) => onChange(key === sort.key ? sort : sortOn(key))}
+			>
+				{SORT_KEYS.map((key) => (
+					<MenuRadioItem key={key} value={key} closeOnClick={false} data-sort={key}>
+						{SORT_LABEL[key]}
+					</MenuRadioItem>
+				))}
+			</MenuRadioGroup>
+			{manual ? null : (
+				<>
+					<MenuSeparator />
+					<MenuLabel>Direction</MenuLabel>
+					<MenuRadioGroup
+						value={sort.direction}
+						onValueChange={(direction: SortDirection) => onChange({ ...sort, direction })}
+					>
+						{directionsOf(sort.key).map((direction) => (
+							<MenuRadioItem
+								key={direction}
+								value={direction}
+								closeOnClick={false}
+								data-sort-direction={direction}
+							>
+								{directionLabel(sort.key, direction)}
+							</MenuRadioItem>
+						))}
+					</MenuRadioGroup>
+					{writable ? (
+						<p className="max-w-56 px-2 pt-2 pb-1 text-muted-foreground text-xs">
+							Reordering is off while sorted by {SORT_LABEL[sort.key]}.
+						</p>
+					) : null}
+				</>
+			)}
+			<MenuSeparator />
+			<MenuLabel>Open issues</MenuLabel>
+			<MenuRadioGroup value={issueView} onValueChange={(view: IssueView) => chooseIssueView(view)}>
+				{ISSUE_VIEWS.map(({ view, label }) => (
+					<MenuRadioItem key={view} value={view} data-issue-view={view}>
+						{label}
+					</MenuRadioItem>
+				))}
+			</MenuRadioGroup>
+		</>
 	);
 }

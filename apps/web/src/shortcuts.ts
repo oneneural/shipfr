@@ -148,6 +148,11 @@ export function keepFocus(): void {
 	) {
 		return;
 	}
+	focusMain();
+}
+
+/** Puts focus on the main view: what a shortcut's view change does, and Skip to content (SHIP-433.3). */
+export function focusMain(): void {
 	const main = document.querySelector<HTMLElement>("main");
 	if (main === null) return;
 	// Focusable only while it holds focus: a click on its content later must not focus it, or the keys that scroll a

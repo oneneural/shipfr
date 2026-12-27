@@ -28,6 +28,7 @@ import { walkOf } from "../issue-walk.ts";
 import { fileName, fullTime, groupIssues } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useDelayed } from "../lib/hooks.ts";
+import { type RowProps, SELECTED_ROW, useListKeys, usePlanRows } from "../list-keys.ts";
 import {
 	byWork,
 	doneWithOpen,
@@ -204,6 +205,13 @@ function MilestoneOrder({
 	});
 
 	const keys = open.map(rowKey);
+	const list = useListKeys({
+		page: `milestones ${projectUid}`,
+		keys: [...open, ...(showDone ? done : [])].flatMap((each) =>
+			milestoneRef(each) === null ? [] : [each.file],
+		),
+		shownBy: showDone ? "all" : "open",
+	});
 	const movable = writable && open.length > 1;
 	return (
 		<>
@@ -267,6 +275,7 @@ function MilestoneOrder({
 											milestone={milestone}
 											project={project}
 											place={index + 1}
+											keys={list.row(milestone.file)}
 											current={milestone === current}
 											{...(canMove ? { describedBy: hintId } : {})}
 										/>
@@ -315,7 +324,11 @@ function MilestoneOrder({
 							{showDone
 								? done.map((milestone) => (
 										<li key={milestone.file}>
-											<MilestoneRow milestone={milestone} project={project} />
+											<MilestoneRow
+												milestone={milestone}
+												project={project}
+												keys={list.row(milestone.file)}
+											/>
 										</li>
 									))
 								: null}
@@ -347,6 +360,7 @@ function MilestoneRow({
 	place,
 	current = false,
 	describedBy,
+	keys,
 }: {
 	milestone: MilestoneSummary;
 	project: string;
@@ -355,6 +369,7 @@ function MilestoneRow({
 	current?: boolean;
 	/** The hint that says how to move it. */
 	describedBy?: string;
+	keys: RowProps;
 }): ReactElement {
 	const target = milestoneRef(milestone);
 	const troubled = milestone.diagnostics.some((d) => d.severity !== "note");
@@ -415,12 +430,14 @@ function MilestoneRow({
 			to="/projects/$ref/milestones/$milestone"
 			params={{ ref: project, milestone: target }}
 			data-milestone-row={target}
+			{...keys}
 			draggable={false}
 			aria-describedby={describedBy}
 			className={cn(
 				GRID,
 				row,
 				"outline-none hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring",
+				SELECTED_ROW,
 			)}
 		>
 			{cells}
@@ -563,6 +580,10 @@ function MilestoneContent({
 	projectUid: string;
 }): ReactElement {
 	const groups = useMemo(() => groupIssues(issues, viewStates(states)), [issues, states]);
+	const rowOf = usePlanRows(
+		`milestone ${projectUid} ${milestone.uid ?? milestone.file}`,
+		groups.flatMap((group) => group.issues),
+	);
 	const walk = useMemo(
 		() =>
 			walkOf(
@@ -657,6 +678,7 @@ function MilestoneContent({
 												project={project}
 												data="data-milestone-issue"
 												walk={walk}
+												keys={rowOf(issue)}
 											/>
 										</li>
 									))}

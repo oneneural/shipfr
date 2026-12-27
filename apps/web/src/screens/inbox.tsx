@@ -19,6 +19,7 @@ import {
 } from "../inbox.ts";
 import { fullTime, relativeTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
+import { type RowProps, SELECTED_CARD, useListKeys } from "../list-keys.ts";
 import { useMe } from "../me.ts";
 import { projectName, projectRef } from "../state.ts";
 import { useAcrossProjects, useRequestReads } from "../workspace-reads.ts";
@@ -47,11 +48,17 @@ export function InboxView({ params }: { params: InboxParams }): ReactElement | n
 	const waiting = candidates.filter((_, index) => waitsForReview(reviews[index]?.data?.state));
 	const reviewState = (candidate: ReviewCandidate) =>
 		reviews[candidates.indexOf(candidate)]?.data?.state;
+	const noNames = scope === "mine" && me.length === 0;
+	// Enter opens a card's issue: answering, approving and withdrawing stay with the card's own buttons.
+	const list = useListKeys({
+		page: "inbox",
+		keys: noNames ? [] : [...waiting.map(reviewKey), ...rows.map(rowKey)],
+		shownBy: `${tab} ${scope}`,
+	});
 	if (across.projects === undefined) return null;
 	const settled = requests.pending === 0 && across.pending === 0;
 	const gaps = inboxGaps(across.unavailable, requests.failed);
 	const total = rows.length + waiting.length;
-	const noNames = scope === "mine" && me.length === 0;
 
 	return (
 		<>
@@ -122,10 +129,11 @@ export function InboxView({ params }: { params: InboxParams }): ReactElement | n
 							<Section id="reviews" title="Plans to review" count={waiting.length}>
 								{waiting.map((candidate) => (
 									<ReviewRow
-										key={`${candidate.project.uid} ${candidate.issue.uid ?? candidate.issue.id}`}
+										key={reviewKey(candidate)}
 										candidate={candidate}
 										stale={reviewState(candidate) === "stale"}
 										now={across.now}
+										keys={list.row(reviewKey(candidate))}
 									/>
 								))}
 							</Section>
@@ -164,6 +172,7 @@ export function InboxView({ params }: { params: InboxParams }): ReactElement | n
 									now={across.now}
 									writable={project.state === "ok" && project.archived_at == null}
 									showIssue
+									keys={list.row(rowKey({ project, request }))}
 								/>
 							))}
 						</Section>
@@ -281,10 +290,12 @@ function ReviewRow({
 	candidate,
 	stale,
 	now,
+	keys,
 }: {
 	candidate: ReviewCandidate;
 	stale: boolean;
 	now: number;
+	keys: RowProps;
 }): ReactElement {
 	const { project, issue } = candidate;
 	const ref = issue.id ?? issue.uid ?? "";
@@ -292,7 +303,9 @@ function ReviewRow({
 		<li className="border-b border-border/60 last:border-b-0">
 			<article
 				data-inbox-review={ref}
-				className="flex items-start gap-3 px-6 py-3 text-sm"
+				{...keys}
+				tabIndex={-1}
+				className={cn("flex items-start gap-3 px-6 py-3 text-sm outline-none", SELECTED_CARD)}
 				aria-labelledby={`review-${project.uid}-${ref}`}
 			>
 				<FileCheck
@@ -332,6 +345,7 @@ function ReviewRow({
 					params={{ ref: projectRef(project), issue: ref }}
 					hash="plan-review"
 					data-inbox-review-open=""
+					data-row-open=""
 					className="flex h-7 shrink-0 items-center rounded-sm border px-2.5 font-medium text-sm outline-none hover:bg-muted focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
 				>
 					Review the plan
@@ -394,6 +408,9 @@ interface Refused {
 	readonly title: string | null;
 	readonly message: string;
 }
+
+const reviewKey = ({ project, issue }: ReviewCandidate): string =>
+	`review ${project.uid} ${issue.uid ?? issue.id ?? issue.file}`;
 
 function rowKey({
 	project,

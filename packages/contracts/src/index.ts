@@ -685,6 +685,7 @@ export {
 	type IssueState,
 	type IssueStatus,
 	type IssueSummary,
+	type IssueWait,
 	LINK_DISCLOSURES,
 	type LinkDisclosure,
 	type LinkEntry,

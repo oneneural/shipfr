@@ -10,8 +10,9 @@ import { ViewHeader } from "../components/view-header.tsx";
 import {
 	issueTarget,
 	type RowTarget,
-	useRowSelection,
+	useWorkRows,
 	WorkRow,
+	type WorkRowKeys,
 	WorkSection,
 } from "../components/work-rows.tsx";
 import {
@@ -60,21 +61,11 @@ export function Home(): ReactElement | null {
 			target: issueTarget(row.project, row.issue),
 		})),
 	];
-	const keys = rows.map((row) => row.key);
-	const selection = useRowSelection(
-		"home",
-		keys,
-		rows.map((row) => row.target),
-	);
-	const tabbable = (key: string): boolean =>
-		selection.selected !== null && keys.includes(selection.selected)
-			? key === selection.selected
-			: key === keys[0];
+	const rowOf = useWorkRows("home", rows);
 
 	if (reads.projects === undefined) return null;
 	// Each project's read arrives on its own; a section counts once every project has answered.
 	const settled = reads.pending === 0;
-	const rowOf = (key: string) => ({ ...selection.rowProps(key), tabbable: tabbable(key) });
 
 	return (
 		<>
@@ -156,14 +147,7 @@ function attentionTarget(item: AttentionItem): RowTarget {
 	return item.kind === "unavailable" ? { kind: "projects" } : issueTarget(item.project, item.issue);
 }
 
-type RowProps = {
-	selected: boolean;
-	tabbable: boolean;
-	rowRef: (element: HTMLAnchorElement | null) => void;
-	onFocus: () => void;
-	walk: string | undefined;
-	now: number;
-};
+type RowProps = WorkRowKeys & { now: number };
 
 const KIND_ICON = {
 	blocked: UserRound,
@@ -178,11 +162,11 @@ const KIND_LABEL = {
 	unavailable: "Unavailable project",
 } as const;
 
-function AttentionRow({ item, ...row }: { item: AttentionItem } & RowProps): ReactElement {
+function AttentionRow({ item, ...props }: { item: AttentionItem } & RowProps): ReactElement {
 	if (item.kind === "unavailable") {
 		return (
 			<WorkRow
-				{...row}
+				{...props}
 				target={attentionTarget(item)}
 				icon={
 					<AlertTriangle
@@ -208,7 +192,7 @@ function AttentionRow({ item, ...row }: { item: AttentionItem } & RowProps): Rea
 	return (
 		<StatesContext.Provider value={item.states}>
 			<WorkRow
-				{...row}
+				{...props}
 				target={attentionTarget(item)}
 				icon={<StatusIcon status={item.issue.status} blocked={item.issue.blocked} />}
 				id={item.issue.id}

@@ -16,9 +16,10 @@ import { Button } from "../components/ui/button.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
 import { fullTime, relativeTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
+import { type RowProps, useListKeys } from "../list-keys.ts";
 import { hasIssues, projectProblem, projectStats } from "../projects.ts";
-import { openRecovered, recoverOnClick } from "../recent-views.ts";
-import { keepFocus, newProject, useShortcuts } from "../shortcuts.ts";
+import { recoverOnClick } from "../recent-views.ts";
+import { newProject } from "../shortcuts.ts";
 import {
 	isArchived,
 	isHiddenPath,
@@ -58,57 +59,14 @@ const AHEAD = "200px";
  */
 export function Projects(): ReactElement | null {
 	const { data } = useQuery(projectsQuery);
-	const router = useRouter();
-	const [selected, setSelectedState] = useState(0);
-	// The selection as the last key left it: keys pressed faster than React renders each move from the one before.
-	const at = useRef(0);
-	const setSelected = (index: number): void => {
-		at.current = index;
-		setSelectedState(index);
-	};
-	const rows = useRef<(HTMLAnchorElement | null)[]>([]);
 	const scroller = useRef<HTMLDivElement>(null);
 	const projects = data?.projects ?? [];
 	const count = projects.length;
-
-	// The selection stays on a project that is there as the list changes.
-	useEffect(() => {
-		if (selected >= count && count > 0) {
-			at.current = count - 1;
-			setSelectedState(count - 1);
-		}
-	}, [count, selected]);
-
-	const select = (index: number): boolean => {
-		if (count === 0) return false;
-		const next = Math.max(0, Math.min(count - 1, index));
-		setSelected(next);
-		rows.current[next]?.focus();
-		rows.current[next]?.scrollIntoView({ block: "nearest" });
-		return true;
-	};
-	useShortcuts({
-		"list.down": () => select(at.current + 1),
-		"list.up": () => select(at.current - 1),
-		"list.first": () => select(0),
-		"list.last": () => select(count - 1),
-		"list.open": (event) => {
-			// Enter on a row's actions button opens its menu, not the project.
-			if (
-				event.target instanceof Element &&
-				event.target.closest("[data-project-actions]") !== null
-			) {
-				return false;
-			}
-			const project = projects[at.current];
-			if (project === undefined) return false;
-			// Back where you were in it (SHIP-337.12), else its issues.
-			void (
-				openRecovered(router, project) ??
-				router.navigate({ to: "/projects/$ref", params: { ref: projectRef(project) } })
-			).then(keepFocus);
-			return true;
-		},
+	const list = useListKeys({
+		page: "projects",
+		keys: projects.map((project) => project.uid),
+		arrows: true,
+		first: true,
 	});
 
 	if (data === undefined) return null;
@@ -150,16 +108,12 @@ export function Projects(): ReactElement | null {
 					<span className="w-7 shrink-0" />
 				</div>
 				<ul aria-label="Projects">
-					{projects.map((project, index) => (
+					{projects.map((project) => (
 						<ProjectRow
 							key={project.uid}
 							project={project}
 							root={scroller}
-							selected={index === selected}
-							rowRef={(element) => {
-								rows.current[index] = element;
-							}}
-							onFocus={() => setSelected(index)}
+							keys={list.row(project.uid)}
 						/>
 					))}
 				</ul>
@@ -171,17 +125,14 @@ export function Projects(): ReactElement | null {
 function ProjectRow({
 	project,
 	root,
-	selected,
-	rowRef,
-	onFocus,
+	keys,
 }: {
 	project: ProjectListItem;
 	/** The list's scrolling box, which a row comes near. */
 	root: RefObject<HTMLElement | null>;
-	selected: boolean;
-	rowRef: (element: HTMLAnchorElement | null) => void;
-	onFocus: () => void;
+	keys: RowProps;
 }): ReactElement {
+	const selected = keys["data-selected"] !== undefined;
 	const item = useRef<HTMLLIElement>(null);
 	const near = useNear(item, root);
 	const readable = hasIssues(project);
@@ -212,11 +163,9 @@ function ProjectRow({
 					params={{ ref: projectRef(project) }}
 					// Back where you were in it (SHIP-337.12); a new tab opens its issues as the link says.
 					onClick={recoverOnClick(router, project)}
-					ref={rowRef}
+					{...keys}
 					tabIndex={selected ? 0 : -1}
-					data-selected={selected ? "" : undefined}
 					aria-describedby={problem === null ? undefined : problemId}
-					onFocus={onFocus}
 					className={cn(
 						GRID,
 						"h-11 min-w-0 flex-1 text-sm outline-none transition-colors duration-100 ease-out",
@@ -312,7 +261,7 @@ function ProjectRow({
 					selected={selected}
 					state={archiving}
 					onState={setArchiving}
-					onFocus={onFocus}
+					onFocus={keys.onFocus}
 				/>
 			</div>
 			<ArchiveStatus state={archiving} onDismiss={() => setArchiving(IDLE)} />

@@ -14,7 +14,7 @@ import {
 	PopoverTrigger,
 } from "../components/ui/popover.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
-import { issueTarget, useRowSelection, WorkRow, WorkSection } from "../components/work-rows.tsx";
+import { issueTarget, useWorkRows, WorkRow, WorkSection } from "../components/work-rows.tsx";
 import { myWork, type WorkRow as Row, SECTION_ROWS, WORK_GROUP_LABEL } from "../home.ts";
 import { liveClaim } from "../issues.ts";
 import { nameSuggestions, setMe, useMe } from "../me.ts";
@@ -42,18 +42,13 @@ export function MyWork(): ReactElement | null {
 	}));
 	const keyOf = (row: Row): string => `${row.project.uid} ${row.issue.uid ?? row.issue.file}`;
 	const flat = shown.flatMap(({ rows }) => rows);
-	const keys = flat.map(keyOf);
-	const selection = useRowSelection(
+	const rowOf = useWorkRows(
 		"my-work",
-		keys,
-		flat.map((row) => issueTarget(row.project, row.issue)),
+		flat.map((row) => ({ key: keyOf(row), target: issueTarget(row.project, row.issue) })),
 	);
 	const total = groups.reduce((n, { rows }) => n + rows.length, 0);
 	if (across.projects === undefined) return null;
 	const settled = across.pending === 0;
-	const current = selection.selected !== null && keys.includes(selection.selected);
-	const tabbable = (key: string): boolean =>
-		current ? key === selection.selected : key === keys[0];
 
 	return (
 		<>
@@ -139,8 +134,7 @@ export function MyWork(): ReactElement | null {
 								return (
 									<StatesContext.Provider key={key} value={row.states}>
 										<WorkRow
-											{...selection.rowProps(key)}
-											tabbable={tabbable(key)}
+											{...rowOf(key)}
 											now={across.now}
 											target={issueTarget(row.project, row.issue)}
 											icon={<StatusIcon status={row.issue.status} blocked={row.issue.blocked} />}

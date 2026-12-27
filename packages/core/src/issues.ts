@@ -27,6 +27,8 @@ import {
 	crossBlocks,
 	crossReader,
 	type LinkedSet,
+	linkedProjectsOf,
+	loadLinked,
 	loadNamed,
 	resolveCrossPrerequisite,
 } from "./cross-projects.ts";
@@ -97,6 +99,7 @@ import type {
 	ReviewSeals,
 	SourceRead,
 } from "./ports.ts";
+import { issuesByUid } from "./prerequisites.ts";
 import { nullLast, numberKey } from "./rank.ts";
 import {
 	crossEntriesOf,
@@ -118,6 +121,7 @@ import {
 import { askingOf, currentRequests, issueRequestsOf, requestsSince } from "./requests.ts";
 import { issueReviewsOf, loadIssueReviews } from "./reviews.ts";
 import { loadViews, parseViewRef, VIEW, viewDetailOf } from "./views.ts";
+import { canWait, openPrerequisites, type PrerequisiteContext } from "./waits-on.ts";
 import { type ProjectWorkflow, parseState, readWorkflow, statesOf } from "./workflow.ts";
 import { unavailableError } from "./writable.ts";
 
@@ -473,6 +477,8 @@ export async function listIssues(
 	claims: { readonly reader: ClaimReader; readonly clock: Clock },
 	project: ProjectDetail,
 	ask: Omit<ListIssuesInput, "scope">,
+	/** Where other projects are, for the prerequisites a row waits on there (ADR 0013); read only when one names one. */
+	registry?: RegistryReader,
 ): Promise<Outcome<IssueList>> {
 	const flags = parseQuery(ask, false);
 	if (!flags.ok) return flags;
@@ -563,6 +569,16 @@ export async function listIssues(
 			? await liveClaims(claims.reader, claims.clock, project.uid)
 			: { claims: new Map(), warnings: [] };
 	}
+	// Another project is read only when a row that can still wait names it.
+	const waits: PrerequisiteContext = {
+		issues: issuesByUid(files),
+		states,
+		linked: await loadLinked(
+			{ content, registry },
+			project,
+			linkedProjectsOf(rows.filter(({ detail }) => canWait(detail, states))),
+		),
+	};
 	const { key: sortKey, direction } = order.value;
 	const { labels, assignees, delegates, types, priorities, claimed } = query;
 	return success(
@@ -589,7 +605,7 @@ export async function listIssues(
 			...(priorities === null ? {} : { priority_filter: priorities }),
 			...(claimed === undefined ? {} : { claimed_filter: claimed }),
 			...(sortKey === "manual" ? {} : { sort: { key: sortKey, direction } }),
-			issues: rows.map(({ detail }) => listRowOf(detail, live)),
+			issues: rows.map(({ detail }) => listRowOf(detail, live, waits)),
 			total: files.length,
 			next_cursor: page.value.next_cursor,
 			states,
@@ -641,8 +657,13 @@ export async function linkedFiles(
 	return success({ files, milestones, epics, cycles, releases });
 }
 
-/** An issue's row as `listIssues` gives it, with its live claim. */
-export function listRowOf(detail: IssueDetail, live: LiveClaims | null): IssueListItem {
+/** An issue's row as `listIssues` gives it, with its live claim and what it still waits on. */
+export function listRowOf(
+	detail: IssueDetail,
+	live: LiveClaims | null,
+	context: PrerequisiteContext,
+): IssueListItem {
+	const waits = canWait(detail, context.states) ? openPrerequisites(detail, context) : [];
 	return {
 		...summarizeIssue(detail),
 		type: detail.type ?? null,
@@ -653,6 +674,7 @@ export function listRowOf(detail: IssueDetail, live: LiveClaims | null): IssueLi
 		...(detail.parent_uid == null ? {} : { parent_uid: detail.parent_uid }),
 		created_at: detail.created_at,
 		claim: (detail.uid === null ? undefined : live?.claims.get(detail.uid)) ?? null,
+		...(waits.length === 0 ? {} : { waits_on: waits }),
 	};
 }
 

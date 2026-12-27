@@ -479,13 +479,26 @@ describe.skipIf(browser === null)("undoing a move on the board (SHIP-240)", () =
 			await accessible("the report");
 			await page.setViewportSize({ width: 390, height: 844 });
 			await accessible("the report at 390 px");
-			// The page itself never scrolls sideways, and both buttons are on it.
+			// The page itself never scrolls sideways, and both are in the toolbar's "..." menu (SHIP-433.3).
 			expect(await js(page, "document.documentElement.scrollWidth <= innerWidth")).toBe(true);
+			// The report goes first: the menu covers part of it, where nothing can be pressed.
+			await page.click('button[aria-label="Dismiss"]');
+			await page.click("[data-more-menu]");
+			await page.waitForSelector('[data-more="redo"]');
+			expect(
+				await js(
+					page,
+					`["undo", "redo"].map((each) => document.querySelector('[data-more="' + each + '"]').textContent)`,
+				),
+			).toStrictEqual(["Nothing to undo", "Redo moving ATL-41 to To Do"]);
 			for (const direction of ["undo", "redo"]) {
-				const box = `${button(direction)}.getBoundingClientRect()`;
+				const box = `document.querySelector('[data-more="${direction}"]').getBoundingClientRect()`;
 				expect(await js(page, `${box}.left >= 0 && ${box}.right <= innerWidth`)).toBe(true);
 				expect(await js(page, `${box}.width >= 24 && ${box}.height >= 24`)).toBe(true);
 			}
+			await accessible("the menu that holds them");
+			await page.keyboard.press("Escape");
+			await shows(page, `document.querySelector("[data-more-content]") === null`);
 			await page.setViewportSize({ width: 1440, height: 900 });
 			await drag(page, "ATL-43", "review");
 			await shows(page, `${named("undo")} === "Undo moving ATL-43 to Review"`);
