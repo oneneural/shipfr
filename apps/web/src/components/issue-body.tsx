@@ -56,6 +56,7 @@ import {
 	partText,
 } from "../issue-sections.ts";
 import { cn } from "../lib/cn.ts";
+import { useDelayed } from "../lib/hooks.ts";
 import type { Shown } from "../screens/issue-detail.tsx";
 import { isArchived } from "../state.ts";
 import { statusLabel, useStates } from "../statuses.ts";
@@ -88,6 +89,9 @@ const PANEL_ANCHORS: ReadonlyMap<string, RecordName> = new Map([
 
 /** How long a link's place is waited for: what it leads to may still be on its way. */
 const REVEAL_MS = 5_000;
+
+/** How long the text waits for the questions that go above it, once it is read: a slow read never holds it back. */
+const QUESTION_MS = 200;
 
 /** The ID a section's heading goes by, as the body's own headings are named, so a link to it still works. */
 function sectionId(parts: IssueParts, part: PartLines, fallback: string): string {
@@ -134,7 +138,13 @@ export function IssueBody({
 		full?.revision == null ? null : full.body_line,
 	);
 	const issueRefs = useIssueRefs(body ?? "", projectUid);
-	const requests = useIssueRequests(projectUid, issueRef, read !== null);
+	const requests = useIssueRequests(projectUid, issueRef, !final);
+	// What is under the title is drawn at once, in its place: a question drawn after the text would push it down.
+	const late = useDelayed(read !== null, QUESTION_MS);
+	const [placed, setPlaced] = useState(final);
+	if (!placed && (late || (read !== null && requests.known))) setPlaced(true);
+	/** Whether the list's row came first: its bars stay until the text comes. */
+	const [reading] = useState(read === null);
 	const listed = useQuery(projectsQuery).data?.projects.find((each) => each.uid === projectUid);
 	// A review is a write (ADR 0026): an archived project's issues are read, never written (ADR 0013).
 	const writable = (listed === undefined || !isArchived(listed)) && full !== null && full.valid;
@@ -172,6 +182,13 @@ export function IssueBody({
 	);
 	const drawn = { body: body ?? "", parts, criteria, issueRefs, images, ticking, mark };
 
+	if (!placed) {
+		return (
+			<div ref={root} data-issue-body="" className="flex min-w-0 flex-col gap-7">
+				{reading ? <ReadingBars /> : null}
+			</div>
+		);
+	}
 	return (
 		<div ref={root} data-issue-body="" className="flex min-w-0 flex-col gap-7">
 			<PendingRequests requests={requests} writable={requestsWritable} />
@@ -182,10 +199,7 @@ export function IssueBody({
 					The body shows here once the file has an ID and its frontmatter reads.
 				</p>
 			) : read === null ? (
-				<div className="flex flex-col gap-2" aria-hidden="true">
-					<span className="h-3 w-3/4 rounded-sm bg-muted" />
-					<span className="h-3 w-1/2 rounded-sm bg-muted" />
-				</div>
+				<ReadingBars />
 			) : body === null ? (
 				<p className="text-muted-foreground">The body can't be read until the file is fixed.</p>
 			) : null}
@@ -268,6 +282,16 @@ export function IssueBody({
 					)}
 				</>
 			)}
+		</div>
+	);
+}
+
+/** Where the text will be, while it is read. */
+function ReadingBars(): ReactElement {
+	return (
+		<div className="flex flex-col gap-2" aria-hidden="true">
+			<span className="h-3 w-3/4 rounded-sm bg-muted" />
+			<span className="h-3 w-1/2 rounded-sm bg-muted" />
 		</div>
 	);
 }

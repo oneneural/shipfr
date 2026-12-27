@@ -24,6 +24,7 @@ import {
 	cyclesQuery,
 	epicsQuery,
 	issueQuery,
+	issueRequestsQuery,
 	issuesQuery,
 	projectsQuery,
 	releasesQuery,
@@ -126,6 +127,12 @@ export function useShownIssue(
 ): ShownIssue {
 	const byFile = isFileRef(issueRef);
 	const query = useQuery({ ...issueQuery(projectUid, issueRef), enabled: !byFile });
+	// Its questions go above its text (`IssueBody`), so both are asked for at once; nothing here draws them.
+	useQuery({
+		...issueRequestsQuery(projectUid, issueRef),
+		enabled: !byFile,
+		notifyOnChangeProps: [],
+	});
 	const gone =
 		(byFile && listLoaded && row === undefined) ||
 		(query.isError &&

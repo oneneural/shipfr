@@ -28,6 +28,8 @@ export interface IssueRequestsRead {
 	readonly resolved: readonly RequestRow[];
 	/** Why they can't be read, when they can't. */
 	readonly unreadable: string | undefined;
+	/** Whether what goes under the title is known: they are read, or can't be, and so is where each asker is. */
+	readonly known: boolean;
 }
 
 /** Reads the issue's requests under the issue's key, so one asked or answered anywhere reads them again. */
@@ -39,10 +41,9 @@ export function useIssueRequests(
 	const requests = useQuery({ ...issueRequestsQuery(projectUid, issueRef), enabled });
 	const list = requests.data?.requests ?? [];
 	// Where each pending request's asker is, as the inbox shows it; read only when one names an execution.
-	const live = useQuery({
-		...liveExecutionsQuery(projectUid),
-		enabled: list.some((request) => request.state === "pending" && request.execution !== null),
-	}).data?.executions;
+	const asked = list.some((request) => request.state === "pending" && request.execution !== null);
+	const askers = useQuery({ ...liveExecutionsQuery(projectUid), enabled: asked });
+	const live = askers.data?.executions;
 	const states = live === undefined ? undefined : liveStates(live);
 	const project = useQuery(projectsQuery).data?.projects.find((each) => each.uid === projectUid);
 	const rows =
@@ -56,6 +57,7 @@ export function useIssueRequests(
 		pending: rows.filter(({ request }) => request.state === "pending").reverse(),
 		resolved: rows.filter(({ request }) => request.state !== "pending"),
 		unreadable: requests.isError ? requests.error.message : undefined,
+		known: !requests.isPending && !(asked && askers.isPending),
 	};
 }
 
