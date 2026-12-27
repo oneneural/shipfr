@@ -111,7 +111,7 @@ export async function linkedIssues(
 		}
 		const read = await ports.content.readIssueFile(project.path, name);
 		if (read.kind === "missing") return null;
-		ports.content.workingOn?.(project.path, `.shipfr/issues/${name}`);
+		if (read.kind === "read") ports.content.workingOn?.(project.path, `.shipfr/issues/${name}`);
 		const { detail } = viewIssue(name, read, project.uid);
 		const body = detail.body ?? "";
 		const linked =

@@ -619,7 +619,7 @@ export async function loadExecutions(
 	const files: ExecutionFile[] = [];
 	for (const [name, read] of reads) {
 		if (read.kind === "missing") continue;
-		content.workingOn?.(root, `${EXECUTIONS_FOLDER}/${name}`);
+		if (read.kind === "read") content.workingOn?.(root, `${EXECUTIONS_FOLDER}/${name}`);
 		files.push(viewExecution(name, read, owner));
 	}
 	return success(checkExecutionSet(files));

@@ -79,7 +79,7 @@ export async function currentFiles(
 			stamp,
 			load: async () => {
 				const read = await content.readIssueFile(project.path, name);
-				content.workingOn?.(project.path, `.shipfr/issues/${name}`);
+				if (read.kind === "read") content.workingOn?.(project.path, `.shipfr/issues/${name}`);
 				return issueEntry(name, stamp, project.uid, read);
 			},
 		});
@@ -93,7 +93,7 @@ export async function currentFiles(
 				stamp,
 				load: async () => {
 					const read = await content.readCommentFile(project.path, name);
-					content.workingOn?.(project.path, `.shipfr/comments/${name}`);
+					if (read.kind === "read") content.workingOn?.(project.path, `.shipfr/comments/${name}`);
 					return commentEntry(name, stamp, read, project);
 				},
 			});

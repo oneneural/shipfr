@@ -142,6 +142,8 @@ export const MEMORY_WRITTEN_MTIME = "2026-11-30T12:00:00.000Z";
 export class MemoryContent implements ContentStore {
 	/** The limits a test sets (ADR 0033); none: every limit at its default. */
 	limits?: LimitsSource;
+	/** Hears which file core works on, when a test asks (SHIP-707). */
+	workingOn?: (root: string, file: string) => void;
 	readonly folders = new Set<string>(["/"]);
 	/** Symbolic links to folders (or other spellings of one, as on a case-insensitive disk): path to real path. */
 	readonly links = new Map<string, string>();

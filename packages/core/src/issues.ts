@@ -1236,7 +1236,7 @@ export async function loadProjectIssues(
 	// A file removed between listing and reading is gone, not a problem.
 	for (const [name, read] of reads) {
 		if (read.kind === "missing") continue;
-		content.workingOn?.(project.path, `${ISSUES_FOLDER}/${name}`);
+		if (read.kind === "read") content.workingOn?.(project.path, `${ISSUES_FOLDER}/${name}`);
 		files.push(viewIssue(name, read, project.uid, slugs, credentials));
 	}
 	return success({ files: sortByNumber(checkIssueSet(project, files)), workflow });
