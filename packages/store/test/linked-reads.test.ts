@@ -271,7 +271,7 @@ describe("reading through a folder that links out of the project", () => {
 				expect(link.path).toBe(linked);
 				// A junction's text ends with a separator.
 				expect(link.target.replace(/\\$/, "")).toBe(target);
-				expect(message).toContain(JSON.stringify(link.target));
+				expect(message).toContain(`"${link.target}"`);
 			}
 		},
 	);

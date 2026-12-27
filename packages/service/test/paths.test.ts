@@ -286,15 +286,16 @@ describe("saysAnotherPath", () => {
 	});
 });
 
+// Each text as core's message says it: as written, with a quote in it as \u0022 (core's link-out.test.ts).
 describe("where a link out of a project leads", () => {
 	it.each([
 		"../../hidden place/x",
 		"/hidden place/x",
 		"\\\\computer\\hidden",
-		'a "hidden" one',
+		"a \\u0022hidden\\u0022 one",
 		"C:\\hidden",
 	])("is never told: %s", (target) => {
-		const message = `.shipfr/issues is a symbolic link that leads out of the project, to ${JSON.stringify(target)}, so ShipFR reads nothing through it.`;
+		const message = `.shipfr/issues is a symbolic link that leads out of the project, to "${target}", so ShipFR reads nothing through it.`;
 		const told = forOffLoopback({ message, hint: message, warnings: [{ message }] });
 		expect(JSON.stringify(told)).not.toContain("hidden");
 		expect(told.message).toMatch(

@@ -25,6 +25,13 @@ describe("a link out of the project, in words (SHIP-709)", () => {
 		});
 	});
 
+	it("shows a Windows link's text as written, and escapes only what could end or hide it", () => {
+		const said = (target: string): string => linkOutReason({ path: ".shipfr", target });
+		expect(said("..\\..\\outside")).toContain('to "..\\..\\outside", so');
+		expect(said("\\\\computer\\new")).toContain('to "\\\\computer\\new", so');
+		expect(said('a"b\nc\u001b[2J')).toContain('to "a\\u0022b\\nc\\u001b[2J", so');
+	});
+
 	it("says of any other folder only why it can't be read", () => {
 		const read = { kind: "unreadable", message: "permission denied" } as const;
 		expect(folderFailure(".shipfr/issues", "/work/atlas", read)).toMatchObject({
@@ -38,7 +45,6 @@ describe("a link out of the project, in words (SHIP-709)", () => {
 	it("takes out where a link leads, whatever its text holds, and keeps the rest", () => {
 		for (const target of ["../../private", "/srv/x", '\\\\computer\\"share"\\x', 'a" b', "a\\"]) {
 			const said = linkOutWarning("ATL", { path: ".shipfr", target }).message;
-			expect(said).toContain(JSON.stringify(target));
 			const told = withoutTargets(`${said} And "this" stays.`);
 			expect(told).toBe(
 				"ATL: .shipfr is a symbolic link that leads out of the project, to a place that is only shown on the machine ShipFR runs on, so ShipFR reads nothing through it. " +

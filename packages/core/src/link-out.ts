@@ -7,8 +7,14 @@ import type { ContentReader, FolderUnreadable, LinkOut } from "./ports.ts";
 
 const LEADS_OUT = "is a symbolic link that leads out of the project, to ";
 
-/** A link's text in ShipFR's words: quoted, so where it ends is never in doubt. */
-const QUOTED = /(is a symbolic link that leads out of the project, to )"(?:[^"\\]|\\.)*"/g;
+/** A link's text in ShipFR's words. `quoted` leaves no quote in it, so where it ends is never in doubt. */
+const QUOTED = /(is a symbolic link that leads out of the project, to )"[^"]*"/g;
+
+/** A link's text as written, a Windows one's backslashes included; only a quote and a control character are escaped. */
+function quoted(target: string): string {
+	const text = JSON.stringify(target).slice(1, -1);
+	return `"${text.replace(/\\(["\\])/g, (_, char: string) => (char === '"' ? "\\u0022" : char))}"`;
+}
 
 /** The two ways on from a link out of the project. In the message itself: the web app shows no hint. */
 export const LINK_OUT_WAYS_ON =
@@ -19,7 +25,7 @@ const AGAIN = "When the link is out of the way, run the command again.";
 
 /** `is a symbolic link that leads out of the project, to "../../x"`, to follow the link's own name. */
 function leadsOut(target: string): string {
-	return `${LEADS_OUT}${JSON.stringify(target)}`;
+	return `${LEADS_OUT}${quoted(target)}`;
 }
 
 /** Why nothing is read through a link: a clause, for a message that ends its own sentence. */
