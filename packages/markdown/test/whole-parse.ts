@@ -8,7 +8,8 @@ import {
 	wikiLinkSyntax,
 } from "../src/index.ts";
 
-// What the Markdown library's tree of a whole body says: the readers of links, headings and open blocks are compared with it.
+// What the Markdown library's tree of a whole body says: the readers of links, headings, open blocks and task
+// items are compared with it.
 
 interface Node {
 	readonly type: string;
@@ -85,4 +86,18 @@ export function openBlockByTree(body: string): { line: number; code: boolean } |
 	const last = tree.children.at(-1);
 	if (last === undefined || last.type === "heading") return null;
 	return { line: last.position?.start.line ?? 0, code: last.type === "code" };
+}
+
+/** The line, end and last line of each task item of a list at the top level. */
+export function taskItemsByTree(body: string): [line: number, end: number, endLine: number][] {
+	const items: [number, number, number][] = [];
+	for (const node of fromMarkdown(body).children) {
+		for (const item of node.type === "list" ? node.children : []) {
+			const { end, line } = placeOf(item as Node);
+			const first = body.split(/\r\n|\r|\n/)[line - 1] ?? "";
+			if (!/^ {0,3}(?:[-*+]|\d{1,9}[.)])[ \t]+\[[ xX]\](?:[ \t]|$)/.test(first)) continue;
+			items.push([line, end, item.position?.end.line ?? 0]);
+		}
+	}
+	return items;
 }

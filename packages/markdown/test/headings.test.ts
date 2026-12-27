@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { cpuOf } from "../../../test/cpu.ts";
 import { madeUpTexts } from "../../../test/random.ts";
 import { openBlock, openFence, readHeadings, readTaskItems } from "../src/index.ts";
-import { headingsByTree, openBlockByTree } from "./whole-parse.ts";
+import { headingsByTree, openBlockByTree, taskItemsByTree } from "./whole-parse.ts";
 
 // ADR 0027, append under a heading: the headings a body writes, with where they are.
 
@@ -174,7 +174,32 @@ describe("headings and open blocks of made-up texts", () => {
 	});
 });
 
-describe("the time to read headings and open blocks", () => {
+describe("task items of made-up texts", () => {
+	const pieces =
+		"- |- [ ] |* [x] |1. [ ] |2. |[ ]|a|a|b c|> |# |===|<div>|  |  |    |\t| |[a]: u|```\ncode\n```|\n- [ ] a|\n  - [x] b"
+			.split("|")
+			.concat("\n", "\n", "\n", "\n\n", "\r\n");
+
+	it.each([6, 12, 24])("are the ones of the library's tree, up to %i pieces", (longest) => {
+		for (const text of madeUpTexts(pieces, 700, { longest, seed: longest })) {
+			if (openFence(text.replaceAll(/^[ \t]+/gm, "")) !== null) continue;
+			const got = readTaskItems(text).map(({ line, end, endLine }) => [line, end, endLine]);
+			const want = taskItemsByTree(text);
+			if (JSON.stringify(got) !== JSON.stringify(want))
+				expect({ text, got }).toStrictEqual({ text, got: want });
+		}
+	});
+
+	it("end with their own last line when their code is never closed, where the tree takes the next marker", () => {
+		const items = readTaskItems("- [ ] a\n  ```\n\n\n- [x] b\n");
+		expect(items.map(({ text, nested }) => [text, nested])).toStrictEqual([
+			["a", "```"],
+			["b", ""],
+		]);
+	});
+});
+
+describe("the time to read headings, open blocks and task items", () => {
 	const fill = (piece: string): string => piece.repeat(200_000 / piece.length);
 	const FENCE = "```";
 
@@ -190,7 +215,10 @@ describe("the time to read headings and open blocks", () => {
 		["a changelog", `${fill("## 1.2.3\n\n- one change\n- another\n\n")}\n${FENCE}`],
 	])("is in proportion to the text: %s", (_, body) => {
 		const plain = cpuOf(() => body.split("").length);
-		const read = cpuOf(() => [readHeadings(body), openFence(body), openBlock(body)], 1);
+		const read = cpuOf(
+			() => [readHeadings(body), openFence(body), openBlock(body), readTaskItems(`${body}\n[ ]`)],
+			1,
+		);
 		expect(read).toBeLessThan(plain * 60 + 1500);
 	});
 });

@@ -1,5 +1,4 @@
-import { fromMarkdown } from "mdast-util-from-markdown";
-import { type TextBlock, type UnclosedBlock, visitText } from "./blocks.ts";
+import { type TextBlock, type TopItem, type UnclosedBlock, visitText } from "./blocks.ts";
 import { headingReader, isTopHeading } from "./heading-text.ts";
 
 /**
@@ -18,18 +17,6 @@ export interface BodyHeading {
 	/** Its first line in the body, from 1, and its last (a setext heading's underline). */
 	readonly line: number;
 	readonly endLine: number;
-}
-
-/** As much of an mdast node as these readers use. */
-interface BlockNode {
-	readonly type: string;
-	readonly depth?: number | undefined;
-	readonly position?:
-		| {
-				readonly start: { readonly line: number; readonly offset?: number | undefined };
-				readonly end: { readonly line: number; readonly offset?: number | undefined };
-		  }
-		| undefined;
 }
 
 /** Nothing can be a heading without one of these: a body without them is never parsed. */
@@ -110,39 +97,24 @@ const TASK_LINE = /^( {0,3})([-*+]|\d{1,9}[.)])([ \t]+)\[([ xX])\](?=[ \t]|$)[ \
 export function readTaskItems(body: string): TaskItem[] {
 	if (!/\[[ xX]\]/.test(body)) return [];
 	const items: TaskItem[] = [];
-	for (const node of fromMarkdown(body).children) {
-		if (node.type !== "list") continue;
-		for (const item of node.children) {
-			const position = (item as BlockNode).position;
-			if (position === undefined) continue;
-			const { start, end } = position;
-			if (start.offset === undefined || end.offset === undefined) continue;
-			const lineStart = Math.max(
-				body.lastIndexOf("\n", start.offset - 1),
-				body.lastIndexOf("\r", start.offset - 1),
-			);
-			const from = lineStart + 1;
-			const lines = linesOf(body.slice(from, end.offset));
-			const first = lines[0];
-			if (first === undefined) continue;
-			const task = TASK_LINE.exec(first.text);
-			if (task === null) continue;
-			const indent = (task[1] ?? "").length + (task[2] ?? "").length + widthOf(task[3] ?? "");
-			const nested = lines.slice(1).map((l) => ({ ...l, text: unindent(l.text, indent) }));
-			while (nested.length > 0 && (nested.at(-1)?.text ?? "").trim() === "") nested.pop();
-			items.push({
-				checked: task[4] !== " ",
-				text: first.text.slice(task[0].length).trimEnd(),
-				nested: nested
-					.map((l, i) => (i === nested.length - 1 ? l.text : l.text + l.ending))
-					.join(""),
-				start: from,
-				end: end.offset,
-				line: start.line,
-				endLine: end.line,
-			});
-		}
-	}
+	const add = ({ start, end, line, endLine }: TopItem): void => {
+		const [first, ...rest] = linesOf(body.slice(start, end));
+		const task = first === undefined ? null : TASK_LINE.exec(first.text);
+		if (first === undefined || task === null) return;
+		const indent = (task[1] ?? "").length + (task[2] ?? "").length + widthOf(task[3] ?? "");
+		const nested = rest.map((l) => ({ ...l, text: unindent(l.text, indent) }));
+		while (nested.length > 0 && (nested.at(-1)?.text ?? "").trim() === "") nested.pop();
+		items.push({
+			checked: task[4] !== " ",
+			text: first.text.slice(task[0].length).trimEnd(),
+			nested: nested.map((l, i) => (i === nested.length - 1 ? l.text : l.text + l.ending)).join(""),
+			start,
+			end,
+			line,
+			endLine,
+		});
+	};
+	visitText(body, () => false, add);
 	return items;
 }
 

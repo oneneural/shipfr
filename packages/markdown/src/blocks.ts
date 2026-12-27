@@ -78,6 +78,7 @@ const TAB = 4;
 /** A place in one line, in columns: a tab reaches the next multiple of four, and a container may take part of one. */
 class Cursor {
 	readonly body: string;
+	readonly start: number;
 	/** The offset in the body, and where the line ends; `last` is after its last character that is no blank. */
 	at: number;
 	readonly end: number;
@@ -90,6 +91,7 @@ class Cursor {
 
 	constructor(body: string, start: number, end: number) {
 		this.body = body;
+		this.start = start;
 		this.at = start;
 		this.end = end;
 		let last = end;
@@ -170,14 +172,21 @@ export interface UnclosedBlock {
 	readonly line: number;
 }
 
+/** An item of a list at the top level of the body: from the start of its first line to its last line that isn't blank. */
+export interface TopItem extends Place {
+	/** Its last line in the body. */
+	readonly endLine: number;
+}
+
 /**
  * Calls `visit` with each heading and paragraph of the body, in order, until it returns true. A paragraph comes once
  * the line after it is read, and with it the link definitions at its start. Gives the block the body leaves open at its
- * end; null when there is none, or when `visit` ended the reading.
+ * end; null when there is none, or when `visit` ended the reading. `visitItem` gets each item of the top-level lists.
  */
 export function visitText(
 	body: string,
 	visit: (block: TextBlock) => boolean,
+	visitItem?: (item: TopItem) => void,
 ): UnclosedBlock | null {
 	const containers: Container[] = [];
 	/** Where the quotes are among them: a blank line ends the first one it meets and stays in every list item. */
@@ -186,7 +195,20 @@ export function visitText(
 	/** The line the open fence or HTML block starts on. */
 	let openedAt = 0;
 
+	/** The item of a top-level list that the last line is in. */
+	let item: { start: number; end: number; line: number; endLine: number } | null = null;
+	const enter = (container: Container, line: Cursor): void => {
+		if (containers.length === 0 && container.list) {
+			item = { start: line.start, end: line.end, line: number, endLine: number };
+		}
+		if (!container.list) quotes.push(containers.length);
+		containers.push(container);
+	};
 	const leave = (depth: number): void => {
+		if (depth === 0 && item !== null) {
+			visitItem?.(item);
+			item = null;
+		}
 		containers.length = depth;
 		while ((quotes.at(-1) ?? -1) >= depth) quotes.pop();
 	};
@@ -204,10 +226,19 @@ export function visitText(
 
 	// The library leaves out a byte order mark at the start.
 	const breaks = /[\r\n]/g;
+	let last: Cursor | null = null;
+	/** The item goes to the end of the last line, when that is in it and not blank. */
+	const extend = (endLine: number): void => {
+		if (item === null || last === null || last.last === last.start) return;
+		item.end = last.end;
+		item.endLine = endLine;
+	};
 	for (let start = body.startsWith("\uFEFF") ? 1 : 0; start < body.length; ) {
 		breaks.lastIndex = start;
 		const end = breaks.exec(body)?.index ?? body.length;
+		extend(number);
 		const line = new Cursor(body, start, end);
+		last = line;
 		number += 1;
 		start = body[end] === "\r" && body[end + 1] === "\n" ? end + 2 : end + 1;
 
@@ -239,13 +270,13 @@ export function visitText(
 				}
 				line.restore(from);
 			}
-			const item = takeItem(line, false, container.marker);
-			if (item === null) break;
+			const next = takeItem(line, false, container.marker);
+			if (next === null) break;
 			// The next item of the list: what was open in the one before is not any more.
 			if (open?.kind === "paragraph" && visit(paragraph(open, before))) return null;
 			open = null;
 			leave(kept);
-			containers.push(item);
+			enter(next, line);
 			kept += 1;
 			newItem = true;
 			break;
@@ -266,8 +297,7 @@ export function visitText(
 					leave(kept);
 					started = true;
 				}
-				if (!container.list) quotes.push(containers.length);
-				containers.push(container);
+				enter(container, line);
 			}
 			lazy = !started && kept < containers.length;
 		}
@@ -328,7 +358,10 @@ export function visitText(
 		else if (open.kind === "html" && open.end?.test(line.rest()) === true) open = null;
 	}
 	if (open?.kind === "paragraph") visit(paragraph(open, containers.length));
-	if (open === null || containers.length > 0) return null;
+	extend(number);
+	const isTop = containers.length === 0;
+	leave(0);
+	if (open === null || !isTop) return null;
 	if (open.kind !== "fence" && (open.kind !== "html" || open.end === null)) return null;
 	return { kind: open.kind, line: openedAt };
 }
