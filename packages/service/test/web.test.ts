@@ -469,7 +469,8 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		expect((await send({ origin: BASE, "sec-fetch-site": "same-origin" })).status).toBe(200);
 		// The token's callers name themselves: the CLI and MCP send their own actor.
 		expect((await send({ authorization: `Bearer ${TOKEN}` })).status).toBe(200);
-		expect(context.inputs).toStrictEqual([{ ...edit, actor: "dana" }, edit]);
+		// And a page's edit says it came from the web, for the activity log (SHIP-427).
+		expect(context.inputs).toStrictEqual([{ ...edit, via: "web", actor: "dana" }, edit]);
 		// With no local user known, the page's actor is dropped rather than believed.
 		const unnamed = setup();
 		await unnamed.request(API_ROUTES.editIssue, {
@@ -481,7 +482,31 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			body: JSON.stringify(edit),
 		});
 		const { actor: _actor, ...withoutActor } = edit;
-		expect(unnamed.inputs).toStrictEqual([withoutActor]);
+		expect(unnamed.inputs).toStrictEqual([{ ...withoutActor, via: "web" }]);
+	});
+
+	it("takes a page's description, and no word from anyone on where an edit was made (SHIP-427)", async () => {
+		const edit = {
+			scope: { cwd: "/" },
+			ref: "ATL-1",
+			description: "Why.",
+			expected_revision: "sha256:abc",
+		};
+		const context = setup("dana");
+		const send = (headers: Record<string, string>, body: unknown) =>
+			context.request(API_ROUTES.editIssue, {
+				method: "POST",
+				headers: { "content-type": "application/json", ...headers },
+				body: JSON.stringify(body),
+			});
+		const page = { origin: BASE, "sec-fetch-site": "same-origin" };
+		expect((await send(page, edit)).status).toBe(200);
+		expect(context.inputs).toStrictEqual([{ ...edit, via: "web", actor: "dana" }]);
+		expect((await send(page, { ...edit, via: "cli" })).status).toBe(400);
+		expect((await send({ authorization: `Bearer ${TOKEN}` }, { ...edit, via: "web" })).status).toBe(
+			400,
+		);
+		expect(context.inputs).toHaveLength(1);
 	});
 
 	it("calls only ADR 0020's list: the app's reads, issueContext, listComments, listReviews, listEvidence, listDocLinks, readyIssues, projectHome, listExecutions, showExecution and listActivity among them, createIssue, editIssue, rankIssue, rankMilestone, resetClaims, createProject, updateDoc, appendDoc, renameDoc, archiveProject, unarchiveProject, reviewPlan, addEvidence, listGitLinks, addGitLink, showRequest, listRequests, answerRequest, withdrawRequest, the epics' four, the cycles' five, the releases' four, the release notes and changelog and a person's cancel, retry and withdrawal of a control (SHIP-289.2, SHIP-289.3, SHIP-289.9, SHIP-299.3, SHIP-299.4, SHIP-300.5, SHIP-305.3, SHIP-305.5, SHIP-314.1, SHIP-301, SHIP-314.3, ADR 0026, SHIP-330.7, ADR 0028, SHIP-330.3, SHIP-330.6, SHIP-333.3, ADR 0031, ADR 0030, SHIP-347.1, SHIP-419)", async () => {
@@ -704,7 +729,7 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 		});
 		// A move says it was made from the web, should it reopen the issue (ADR 0026), keeping the page's reason.
 		expect(inputs).toStrictEqual([
-			{ ...edit, actor: "dana", reopen: { reason: "It broke again.", via: "web" } },
+			{ ...edit, actor: "dana", via: "web", reopen: { reason: "It broke again.", via: "web" } },
 		]);
 	});
 

@@ -824,3 +824,119 @@ describe("sideKey", () => {
 		expect(sideKey("b".repeat(128), 9999).length).toBeLessThanOrEqual(128);
 	});
 });
+
+describe("editIssue: description (SHIP-427)", () => {
+	const body = [
+		"",
+		"Why.",
+		"",
+		"## Acceptance criteria",
+		"",
+		"- [ ] AC-1 One",
+		"",
+		"## Notes",
+		"",
+		"Kept.",
+		"",
+	].join("\n");
+	const file = (text = body): string => `${issueText(1).split("\n\n")[0]}\n${text}`;
+
+	it("writes the changed lines alone, as the body's change, and names who and where from", async () => {
+		const { edit, text, content, ports } = atlas({ [ONE]: file() });
+		const result = value(
+			await edit({
+				ref: "ATL-1",
+				description: "Why, exactly.",
+				expected_revision: revisionOfText(file()),
+				actor: "dana",
+				via: "web",
+			}),
+		);
+		expect(text(ONE)).toBe(file(body.replace("Why.", "Why, exactly.")));
+		expect(result.changes.map((change) => change.field)).toStrictEqual(["body"]);
+		expect(content.issueWrites).toHaveLength(1);
+		expect(ports.events.changes.at(-1)).toMatchObject({
+			kind: "issue.edited",
+			fields: ["body"],
+			actor: "dana",
+			via: "web",
+		});
+	});
+
+	it("needs the revision read, and refuses one the file has moved past, writing nothing", async () => {
+		const { edit, text } = atlas({ [ONE]: file() });
+		expect(error(await edit({ ref: "ATL-1", description: "New." }))).toMatchObject({
+			code: "invalid_input",
+			details: { field: "expected_revision", reason: "revision_required" },
+		});
+		const stale = await edit({
+			ref: "ATL-1",
+			// A refused text too: a stale caller hears of the revision first.
+			description: "New.\n\n## Plan",
+			expected_revision: revisionOfText("another"),
+		});
+		expect(error(stale).code).toBe("conflict.stale_revision");
+		expect(text(ONE)).toBe(file());
+	});
+
+	it("is unchanged for the text the file has, and refused with another change to the body", async () => {
+		const { edit, content } = atlas({ [ONE]: file() });
+		const expected_revision = revisionOfText(file());
+		expect(
+			value(await edit({ ref: "ATL-1", description: "\nWhy.\n\n", expected_revision })).change,
+		).toBe("unchanged");
+		for (const other of [
+			{ body: "x" },
+			{ section: { name: "Notes", mode: "append" as const, text: "x" } },
+			{ task_item: { line: 1, checked: true } },
+		]) {
+			expect(
+				error(await edit({ ref: "ATL-1", description: "x", expected_revision, ...other })),
+			).toMatchObject({ code: "invalid_input", details: { field: "description" } });
+		}
+		expect(content.issueWrites).toStrictEqual([]);
+	});
+
+	it("refuses a heading that would take a section over, and a file that isn't valid", async () => {
+		const { edit, text } = atlas({ [ONE]: file() });
+		expect(
+			error(
+				await edit({
+					ref: "ATL-1",
+					description: "Why.\n\n## Plan\n\nMine.",
+					expected_revision: revisionOfText(file()),
+				}),
+			),
+		).toMatchObject({
+			code: "invalid_input",
+			details: { field: "description", reason: "section_heading", line: 3 },
+		});
+		expect(text(ONE)).toBe(file());
+		const broken = file().replace("status: todo", "status: [todo");
+		const invalid = atlas({ [ONE]: broken });
+		expect(
+			error(
+				await invalid.edit({
+					ref: "ATL-1",
+					description: "New.",
+					expected_revision: revisionOfText(broken),
+				}),
+			).code,
+		).toBe("validation.failed");
+		expect(invalid.text(ONE)).toBe(broken);
+	});
+
+	it("answers a second send of one key with the first's result, whoever and wherever it says it is", async () => {
+		const { edit, content } = atlas({ [ONE]: file() });
+		const asked = {
+			ref: "ATL-1",
+			description: "New.",
+			expected_revision: revisionOfText(file()),
+			idempotency_key: "one-key",
+		};
+		const first = value(await edit({ ...asked, via: "web" }));
+		const again = value(await edit(asked));
+		expect(again.revision).toBe(first.revision);
+		expect(content.issueWrites).toHaveLength(1);
+	});
+});

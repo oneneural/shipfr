@@ -48,6 +48,7 @@ function entry(n: number, overrides: Partial<ActivityRecord> = {}): ActivityReco
 		project: { uid: P1, key: "ATL" },
 		actor: "dana",
 		agent: null,
+		via: null,
 		issue: { uid: `u${n}`, id: `ATL-${n}`, file: `ATL-${n}-x.md` },
 		document: null,
 		comment: null,
@@ -111,7 +112,7 @@ describe("recording and reading", () => {
 		first.close();
 		const db = new DatabaseSync(join(data, ACTIVITY_FILE));
 		db.exec(
-			"ALTER TABLE activity DROP COLUMN move_override; ALTER TABLE activity DROP COLUMN review_id; ALTER TABLE activity DROP COLUMN review_decision; ALTER TABLE activity DROP COLUMN evidence; ALTER TABLE activity DROP COLUMN allow_secret; PRAGMA user_version = 2;",
+			"ALTER TABLE activity DROP COLUMN move_override; ALTER TABLE activity DROP COLUMN review_id; ALTER TABLE activity DROP COLUMN review_decision; ALTER TABLE activity DROP COLUMN evidence; ALTER TABLE activity DROP COLUMN allow_secret; ALTER TABLE activity DROP COLUMN via; PRAGMA user_version = 2;",
 		);
 		db.close();
 		const store = open(data);
@@ -128,7 +129,7 @@ describe("recording and reading", () => {
 			],
 		});
 		const check = new DatabaseSync(join(data, ACTIVITY_FILE));
-		expect(check.prepare("PRAGMA user_version").get()?.user_version).toBe(6);
+		expect(check.prepare("PRAGMA user_version").get()?.user_version).toBe(7);
 		check.close();
 	});
 
@@ -139,7 +140,7 @@ describe("recording and reading", () => {
 		first.close();
 		const db = new DatabaseSync(join(data, ACTIVITY_FILE));
 		db.exec(
-			"ALTER TABLE activity DROP COLUMN move_override; ALTER TABLE activity DROP COLUMN evidence; ALTER TABLE activity DROP COLUMN allow_secret; PRAGMA user_version = 3;",
+			"ALTER TABLE activity DROP COLUMN move_override; ALTER TABLE activity DROP COLUMN evidence; ALTER TABLE activity DROP COLUMN allow_secret; ALTER TABLE activity DROP COLUMN via; PRAGMA user_version = 3;",
 		);
 		db.close();
 		const store = open(data);
@@ -173,7 +174,7 @@ describe("recording and reading", () => {
 			],
 		});
 		const check = new DatabaseSync(join(data, ACTIVITY_FILE));
-		expect(check.prepare("PRAGMA user_version").get()?.user_version).toBe(6);
+		expect(check.prepare("PRAGMA user_version").get()?.user_version).toBe(7);
 		check.close();
 	});
 
@@ -189,7 +190,7 @@ describe("recording and reading", () => {
 		first.close();
 		const db = new DatabaseSync(join(data, ACTIVITY_FILE));
 		db.exec(
-			"ALTER TABLE activity DROP COLUMN move_override; ALTER TABLE activity DROP COLUMN allow_secret; PRAGMA user_version = 4;",
+			"ALTER TABLE activity DROP COLUMN move_override; ALTER TABLE activity DROP COLUMN allow_secret; ALTER TABLE activity DROP COLUMN via; PRAGMA user_version = 4;",
 		);
 		db.close();
 		const older = open(data);
@@ -214,18 +215,20 @@ describe("recording and reading", () => {
 			],
 		});
 		const check = new DatabaseSync(join(data, ACTIVITY_FILE));
-		expect(check.prepare("PRAGMA user_version").get()?.user_version).toBe(6);
+		expect(check.prepare("PRAGMA user_version").get()?.user_version).toBe(7);
 		check.close();
 	});
 
-	it("keeps a write that allowed a secret (ADR 0033), and moves a log of schema 5 to schema 6, its entries allowing none", async () => {
+	it("keeps a write that allowed a secret (ADR 0033), and moves a log of schema 5 on, its entries allowing none", async () => {
 		const data = tempFolder();
 		const first = open(data);
 		const plain = entry(1);
 		expect(first.record(plain)).toStrictEqual({ kind: "recorded" });
 		first.close();
 		const db = new DatabaseSync(join(data, ACTIVITY_FILE));
-		db.exec("ALTER TABLE activity DROP COLUMN allow_secret; PRAGMA user_version = 5;");
+		db.exec(
+			"ALTER TABLE activity DROP COLUMN allow_secret; ALTER TABLE activity DROP COLUMN via; PRAGMA user_version = 5;",
+		);
 		db.close();
 		const store = open(data);
 		const allowed = entry(2, { allow_secret: true });
@@ -237,7 +240,27 @@ describe("recording and reading", () => {
 			],
 		});
 		const check = new DatabaseSync(join(data, ACTIVITY_FILE));
-		expect(check.prepare("PRAGMA user_version").get()?.user_version).toBe(6);
+		expect(check.prepare("PRAGMA user_version").get()?.user_version).toBe(7);
+		check.close();
+	});
+
+	it("keeps where a change was made (SHIP-427), and moves a log of schema 6 to schema 7, its entries saying nothing", async () => {
+		const data = tempFolder();
+		const first = open(data);
+		const plain = entry(1);
+		expect(first.record(plain)).toStrictEqual({ kind: "recorded" });
+		first.close();
+		const db = new DatabaseSync(join(data, ACTIVITY_FILE));
+		db.exec("ALTER TABLE activity DROP COLUMN via; PRAGMA user_version = 6;");
+		db.close();
+		const store = open(data);
+		const old = { ...plain, seq: 1 };
+		expect(await store.read(all)).toMatchObject({ records: [old] });
+		const web = entry(2, { via: "web" });
+		expect(store.record(web)).toStrictEqual({ kind: "recorded" });
+		expect(await store.read(all)).toMatchObject({ records: [{ ...web, seq: 2 }, old] });
+		const check = new DatabaseSync(join(data, ACTIVITY_FILE));
+		expect(check.prepare("PRAGMA user_version").get()?.user_version).toBe(7);
 		check.close();
 	});
 
@@ -291,7 +314,7 @@ describe("recording and reading", () => {
 		// The log as v0.11 left it: none of the later columns, user_version 1.
 		const db = new DatabaseSync(join(data, ACTIVITY_FILE));
 		db.exec(
-			"ALTER TABLE activity DROP COLUMN git_link; ALTER TABLE activity DROP COLUMN review_id; ALTER TABLE activity DROP COLUMN review_decision; ALTER TABLE activity DROP COLUMN evidence; ALTER TABLE activity DROP COLUMN move_override; ALTER TABLE activity DROP COLUMN allow_secret; PRAGMA user_version = 1;",
+			"ALTER TABLE activity DROP COLUMN git_link; ALTER TABLE activity DROP COLUMN review_id; ALTER TABLE activity DROP COLUMN review_decision; ALTER TABLE activity DROP COLUMN evidence; ALTER TABLE activity DROP COLUMN move_override; ALTER TABLE activity DROP COLUMN allow_secret; ALTER TABLE activity DROP COLUMN via; PRAGMA user_version = 1;",
 		);
 		db.close();
 		const store = open(data);
@@ -316,7 +339,7 @@ describe("recording and reading", () => {
 			],
 		});
 		const check = new DatabaseSync(join(data, ACTIVITY_FILE));
-		expect(check.prepare("PRAGMA user_version").get()?.user_version).toBe(6);
+		expect(check.prepare("PRAGMA user_version").get()?.user_version).toBe(7);
 		check.close();
 	});
 

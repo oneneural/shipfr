@@ -552,6 +552,15 @@ export interface EditIssueInput extends SecretAllowance {
 	 */
 	readonly section?: SectionEditInput;
 	/**
+	 * The new description (SHIP-427), as Markdown: the text of the body before its Acceptance criteria, Definition of
+	 * Done, plan, notes and summary, wherever the first of them starts, or the whole body when it has none. Only the
+	 * lines that differ are written: every other byte, line ending and section stays, and so do the blank lines around
+	 * the description. `""` empties it. Text that would start one of those sections (`## Plan`) or leave a code block or
+	 * an HTML comment open is refused, since it would take over what isn't the description's. Not with `body`,
+	 * `criteria`, `task_item` or `section`; needs `expected_revision` (ADR 0035). The web page sends it.
+	 */
+	readonly description?: string;
+	/**
 	 * Only check the edit (ADR 0012, Moves and gates): every check a write would make runs, the claim fence, the
 	 * revision, the values and the move's transition and gates, and nothing is written. A refused move is the same
 	 * `workflow.transition_refused` with the same reasons; an allowed one answers `change: "unchanged"` with
@@ -617,6 +626,11 @@ export interface EditIssueInput extends SecretAllowance {
 	 * hint gives, and a section entry they append. Not part of the idempotency comparison.
 	 */
 	readonly actor?: string;
+	/**
+	 * Where the edit was made, for the activity log (ADR 0024): `web` for a page's. Set by the service itself, never
+	 * taken from a request, and not part of the idempotency comparison.
+	 */
+	readonly via?: string;
 }
 
 /**

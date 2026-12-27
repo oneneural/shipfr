@@ -343,9 +343,9 @@ type BlockedKeys =
 type DependencyKeys = "add_blocked_by" | "remove_blocked_by";
 /**
  * `issue_criteria` changes criteria items and `issue_section` a body section: `issue_edit` leaves them to those, and a
- * box by line to the web page.
+ * box by line and the description alone to the web page.
  */
-type CriteriaKeys = "criteria" | "task_item" | "section";
+type CriteriaKeys = "criteria" | "task_item" | "section" | "description";
 /**
  * `issue_move` checks a move and gives a reopen's reason; nothing over MCP overrides one (ADR 0012). A dry run is the
  * CLI's for now (SHIP-300.6).
@@ -359,6 +359,7 @@ export type IssueEditArgs = Project &
 		| "expected_revision"
 		| "holder"
 		| "actor"
+		| "via"
 		| BlockedKeys
 		| DependencyKeys
 		| CriteriaKeys

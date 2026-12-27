@@ -358,7 +358,8 @@ const issueContext = exact<Omit<IssueContextInput, "share">>()(
 	}),
 );
 
-const editIssue = exact<EditIssueInput>()(
+// `via` isn't an input: the service sets it for a page's edit (SHIP-427).
+const editIssue = exact<Omit<EditIssueInput, "via">>()(
 	z.strictObject({
 		allow_secret,
 		scope: scope.readonly(),
@@ -423,6 +424,7 @@ const editIssue = exact<EditIssueInput>()(
 			.strictObject({ name: text, mode: z.enum(["append", "set"]), text: text })
 			.readonly()
 			.exactOptional(),
+		description: text.exactOptional(),
 		expected_revision: text.exactOptional(),
 		idempotency_key: text.exactOptional(),
 		holder: holder.exactOptional(),

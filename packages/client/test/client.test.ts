@@ -273,7 +273,7 @@ describe("the service client", () => {
 					headers: {
 						authorization: "Bearer tk",
 						"content-type": "application/json",
-						"ShipFR-API-Version": "1.4",
+						"ShipFR-API-Version": "1.5",
 					},
 					body: inputs[method][0] ?? {},
 				},
@@ -511,7 +511,7 @@ describe("the client in the web app, with no token", () => {
 			{
 				url: API_ROUTES.listProjects,
 				method: "POST",
-				headers: { "content-type": "application/json", "ShipFR-API-Version": "1.4" },
+				headers: { "content-type": "application/json", "ShipFR-API-Version": "1.5" },
 				body: {},
 			},
 		]);

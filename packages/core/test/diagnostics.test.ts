@@ -94,7 +94,7 @@ function diagnosticsPorts(overrides: Partial<DiagnosticsPorts> = {}): Diagnostic
 					owned: true,
 				},
 			],
-			schemas: { runtime: 7, index: 12, activity: 6 },
+			schemas: { runtime: 7, index: 12, activity: 7 },
 		}),
 		readSettings: async () => ({
 			readable: true,

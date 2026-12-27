@@ -2541,6 +2541,7 @@ export interface ActivityRecord {
 	readonly project: { readonly uid: string; readonly key: string | null };
 	readonly actor: string | null;
 	readonly agent: string | null;
+	readonly via: string | null;
 	readonly issue: {
 		readonly uid: string | null;
 		readonly id: string | null;

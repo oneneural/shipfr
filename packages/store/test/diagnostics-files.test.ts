@@ -150,12 +150,12 @@ describe("the data folder for diagnostics", () => {
 		writeFileSync(join(data, "index.sqlite"), "not a database");
 		// As the stores keep it: in WAL mode, closed, so no -wal or -shm is beside it.
 		const activity = new DatabaseSync(join(data, "activity.sqlite"));
-		activity.exec("PRAGMA journal_mode = WAL; PRAGMA user_version = 6; CREATE TABLE a (x)");
+		activity.exec("PRAGMA journal_mode = WAL; PRAGMA user_version = 7; CREATE TABLE a (x)");
 		activity.close();
 		const before = contents(data);
 		const times = mtimes(data);
 		const { schemas } = await createDiagnosticsFiles(data).inspectDataFolder();
-		expect(schemas).toEqual({ runtime: 7, index: null, activity: 6 });
+		expect(schemas).toEqual({ runtime: 7, index: null, activity: 7 });
 		// Nothing written, touched or made beside them (a SQLite open of a WAL file would make its -shm).
 		expect(contents(data)).toEqual(before);
 		expect(mtimes(data)).toEqual(times);

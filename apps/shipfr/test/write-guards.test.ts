@@ -175,6 +175,10 @@ function blindCases(project: string): Readonly<Record<string, readonly [unknown,
 			{ ...s, ref: "ATL-42", body: "Blind.\n" },
 			"shipfr issue show ATL-42",
 		],
+		'editIssue {"description":true}': [
+			{ ...s, ref: "ATL-42", description: "Blind." },
+			"shipfr issue show ATL-42",
+		],
 		'editIssue {"section.mode":"set"}': [
 			{
 				...s,
@@ -267,6 +271,8 @@ const CLI_BLIND: Readonly<Record<string, readonly [readonly string[], string]>> 
 /** Tightened calls the CLI never makes blind, and why. */
 const CLI_NEVER_BLIND: Readonly<Record<string, string>> = {
 	'editRelease {"regenerate_notes":true}': "release notes --regenerate sends the revision it read",
+	'editIssue {"description":true}':
+		"the CLI has no command for the description alone: the web app sends it",
 	'addProject {"copy":"fork"}': "project add --fork reads the copy's revision first",
 };
 

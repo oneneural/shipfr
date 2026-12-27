@@ -23,6 +23,7 @@ function entry(overrides: Partial<ActivityEntry>): ActivityEntry {
 		project: { uid: "p-1", key: "ATL" },
 		actor: "dana",
 		agent: null,
+		via: null,
 		issue: { uid: "u1", id: "ATL-1", title: "Plan the trip" },
 		document: null,
 		comment: null,

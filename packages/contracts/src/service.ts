@@ -515,12 +515,13 @@ export const API_GUARD: Readonly<Record<GuardedMethod, ApiGuard>> = {
 		modes: [{ when: { mode: "init" }, class: "create", fields: [] }],
 	},
 	pruneProject: { class: "revision_required", fields: ["expected"] },
-	// A splice of named fields; a whole-body replace (and a section set) needs the revision.
+	// A splice of named fields; a whole-body replace (and a description's, and a section set) needs the revision.
 	editIssue: {
 		class: "revision_optional",
 		fields: REVISION,
 		modes: [
 			BODY_REPLACE,
+			{ when: { description: true }, class: "revision_required", fields: REVISION },
 			{ when: { "section.mode": "set" }, class: "revision_required", fields: REVISION },
 		],
 	},
@@ -626,7 +627,7 @@ export function isWriteCall(method: keyof ShipfrApi, input: unknown): boolean {
  * goes up by one in a change that adds to the API. Within a major only additions are made, so a program written for
  * `1.0` keeps working on every `1.N`.
  */
-export const API_VERSION = "1.4";
+export const API_VERSION = "1.5";
 
 /**
  * The header that says the API version (ADR 0035): on every answer under `/v1/`, `API_VERSION`; on a request,
@@ -660,6 +661,7 @@ export const API_SINCE: Readonly<Partial<Record<keyof ShipfrApi, ApiAddition>>> 
 	projectHome: { method: 2 },
 	// Before 1.4 the dry run, the import and the check all left out Backlog.md's finished tasks and didn't say so (SHIP-582).
 	importBacklog: { answer: 4, inputs: { completed: 4 } },
+	editIssue: { inputs: { description: 5 } },
 };
 
 /** The lowest API minor for this call: its method's, its answer's, or a later key's or value's that the input sends. */

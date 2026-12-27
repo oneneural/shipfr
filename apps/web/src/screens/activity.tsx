@@ -456,6 +456,12 @@ function Line({
 						</span>
 					</>
 				)}
+				{entry.via === null ? null : (
+					<span className="text-muted-foreground" data-activity-via="">
+						{" "}
+						via {entry.via}
+					</span>
+				)}
 				{/* A write that added a secret because it said so (ADR 0033). */}
 				{entry.allow_secret ? (
 					<span className="text-muted-foreground" data-activity-secret="">

@@ -196,6 +196,8 @@ export interface RecordChange {
 	 */
 	readonly agent?: string;
 	readonly session?: string;
+	/** Where a change the service wrote was made, when its write said: `web` for a page's edit of an issue (SHIP-427). */
+	readonly via?: string;
 	/** The write added a secret because it said `allow_secret` (ADR 0033); its activity entry records it. */
 	readonly allow_secret?: true;
 	/**
