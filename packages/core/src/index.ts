@@ -14,6 +14,7 @@ export {
 	overLimitReason,
 	settingValue,
 } from "./limits.ts";
+export { linkOutReason, withoutTargets } from "./link-out.ts";
 export {
 	crashText,
 	errorText,
@@ -101,6 +102,7 @@ export type {
 	FieldEdit,
 	FieldsEdit,
 	FolderNow,
+	FolderUnreadable,
 	GitRead,
 	GitReader,
 	HeadMark,
@@ -140,6 +142,7 @@ export type {
 	KeyRequest,
 	KeyState,
 	LimitsSource,
+	LinkOut,
 	MachinePaths,
 	MarkdownFile,
 	MarkdownRead,

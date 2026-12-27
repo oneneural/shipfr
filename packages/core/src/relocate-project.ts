@@ -10,6 +10,7 @@ import type {
 import { pathRegistered, registrableDescriptor, viewRegistered } from "./add-project.ts";
 import { COPY_HINT, checkoutDifferences, differCount } from "./copies.ts";
 import { publish } from "./events.ts";
+import { descriptorLinkedOut } from "./link-out.ts";
 import { failure, success } from "./outcome.ts";
 import { checkOldPath } from "./placement.ts";
 import type {
@@ -46,6 +47,8 @@ export async function relocateProject(
 	}
 	const root = await content.findProjectRoot(folder);
 	if (root === null) {
+		const linked = await descriptorLinkedOut<never>(content, folder, "project.not_initialized");
+		if (linked !== null) return linked;
 		return failure("project.not_initialized", `No ${DESCRIPTOR_FILE} at or above ${folder}.`, {
 			hint: "Run `shipfr project relocate` inside the moved project's folder.",
 			details: { path: folder },

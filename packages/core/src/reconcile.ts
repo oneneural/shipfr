@@ -22,6 +22,7 @@ import { exclusionsOf } from "./exclusions.ts";
 import type { ProjectOwner } from "./forks.ts";
 import { gitLinkTarget, viewGitLink } from "./git-links.ts";
 import { viewIssue } from "./issue-view.ts";
+import { emptyWhenLinkedOut } from "./link-out.ts";
 import type {
 	ContentReader,
 	EventSink,
@@ -41,6 +42,9 @@ import {
 } from "./ports.ts";
 import { DESCRIPTOR_FILE, viewProject } from "./project-view.ts";
 import { readWorkflow } from "./workflow.ts";
+
+/** What a folder linked out of the project lists. */
+const NO_NAMES = { kind: "read", names: [] } as const;
 
 /** The changes to an issue's claim, which live in the runtime store and touch no project file. */
 const CLAIM_KINDS: ReadonlySet<ChangeKind> = new Set<ChangeKind>([
@@ -459,7 +463,7 @@ export function createReconciler(
 							: kind === CONTROL_RECORDS
 								? await content.stampControlFiles(root)
 								: await content.stampGitLinkFiles(root);
-		if (stamps.kind !== "read") return null;
+		if (stamps.kind !== "read") return stamps.link === undefined ? null : new Map();
 		return new Map(stamps.files.map((file) => [file.name, file.stamp]));
 	};
 
@@ -667,7 +671,7 @@ export function createReconciler(
 				const stamps = await recordStamps(kind, entry.path);
 				if (stamps !== null) state[kind.state] = seenStamps(stamps, state[kind.state]);
 			}
-			const listing = await content.listIssueFiles(entry.path);
+			const listing = emptyWhenLinkedOut(await content.listIssueFiles(entry.path), NO_NAMES);
 			if (listing.kind === "read") {
 				for (const [name, read] of await readAll(entry.path, entry.uid, listing.names)) {
 					// A name the service wrote while the baseline was read is already what it wrote.
@@ -897,7 +901,7 @@ export function createReconciler(
 			state.releasesStale = false;
 			state.views = views;
 			state.viewsStale = false;
-			const listing = await content.listIssueFiles(entry.path);
+			const listing = emptyWhenLinkedOut(await content.listIssueFiles(entry.path), NO_NAMES);
 			if (listing.kind !== "read") return send(changes);
 			const listed = new Set(listing.names);
 			const commentChanges: Change[] = [];
@@ -1113,7 +1117,7 @@ export function createReconciler(
 				(await cyclesStamp(entry.path)) !== state.cycles ||
 				(await releasesStamp(entry.path)) !== state.releases ||
 				(await viewsStamp(entry.path)) !== state.views;
-			const listing = await content.listIssueFiles(entry.path);
+			const listing = emptyWhenLinkedOut(await content.listIssueFiles(entry.path), NO_NAMES);
 			const records = new Map<
 				RecordFolder,
 				{ names: Set<string>; stamps: Map<string, string> | null }

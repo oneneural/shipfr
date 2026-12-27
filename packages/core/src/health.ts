@@ -24,6 +24,7 @@ import { homeProjects, locateHome } from "./home.ts";
 import { indexStatus } from "./index-admin.ts";
 import { documentBytes } from "./limits.ts";
 import { auditLinks } from "./link-audit.ts";
+import { LINK_OUT_WAYS_ON, saysLinkOut } from "./link-out.ts";
 import { listDocLinks } from "./link-problems.ts";
 import { failure, success } from "./outcome.ts";
 import { pathsOf } from "./paths.ts";
@@ -31,6 +32,7 @@ import { folderProject } from "./placement.ts";
 import {
 	type ContentReader,
 	type DiagnosticsPorts,
+	type FolderUnreadable,
 	type GitReader,
 	type HealthFolder,
 	type HealthJournal,
@@ -46,6 +48,7 @@ import {
 	type SealSubject,
 	type SearchIndex,
 	type ShipfrOnPath,
+	type SourceRead,
 } from "./ports.ts";
 import { DESCRIPTOR_FILE, markDuplicateKeys, viewProject } from "./project-view.ts";
 import { bindingsNow } from "./repositories.ts";
@@ -917,20 +920,33 @@ const RECORD_FOLDERS: readonly (readonly [
 	[".shipfr/cycles", (c, root) => c.listCycleFiles(root)],
 	[".shipfr/releases", (c, root) => c.listReleaseFiles(root)],
 	[".shipfr/views", (c, root) => c.listViewFiles(root)],
+	// Nothing lists these two: a file is read by the name the descriptor or an import gives.
+	[".shipfr/workflows", async (c, root) => linkOf(await c.readWorkflowFile(root, "default.md"))],
+	[".shipfr/imports", async (c, root) => linkOf(await c.readImportConfig(root, "default.md"))],
 ];
+
+/** Of a file's read, only whether its folder is linked out of the project. */
+function linkOf(read: SourceRead): IssueFolderRead {
+	return read.kind === "unreadable" && read.link !== undefined
+		? { kind: "unreadable", message: read.message, link: read.link }
+		: { kind: "read", names: [] };
+}
+
+interface UnreadableFolder extends Omit<FolderUnreadable, "kind"> {
+	readonly folder: string;
+}
 
 /** Each record folder of the project that exists but can't be listed, with why: the commands that read it fail. */
 async function unreadableFolders(
 	content: ContentReader,
 	project: ProjectDetail,
-): Promise<{ readonly folder: string; readonly message: string }[]> {
-	const found: { folder: string; message: string }[] = [];
+): Promise<UnreadableFolder[]> {
+	const found: UnreadableFolder[] = [];
 	for (const [folder, list] of RECORD_FOLDERS) {
-		const read = await list(content, project.path).catch((error: unknown) => ({
-			kind: "unreadable" as const,
-			message: messageOf(error),
-		}));
-		if (read.kind === "unreadable") found.push({ folder, message: read.message });
+		const read = await list(content, project.path).catch(
+			(error: unknown): FolderUnreadable => ({ kind: "unreadable", message: messageOf(error) }),
+		);
+		if (read.kind === "unreadable") found.push({ folder, ...read });
 	}
 	return found;
 }
@@ -961,26 +977,32 @@ function madeBefore(bytes: Uint8Array, forks: readonly ForkedFrom[]): boolean {
 /**
  * `project/state` failing for record folders that can't be listed (an `io.failure` for any command reading them). The
  * fix gives you the folder back: `chmod u+rwx` on macOS and Linux; on Windows, where an access list entry keeps you out,
- * `icacls /reset`, which drops the folder's own entries for those it inherits from the project.
+ * `icacls /reset`, which drops the folder's own entries for those it inherits from the project. No command gives back a
+ * folder that is a link out of the project: the fix says what to do.
  */
 function foldersCheck(
 	project: ProjectDetail,
-	unreadable: readonly { readonly folder: string; readonly message: string }[],
+	unreadable: readonly UnreadableFolder[],
 	machine: MachinePaths,
 	shell: FixShell,
 ): HealthCheck {
 	const name = shown(project);
-	const paths = unreadable.map((u) => machine.join(project.path, u.folder));
-	const first = unreadable[0];
+	const paths = unreadable
+		.filter((u) => u.link === undefined)
+		.map((u) => machine.join(project.path, u.folder));
+	// A link first: it is the one a person must see, and its reason names it.
+	const first = unreadable.find((u) => u.link !== undefined) ?? unreadable[0];
 	return check(
 		"project",
 		"state",
 		"fail",
 		"io.failure",
 		`${name}: ${unreadable.length === 1 ? `${first?.folder} can't be read` : `${unreadable.length} folders can't be read (${unreadable.map((u) => u.folder).join(", ")})`}, so commands that read ${unreadable.length === 1 ? "it" : "them"} fail: ${first?.message ?? ""}`,
-		shell === "powershell"
-			? paths.map((path) => `icacls ${shellWord(path, shell)} /reset`).join("; ")
-			: `chmod u+rwx ${paths.map((path) => shellWord(path, shell)).join(" ")}`,
+		first?.link !== undefined
+			? LINK_OUT_WAYS_ON
+			: shell === "powershell"
+				? paths.map((path) => `icacls ${shellWord(path, shell)} /reset`).join("; ")
+				: `chmod u+rwx ${paths.map((path) => shellWord(path, shell)).join(" ")}`,
 		{
 			project: projectOf(project),
 			state: project.state,
@@ -1395,7 +1417,9 @@ function stateCheck(project: ProjectDetail, paths: MachinePaths): HealthCheck {
 			"fail",
 			code,
 			first?.message ?? `${name}'s folder ${project.path} can't be read.`,
-			`If you moved it, run \`shipfr project relocate\` in its new folder; if it is gone for good, \`shipfr project unregister ${ref(project)}\`.`,
+			saysLinkOut(first?.message ?? "")
+				? LINK_OUT_WAYS_ON
+				: `If you moved it, run \`shipfr project relocate\` in its new folder; if it is gone for good, \`shipfr project unregister ${ref(project)}\`.`,
 			details,
 		);
 	}

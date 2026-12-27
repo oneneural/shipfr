@@ -1,3 +1,5 @@
+import { withoutTargets } from "@shipfr/store";
+
 /**
  * What a page off loopback is told (ADR 0034, 2026-12-09): no place on the machine ShipFR runs on. With the network
  * setting on (ADR 0022), a page on another machine, or on this machine's network address, may read the board, but a
@@ -7,7 +9,8 @@
  * The rule is by field, so it reaches every answer, a new one included: a field that names a place (`PLACE_KEY`)
  * whose value is an absolute path answers `""`, and an absolute path in ShipFR's own words (`SAID_KEYS`: an error's, a
  * diagnostic's or an unreadable project's message, a hint, and the undo command, `COMMAND_KEYS`) reads as words, or as `<folder>` in a
- * command. A path relative to a project root (a document's, an issue file's) is not absolute and is kept. What a
+ * command. So does where a link out of a project leads, relative or not (`withoutTargets`). A path relative to a
+ * project root (a document's, an issue file's) is not absolute and is kept. What a
  * person or an agent wrote (`CONTENT_KEYS`, every string not in a place field, and every field holding no absolute
  * path) is never changed, so nothing a page reads and saves back loses a byte.
  */
@@ -155,7 +158,8 @@ export function saysAnotherPath(value: unknown, also: readonly string[] = []): b
 		if (typeof item !== "object" || item === null) return false;
 		for (const [key, inner] of Object.entries(item)) {
 			if (typeof inner === "string") {
-				if ((SAID_KEYS.has(key) || COMMAND_KEYS.has(key)) && other(inner)) return true;
+				if ((SAID_KEYS.has(key) || COMMAND_KEYS.has(key)) && other(withoutTargets(inner)))
+					return true;
 			} else if (!(CONTENT_KEYS.has(key) && !Array.isArray(inner)) && look(inner)) {
 				return true;
 			}
@@ -188,7 +192,7 @@ function walk(value: unknown, places: Matcher): unknown {
 		if (typeof item === "string") {
 			if (PLACE_KEY.test(key) && isAbsolutePath(item)) out[key] = "";
 			else if (COMMAND_KEYS.has(key)) out[key] = hide(item, FOLDER, places);
-			else if (SAID_KEYS.has(key)) out[key] = said(item, places);
+			else if (SAID_KEYS.has(key)) out[key] = said(withoutTargets(item), places);
 			else out[key] = item;
 		} else if (CONTENT_KEYS.has(key) && !Array.isArray(item)) {
 			out[key] = item;

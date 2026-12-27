@@ -17,6 +17,7 @@ import {
 } from "./frontmatter-rules.ts";
 import { type IssueFile, withDiagnostics } from "./issue-view.ts";
 import { unreadableDiagnostic } from "./limits.ts";
+import { folderFailure } from "./link-out.ts";
 import { progressOf } from "./milestones.ts";
 import { failure, success } from "./outcome.ts";
 import type { IssueFolderRead, SourceRead } from "./ports.ts";
@@ -321,11 +322,7 @@ export async function loadRecords<Status extends string>(
 ): Promise<Outcome<RecordFile<Status>[]>> {
 	const folder = await reader.list(project.path);
 	if (folder.kind === "unreadable") {
-		return failure(
-			"io.failure",
-			`${kind.folder} at ${project.path} can't be read: ${folder.message}.`,
-			{ details: { path: project.path } },
-		);
+		return folderFailure(kind.folder, project.path, folder);
 	}
 	const reads = await Promise.all(
 		folder.names.map(

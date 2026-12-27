@@ -1,7 +1,7 @@
 import { randomUUIDv7 } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { chmod, link, lstat, open, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, isAbsolute, join, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { type Browser, type InputStream, type OutputStream, runCli } from "@shipfr/cli";
@@ -236,6 +236,7 @@ function realPorts(
 		content: createFileContentStore({
 			limits,
 			platform: io.platform,
+			places: placesOf(io),
 			...(io.fileOps === undefined ? {} : { fileOps: io.fileOps }),
 		}),
 		limits,
@@ -244,7 +245,7 @@ function realPorts(
 		seals: createReviewSeals(dataFolder),
 		// Backups (ADR 0032): the service writes them only into `backups/`; `--output` is the CLI's own process's.
 		backup: {
-			files: createShipfrFilesReader(),
+			files: createShipfrFilesReader({ places: placesOf(io) }),
 			writer: createZipWriter(),
 			folder: createBackupFolder(dataFolder),
 			rows: io.backupRows === undefined ? runtime : io.backupRows(runtime),
@@ -272,7 +273,7 @@ function realPorts(
 			readSettings: diagnosticsFiles.readSettings,
 			readLog: diagnosticsFiles.readLog,
 			serviceStatus,
-			files: createShipfrFilesReader(),
+			files: createShipfrFilesReader({ places: placesOf(io) }),
 		},
 		health: healthPorts(io, dataFolder, ranIn),
 		// No format upgrade step exists yet (ADR 0032, call 8); tests give their own.
@@ -393,7 +394,10 @@ export function createServing(
 			},
 			watching: createProjectWatching({
 				reconciler,
-				watchFolders: io.watch?.folders ?? watchProjectFolders,
+				watchFolders:
+					io.watch?.folders ??
+					((root, onHint, mounts) =>
+						watchProjectFolders(root, onHint, mounts, { places: placesOf(io) })),
 				log,
 				...(io.watch?.sweepMs === undefined ? {} : { sweepMs: io.watch.sweepMs }),
 				...(io.watch?.armLooked === undefined ? {} : { onArmLook: io.watch.armLooked }),
@@ -431,10 +435,14 @@ export function main(io: AppIo): Promise<number> {
 		},
 		events: createActivitySink(ports.activity, ports.clock, undefined, ports.retention),
 		// `export archive` writes its file here, never through the service (ADR 0025).
-		archive: { files: createShipfrFilesReader(), writer: createZipWriter(), version: VERSION },
+		archive: {
+			files: createShipfrFilesReader({ places: placesOf(io) }),
+			writer: createZipWriter(),
+			version: VERSION,
+		},
 		// `export site` writes its folder here too (ADR 0034), with the web app's static renderer loaded only for it.
 		site: {
-			files: createShipfrFilesReader(),
+			files: createShipfrFilesReader({ places: placesOf(io) }),
 			writer: createSiteFolderWriter(),
 			renderer: loadSiteRenderer,
 			version: VERSION,
@@ -528,7 +536,7 @@ export function main(io: AppIo): Promise<number> {
 			checkProject(
 				{
 					content: ports.content,
-					files: createShipfrFilesReader(),
+					files: createShipfrFilesReader({ places: placesOf(io) }),
 					seals: createSealChecks(dataFolder),
 					registry: ports.registry,
 					git: ports.git,
@@ -705,6 +713,17 @@ function inputOf(stream: AppIo["stdin"]): InputStream {
 
 function nonEmpty(value: string | undefined): string | undefined {
 	return value === undefined || value === "" ? undefined : value;
+}
+
+/**
+ * The person's own folders a link in a project may be spelled through (`LinkRules.places`): the home folder and the
+ * ShipFR home, either of which can itself be a link, while a project's path is recorded as its real one.
+ */
+function placesOf({ home, env }: Pick<AppIo, "home" | "env">): string[] {
+	const projects = nonEmpty(env.SHIPFR_PROJECTS_HOME);
+	return [...(projects === undefined ? [] : [projects]), join(home, "ShipFR"), home].filter(
+		isAbsolute,
+	);
 }
 
 /**

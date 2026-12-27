@@ -29,7 +29,8 @@ import {
 import { currentGitLinks, gitLinkTarget, loadIssueGitLinks } from "./git-links.ts";
 import { ISSUE_ID_SOURCE } from "./issue-ids.ts";
 import { unreadableDiagnostic } from "./limits.ts";
-import { failure, success } from "./outcome.ts";
+import { folderFailure } from "./link-out.ts";
+import { success } from "./outcome.ts";
 import type { ContentReader, ReviewSeals, SourceRead } from "./ports.ts";
 import { recordNameCheck } from "./record-names.ts";
 import type { ReviewFile } from "./reviews.ts";
@@ -358,13 +359,7 @@ export async function loadIssueEvidence(
 	if (issue.id === null) return success([]);
 	const folder = await content.listEvidenceFiles(root);
 	if (folder.kind === "unreadable") {
-		return failure(
-			"io.failure",
-			`${EVIDENCE_FOLDER} at ${root} can't be read: ${folder.message}.`,
-			{
-				details: { path: root },
-			},
-		);
+		return folderFailure(EVIDENCE_FOLDER, root, folder);
 	}
 	const keep = namesIssueEvidence(issue.id);
 	const files = await Promise.all(

@@ -26,6 +26,7 @@ import { IMPORTS_FOLDER } from "./import-config.ts";
 import type { IssueFile } from "./issue-view.ts";
 import { loadProjectIssues } from "./issues.ts";
 import { unreadableDiagnostic } from "./limits.ts";
+import { descriptorLinkedOut, folderFailure } from "./link-out.ts";
 import { bodyLinkWarnings } from "./link-problems.ts";
 import { resolveLinks } from "./links.ts";
 import { loadMilestones, withMilestoneLinks } from "./milestones.ts";
@@ -124,9 +125,7 @@ export async function checkProjectFiles(
 
 	const listing = await ports.files.listShipfrFiles(root);
 	if (listing.kind === "unreadable") {
-		return failure("io.failure", `.shipfr at ${root} can't be read: ${listing.message}.`, {
-			details: { path: root },
-		});
+		return folderFailure(".shipfr", root, listing);
 	}
 	for (const entry of listing.entries) {
 		const workflow = nameIn(entry.path, WORKFLOWS_FOLDER);
@@ -262,6 +261,8 @@ async function checkAsked(
 	const reached = await reachedProject(ports, folder);
 	if (reached !== null && !reached.ok) return reached;
 	if (reached !== null) return checkProjectFiles(ports, reached.value);
+	const linked = await descriptorLinkedOut<never>(content, folder, "not_found.project");
+	if (linked !== null) return linked;
 	return failure("not_found.project", `No ${DESCRIPTOR_FILE} at or above ${folder}.`, {
 		hint: "Run it in a project's folder, or give the folder: `shipfr project check <folder>`.",
 		details: { path: folder },
@@ -505,9 +506,7 @@ async function recordFiles(
 	for (const [folder, kind, list, readFile] of RECORD_FOLDERS) {
 		const listed = await list(content, root);
 		if (listed.kind === "unreadable") {
-			return failure("io.failure", `${folder} at ${root} can't be read: ${listed.message}.`, {
-				details: { path: root },
-			});
+			return folderFailure(folder, root, listed);
 		}
 		// Every file of the folder read at once, as the reads read theirs; one removed meanwhile is gone, not a problem.
 		const all = await Promise.all(

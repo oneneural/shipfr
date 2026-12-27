@@ -9,6 +9,7 @@ import {
 	type SkippedReason,
 } from "@shipfr/contracts";
 import { formatNewFile, parseSource, reviewSealMessage } from "@shipfr/markdown";
+import { folderFailure } from "./link-out.ts";
 import { failure, success } from "./outcome.ts";
 import type { ContentReader, NewIssueField, ReviewSeals } from "./ports.ts";
 import { nextReviewId } from "./reviews.ts";
@@ -40,11 +41,7 @@ export async function nextReviewIdNow(
 ): Promise<Outcome<string>> {
 	const listed = await content.listReviewFiles(project.path);
 	if (listed.kind === "unreadable") {
-		return failure(
-			"io.failure",
-			`${REVIEWS_FOLDER} at ${project.path} can't be read: ${listed.message}.`,
-			{ details: { path: project.path } },
-		);
+		return folderFailure(REVIEWS_FOLDER, project.path, listed);
 	}
 	return success(
 		nextReviewId(

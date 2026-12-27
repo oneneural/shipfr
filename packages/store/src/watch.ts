@@ -12,6 +12,7 @@ import {
 } from "@shipfr/core";
 import { scanMount } from "./documents.ts";
 import { errorCode } from "./io-failure.ts";
+import { type LinkRules, linkOut } from "./project-links.ts";
 
 /**
  * The most folders of a project's mounts watched one by one with `fs.watch` (SHIP-13.12), shallowest first, where
@@ -116,6 +117,8 @@ export interface WatchOptions {
 	 * the root's tree (a mount reached through a link) still gets a watcher of its own.
 	 */
 	readonly shared?: boolean;
+	/** `LinkRules.places`: the person's own folders an absolute link may be spelled through. */
+	readonly places?: readonly string[];
 	/** Tests only: what opens a watcher, to see which folders are watched. */
 	readonly watch?: (
 		path: string,
@@ -145,6 +148,9 @@ export interface WatchOptions {
  *
  * On Windows (`shared`), each of those watchers is a route of one recursive watcher on the project root, so no handle
  * is held below the root and the project, its `.shipfr/` or a mount can be moved while it is watched (ADR 0036).
+ *
+ * A folder reached through a link out of the project counts as one that isn't there: never watched, nor looked at
+ * (SHIP-709).
  */
 export function watchProjectFolders(
 	root: string,
@@ -160,6 +166,10 @@ export function watchProjectFolders(
 	const os = platform();
 	const shared = options.shared ?? os === "win32";
 	const recursive = options.recursive ?? (os === "darwin" || os === "win32");
+	const rules: LinkRules = { places: options.places ?? [] };
+	const leadsOut: LeadsOut = (path) => linkOut(root, path, rules) !== null;
+	const identity = (path: string): string | null => (leadsOut(path) ? null : identityOf(path));
+	const scanNow = (): MountsScan => scanMounts(root, mountSet, cap, recursive, rules);
 	const shipfr = join(root, ".shipfr");
 	const issues = join(shipfr, "issues");
 	const workflows = join(shipfr, "workflows");
@@ -304,7 +314,8 @@ export function watchProjectFolders(
 		if (named === undefined && below.length === 0) return;
 		// A folder's content changing changes its own write time on Windows, a `change` for the folder in its parent:
 		// it says nothing the folder's own events don't, and taking it for the folder replaced would watch it again.
-		if (type === "change" && isFolder(join(root, ...parts))) return;
+		const changedAt = join(root, ...parts);
+		if (type === "change" && !leadsOut(changedAt) && isFolder(changedAt)) return;
 		const last = parts.at(-1) ?? "";
 		for (const route of [...(named ?? [])]) route.listener(last);
 		for (const route of below) {
@@ -371,6 +382,7 @@ export function watchProjectFolders(
 		listener: (name: string | null) => void,
 		deep = false,
 	): Watcher | null => {
+		if (leadsOut(path)) return null;
 		if (shared) {
 			const watcher = routed(path, listener, deep);
 			if (watcher !== "outside") return watcher;
@@ -612,7 +624,8 @@ export function watchProjectFolders(
 		if (folder.filter.excluded(rel)) return;
 		let entry: ReturnType<typeof lstatSync> | null = null;
 		try {
-			entry = lstatSync(join(folder.location, name));
+			const at = join(folder.location, name);
+			entry = leadsOut(dirname(at)) ? null : lstatSync(at);
 		} catch {
 			entry = null;
 		}
@@ -624,7 +637,7 @@ export function watchProjectFolders(
 				onHint({ kind: "documents", paths: "all", reason: "unnamed" });
 				return;
 			}
-			follow(scanMounts(root, mountSet, cap, recursive));
+			follow(scanNow());
 			onHint({ kind: "documents", paths: "all", reason: "folders" });
 		} else if (folder.filter.wanted(basename(listed))) {
 			onHint({ kind: "documents", paths: [path], unwatched: [] });
@@ -659,9 +672,10 @@ export function watchProjectFolders(
 		}
 	};
 
-	follow(scanMounts(root, mountSet, cap, recursive));
+	follow(scanNow());
 	// Taken after every watcher started: a change made from here on gives an event or is found by a check.
 	let snapshot = statFiles(
+		leadsOut,
 		shipfr,
 		issues,
 		workflows,
@@ -713,6 +727,7 @@ export function watchProjectFolders(
 		check: () => {
 			if (closed) return null;
 			const now = statFiles(
+				leadsOut,
 				shipfr,
 				issues,
 				workflows,
@@ -755,7 +770,7 @@ export function watchProjectFolders(
 		},
 		checkDocuments: () => {
 			if (closed) return null;
-			const scan = scanMounts(root, mountSet, cap, recursive);
+			const scan = scanNow();
 			const before = documents;
 			documents = scan.files;
 			if (scan.signature !== mountScan.signature) {
@@ -774,7 +789,7 @@ export function watchProjectFolders(
 		mounts: (next) => {
 			if (closed) return;
 			mountSet = next;
-			const scan = scanMounts(root, mountSet, cap, recursive);
+			const scan = scanNow();
 			follow(scan);
 			documents = scan.files;
 		},
@@ -785,6 +800,9 @@ export function watchProjectFolders(
 		close: closeAll,
 	};
 }
+
+/** Whether a path of the project goes through a link out of it. */
+type LeadsOut = (path: string) => boolean;
 
 /** What closes a folder's watch: its own watcher, or its place among the shared watcher's routes. */
 interface Watcher {
@@ -861,6 +879,7 @@ function scanMounts(
 	mounts: readonly WatchMount[],
 	cap: number,
 	recursive: boolean,
+	rules: LinkRules,
 ): MountsScan {
 	const deep = new Map<string, MountFolder>();
 	const folderPrefixes = new Set<string>();
@@ -868,7 +887,7 @@ function scanMounts(
 	const byReal = new Map<string, MountFolder>();
 	const signature: string[] = [];
 	for (const mount of mounts) {
-		const scan = scanMount(root, mount.path, mount.filter);
+		const scan = scanMount(root, mount.path, mount.filter, rules);
 		if (scan.kind !== "listed") {
 			signature.push(`${mount.path}:${scan.kind}`);
 			continue;
@@ -896,7 +915,7 @@ function scanMounts(
 					filter: mount.filter,
 					only: new Set([name]),
 					deep: false,
-					id: identity(location),
+					id: identityOf(location),
 				});
 			} else if (had.only !== null) {
 				byReal.set(real, { ...had, only: new Set([...had.only, name]) });
@@ -917,7 +936,7 @@ function scanMounts(
 					filter: mount.filter,
 					only: null,
 					deep: true,
-					id: identity(top.location),
+					id: identityOf(top.location),
 				});
 			}
 			continue;
@@ -935,7 +954,7 @@ function scanMounts(
 				filter: mount.filter,
 				only: null,
 				deep: false,
-				id: identity(folder.location),
+				id: identityOf(folder.location),
 			});
 		}
 	}
@@ -1040,6 +1059,7 @@ interface FileStats {
  * when run every few seconds.
  */
 function statFiles(
+	leadsOut: LeadsOut,
 	shipfr: string,
 	issues: string,
 	workflows: string,
@@ -1055,6 +1075,9 @@ function statFiles(
 	requests: string,
 	controls: string,
 ): FileStats {
+	const identity = (path: string): string | null => (leadsOut(path) ? null : identityOf(path));
+	const statFolder = (path: string): Map<string, string> =>
+		leadsOut(path) ? new Map() : statNames(path);
 	const folder = identity(issues);
 	const files = folder === null ? new Map<string, string>() : statFolder(issues);
 	const notes = identity(comments);
@@ -1081,7 +1104,8 @@ function statFiles(
 	if (stops !== null) {
 		for (const [name, key] of statFolder(controls)) files.set(`${CONTROLS_SCOPE}${name}`, key);
 	}
-	const own = [`project.md=${statKey(join(shipfr, "project.md")) ?? "-"}`];
+	const descriptor = leadsOut(shipfr) ? null : statKey(join(shipfr, "project.md"));
+	const own = [`project.md=${descriptor ?? "-"}`];
 	for (const [name, key] of statFolder(workflows)) own.push(`workflows/${name}=${key}`);
 	for (const [name, key] of statFolder(milestones)) own.push(`milestones/${name}=${key}`);
 	for (const [name, key] of statFolder(epics)) own.push(`epics/${name}=${key}`);
@@ -1117,7 +1141,7 @@ function changed(keys: readonly string[]): { changedAt?: number } {
 }
 
 /** The stats of the folder's entries the watcher would report, by name; none when it can't be read. */
-function statFolder(path: string): Map<string, string> {
+function statNames(path: string): Map<string, string> {
 	const files = new Map<string, string>();
 	let names: string[] = [];
 	try {
@@ -1146,7 +1170,7 @@ function statKey(path: string): string | null {
  * A folder's device, inode and birth time (0 where the filesystem keeps none), or null when there is no folder at
  * `path`. The birth time tells apart a folder made again with the inode of the one removed.
  */
-function identity(path: string): string | null {
+function identityOf(path: string): string | null {
 	try {
 		const stats = statSync(path);
 		return stats.isDirectory() ? `${stats.dev}:${stats.ino}:${stats.birthtimeMs}` : null;

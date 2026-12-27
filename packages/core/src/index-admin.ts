@@ -33,11 +33,11 @@ export async function indexStatus(
 		const counts = countKeys(stored?.stamps.keys() ?? []);
 		const base = { project: refOf(project), ...counts, indexed_at: stored?.indexedAt ?? null };
 		const files: CurrentFiles = await currentFiles(ports.content, project);
-		if (files.kind !== "listed") {
+		if (files.kind !== "listed" || project.state === "missing") {
 			views.push({ ...base, state: "unavailable", out_of_date: 0 });
 			continue;
 		}
-		const differ = outOfDate(files.files, stored?.stamps ?? new Map());
+		const differ = outOfDate(files, stored?.stamps ?? new Map());
 		const state = stored === undefined ? "empty" : differ === 0 ? "fresh" : "stale";
 		views.push({ ...base, state, out_of_date: differ });
 	}
@@ -60,8 +60,8 @@ export async function rebuildIndex(
 	const built: ProjectDetail[] = [];
 	for (const project of projects) {
 		const files = await currentFiles(ports.content, project);
-		if (files.kind !== "listed") continue;
-		updates.push(await updateOf(project.uid, files.files, new Map(), indexedAt));
+		if (files.kind !== "listed" || project.state === "missing") continue;
+		updates.push(await updateOf(project.uid, files, new Map(), indexedAt));
 		built.push(project);
 	}
 	await session.commit({

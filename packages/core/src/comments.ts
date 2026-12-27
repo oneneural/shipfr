@@ -18,7 +18,8 @@ import {
 } from "./frontmatter-rules.ts";
 import { ISSUE_ID_SOURCE } from "./issue-ids.ts";
 import { unreadableDiagnostic } from "./limits.ts";
-import { failure, success } from "./outcome.ts";
+import { folderFailure } from "./link-out.ts";
+import { success } from "./outcome.ts";
 import type { ContentReader, SourceRead } from "./ports.ts";
 import { recordNameCheck } from "./record-names.ts";
 import { suspectedInSource } from "./secret-writes.ts";
@@ -207,13 +208,7 @@ export async function loadIssueComments(
 	if (issue.id === null) return success([]);
 	const folder = await content.listCommentFiles(root);
 	if (folder.kind === "unreadable") {
-		return failure(
-			"io.failure",
-			`${COMMENTS_FOLDER} at ${root} can't be read: ${folder.message}.`,
-			{
-				details: { path: root },
-			},
-		);
+		return folderFailure(COMMENTS_FOLDER, root, folder);
 	}
 	const keep = namesIssueComment(issue.id);
 	const reads = await Promise.all(

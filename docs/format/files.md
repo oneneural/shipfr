@@ -9,6 +9,8 @@ This page gives the rules every file kind shares: how a file is read, what its v
   A NUL byte anywhere is `malformed.binary`, and invalid UTF-8 is `malformed.encoding`. Both are errors.
 - **Line breaks:** LF, CRLF, or a mix of both. A lone CR is not a line break: it is a character of its line.
 - **Not a file:** a listed entry that is a symbolic link, or not a regular file, is `file.unreadable`, an error. A reader must not follow the link.
+- **A folder that is a link:** `.shipfr`, or a folder in it, may be a symbolic link to a folder inside the project. A reader must read nothing through one that leads out of the project, and should name the link.
+  It judges the link by its text, before it looks at what the link leads to: a relative text that climbs out of the project, another computer, a device, or an absolute path that isn't under the project's root leads out.
 - **Size:** a reader may refuse a file over a size it sets, with `file.unreadable`.
   ShipFR's limit is the setting `limits.document_bytes`: 1 MiB by default, 4096 bytes at the least. The limit is informative, so every corpus file is under 4096 bytes.
 

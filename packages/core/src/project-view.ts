@@ -1,6 +1,7 @@
 import type { Diagnostic, ProjectDetail, ProjectState, ProjectSummary } from "@shipfr/contracts";
 import { readForkedFrom } from "./forks.ts";
 import { sortDiagnostics } from "./frontmatter-rules.ts";
+import { LINK_OUT_WAYS_ON } from "./link-out.ts";
 import { readMounts } from "./mounts.ts";
 import type { ContentReader, RegistryEntry } from "./ports.ts";
 import { joinRepositories, readRepositories, staleBindings, staleWarning } from "./repositories.ts";
@@ -79,7 +80,7 @@ async function readProject(
 				{
 					code: "registry.project_unreadable",
 					severity: "error",
-					message: `${DESCRIPTOR_FILE} at ${entry.path} can't be read: ${read.message}`,
+					message: `${DESCRIPTOR_FILE} at ${entry.path} can't be read: ${read.message}${read.link === undefined ? "" : `. ${LINK_OUT_WAYS_ON}`}`,
 				},
 			],
 			descriptor: descriptor(null),

@@ -21,6 +21,7 @@ import { checkPathForm, isMarkdownName, isWithin, joinPath, relativeTo } from ".
 import { type Exclusions, exclusionsOf, isDefaultExcluded } from "./exclusions.ts";
 import { refOf } from "./issues.ts";
 import { documentBytes, overLimitDetails, overLimitReason } from "./limits.ts";
+import { linkOutWarning } from "./link-out.ts";
 import { bodyLinkWarnings } from "./link-problems.ts";
 import { failure, success } from "./outcome.ts";
 import { checkPage, pageOf } from "./page.ts";
@@ -254,12 +255,15 @@ export async function showDoc(
 		linkedIssues(ports, project, document.path, wiki),
 		linkedDocuments(ports, project, document.path, wiki, walk),
 	]);
-	return success({
-		project: refOf(project),
-		document,
-		linked_documents: documents,
-		linked_issues: linked.issues,
-	});
+	return success(
+		{
+			project: refOf(project),
+			document,
+			linked_documents: documents,
+			linked_issues: linked.issues,
+		},
+		linked.link === undefined ? [] : [linkOutWarning(project.key ?? project.path, linked.link)],
+	);
 }
 
 /**

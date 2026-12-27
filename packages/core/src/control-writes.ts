@@ -45,6 +45,7 @@ import { parseIdempotencyKey } from "./idempotency.ts";
 import type { IssueFile } from "./issue-view.ts";
 import { findIssue, loadProjectIssues, parseIssueRef, refOf } from "./issues.ts";
 import { journaledWrite } from "./journal.ts";
+import { folderFailure } from "./link-out.ts";
 import { failure, success } from "./outcome.ts";
 import type {
 	Clock,
@@ -211,11 +212,7 @@ async function createControl(
 					for (let tries = 0; tries < ATTEMPTS; tries += 1) {
 						const listed = await ports.content.listControlFiles(current.path);
 						if (listed.kind === "unreadable") {
-							return failure(
-								"io.failure",
-								`${CONTROLS_FOLDER} at ${current.path} can't be read: ${listed.message}.`,
-								{ details: { path: current.path } },
-							);
+							return folderFailure(CONTROLS_FOLDER, current.path, listed);
 						}
 						const id = nextControlId(
 							attempt.id,

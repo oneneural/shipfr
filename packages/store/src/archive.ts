@@ -17,6 +17,7 @@ import {
 	type ArchiveOpen,
 	type ArchiveSink,
 	type ArchiveWriter,
+	linkOutReason,
 	PortFailure,
 	type ShipfrEntry,
 	type ShipfrFileRead,
@@ -26,6 +27,7 @@ import {
 import { syncFolder, tempPath } from "./atomic.ts";
 import { nodeFileOps } from "./file-ops.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
+import { linkOut } from "./project-links.ts";
 
 // `shipfr export archive` (ADR 0025): reading every file under `.shipfr/`, and writing a zip archive with our own small
 // writer on `node:zlib`. The writer holds what the archive needs and no more: deflate or stored entries, UTF-8 names,
@@ -38,14 +40,19 @@ const NOT_THERE = new Set(["ENOENT", "ENOTDIR"]);
 export interface ShipfrFilesReaderOptions {
 	/** Opens a file to read (`openSync`); tests pass one that follows a link, as Windows does, or that swaps the path. */
 	readonly open?: (path: string, flags: number) => number;
+	/** `LinkRules.places`, for a `.shipfr` that is a link. */
+	readonly places?: readonly string[];
 }
 
 /** Reads `.shipfr/` for an archive. Reading never writes, creates or touches anything. */
 export function createShipfrFilesReader({
 	open: openFile = openSync,
+	places = [],
 }: ShipfrFilesReaderOptions = {}): ShipfrFilesReader {
 	return {
 		async listShipfrFiles(root): Promise<ShipfrListing> {
+			const link = linkOut(root, join(root, ".shipfr"), { places });
+			if (link !== null) return { kind: "unreadable", message: linkOutReason(link), link };
 			const entries: ShipfrEntry[] = [];
 			const walk = (folder: string, relative: string, top: boolean): string | null => {
 				let names: string[];

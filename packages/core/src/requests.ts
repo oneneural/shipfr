@@ -32,6 +32,7 @@ import {
 } from "./frontmatter-rules.ts";
 import { ISSUE_ID_SOURCE, normalizeIssueId } from "./issue-ids.ts";
 import { unreadableDiagnostic } from "./limits.ts";
+import { folderFailure } from "./link-out.ts";
 import { failure, success } from "./outcome.ts";
 import type { ContentReader, ReviewSeals, SourceRead } from "./ports.ts";
 import { recordNameCheck } from "./record-names.ts";
@@ -773,13 +774,7 @@ export async function loadRequests(
 ): Promise<Outcome<RequestRecord[]>> {
 	const folder = await ports.content.listRequestFiles(root);
 	if (folder.kind === "unreadable") {
-		return failure(
-			"io.failure",
-			`${REQUESTS_FOLDER} at ${root} can't be read: ${folder.message}.`,
-			{
-				details: { path: root },
-			},
-		);
+		return folderFailure(REQUESTS_FOLDER, root, folder);
 	}
 	const names = new Set(folder.names);
 	const records = await Promise.all(
@@ -844,13 +839,7 @@ export async function findRequest(
 ): Promise<Outcome<RequestRecord | null>> {
 	const folder = await ports.content.listRequestFiles(root);
 	if (folder.kind === "unreadable") {
-		return failure(
-			"io.failure",
-			`${REQUESTS_FOLDER} at ${root} can't be read: ${folder.message}.`,
-			{
-				details: { path: root },
-			},
-		);
+		return folderFailure(REQUESTS_FOLDER, root, folder);
 	}
 	const names = new Set(folder.names);
 	if (ref.kind === "id") {

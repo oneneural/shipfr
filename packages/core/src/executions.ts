@@ -39,7 +39,8 @@ import {
 } from "./frontmatter-rules.ts";
 import { ISSUE_ID_SOURCE, normalizeIssueId } from "./issue-ids.ts";
 import { unreadableDiagnostic } from "./limits.ts";
-import { failure, success } from "./outcome.ts";
+import { folderFailure } from "./link-out.ts";
+import { success } from "./outcome.ts";
 import type {
 	ClaimEpoch,
 	ClaimRecord,
@@ -603,11 +604,7 @@ export async function loadExecutions(
 ): Promise<Outcome<ExecutionFile[]>> {
 	const folder = await content.listExecutionFiles(root);
 	if (folder.kind === "unreadable") {
-		return failure(
-			"io.failure",
-			`${EXECUTIONS_FOLDER} at ${root} can't be read: ${folder.message}.`,
-			{ details: { path: root } },
-		);
+		return folderFailure(EXECUTIONS_FOLDER, root, folder);
 	}
 	const reads = await Promise.all(
 		folder.names

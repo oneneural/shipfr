@@ -6,6 +6,7 @@ import {
 	type ShipfrError,
 } from "@shipfr/contracts";
 import { bindHint, inBinding } from "./bound-folder.ts";
+import { descriptorLinkedOut } from "./link-out.ts";
 import { failure, success } from "./outcome.ts";
 import { pathsOf } from "./paths.ts";
 import { checkOldPath, folderProject, movedError } from "./placement.ts";
@@ -96,6 +97,8 @@ export async function resolveProject(
 		if (bound?.kind === "project") {
 			return { ok: true, value: bound.project, warnings: [], binding: bound.binding };
 		}
+		const linked = await descriptorLinkedOut<ProjectDetail>(content, folder, "scope.no_project");
+		if (linked !== null) return linked;
 		const bind = await bindHint(projects, folder, git);
 		if (bind !== null) {
 			return failure("scope.no_project", `No registered project contains ${cwd}.`, {

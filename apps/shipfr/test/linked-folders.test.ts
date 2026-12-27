@@ -12,7 +12,7 @@ import { dirname, join, relative } from "node:path";
 import process from "node:process";
 import type { IssueCreate, ViewSave } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
-import { failed, machine, revisionIn, snapshot, success } from "./harness.ts";
+import { failed, machine, snapshot, success } from "./harness.ts";
 
 // SHIP-490: Git checks a symbolic link out as one, so a cloned repository can carry `.shipfr` or a folder in it as a
 // link to anywhere. Real clones, in a temporary HOME: no command changes anything outside the project.
@@ -64,8 +64,11 @@ async function cloned(linked: string, to: string) {
 	const target = join(dirname(join(clone, linked)), to);
 	mkdirSync(dirname(target), { recursive: true });
 	renameSync(held, target);
-	const added = await m.run(["project", "add"], clone);
-	expect(added.code, added.stderr).toBe(0);
+	// With `.shipfr` itself the link there is no project to register, which its test looks at.
+	if (linked !== ".shipfr") {
+		const added = await m.run(["project", "add"], clone);
+		expect(added.code, added.stderr).toBe(0);
+	}
 	return { m, clone, view: view.file ?? "", target };
 }
 
@@ -73,7 +76,6 @@ describe("a cloned repository whose ShipFR folder is a link out of it (SHIP-490)
 	it("refuses to create or change an issue through a linked issues folder, and names the folder", async () => {
 		const { m, clone, target } = await cloned(".shipfr/issues", "../../outside/issues");
 		const before = snapshot(m.folder("clones"));
-		const folder = join(clone, ".shipfr", "issues");
 		for (const args of [
 			["issue", "create", "--title", "written where"],
 			["issue", "edit", "ATL-42", "--title", "changed"],
@@ -81,8 +83,13 @@ describe("a cloned repository whose ShipFR folder is a link out of it (SHIP-490)
 			const run = await m.run([...args, "--json"], clone);
 			expect(run.code, `${args.join(" ")}: ${run.stdout}`).not.toBe(0);
 			const { error } = failed(run);
-			expect(error).toMatchObject({ code: "io.failure", details: { path: folder } });
-			expect(error.message).toContain(`${folder} is a symbolic link that leads out of the project`);
+			expect(error).toMatchObject({
+				code: "io.failure",
+				details: { path: clone, link: ".shipfr/issues" },
+			});
+			expect(error.message).toContain(
+				".shipfr/issues is a symbolic link that leads out of the project",
+			);
 		}
 		expect(snapshot(m.folder("clones"))).toStrictEqual(before);
 		expect(existsSync(target)).toBe(true);
@@ -94,14 +101,14 @@ describe("a cloned repository whose ShipFR folder is a link out of it (SHIP-490)
 	it("refuses to remove a view through a linked views folder", async () => {
 		const { m, clone, target } = await cloned(".shipfr/views", "../../outside/views");
 		const before = snapshot(m.folder("clones"));
-		const revision = await revisionIn(m, "view", "view-1", clone);
+		const revision = `sha256:${"0".repeat(64)}`;
 		const run = await m.run(
 			["view", "remove", "view-1", "--expected-revision", revision, "--json"],
 			clone,
 		);
 		expect(failed(run).error).toMatchObject({
 			code: "io.failure",
-			details: { path: join(clone, ".shipfr", "views") },
+			details: { path: clone, link: ".shipfr/views" },
 		});
 		expect(snapshot(m.folder("clones"))).toStrictEqual(before);
 		expect(existsSync(target)).toBe(true);
@@ -115,16 +122,17 @@ describe("a cloned repository whose ShipFR folder is a link out of it (SHIP-490)
 		mkdirSync(join(clone, "notes"));
 		const before = snapshot(m.folder("clones"));
 		for (const args of [
+			["project", "add"],
+			["project", "add", "--init", "--key", "NEW"],
 			["issue", "create", "--title", "written where"],
 			["issue", "edit", "ATL-42", "--title", "changed"],
 			["doc", "mount", "notes"],
 		]) {
 			const run = await m.run([...args, "--json"], clone);
 			expect(run.code, `${args.join(" ")}: ${run.stdout}`).not.toBe(0);
-			expect(failed(run).error).toMatchObject({
-				code: "io.failure",
-				details: { path: join(clone, ".shipfr") },
-			});
+			const { error } = failed(run);
+			expect(error.details).toMatchObject({ path: clone, link: ".shipfr" });
+			expect(error.message).toContain(".shipfr is a symbolic link that leads out of the project");
 		}
 		expect(snapshot(m.folder("clones"))).toStrictEqual(before);
 	});
