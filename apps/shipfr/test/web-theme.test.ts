@@ -233,7 +233,10 @@ describe.skipIf(browser === null)("the theme and scrolling in a browser (SHIP-11
 
 		// The keyboard scrolls the detail.
 		expect(await js(page, `${detail}.scrollHeight > ${detail}.clientHeight`)).toBe(true);
-		await page.click('aside[aria-label="Issue"] h2');
+		// Beside the title's own text: a click on that edits it.
+		const title = page.locator('aside[aria-label="Issue"] h2').first();
+		const { width = 0 } = (await title.boundingBox()) ?? {};
+		await title.click({ position: { x: width - 6, y: 10 } });
 		await page.keyboard.press("PageDown");
 		await shows(page, `${detail}.scrollTop > 0`);
 
