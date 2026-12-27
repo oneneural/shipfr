@@ -6,6 +6,7 @@ import {
 	type ProjectHome,
 } from "@shipfr/contracts";
 import { type LiveClaims, liveClaims } from "./claims.ts";
+import { linkedProjectsOf, loadLinked } from "./cross-projects.ts";
 import { endedExecutions } from "./execution-reads.ts";
 import { splitExecutionId } from "./executions.ts";
 import { fileNameId } from "./issue-ids.ts";
@@ -13,7 +14,7 @@ import type { IssueFile } from "./issue-view.ts";
 import { byPlace, linkedFiles, listRowOf, loadProjectIssues, refOf } from "./issues.ts";
 import { success } from "./outcome.ts";
 import type { ClaimReader, Clock, ContentReader, RegistryReader } from "./ports.ts";
-import { isFinished } from "./prerequisites.ts";
+import { isFinished, issuesByUid } from "./prerequisites.ts";
 import { archivedWarning, judgeReady } from "./ready.ts";
 import { statesOf } from "./workflow.ts";
 
@@ -51,7 +52,15 @@ export async function projectHome(
 
 	// An archived project offers no work (ADR 0013).
 	const archived = project.archived_at !== null;
-	const work = await judgeReady(ports, project, read.value, async (): Promise<LiveClaims> => live);
+	const others = await loadLinked(ports, project, linkedProjectsOf(files));
+	const work = await judgeReady(
+		ports,
+		project,
+		read.value,
+		async (): Promise<LiveClaims> => live,
+		others,
+	);
+	const waits = { issues: issuesByUid(files), states, linked: others };
 	const ready = work.ok && !archived ? work.value.ready : [];
 
 	const open = files.filter(isOpen);
@@ -67,7 +76,7 @@ export async function projectHome(
 		{
 			project: refOf(project),
 			states,
-			issues: kept.map(({ detail }) => listRowOf(detail, live)),
+			issues: kept.map(({ detail }) => listRowOf(detail, live, waits)),
 			changed_total: changed.length,
 			ready: work.ok ? ready.slice(0, PROJECT_HOME_ROWS).map(({ row }) => row) : null,
 			ready_total: work.ok ? ready.length : null,

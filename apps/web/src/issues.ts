@@ -1,6 +1,7 @@
 import type {
 	ClaimView,
 	CriteriaProgress,
+	IssueList,
 	IssueListItem,
 	IssueStatus,
 	IssueSummary,
@@ -516,6 +517,50 @@ export function fullTime(iso: string | null): string {
 export function liveClaim(issue: Pick<IssueListItem, "claim">, now: number): ClaimView | null {
 	const { claim } = issue;
 	return claim !== null && Date.parse(claim.expires_at) > now ? claim : null;
+}
+
+/**
+ * What a row and a card say of the prerequisites still open (SHIP-433.3): the one issue by its ID, or how many there
+ * are, and every ID in words for its title. An issue that has no ID here (gone, or in a project that can't be read) is
+ * counted. Null when it waits on nothing, or when an older service doesn't say.
+ */
+export function waitsText(
+	waits: IssueListItem["waits_on"],
+): { readonly text: string; readonly all: string } | null {
+	const count = waits?.length ?? 0;
+	if (waits === undefined || count === 0) return null;
+	const ids = waits.flatMap(({ id }) => (id === null ? [] : [id]));
+	const unnamed = count - ids.length;
+	const rest =
+		unnamed === 0
+			? []
+			: [unnamed === 1 ? "1 issue not found here" : `${unnamed} issues not found here`];
+	const one = count === 1 ? ids[0] : undefined;
+	return {
+		text: `Waits on ${one ?? (count === 1 ? "1 issue" : `${count} issues`)}`,
+		all: `Waits on ${[...ids, ...rest].join(", ")}`,
+	};
+}
+
+/** The events that can finish, reopen or rename an issue that another project's issue waits on, or hide its project. */
+const MOVES_WAITS = /^(issue\.(edited|created|renamed|deleted)|project\.)/;
+
+/**
+ * The projects whose cached issue list names an open prerequisite in the project that changed: their marks may be out of
+ * date, though nothing in them changed.
+ */
+export function waitingOnProject(
+	event: ServiceEvent,
+	lists: readonly (readonly [project: string, list: Pick<IssueList, "issues"> | undefined])[],
+): readonly string[] {
+	if (event.type !== "change" || event.project === null || !MOVES_WAITS.test(event.kind)) return [];
+	const changed = event.project.uid;
+	return lists.flatMap(([project, list]) =>
+		project !== changed &&
+		list?.issues.some((issue) => issue.waits_on?.some((wait) => wait.project_uid === changed))
+			? [project]
+			: [],
+	);
 }
 
 /** One live claim in a project, with the issue it holds. */

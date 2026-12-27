@@ -408,6 +408,24 @@ export interface IssueListItem extends IssueSummary {
 	 * ended, or the runtime store can't be read (then the list has a `claims.unavailable` warning).
 	 */
 	readonly claim: ClaimView | null;
+	/**
+	 * The prerequisites it still waits on (ADR 0013's rule, as ready work judges them; a canceled one counts as done),
+	 * each once: this project's in file order, then other projects'. Absent when none is open, on an issue that is
+	 * itself done or canceled, while the workflow is invalid (`states` is empty), and from a service older than v0.13.
+	 */
+	readonly waits_on?: readonly IssueWait[];
+}
+
+/** A prerequisite that is still open, as a list's row names it (SHIP-433.3). `issue show` gives the rest. */
+export interface IssueWait {
+	readonly uid: string;
+	/**
+	 * Its readable ID. Null when no issue has the UID, and for an issue in a project that is archived, unavailable or not
+	 * registered here: it counts as open, and nothing more is said of it.
+	 */
+	readonly id: string | null;
+	/** The other project's UID, for an issue in another project; absent in the issue's own project. */
+	readonly project_uid?: string;
 }
 
 /** What `issue list` sorts by (ADR 0031): the project's manual order, or a field, as the web sorts. */

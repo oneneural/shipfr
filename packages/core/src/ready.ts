@@ -14,19 +14,15 @@ import {
 	type WorkflowState,
 } from "@shipfr/contracts";
 import { type LiveClaims, liveClaims } from "./claims.ts";
-import {
-	type LinkedSet,
-	linkedProjectsOf,
-	loadLinked,
-	resolveCrossPrerequisite,
-} from "./cross-projects.ts";
+import { type LinkedSet, linkedProjectsOf, loadLinked } from "./cross-projects.ts";
 import { compareNumbers, isNumberPath, numbersOfId } from "./issue-ids.ts";
 import type { IssueFile } from "./issue-view.ts";
 import { loadProjectIssues, refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
 import type { ClaimReader, Clock, ContentReader, RegistryReader } from "./ports.ts";
-import { type IssuesByUid, isFinished, issuesByUid, resolvePrerequisite } from "./prerequisites.ts";
+import { type IssuesByUid, isFinished, issuesByUid } from "./prerequisites.ts";
 import { isRank, numberKey } from "./rank.ts";
+import { openPrerequisites } from "./waits-on.ts";
 import { checkWorkflowValid, type ProjectWorkflow, statesOf } from "./workflow.ts";
 
 /**
@@ -142,6 +138,8 @@ export async function judgeReady(
 	project: ProjectDetail,
 	{ files, workflow }: { readonly files: readonly IssueFile[]; readonly workflow: ProjectWorkflow },
 	claims: () => Promise<LiveClaims>,
+	/** The other projects the files name, when the caller has read them. */
+	read?: LinkedSet,
 ): Promise<Outcome<ReadyWork>> {
 	// With no categories, nothing can be judged ready (ADR 0013).
 	const valid = checkWorkflowValid(project, workflow);
@@ -150,7 +148,7 @@ export async function judgeReady(
 	const live = await claims();
 	const issues = issuesByUid(files);
 	const parents = withOpenSubIssues(files, states);
-	const linked = await loadLinked(from, project, linkedProjectsOf(files));
+	const linked = read ?? (await loadLinked(from, project, linkedProjectsOf(files)));
 
 	const excluded: Record<ReadyExclusion, number> = {
 		invalid: 0,
@@ -204,12 +202,7 @@ function judge(
 	const state = states.find((s) => s.slug === status);
 	if (state?.category !== "unstarted") return { ok: false, reason: "state" };
 	if (detail.blocked) return { ok: false, reason: "blocked" };
-	if (
-		detail.blocked_by.some((entry) => !resolvePrerequisite(entry, issues, states).done) ||
-		(detail.cross_project_blocked_by ?? []).some(
-			(entry) => !resolveCrossPrerequisite(entry, linked).done,
-		)
-	) {
+	if (openPrerequisites(detail, { issues, states, linked }).length > 0) {
 		return { ok: false, reason: "waiting" };
 	}
 	if (parents.has(uid.toLowerCase())) return { ok: false, reason: "sub_issues" };

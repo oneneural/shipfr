@@ -30,6 +30,7 @@ import { PickBox } from "./pick-box.tsx";
 import { Progress } from "./progress.tsx";
 import { DropLine, dropLine, useRowDrag } from "./row-drag.tsx";
 import { StatusIcon } from "./status-icon.tsx";
+import { WaitsBadge } from "./waits-badge.tsx";
 
 /** What the list says about a file that isn't fine, beside its title. */
 const STATE_TEXT = { ok: null, read_only: "Read-only", invalid: "Invalid" } as const;
@@ -372,6 +373,7 @@ function ListRow({
 							nextAction={issue.blocked_next_action}
 						/>
 					) : null}
+					<WaitsBadge waits={issue.waits_on} />
 					{claim === null ? null : <ClaimBadge claim={claim} />}
 					{progress === null ? null : (
 						<Progress checked={progress.checked} total={progress.total} label={progress.full} />

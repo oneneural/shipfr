@@ -35,6 +35,7 @@ import { PriorityIcon } from "./priority-icon.tsx";
 import { Progress } from "./progress.tsx";
 import { DRAG_START_PX, SCROLL_EDGE_PX, SCROLL_STEP_PX } from "./row-drag.tsx";
 import { StatusIcon } from "./status-icon.tsx";
+import { WaitsBadge } from "./waits-badge.tsx";
 
 /** A column's name in the DOM: its status, or empty for "No status". */
 const columnKey = (status: IssueStatus | null): string => status ?? "";
@@ -519,6 +520,7 @@ function CardBody({
 						nextAction={issue.blocked_next_action}
 					/>
 				) : null}
+				<WaitsBadge waits={issue.waits_on} />
 				{claim === null ? null : <ClaimBadge claim={claim} />}
 				{progress === null ? null : (
 					<Progress checked={progress.checked} total={progress.total} label={progress.full} />

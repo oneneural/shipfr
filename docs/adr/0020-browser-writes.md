@@ -343,3 +343,12 @@ A person chooses which tools the menu shows, a default, and their own wording of
 - **The page says what it asked for,** with the folder's whole path, after the link.
 - **The wording changes the short prompt alone.** The title stays one quoted string, and the prompt that holds the issue's text keeps ShipFR's markers. A wording may drop the line that stops an agent in the wrong folder: the settings say what is lost, and the person decides.
 - **The choices stay in the browser,** the wording sealed ([ADR 0033](0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#2026-12-26-a-fourth-sealed-preference-ship-420)). A template in the project's files would be a lasting format, and isn't built.
+
+## 2026-12-27: a row says what it waits on (SHIP-433.3)
+
+The issue list and the board mark an issue that waits on another ("Waits on ATL-2"). The one list read they make didn't say, so each row of `IssueList` and `ProjectHome` gains `waits_on`, optional and additive as `type` was. No read and no write is added to the lists above.
+
+- **Core judges it,** by the rule ready work and the move gate use ([ADR 0013](0013-ready-work-next-cross-project-dependencies-and-archived-projects.md)): only prerequisites still open, each as `{ uid, id, project_uid? }`. It is absent when none is open and on an issue that is itself done or canceled.
+- **Of another project's issue it gives the UID and the readable ID,** less than `issue show` does. The ID is null when that project is archived, unavailable or not registered, or when no issue has the UID.
+- **No read per row.** This project's files are read already. Another project's are read once for a list, only when a row that isn't finished names one.
+- **The HTTP API's version stays.** No input, route or guard changed.
