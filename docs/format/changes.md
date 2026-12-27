@@ -20,6 +20,12 @@ Wording, examples and new corpus cases that pin what the spec already says get n
 - **What:** `seal` is a new optional key of a [control and an acknowledgement](records.md#controls-and-acknowledgements), as a review's and a resolution's. A valid control whose seal a reader can't verify gets `control.unverified`, a new note, and an acknowledgement whose seal it can't verify gets `control.ack_ignored`. A sealed one stays at its `schema_version` ([versioning](versioning.md)).
 - **An older reader** gives the note `metadata.unknown_key` for `seal`, and takes a control and an acknowledgement without one at their word. The files are valid either way.
 
+### 2026-12-27: a reader may limit how deep frontmatter nests
+
+- **First read by:** ShipFR 0.13.0-beta.10.
+- **What:** a rule made stricter. ShipFR reads frontmatter whose mappings and lists are inside each other up to 100 levels; beyond them it is `malformed.yaml`, and in a document `document.malformed_frontmatter` ([files](files.md#yaml)).
+- **An older reader** has no limit, and may take very long over such a file. No file ShipFR writes nests past a few levels.
+
 ### 2026-12-27: line endings alone don't change an answered request
 
 - **First read by:** ShipFR 0.13.0-beta.8.

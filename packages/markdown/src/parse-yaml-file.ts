@@ -1,9 +1,10 @@
 import type { Diagnostic } from "@shipfr/contracts";
-import { isMap, parseDocument } from "yaml";
+import { isMap } from "yaml";
 import { decodeUtf8 } from "./decode.ts";
 import { sourceError } from "./diagnostic.ts";
-import { positionAt } from "./lines.ts";
-import { plainData, YAML_OPTIONS } from "./plain-data.ts";
+import { lineMap, positionAt } from "./lines.ts";
+import { plainData } from "./plain-data.ts";
+import { readYaml } from "./read-yaml.ts";
 
 export type ParsedYamlFile =
 	| { readonly ok: true; readonly data: Readonly<Record<string, unknown>> }
@@ -17,21 +18,23 @@ export function parseYamlFile(bytes: Uint8Array): ParsedYamlFile {
 	const decoded = decodeUtf8(bytes);
 	if (!decoded.ok) return { ok: false, diagnostics: [decoded.diagnostic] };
 	const text = decoded.text.slice(decoded.bomLength);
-	const document = parseDocument(text, YAML_OPTIONS);
-	if (document.errors.length > 0) {
+	const parsed = readYaml(text);
+	if (!parsed.ok) {
+		const lines = lineMap(text);
 		return {
 			ok: false,
-			diagnostics: document.errors.map((error) => {
-				const { line, column } = positionAt(text, error.pos[0]);
+			diagnostics: parsed.problems.map(({ duplicateKey, message, offset }) => {
+				const { line, column } = lines.at(offset);
 				return sourceError(
-					error.code === "DUPLICATE_KEY" ? "malformed.duplicate_key" : "malformed.yaml",
-					`YAML: ${error.message}`,
+					duplicateKey ? "malformed.duplicate_key" : "malformed.yaml",
+					`YAML: ${message}`,
 					line,
 					column,
 				);
 			}),
 		};
 	}
+	const { document } = parsed;
 	if (document.contents !== null && !isMap(document.contents)) {
 		return {
 			ok: false,

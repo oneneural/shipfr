@@ -48,7 +48,7 @@ These are about a mount, not a file, and no file gets them. ShipFR gives them wh
 
 A document may have no frontmatter. When it starts with a `---` line, the frontmatter is read as a `.shipfr/` file's is ([files](files.md#frontmatter)), with one difference:
 
-- **Frontmatter that can't be read** (unterminated, not YAML, duplicate keys, not a mapping) is `document.malformed_frontmatter`, a warning with no key. The whole file is then the document's body, and it has no record or lifecycle keys.
+- **Frontmatter that can't be read** (unterminated, not YAML, duplicate keys, nested too deep, not a mapping) is `document.malformed_frontmatter`, a warning with no key. The whole file is then the document's body, and it has no record or lifecycle keys.
 
 The title a reader shows is the frontmatter's `title` when it is a single line, else the first level-1 heading outside code as plain text, else the file name without its extension. A `title` of another form is ignored, with no diagnostic.
 

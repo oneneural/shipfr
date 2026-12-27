@@ -63,6 +63,15 @@
 				}
 			]
 		},
+		".shipfr/issues/ATL-8-too-deep.md": {
+			"valid": false,
+			"diagnostics": [
+				{
+					"code": "malformed.yaml",
+					"severity": "error"
+				}
+			]
+		},
 		".shipfr/project.md": {
 			"valid": true,
 			"diagnostics": []

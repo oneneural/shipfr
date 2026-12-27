@@ -1,9 +1,10 @@
-import { type Document, isMap, isScalar, type Pair, parseDocument, type YAMLMap } from "yaml";
+import { type Document, isMap, isScalar, type Pair, type YAMLMap } from "yaml";
 import { decodeUtf8 } from "./decode.ts";
 import { type SourceDiagnostic, sourceError } from "./diagnostic.ts";
 import { type FrontmatterBlock, findFrontmatter } from "./frontmatter.ts";
-import { positionAt } from "./lines.ts";
-import { plainData, YAML_OPTIONS } from "./plain-data.ts";
+import { lineMap, positionAt } from "./lines.ts";
+import { plainData } from "./plain-data.ts";
+import { readYaml, type YamlProblem } from "./read-yaml.ts";
 
 /** An issue file read for editing: its text, where the frontmatter is, and the parsed YAML. */
 export interface IssueSource {
@@ -40,20 +41,9 @@ export function readIssueSource(bytes: Uint8Array): ReadResult {
 	const { block } = found;
 
 	const yaml = text.slice(block.start, block.end);
-	const document = parseDocument(yaml, YAML_OPTIONS);
-	if (document.errors.length > 0) {
-		const diagnostics = document.errors.map((error): SourceDiagnostic => {
-			const index = block.start + error.pos[0];
-			const { line, column } = positionAt(text, index);
-			if (error.code === "DUPLICATE_KEY") {
-				const key = keyAt(text, index);
-				const message = `Frontmatter YAML: the key ${key === null ? "" : `"${key}" `}appears more than once.`;
-				return sourceError("malformed.duplicate_key", message, line, column);
-			}
-			return sourceError("malformed.yaml", `Frontmatter YAML: ${error.message}`, line, column);
-		});
-		return { ok: false, diagnostics };
-	}
+	const parsed = readYaml(yaml);
+	if (!parsed.ok) return { ok: false, diagnostics: diagnosed(text, block.start, parsed.problems) };
+	const { document } = parsed;
 
 	const contents = document.contents;
 	if (contents !== null && !isMap(contents)) {
@@ -73,12 +63,46 @@ export function readIssueSource(bytes: Uint8Array): ReadResult {
 	return { ok: true, source: { text, block, document, root: contents, data: read.data } };
 }
 
-/** The key written on the line at `index`, for naming it in a diagnostic. */
-function keyAt(text: string, index: number): string | null {
-	const lineStart = text.lastIndexOf("\n", index - 1) + 1;
-	const lineEnd = text.indexOf("\n", index);
-	const line = text.slice(lineStart, lineEnd === -1 ? text.length : lineEnd);
-	return /^\s*["']?([^"':#]+?)["']?\s*:/.exec(line)?.[1] ?? null;
+/** The diagnostics of what is wrong with the YAML that starts at `start` of the file's text. */
+function diagnosed(
+	text: string,
+	start: number,
+	problems: readonly YamlProblem[],
+): readonly SourceDiagnostic[] {
+	const lines = lineMap(text);
+	const keys = new Map<number, string | null>();
+	return problems.map(({ duplicateKey, message, offset }) => {
+		const { line, column } = lines.at(start + offset);
+		if (!duplicateKey) {
+			return sourceError("malformed.yaml", `Frontmatter YAML: ${message}`, line, column);
+		}
+		let key = keys.get(line);
+		if (key === undefined) {
+			key = keyOn(lines.line(line));
+			keys.set(line, key);
+		}
+		const named = key === null ? "" : `"${key}" `;
+		return sourceError(
+			"malformed.duplicate_key",
+			`Frontmatter YAML: the key ${named}appears more than once.`,
+			line,
+			column,
+		);
+	});
+}
+
+/** The key written on a line, for naming it in a diagnostic; null when its text can't be told simply. */
+function keyOn(line: string): string | null {
+	const written = line.trimStart();
+	const [, quote = "", text = ""] = /^(["']?)([^"':#]*)/.exec(written) ?? [];
+	const after = written.slice(quote.length + text.length);
+	if (text === "") {
+		// An indented line that starts with `:` has an empty key, named by the blank before it.
+		const blank = line.slice(0, line.length - written.length).slice(-1);
+		return blank !== "" && /^["']?\s*:/.test(written) ? blank : null;
+	}
+	if (after.startsWith(":")) return text.trimEnd() || text.slice(0, 1);
+	return /^["']\s*:/.test(after) ? text : null;
 }
 
 /** The top-level entry for `key`, if the frontmatter has one. The same key nested deeper is not it. */

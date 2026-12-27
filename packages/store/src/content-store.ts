@@ -167,7 +167,7 @@ export function createFileContentStore({
 	/** A file a recovery compares, read up to the highest limit. */
 	const recoveryFile = (links: ProjectLinks, path: string): Promise<FileNow | null> =>
 		regularFileUpTo(links, path, RECOVERY_MAX_BYTES);
-	// Each read of an issue file reads its bytes; their parse is reused while they are the same (SHIP-148.1).
+	// Each read of an issue file or a descriptor reads its bytes; their parse is reused while they are the same (SHIP-148.1).
 	const issueParses = createParseCache(parseCacheBytes);
 	// An execution file's the same (SHIP-410.2), with room of its own, so a list of either never pushes out the other's.
 	const executionParses = createParseCache(
@@ -507,10 +507,16 @@ export function createFileContentStore({
 		},
 
 		async readDescriptor(root): Promise<SourceRead> {
+			// Every command reads the descriptor of each registered project.
 			const path = descriptorPath(root);
 			const link = linkOut(root, path, { places });
 			if (link !== null) return throughLink(link);
-			return readSourceNow(path, constants.O_RDONLY, parseSource, max());
+			return readSourceNow(
+				path,
+				constants.O_RDONLY,
+				(bytes) => issueParses.parse(path, bytes),
+				max(),
+			);
 		},
 
 		listIssueFiles(root): Promise<IssueFolderRead> {
