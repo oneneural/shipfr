@@ -1,5 +1,6 @@
-import { wikiIndex } from "@shipfr/markdown";
+import { readLinks, readWikiLinks, wikiIndex } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
+import { madeUpTexts } from "../../../test/random.ts";
 import { relativePath, rewriteLinks, spliced } from "../src/rename-links.ts";
 
 // ADR 0027: the text side of a rename. Each link to the moved document is rewritten where it stands, keeping its style
@@ -211,5 +212,67 @@ describe("rewriteLinks", () => {
 		expect(
 			rewriteLinks(text, { base: "docs", newBase: "docs", moved, before, after }).splices,
 		).toStrictEqual([]);
+	});
+});
+
+describe("the text a rename would write", () => {
+	/** What a rename of the document to `to` does to a text. */
+	const renamed = (text: string, to: string) =>
+		rewriteLinks(text, {
+			base: "docs",
+			newBase: "docs",
+			moved: (path) => (path === FROM ? to : path),
+			before,
+			after: wikiIndex([to, ...OTHERS].map((path) => ({ path, id: null }))),
+		});
+
+	it.each([
+		["an address that would read as another", "docs/a&amp;b.md", "Hi\n\n[a](guide/setup.md)"],
+		["an address that would end at a `#`", "docs/c#.md", "Hi\n\n[a](guide/setup.md)"],
+		["a wiki link that would name a section", "docs/c#.md", "Hi\n\n[[setup]] [b](spec.md)"],
+		["a wiki link that would be none", "docs/a]b.md", "Hi\n\n[[setup]]"],
+	])("is not written when its links would not be the meant ones: %s", (_, to, text) => {
+		expect(renamed(text, to)).toStrictEqual({
+			splices: [],
+			unwritable: [{ line: 3, why: "with the new path, the text would not have the same links" }],
+		});
+	});
+
+	it("is written when a wiki link and a link start at the same place", () => {
+		expect(rewrite("[[setup]](guide/setup.md)\n", "docs")).toBe("[[install]](install.md)\n");
+	});
+
+	it("has the same links but for the meant ones, in made-up texts, and every other byte", () => {
+		const pieces = (
+			"[a](guide/setup.md)|[b](<guide/setup.md#x> 't')|![c](guide/setup.md)|[d]: guide/setup.md|[[setup]]|[[docs/guide/setup.md#s|l]]|" +
+			"[|]|![|](|](guide/setup.md)|)|`|\\|<b>|<!--|-->|> |- |\t|    |```|a| |[d]|[spec](spec.md)|[[spec]]"
+		).split("|");
+		let changed = 0;
+		for (const text of madeUpTexts([...pieces, "\n", "\n", "\r\n", "\n\n"], 1500, {
+			longest: 16,
+		})) {
+			const { splices, unwritable } = renamed(text, TO);
+			const next = spliced(text, splices);
+			changed += splices.length;
+			const said = (from: string, to: string) =>
+				[
+					...readLinks(from, { images: true }).map(({ kind, url }) =>
+						kind === "image" ? [kind, url] : [kind, url.replace("guide/setup.md", to)],
+					),
+					...readWikiLinks(from).map(({ target, section, label }) => [
+						target.replace("docs/guide/setup.md", "docs/install.md").replace("setup", "install"),
+						section,
+						label,
+					]),
+				] as const;
+			const kept = (from: string): string =>
+				from.replaceAll(/(?:docs\/)?(?:guide\/setup|install)|setup/g, "");
+			const same =
+				unwritable.length === 0 &&
+				kept(next) === kept(text) &&
+				JSON.stringify(said(next, "install.md")) === JSON.stringify(said(text, "install.md"));
+			if (!same) expect({ text, next, unwritable }).toBeNull();
+		}
+		expect(changed).toBeGreaterThan(800);
 	});
 });
