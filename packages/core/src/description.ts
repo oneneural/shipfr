@@ -3,11 +3,11 @@ import {
 	applyBodyLines,
 	type BodyLineEdit,
 	type Description,
+	lineEdits,
 	openBlock,
 	openFenceIn,
 	readDescription,
 } from "@shipfr/markdown";
-import { diffLines } from "./line-diff.ts";
 import { failure, success } from "./outcome.ts";
 import type { SectionTarget } from "./sections.ts";
 
@@ -133,57 +133,5 @@ function editsOf(before: Description, next: readonly string[]): BodyLineEdit[] {
 		const heading = before.section !== null && before.limit === start;
 		return [{ kind: "insert", before: start, lines: [...next, ...(heading ? [""] : [])] }];
 	}
-	let head = 0;
-	while (head < now.length && head < next.length && now[head] === next[head]) head += 1;
-	let tail = 0;
-	const room = Math.min(now.length, next.length) - head;
-	while (tail < room && now[now.length - 1 - tail] === next[next.length - 1 - tail]) tail += 1;
-	const edits: BodyLineEdit[] = [];
-	let at = start + head;
-	let removed: string[] = [];
-	let added: string[] = [];
-	const flush = (): void => {
-		const from = at - removed.length;
-		if (removed.length === added.length) {
-			for (const [i, line] of added.entries()) {
-				edits.push(spliceOf(from + i, removed[i] ?? "", line));
-			}
-		} else if (removed.length === 0) edits.push({ kind: "insert", before: at, lines: added });
-		else edits.push({ kind: "replace", from, to: at, lines: added });
-		removed = [];
-		added = [];
-	};
-	const middle = diffLines(
-		now.slice(head, now.length - tail),
-		next.slice(head, next.length - tail),
-	);
-	for (const { op, text } of middle) {
-		if (op === " ") {
-			flush();
-			at += 1;
-		} else if (op === "-") {
-			removed.push(text);
-			at += 1;
-		} else added.push(text);
-	}
-	flush();
-	return edits;
-}
-
-/** One line changed where it differs, so a character ShipFR never writes (a lone CR) stays where it was. */
-function spliceOf(line: number, was: string, now: string): BodyLineEdit {
-	const room = Math.min(was.length, now.length);
-	let head = 0;
-	while (head < room && was[head] === now[head]) head += 1;
-	let tail = 0;
-	while (tail < room - head && was[was.length - 1 - tail] === now[now.length - 1 - tail]) {
-		tail += 1;
-	}
-	return {
-		kind: "splice",
-		line,
-		start: head,
-		end: was.length - tail,
-		text: now.slice(head, now.length - tail),
-	};
+	return lineEdits(now, next, start);
 }

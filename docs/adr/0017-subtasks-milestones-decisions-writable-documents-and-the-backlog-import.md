@@ -920,3 +920,11 @@ The import runs once, so a project imported before `completed/` was read had no 
 - **A killed run is finished by the same command,** and leaves the same files and times as one that wasn't killed.
 - **An older service that still runs isn't asked.** It would leave the tasks out and find nothing missing. So the dry run, the import and the check all need a service of API 1.4, and the CLI runs them itself beside an older one ([ADR 0035](0035-read-only-agents-and-a-versioned-http-api.md#2026-12-26-clients-agree-by-api-version-and-a-migration-only-adds-ship-421)).
 - **A limit:** the project doesn't record this run, so a task added this way and removed later is listed again. The dry run says so when some of the tasks are there already.
+
+## 2026-12-28: Setting a section writes only the lines that differ (SHIP-429)
+
+The "Set a section" row above no longer holds as written: a set replaced every line after the heading, with its line endings and the blank lines around the text. Now it writes the lines of the text that differ, as a description's edit does ([ADR 0020](0020-browser-writes.md#2026-12-27-the-browser-edits-an-issues-description-ship-427)), since people write these sections on the issue page too.
+
+- **Every other line keeps its bytes,** its line ending with it, and the blank lines around the text stay as they are. So a set over a text right under its heading adds no blank line there.
+- **A section without text,** or none at all, is written as before.
+- **Unchanged:** the revision a set needs, what is refused, the answer's shape, and a set of the same text, which writes nothing. The plan's revision is still the one of its text in the file, so an approval ends when the text changes and only then.

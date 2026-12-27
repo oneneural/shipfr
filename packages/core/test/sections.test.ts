@@ -244,6 +244,21 @@ describe("issue sections: set", () => {
 		expect(shipfr.text().includes("\n") && !/[^\r]\n/.test(shipfr.text())).toBe(true);
 	});
 
+	it("leaves every line it doesn't change as it was, ending and all (SHIP-429)", async () => {
+		const mixed = withBody(BODY)
+			.replace("Old plan.\n\n### Open", "Old plan.\r\n\n### Open")
+			.replace("None.\n\n## Impl", "None.\n\n\t\n\n## Impl");
+		const shipfr = atlas(mixed);
+		ok(
+			await shipfr.section({
+				name: "plan",
+				mode: "set",
+				text: "Old plan.\n\n### Open points\n\nOne.\n",
+			}),
+		);
+		expect(shipfr.text()).toBe(mixed.replace("None.", "One."));
+	});
+
 	it("is open on an issue someone holds", async () => {
 		const shipfr = atlas();
 		ok(await shipfr.claim(AGENT));

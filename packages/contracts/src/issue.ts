@@ -325,8 +325,8 @@ export interface SectionEditInput {
 	/**
 	 * `append` adds `<date> <who>: <text>` after the section's text (today in UTC; the session's agent profile, else
 	 * the actor), or the text under `<date> <who>:` on a line of its own when it starts with a block, such as a code
-	 * fence or a list; `set` replaces every line under the heading with the text. A missing section is added at the end of
-	 * the body either way.
+	 * fence or a list; `set` replaces the text under the heading, writing only the lines that differ. A missing section is
+	 * added at the end of the body either way.
 	 */
 	readonly mode: SectionMode;
 	/**

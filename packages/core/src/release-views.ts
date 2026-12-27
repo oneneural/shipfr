@@ -11,9 +11,9 @@ import type {
 	ShippedIssue,
 } from "@shipfr/contracts";
 import { RELEASES_FOLDER } from "@shipfr/contracts";
+import { diffLines } from "@shipfr/markdown";
 import { summarizeIssue } from "./issue-view.ts";
 import { loadProjectIssues, refOf } from "./issues.ts";
-import { diffLines } from "./line-diff.ts";
 import { compareStatus, statusOrder } from "./milestones.ts";
 import { failure, success } from "./outcome.ts";
 import type { ContentReader } from "./ports.ts";

@@ -99,6 +99,56 @@ function error<T>(outcome: Outcome<T>): ShipfrError {
 	return outcome.error;
 }
 
+// SHIP-429: a set writes only the lines that differ, and the approval follows the plan's text as the file has it then.
+describe.each([
+	["LF", "\n"],
+	["CRLF", "\r\n"],
+])("an approval and a set of the plan's text, %s", (_name, eol) => {
+	const file = withPlan(1).replace(/\n/g, eol);
+	const set = async (text: string) => {
+		const { api, content } = atlas({ "ATL-1-one.md": file });
+		value(await api.reviewPlan(approve()));
+		const { issue } = value(await api.showIssue({ scope, ref: "ATL-1" }));
+		const edit = value(
+			await api.editIssue({
+				scope,
+				ref: "ATL-1",
+				section: { name: "plan", mode: "set", text },
+				expected_revision: issue.revision ?? "",
+				actor: "dana",
+			}),
+		);
+		const shown = value(await api.showIssue({ scope, ref: "ATL-1" }));
+		const reviews = value(await api.listReviews({ scope, ref: "ATL-1" }));
+		const written = new TextDecoder().decode(content.issueBytes(ROOT, "ATL-1-one.md"));
+		return { edit, shown, reviews, written };
+	};
+
+	it("ends when a word changes, under the revision every reader computes", async () => {
+		const next = PLAN.replace("token", "link");
+		const { edit, shown, reviews, written } = await set(next);
+		expect(edit.change).toBe("replaced");
+		expect(edit.section?.plan_revision).toBe(sha(next));
+		expect(shown.issue.plan?.revision).toBe(sha(next));
+		expect(shown.reviews?.state).toBe("stale");
+		expect(reviews.state).toBe("stale");
+		expect(written).toContain(`## Plan${eol}${eol}${next.replace("\n", eol)}${eol}`);
+	});
+
+	it("stays when the plan is set to the text it has, and nothing is written", async () => {
+		const { edit, shown, reviews, written } = await set(`\n${PLAN}\n\n`);
+		expect(edit).toMatchObject({
+			change: "unchanged",
+			changes: [],
+			section: { section: "Plan", mode: "set", created: false, entry: null, plan_revision: REV },
+		});
+		expect(shown.issue.plan?.revision).toBe(REV);
+		expect(shown.reviews?.state).toBe("approved");
+		expect(reviews.state).toBe("approved");
+		expect(written).toBe(file);
+	});
+});
+
 describe("a person's review of the plan", () => {
 	it("writes one new sealed file with the plan text, in ADR 0026's key order, and leaves the issue file as it was", async () => {
 		const { api, content, ports } = atlas();

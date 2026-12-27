@@ -77,7 +77,7 @@ One edit, as ShipFR's `@shipfr/markdown` takes it (`editSource`), without a revi
 - **`fields`** sets top-level keys, in order: each `key`, and `value` (a string, number, boolean, list, mapping, or `null` to clear). A missing key is inserted. `quote: true` double-quotes a string only where the key is inserted or its old value reads as null.
 - **`body`** replaces everything after the closing `---` line.
 - **`lines`** edits body lines: line 0 is the one after the closing `---` line, and columns count UTF-16 code units. Each has a `kind`: `splice` (`line`, `start`, `end`, `text`), `insert` (`before`, `lines`) or `replace` (`from`, `to`, `lines`); `end` and `to` are exclusive.
-- **`section`** writes to a [section](files.md#sections): `mode` (`append` an entry or `set` the text), `names` (tried in order), `heading` (for a missing section) and `lines`. `set` replaces the text after the heading; `append` adds after the last line that isn't blank; a missing section goes at the body's end. A blank line goes before the new lines, and before a heading that follows.
+- **`section`** writes to a [section](files.md#sections): `mode` (`append` an entry or `set` the text), `names` (tried in order), `heading` (for a missing section) and `lines`. `set` replaces the text after the heading, and the blank lines around that text stay; `append` adds after the last line that isn't blank; a missing section goes at the body's end. Where a section had no text, or its lines are added, a blank line goes before the new lines, and before a heading that follows.
 
 `fields` comes with at most one of the others. New lines take the file's line break.
 What each edit may change, and what it must keep, is the [editing](files.md#editing-a-file) part of the files page.
