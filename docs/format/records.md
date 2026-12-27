@@ -354,6 +354,7 @@ A control's state (pending, accepted, done and the rest) is derived on each read
 | `via` | yes | string | Single line | `validation.wrong_type`, `validation.bad_value` |
 | `session` | no | string | A UID | `validation.wrong_type`, `validation.bad_value` |
 | `created_at` | yes | string | A timestamp | `validation.wrong_type`, `validation.bad_value` |
+| `seal` | no | string | `hmac-sha256:` and 64 lowercase hexadecimal digits ([seals](#seals)) | `validation.wrong_type`, `validation.bad_value` |
 | `extensions` | no | mapping | Namespaces | `validation.wrong_type`, `validation.bad_value` |
 
 <!-- keys: control-ack -->
@@ -372,10 +373,12 @@ A control's state (pending, accepted, done and the rest) is derived on each read
 | `via` | yes | string | Single line | `validation.wrong_type`, `validation.bad_value` |
 | `session` | no | string | A UID | `validation.wrong_type`, `validation.bad_value` |
 | `created_at` | yes | string | A timestamp | `validation.wrong_type`, `validation.bad_value` |
+| `seal` | no | string | `hmac-sha256:` and 64 lowercase hexadecimal digits ([seals](#seals)) | `validation.wrong_type`, `validation.bad_value` |
 | `extensions` | no | mapping | Namespaces | `validation.wrong_type`, `validation.bad_value` |
 
-When the control's file is there, an acknowledgement that doesn't answer it gets `control.ack_ignored`, a note with no key: one that is invalid or whose `control_uid` isn't the control's `uid`, a `refused` one with an empty body, or a `withdrawn` one by neither the control's asker nor a person's `via`.
-The control's state is then read as if it had no acknowledgement.
+- **A control asks something only when its seal verifies** ([seals](#seals)). Every valid control whose seal a reader can't verify gets `control.unverified`, a note with no key: the file stays valid, and its `actor` and `via` are what the file says, not who asked. A sealed control's copy under another name, beside the first, gets it too.
+- **An acknowledgement that doesn't answer its control** gets `control.ack_ignored`, a note with no key, when the control's file is there: one whose seal doesn't verify, one that is invalid or whose `control_uid` isn't the control's `uid`, one with another control's `id`, a `refused` one with an empty body, or a `withdrawn` one by neither the control's asker nor a person's `via`.
+  The control's state is then read as if it had no acknowledgement.
 
 <!-- fixture: cases/valid/records/project/.shipfr/controls/ATL-1-e1-c1.md -->
 ````markdown
@@ -394,6 +397,8 @@ created_at: "2026-12-01T09:00:00Z"
 
 The plan changed: stop this attempt.
 ````
+
+It has no seal, so a reader gives it `control.unverified`, and its acknowledgement below `control.ack_ignored`.
 
 <!-- fixture: cases/valid/records/project/.shipfr/controls/ATL-1-e1-c1-ack.md -->
 ````markdown
@@ -495,9 +500,9 @@ The trip's days are listed.
 
 ## Seals
 
-A review and a resolution carry a `seal`: an HMAC-SHA256 that ShipFR makes with a key kept in its data folder, never in the project.
+A review, a resolution, a control and an acknowledgement carry a `seal`: an HMAC-SHA256 that ShipFR makes with a key kept in its data folder, never in the project.
 
-- **What a seal covers:** the file's `schema_version`, `uid`, `id`, `project_uid`, `issue_uid`, the kind's own keys (a review's `decision`, `plan_revision`, `reason`, `move` and `refused`; a resolution's `request_uid`, `request_revision`, `outcome` and `option`), `actor`, `agent`, `via`, `session` and `created_at`, each as read, and the body's text, read with CRLF as LF and the blank lines at both ends dropped. Not `seal` or `extensions`, and not the bytes: a change of line endings, of quoting, or of blank lines around the body keeps a seal, and any change to a covered value or to the body's text breaks it.
-- **Another tool may write a review or a resolution,** with or without a `seal`. The file is valid when its keys are, but ShipFR reads it as unverified (`review.unverified`, or `request.resolution_ignored`): it approves no plan and answers no request.
-- **A reader that can't verify a seal** must treat every review and resolution as unverified, and give those notes. A reader that has no key, as another tool never has, is such a reader.
-- **Informative:** the key and the exact input of the HMAC (a header line, each covered value in canonical JSON, the body's text revision) are ShipFR's, in `@shipfr/markdown`'s `reviewSealMessage` and `resolutionSealMessage`. They are not part of the format, so no tool can forge an approval by following the spec.
+- **What a seal covers:** the file's `schema_version`, `uid`, `id`, `project_uid`, `issue_uid`, the kind's own keys (a review's `decision`, `plan_revision`, `reason`, `move` and `refused`; a resolution's `request_uid`, `request_revision`, `outcome` and `option`; a control's `execution_uid` and `kind`; an acknowledgement's `control_uid`, `outcome` and `runner`), `actor`, `agent`, `via`, `session` and `created_at`, each as read, and the body's text, read with CRLF as LF and the blank lines at both ends dropped. Not `seal` or `extensions`, and not the bytes: a change of line endings, of quoting, or of blank lines around the body keeps a seal, and any change to a covered value or to the body's text breaks it.
+- **Another tool may write any of them,** with or without a `seal`. The file is valid when its keys are, but ShipFR reads it as unverified (`review.unverified`, `request.resolution_ignored`, `control.unverified` or `control.ack_ignored`): it approves no plan, answers no request, and starts and stops no attempt.
+- **A reader that can't verify a seal** must treat every one of them as unverified, and give those notes. A reader that has no key, as another tool never has, is such a reader.
+- **Informative:** the key and the exact input of the HMAC (a header line, each covered value in canonical JSON, the body's text revision) are ShipFR's, in `@shipfr/markdown`'s `reviewSealMessage`, `resolutionSealMessage`, `controlSealMessage` and `controlAckSealMessage`. They are not part of the format, so no tool can forge an approval by following the spec.

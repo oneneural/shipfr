@@ -129,8 +129,8 @@ async function createKey(path: string): Promise<Buffer | null> {
 function refused(path: string, what: string): PortFailure {
 	return new PortFailure({
 		code: "io.failure",
-		message: `${path} ${what}, so ShipFR can't seal a review. Nothing was written.`,
-		hint: "Move it aside: ShipFR makes a new key with the next review, and the reviews sealed with the old one show as unverified.",
+		message: `${path} ${what}, so ShipFR can't seal what it writes. Nothing was written.`,
+		hint: "Move it aside: ShipFR makes a new key with the next review, answer or control, and those sealed with the old one show as unverified.",
 		details: { path },
 	});
 }

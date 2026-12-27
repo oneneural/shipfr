@@ -3,6 +3,7 @@ import type {
 	ControlBlockedReason,
 	ControlKind,
 	ControlState,
+	ControlUnverifiedReason,
 	ControlView,
 	ExecutionShow,
 	ProjectSummary,
@@ -32,6 +33,7 @@ const CONTROL_STATE_LABEL: Readonly<Record<ControlState, string>> = {
 	withdrawn: "Withdrawn",
 	done: "Done",
 	blocked: "Blocked",
+	unverified: "Unverified",
 };
 
 /** Why a control is blocked, in words (ADR 0030's reasons). */
@@ -44,8 +46,37 @@ const BLOCKED_REASON_LABEL: Readonly<Record<ControlBlockedReason, string>> = {
 	runner_unseen: "the runner hasn't checked in since it was made",
 };
 
+/** Why a control isn't verified, for a person who reads it on the issue's page. */
+const UNVERIFIED_LABEL: Readonly<Record<ControlUnverifiedReason, string>> = {
+	no_seal: "it was written by another tool or an older ShipFR",
+	bad_seal: "it was made on another machine, or edited",
+	no_key: "it was made on another machine",
+	copied: "it is a copy of another one",
+};
+
+/** What an unverified control is and what to do about it, in place of who asked. */
+export function unverifiedText(
+	why: ControlUnverifiedReason,
+	kind: ControlKind | null,
+	over: boolean,
+): string {
+	if (over) {
+		return why === "no_seal"
+			? "From before ShipFR sealed these, or from another tool. It is over."
+			: "From a file in the project. It is over.";
+	}
+	const again =
+		why === "copied"
+			? ""
+			: ` If you asked for it elsewhere or before an upgrade, ask again here with ${kind === "retry" ? "Retry" : "Cancel attempt"}.`;
+	return `From a file in the project. ShipFR can't tell who asked: ${UNVERIFIED_LABEL[why]}. No agent acts on it.${again}`;
+}
+
 /** A control's state on one line: `Blocked: the issue is marked blocked`, else the state's words. */
-export function controlStateText(control: Pick<ControlView, "state" | "blocked_reason">): string {
+export function controlStateText(
+	control: Pick<ControlView, "state" | "blocked_reason" | "over">,
+): string {
+	if (control.state === "unverified" && control.over) return "Over";
 	const words = CONTROL_STATE_LABEL[control.state];
 	if (control.state !== "blocked" || control.blocked_reason === null) return words;
 	return `${words}: ${BLOCKED_REASON_LABEL[control.blocked_reason]}`;
@@ -70,12 +101,15 @@ export function isOpenControl(state: ControlState): boolean {
 	);
 }
 
-/** Whether a person may withdraw it from the web: open, valid and not yet acknowledged. */
+/** Whether a person may withdraw it from the web, or dismiss an unverified one: open, valid and not yet acknowledged. */
 export function withdrawable(control: ControlView): boolean {
 	return (
 		control.valid &&
 		control.ack === null &&
-		(control.state === "pending" || control.state === "unsupported" || control.state === "blocked")
+		(control.state === "pending" ||
+			control.state === "unsupported" ||
+			control.state === "blocked" ||
+			(control.state === "unverified" && !control.over))
 	);
 }
 

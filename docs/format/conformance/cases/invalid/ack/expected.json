@@ -16,7 +16,12 @@
 		},
 		".shipfr/controls/ATL-1-e1-c1.md": {
 			"valid": true,
-			"diagnostics": []
+			"diagnostics": [
+				{
+					"code": "control.unverified",
+					"severity": "note"
+				}
+			]
 		},
 		".shipfr/controls/ATL-1-e1-c2-ack.md": {
 			"valid": true,
@@ -29,7 +34,12 @@
 		},
 		".shipfr/controls/ATL-1-e1-c2.md": {
 			"valid": true,
-			"diagnostics": []
+			"diagnostics": [
+				{
+					"code": "control.unverified",
+					"severity": "note"
+				}
+			]
 		},
 		".shipfr/executions/ATL-1-e1.md": {
 			"valid": true,

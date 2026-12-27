@@ -13,16 +13,23 @@ import {
 	type ProjectDetail,
 } from "@shipfr/contracts";
 import {
+	controlAckSealMessage,
+	controlSealMessage,
+	formatNewFile,
+	parseSource,
+} from "@shipfr/markdown";
+import {
 	type AttemptFacts,
 	ackName,
 	blockedOnCreate,
 	type ControlContext,
 	type ControlRecord,
 	controlContext,
-	controlNameId,
+	controlRunner,
 	controlViewOf,
 	faultOf,
 	findControl,
+	isAsker,
 	isControlName,
 	isOpen,
 	judge,
@@ -30,6 +37,7 @@ import {
 	loadRecord,
 	nextControlId,
 	parseControlRef,
+	shownControlId,
 } from "./controls.ts";
 import { publish } from "./events.ts";
 import { parseExecutionRef } from "./executions.ts";
@@ -47,11 +55,12 @@ import type {
 	NewIssueField,
 	ProjectLocks,
 	Registry,
+	ReviewSeals,
 	RuntimeStore,
 } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
 import { type Author, parseAuthor, parseBody } from "./request-writes.ts";
-import { characters, isPersonVia, sameAsker } from "./requests.ts";
+import { characters, isPersonVia } from "./requests.ts";
 import { wholeSeconds } from "./time.ts";
 import { isSingleLine } from "./values.ts";
 import { statesOf } from "./workflow.ts";
@@ -65,6 +74,8 @@ interface ControlPorts {
 	readonly locks: ProjectLocks;
 	readonly clock: Clock;
 	readonly ids: IdGenerator;
+	/** Seals what is written here and checks what is read (ADR 0030): a control that can't be sealed isn't written. */
+	readonly seals: ReviewSeals;
 	readonly runtime: RuntimeStore;
 	readonly events?: EventSink;
 }
@@ -194,10 +205,7 @@ async function createControl(
 					}
 					const uid = ports.ids.uuid();
 					const createdAt = wholeSeconds(ports.clock.now());
-					const runner =
-						attempt.runner === null
-							? null
-							: { name: attempt.runner.name, supports: attempt.runner.controls.includes(kind) };
+					const runner = controlRunner(attempt, kind);
 					const issueId = issueIds.get(issueUid) ?? attempt.issueId;
 					let name = "";
 					for (let tries = 0; tries < ATTEMPTS; tries += 1) {
@@ -216,7 +224,7 @@ async function createControl(
 						);
 						name = `${id}.md`;
 						const file = `${CONTROLS_FOLDER}/${name}`;
-						const fields = controlFields({
+						const unsealed = controlFields({
 							uid,
 							id,
 							projectUid: current.uid,
@@ -226,6 +234,9 @@ async function createControl(
 							author: author.value,
 							createdAt,
 						});
+						const sealed = await sealedFields(ports, unsealed, reason.value, controlSealMessage);
+						if (!sealed.ok) return sealed;
+						const fields = sealed.value;
 						const blockedNow =
 							runner?.supports === true
 								? blockedOnCreate({ kind, issueUid, createdAt }, attempt, context.value)
@@ -252,6 +263,9 @@ async function createControl(
 								session: author.value.session ?? null,
 								created_at: createdAt,
 								reason: reason.value === "" ? "" : reason.value.replace(/\n$/, ""),
+								unverified: null,
+								from_file: null,
+								over: false,
 								state,
 								blocked_reason: blockedNow,
 								runner,
@@ -368,7 +382,7 @@ export async function ackControl(
 				const current = await viewProject(ports.content, entryOf(project));
 				const writable = checkProjectWritable(current);
 				if (!writable.ok) return writable;
-				const found = await findControl(ports.content, current.path, current, ref.value);
+				const found = await findControl(ports, current.path, current, ref.value);
 				if (!found.ok) return found;
 				const record = found.value;
 				const shownId = ref.value.kind === "id" ? ref.value.id : ref.value.uid;
@@ -392,7 +406,7 @@ export async function ackControl(
 				);
 				if (!context.ok) return context;
 				const control = record.control;
-				const controlId = control.id ?? controlNameId(control.name) ?? shownId;
+				const controlId = shownControlId(control);
 				if (record.ack !== null) return acknowledged(record, controlId, context.value);
 				if (!control.valid || control.uid === null || control.issueUid === null) {
 					return failure(
@@ -406,7 +420,7 @@ export async function ackControl(
 				}
 				if (
 					outcome === "withdrawn" &&
-					!sameAsker(control, { actor: author.value.actor, agent: author.value.agent ?? null }) &&
+					!isAsker(control, { actor: author.value.actor, agent: author.value.agent ?? null }) &&
 					!isPersonVia(author.value.via)
 				) {
 					return failure(
@@ -423,12 +437,12 @@ export async function ackControl(
 				const createdAt = wholeSeconds(ports.clock.now());
 				// The file is named from the control's file, as reads look for it, never into another control's
 				// acknowledgement. Its `id` is the control's own valid `id` and -ack, so a renamed control's answer counts
-				// (the name mismatch stays a warning on both files).
+				// (the name mismatch stays a warning on both files); a copy's is its file's name, so it answers only the copy.
 				const stem = control.name.slice(0, -".md".length);
-				const id = `${control.id ?? stem}-ack`;
+				const id = `${controlId}-ack`;
 				const name = ackName(stem);
 				const file = `${CONTROLS_FOLDER}/${name}`;
-				const fields = ackFields({
+				const unsealed = ackFields({
 					uid,
 					id,
 					projectUid: current.uid,
@@ -439,6 +453,9 @@ export async function ackControl(
 					author: author.value,
 					createdAt,
 				});
+				const sealed = await sealedFields(ports, unsealed, body.value, controlAckSealMessage);
+				if (!sealed.ok) return sealed;
+				const fields = sealed.value;
 				const issueId = issueIds.get(issueUid) ?? null;
 				const settled = (revision: string): ControlAck => {
 					const view = controlViewOf(
@@ -460,6 +477,7 @@ export async function ackControl(
 								session: author.value.session ?? null,
 								createdAt,
 								body: body.value === "" ? "" : body.value.replace(/\n$/, ""),
+								unverified: null,
 								diagnostics: [],
 								valid: true,
 							},
@@ -482,11 +500,11 @@ export async function ackControl(
 				if (write.kind === "exists") {
 					// Another answer won meanwhile: the name taken is the first answer winning (ADR 0030).
 					await session.discard();
-					const winner = await loadRecord(ports.content, current.path, current, control.name);
+					const winner = await loadAnswered(ports, current, control.name);
 					return acknowledged(winner ?? record, controlId, context.value);
 				}
 				session.wrote();
-				const again = await loadRecord(ports.content, current.path, current, control.name);
+				const again = await loadAnswered(ports, current, control.name);
 				const answer =
 					again === null
 						? settled(write.revision)
@@ -518,6 +536,17 @@ export async function ackControl(
 			undefined,
 		);
 	});
+}
+
+/** The control as its file and acknowledgement are now; null when it went, or the folder can't be listed. */
+async function loadAnswered(
+	ports: ControlPorts,
+	project: ProjectDetail,
+	name: string,
+): Promise<ControlRecord | null> {
+	const listed = await ports.content.listControlFiles(project.path);
+	if (listed.kind === "unreadable") return null;
+	return loadRecord(ports, project.path, project, name, new Set(listed.names));
 }
 
 /** The stale acknowledgement (ADR 0030): the control already has an acknowledgement file, the first, counted or not. */
@@ -636,7 +665,7 @@ async function openControl(
 	attempt: AttemptFacts,
 	kind: ControlKind,
 ): Promise<Outcome<{ id: string; state: string } | null>> {
-	const loaded = await loadControls(ports.content, project.path, project);
+	const loaded = await loadControls(ports, project.path, project);
 	if (!loaded.ok) return loaded;
 	for (const record of loaded.value) {
 		if (record.control.kind !== kind || record.control.executionUid !== attempt.uid) continue;
@@ -691,7 +720,25 @@ function attribution(author: Author): NewIssueField[] {
 	];
 }
 
-/** ADR 0030's control keys in the order ShipFR writes them. */
+/** The fields with their seal last (ADR 0030): of the file as it will be read back, so it checks whatever the quoting. */
+async function sealedFields(
+	ports: Pick<ControlPorts, "seals">,
+	fields: readonly NewIssueField[],
+	body: string,
+	message: typeof controlSealMessage,
+): Promise<Outcome<NewIssueField[]>> {
+	const parsed = parseSource(formatNewFile(fields, body));
+	if (!parsed.ok) {
+		return failure(
+			"internal",
+			"The control file ShipFR planned doesn't parse; nothing was written.",
+		);
+	}
+	const seal = await ports.seals.seal(message(parsed.data, parsed.body));
+	return success([...fields, { key: "seal", value: seal, quote: true }]);
+}
+
+/** ADR 0030's control keys in the order ShipFR writes them, but for `seal`, which follows them. */
 function controlFields(record: {
 	readonly uid: string;
 	readonly id: string;
@@ -715,7 +762,7 @@ function controlFields(record: {
 	];
 }
 
-/** ADR 0030's acknowledgement keys in the order ShipFR writes them. */
+/** ADR 0030's acknowledgement keys in the order ShipFR writes them, but for `seal`, which follows them. */
 function ackFields(record: {
 	readonly uid: string;
 	readonly id: string;
@@ -746,14 +793,14 @@ function ackFields(record: {
  * asks of the caller's live attempt at the issue. Its ID, for the `## Ended` entry's `Control` fact.
  */
 export async function releaseControl(
-	ports: { readonly content: ContentStore; readonly runtime: RuntimeStore },
+	ports: Pick<ControlPorts, "content" | "runtime" | "seals">,
 	project: ProjectDetail,
 	issue: { readonly uid: string; readonly id: string | null },
 	given: unknown,
 ): Promise<Outcome<string>> {
 	const ref = parseControlRef(given);
 	if (!ref.ok) return { ...ref, error: { ...ref.error, details: { field: "control" } } };
-	const found = await findControl(ports.content, project.path, project, ref.value);
+	const found = await findControl(ports, project.path, project, ref.value);
 	if (!found.ok) return found;
 	const shownId = ref.value.kind === "id" ? ref.value.id : ref.value.uid;
 	if (found.value === null) {
@@ -763,7 +810,7 @@ export async function releaseControl(
 		});
 	}
 	const { control } = found.value;
-	const controlId = control.id ?? controlNameId(control.name) ?? shownId;
+	const controlId = shownControlId(control);
 	if (!control.valid || control.executionUid === null) {
 		return failure(
 			"validation.failed",

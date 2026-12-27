@@ -268,3 +268,18 @@ States, derived on read and never stored:
 - **Declared path reservations** (call 9 B) and **overlap across projects** (call 9 C): more to build and explain than brief 12.10 asks.
 - **Cancel and retry only by a person** (call 10 B): the coordinator agent couldn't stop or restart an executor.
 - **One `execution_control` tool with an action** (call 11 B): a tool whose arguments change meaning with its action.
+
+## 2026-12-27: A control counts when this machine can verify it (SHIP-708)
+
+A control and its acknowledgement are project files, so they also come with a pull. ShipFR took their `actor` and `via` at their word.
+Now both are sealed with the data folder's review key, as reviews ([ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md)) and resolutions ([ADR 0029](0029-requests-to-people-and-the-agent-delegate.md)) are.
+
+- **Format:** `seal` is a new optional key of both; `schema_version` stays 1. A valid control whose seal doesn't verify gets the note `control.unverified`, and such an acknowledgement `control.ack_ignored`.
+- **The state `unverified`** names nobody: `actor`, `via` and `reason` are null, and what the file says is in `from_file`, marked as the file's on every surface.
+- **An agent** hears `execution.control_unverified` in place of `execution.control_pending`: a fixed sentence with the file's name, that says to go on and to tell its person. A silent drop would lose a person's real cancel from another machine.
+- **A runner** gets `to_answer`, `to_start` and `to_stop` only for attempts in this machine's runtime store and controls that verify. The others that still ask something are in `unverified`.
+- **A person's own control** is answered only by an acknowledgement that verifies. The runtime store, when it knows the attempt, says whether it ended, and a retry is done only by an attempt it knows.
+- **An unverified control blocks nothing.** A person asks again, or dismisses it with a withdrawal, which no agent can.
+- **One that is over warns nobody.** Every control from before has no seal, and most are long done. `over` says that it would move nobody even if its writer were known, so no agent, runner or page raises it. While an attempt runs, no file from elsewhere makes a cancel of it quiet.
+- **One person, two machines:** a cancel given on one is unverified on the other. The agent's warning, `control show` and the issue page say to ask again there. Trusting another machine's key for controls is left out: a key is trusted for the reviews of one backup, by a person.
+- **At the upgrade,** a control still waiting has no seal and turns unverified, and the agent says so on its next call. A receipt proves only a keyed write, for 7 days, so it isn't used as a proof. An answer or a release that names such a control still works.

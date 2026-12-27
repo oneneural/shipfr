@@ -199,7 +199,7 @@ function buildShipfr(ports: Ports): Shipfr {
 			? withNotices(
 					outcome,
 					await controlNotices(
-						{ content: reader.content, reader: claims.reader },
+						{ content: reader.content, reader: claims.reader, seals: ports.seals },
 						project,
 						outcome.value.issue.uid,
 						holder,
@@ -798,7 +798,7 @@ function buildShipfr(ports: Ports): Shipfr {
 		showControl: ({ scope, ...input }) =>
 			guard(() =>
 				inProject(scope, "read", (project) =>
-					showControl({ content: reader.content, claims }, project, input),
+					showControl({ content: reader.content, claims, seals: ports.seals }, project, input),
 				),
 			),
 		listControls: ({ scope, ...input }) =>
@@ -808,6 +808,7 @@ function buildShipfr(ports: Ports): Shipfr {
 						{
 							content: reader.content,
 							claims,
+							seals: ports.seals,
 							// A runner's check-in is the one write a list makes, to the runtime store only (ADR 0030).
 							checkIn: (runner, instance, at) =>
 								ports.runtime.checkInRunner(project.uid, runner, instance, at),

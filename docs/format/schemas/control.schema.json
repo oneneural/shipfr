@@ -72,6 +72,16 @@
     "created_at": {
       "$ref": "#/$defs/timestamp"
     },
+    "seal": {
+      "anyOf": [
+        {
+          "type": "null"
+        },
+        {
+          "$ref": "#/$defs/seal"
+        }
+      ]
+    },
     "extensions": {
       "anyOf": [
         {
@@ -116,6 +126,11 @@
       "description": "an agent profile name: a lowercase letter, then up to 31 lowercase letters, digits and hyphens",
       "type": "string",
       "pattern": "^[a-z][a-z0-9-]{0,31}$"
+    },
+    "seal": {
+      "description": "hmac-sha256: and 64 lowercase hexadecimal digits",
+      "type": "string",
+      "pattern": "^hmac-sha256:[0-9a-f]{64}$"
     }
   }
 }

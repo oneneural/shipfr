@@ -6,9 +6,12 @@ import {
 	CONTROLS_FOLDER,
 	type ControlAckView,
 	type ControlBlockedReason,
+	type ControlFromFile,
 	type ControlKind,
 	type ControlOutcome,
+	type ControlRunner,
 	type ControlState,
+	type ControlUnverifiedReason,
 	type ControlView,
 	type Diagnostic,
 	type ExecutionRunner,
@@ -16,7 +19,7 @@ import {
 	type Outcome,
 	type ProjectDetail,
 } from "@shipfr/contracts";
-import { planText } from "@shipfr/markdown";
+import { controlAckSealMessage, controlSealMessage, planText } from "@shipfr/markdown";
 import { AGENT_NAME } from "./agents.ts";
 import { isLive } from "./claims.ts";
 import { livenessOf, loadExecutions, summarize } from "./executions.ts";
@@ -32,10 +35,16 @@ import { ISSUE_ID_SOURCE, normalizeIssueId } from "./issue-ids.ts";
 import type { IssueFile } from "./issue-view.ts";
 import { unreadableDiagnostic } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
-import type { ClaimReader, ContentReader, RunnerCheckin, SourceRead } from "./ports.ts";
+import type {
+	ClaimReader,
+	ContentReader,
+	ReviewSeals,
+	RunnerCheckin,
+	SourceRead,
+} from "./ports.ts";
 import { isFinished } from "./prerequisites.ts";
 import { recordNameCheck } from "./record-names.ts";
-import { characters, isPersonVia, sameAsker } from "./requests.ts";
+import { characters, isPersonVia, sameAsker, sealValue } from "./requests.ts";
 import {
 	extensions,
 	isSingleLine,
@@ -47,7 +56,8 @@ import {
 } from "./values.ts";
 
 // Controls and their acknowledgements (ADR 0030): one file each in `.shipfr/controls/`, read and judged here. A
-// control's state is derived on read from its acknowledgement, its attempt and the project's other attempts.
+// control's state is derived on read from its acknowledgement, its attempt and the project's other attempts. Each is
+// sealed as a resolution is: one whose seal doesn't check here is unverified, whatever its `actor` and `via` say.
 
 /** A control's ID as ShipFR writes it: its execution's ID, `-c` and a number: `ATL-44-e1-c1`. */
 const CONTROL_ID = new RegExp(`^(${ISSUE_ID_SOURCE})-e([1-9][0-9]*)-c([1-9][0-9]*)$`);
@@ -65,7 +75,7 @@ const CONTROL_ID_ANY_CASE = /^(.+)-e0*([1-9][0-9]*)-c0*([1-9][0-9]*)$/i;
 const UID_ANY_CASE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The control ID a file name is (`ATL-44-e1-c1` for `ATL-44-e1-c1.md`), or null; an acknowledgement's is not one. */
-export function controlNameId(name: string): string | null {
+function controlNameId(name: string): string | null {
 	if (!name.endsWith(".md")) return null;
 	const id = name.slice(0, -3);
 	return CONTROL_ID.test(id) ? id : null;
@@ -180,6 +190,7 @@ export const CONTROL_RULES: FileRules = {
 		via: { required: true, check: singleLine },
 		session: { required: false, check: uid },
 		created_at: { required: true, check: timestamp },
+		seal: { required: false, check: sealValue },
 		extensions: { required: false, check: extensions },
 	},
 	reserved: new Set(),
@@ -201,6 +212,7 @@ export const ACK_RULES: FileRules = {
 		via: { required: true, check: singleLine },
 		session: { required: false, check: uid },
 		created_at: { required: true, check: timestamp },
+		seal: { required: false, check: sealValue },
 		extensions: { required: false, check: extensions },
 	},
 	reserved: new Set(),
@@ -223,6 +235,8 @@ interface ControlFile {
 	readonly createdAt: string | null;
 	/** The reason (blank lines at both ends dropped); empty when none; null when the file can't be parsed. */
 	readonly body: string | null;
+	/** Why it isn't known who made it; null only once its seal has checked (`loadRecord`). */
+	readonly unverified: ControlUnverifiedReason | null;
 	readonly diagnostics: readonly Diagnostic[];
 	readonly valid: boolean;
 }
@@ -245,6 +259,8 @@ interface AckFile {
 	readonly createdAt: string | null;
 	/** Why; empty when none; null when the file can't be parsed. */
 	readonly body: string | null;
+	/** As a control's. */
+	readonly unverified: ControlUnverifiedReason | null;
 	readonly diagnostics: readonly Diagnostic[];
 	readonly valid: boolean;
 }
@@ -271,7 +287,10 @@ function checkProject(
 	}
 }
 
-/** A control file as it is on disk (ADR 0030): its values where they follow their rule, and every problem. */
+/**
+ * A control file as it is on disk (ADR 0030): its values where they follow their rule, and every problem. Its seal isn't
+ * checked, so it stands as unverified: `loadRecord` checks it.
+ */
 export function viewControlFile(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
@@ -292,6 +311,7 @@ export function viewControlFile(
 		session: null,
 		createdAt: null,
 		body: null,
+		unverified: "no_seal" as const,
 		valid: false,
 	};
 	if (read.kind === "unreadable") {
@@ -323,12 +343,16 @@ export function viewControlFile(
 		session: value("session"),
 		createdAt: value("created_at"),
 		body: planText(source.body) ?? "",
+		unverified: "no_seal",
 		diagnostics: ordered,
 		valid: !hasError(ordered),
 	};
 }
 
-/** An acknowledgement file as it is on disk (ADR 0030): its values and every problem. It is never repaired. */
+/**
+ * An acknowledgement file as it is on disk (ADR 0030): its values and every problem. It is never repaired. Its seal isn't
+ * checked, so it stands as unverified: `loadRecord` checks it.
+ */
 export function viewAckFile(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
@@ -350,6 +374,7 @@ export function viewAckFile(
 		session: null,
 		createdAt: null,
 		body: null,
+		unverified: "no_seal" as const,
 		valid: false,
 	};
 	if (read.kind === "unreadable") {
@@ -389,26 +414,123 @@ export function viewAckFile(
 		session: value("session"),
 		createdAt: value("created_at"),
 		body: planText(source.body) ?? "",
+		unverified: "no_seal",
 		diagnostics: ordered,
 		valid: !hasError(ordered),
 	};
 }
 
+/** Whether a file's seal checks with this machine's key: null when it does, else why it doesn't. */
+async function sealFault(
+	read: Exclude<SourceRead, { kind: "missing" }>,
+	message: typeof controlSealMessage,
+	seals: Pick<ReviewSeals, "check">,
+): Promise<ControlUnverifiedReason | null> {
+	if (read.kind !== "read" || !read.source.ok) return "no_seal";
+	const { data, body } = read.source;
+	if (typeof data.seal !== "string") return "no_seal";
+	const checked = await seals.check(message(data, body), data.seal);
+	return checked === "verified" ? null : checked;
+}
+
+/**
+ * `viewControlFile` with its seal checked (ADR 0030). A sealed control under another name, while the name its `id` gives
+ * is taken too, is a copy: the first may be answered already, so the copy asks nothing. One only renamed still counts.
+ * `names` are the folder's.
+ */
+export async function verifyControlFile(
+	name: string,
+	read: Exclude<SourceRead, { kind: "missing" }>,
+	owner: ProjectOwner,
+	seals: Pick<ReviewSeals, "check">,
+	names: ReadonlySet<string>,
+): Promise<ControlFile> {
+	const control = viewControlFile(name, read, owner);
+	const fault = await sealFault(read, controlSealMessage, seals);
+	const copied =
+		control.id !== null && `${control.id}.md` !== name && names.has(`${control.id}.md`);
+	const unverified = fault ?? (copied ? "copied" : null);
+	if (unverified === null || !control.valid) return { ...control, unverified };
+	const note: Diagnostic = {
+		code: "control.unverified",
+		severity: "note",
+		message: UNVERIFIED_CONTROL[unverified],
+	};
+	return { ...control, unverified, diagnostics: sortDiagnostics([...control.diagnostics, note]) };
+}
+
+/** `viewAckFile` with its seal checked (ADR 0030). */
+export async function verifyAckFile(
+	name: string,
+	read: Exclude<SourceRead, { kind: "missing" }>,
+	owner: ProjectOwner,
+	seals: Pick<ReviewSeals, "check">,
+): Promise<AckFile> {
+	return {
+		...viewAckFile(name, read, owner),
+		unverified: await sealFault(read, controlAckSealMessage, seals),
+	};
+}
+
+/** Why a control isn't verified here, for its `control.unverified` note. */
+const UNVERIFIED_CONTROL: Readonly<Record<ControlUnverifiedReason, string>> = {
+	no_seal:
+		"The control has no seal: another tool or an older ShipFR wrote it, so ShipFR can't tell who asked, and nobody acts on it.",
+	bad_seal:
+		"The control's seal doesn't match here: it was made on another machine or edited, so ShipFR can't tell who asked, and nobody acts on it.",
+	no_key:
+		"This machine has no key to check the control's seal (it was made on another machine, or the key was lost), so ShipFR can't tell who asked, and nobody acts on it.",
+	copied:
+		"The file is a copy of another control under a second name, so nobody acts on it: the first one counts.",
+};
+
+/** Why an unverified acknowledgement doesn't count, for its `control.ack_ignored` note. */
+const UNVERIFIED_ACK: Readonly<Record<ControlUnverifiedReason, string>> = {
+	no_seal:
+		"The acknowledgement has no seal: another tool or an older ShipFR wrote it, so it doesn't answer the control. Remove it by hand to answer here.",
+	bad_seal:
+		"The acknowledgement's seal doesn't match here: it was made on another machine or edited, so it doesn't answer the control. Remove it by hand to answer here.",
+	no_key:
+		"This machine has no key to check the acknowledgement's seal (it was made on another machine, or the key was lost), so it doesn't answer the control here.",
+	copied: "The acknowledgement is a copy, so it doesn't answer the control.",
+};
+
+/** The ID a control is shown and answered by: its own, but for a copy, whose own is the first one's, its file's name. */
+export function shownControlId(control: Pick<ControlFile, "id" | "name" | "unverified">): string {
+	const named = control.name.replace(/\.md$/, "");
+	if (control.unverified === "copied") return named;
+	return control.id ?? controlNameId(control.name) ?? named;
+}
+
 /**
  * Why an acknowledgement doesn't count (ADR 0030), or null when it does: it breaks the format or names another
- * control, it refuses without saying why, or it withdraws and is neither the asker's nor a person's.
+ * control, it isn't verified here, it refuses without saying why, or it withdraws and is neither the asker's nor a
+ * person's.
  */
 export function faultOf(control: ControlFile, ack: AckFile): string | null {
 	if (!ack.valid || control.uid === null || ack.controlUid !== control.uid) {
 		return "The acknowledgement file breaks a rule or names another control, so it doesn't answer the control.";
 	}
+	if (ack.unverified !== null) return UNVERIFIED_ACK[ack.unverified];
+	// A copy has the first control's UID: the answer to one is never the answer to the other.
+	if (ack.id !== `${shownControlId(control)}${ACK_SUFFIX}`) {
+		return "The acknowledgement was given to another control, so it doesn't answer this one.";
+	}
 	if (ack.outcome === "refused" && (ack.body ?? "") === "") {
 		return "The acknowledgement refuses without a reason, so it doesn't count.";
 	}
-	if (ack.outcome === "withdrawn" && !sameAsker(control, ack) && !isPersonVia(ack.via)) {
+	if (ack.outcome === "withdrawn" && !isAsker(control, ack) && !isPersonVia(ack.via)) {
 		return "The withdrawal is neither the asker's nor a person's (from the web or a terminal), so it doesn't count.";
 	}
 	return null;
+}
+
+/** Whether `by` asked for the control. Of an unverified one nobody here is known to have, whatever name its file gives. */
+export function isAsker(
+	control: Pick<ControlFile, "actor" | "agent" | "unverified">,
+	by: { readonly actor: string | null; readonly agent: string | null },
+): boolean {
+	return control.unverified === null && sameAsker(control, by);
 }
 
 /** What a control's state needs to know of its attempt (ADR 0030). */
@@ -419,6 +541,8 @@ export interface AttemptFacts {
 	readonly startedAt: string | null;
 	readonly issueId: string | null;
 	readonly runner: ExecutionRunner | null;
+	/** It ran on this machine: the runtime store has its row. Null when the store can't be read. */
+	readonly here: boolean | null;
 	/** Running or waiting now. */
 	readonly live: boolean;
 	/** It ended, as far as ShipFR can tell; false when the runtime store can't be read. */
@@ -466,8 +590,10 @@ const DEFAULT_LEASE_MS = CLAIM_LEASE_MINUTES.default * 60_000;
 
 /**
  * The project's attempts, read from their files and the runtime store, for judging controls. An attempt whose state
- * can't be told (the runtime store can't be read) is neither live nor ended. With `blocking`, the project's issues and
- * workflow states, it also gathers what `blocked` is judged by: the live claims and the runner check-ins.
+ * can't be told (the runtime store can't be read) is neither live nor ended. Of an attempt that ran here, the runtime
+ * store says whether it ended, not its file, which a pull may have changed; and only such an attempt takes a retry's
+ * dispatch key. With `blocking`, the project's issues and workflow states, it also gathers what `blocked` is judged by:
+ * the live claims and the runner check-ins.
  */
 export async function controlContext(
 	ports: {
@@ -505,10 +631,15 @@ export async function controlContext(
 	}
 	for (const file of files.value) {
 		const issueId = file.issueUid === null ? null : (issueIds.get(file.issueUid) ?? null);
-		const summary = summarize(file, liveness, issueId);
-		const live = summary.state === "running" || summary.state === "waiting";
 		const row =
 			liveness.kind === "read" && file.uid !== null ? liveness.rows.get(file.uid) : undefined;
+		const here = liveness.kind === "read" ? row !== undefined : null;
+		const summary = summarize(
+			row === undefined ? file : { ...file, outcome: null, endedAt: null },
+			liveness,
+			issueId,
+		);
+		const live = summary.state === "running" || summary.state === "waiting";
 		if (live && file.issueUid !== null && row !== undefined) {
 			const claim = claims.get(file.issueUid);
 			if (claim !== undefined && claim.generation === row.generation) claim.running = true;
@@ -522,6 +653,7 @@ export async function controlContext(
 				startedAt: file.startedAt,
 				issueId,
 				runner: file.runner,
+				here,
 				live,
 				ended: !live && (state !== "orphaned" || liveness.kind === "read"),
 				endUnknown: !live && state === "orphaned" && liveness.kind !== "read",
@@ -539,7 +671,7 @@ export async function controlContext(
 				lastSeenAt: row?.lastSeenAt ?? null,
 			});
 		}
-		if (file.dispatchKey !== null && !dispatched.has(file.dispatchKey)) {
+		if (file.dispatchKey !== null && here !== false && !dispatched.has(file.dispatchKey)) {
 			dispatched.set(file.dispatchKey, summary.id);
 		}
 	}
@@ -651,49 +783,79 @@ function atOrAfter(at: string | null, since: string | null): boolean {
 	return Date.parse(at) >= Date.parse(since);
 }
 
+/** An attempt's runner as a control of `kind` finds it; null when the attempt names none, or isn't the project's. */
+export function controlRunner(
+	attempt: Pick<AttemptFacts, "runner" | "here"> | undefined,
+	kind: ControlKind | null,
+): ControlRunner | null {
+	if (attempt === undefined || attempt.runner === null) return null;
+	const { name, controls } = attempt.runner;
+	return {
+		name,
+		// A runner here is never handed an attempt that ran elsewhere.
+		supports: kind !== null && controls.includes(kind) && attempt.here !== false,
+		here: attempt.here,
+	};
+}
+
+/** Who wrote a file and what it says: as the record's own when it is verified, else apart, as the file's. */
+function saidBy(
+	file: Pick<ControlFile, "actor" | "agent" | "via" | "session" | "body" | "unverified">,
+	runner: string | null,
+): {
+	readonly who: Pick<ControlFile, "actor" | "agent" | "via" | "session">;
+	readonly text: string | null;
+	readonly fromFile: ControlFromFile | null;
+} {
+	const { actor, agent, via, session, body, unverified } = file;
+	const who = { actor, agent, via, session };
+	if (unverified === null) return { who, text: body, fromFile: null };
+	return {
+		who: { actor: null, agent: null, via: null, session: null },
+		text: null,
+		fromFile: { ...who, runner, text: body },
+	};
+}
+
 /**
  * A control's state (ADR 0030), its acknowledgement judged against it. In order: a withdrawal or refusal that counts;
- * `done` (a cancel's attempt ended after the control was made, a retry's dispatch key taken by an attempt); an
- * acceptance; else `pending` when the attempt's runner lists the kind, `unsupported` when it doesn't or there is none.
+ * `unverified` when this machine can't tell who made it; `done` (a cancel's attempt ended after the control was made, a
+ * retry's dispatch key taken by an attempt); an acceptance; else `pending` when the attempt's runner lists the kind, `unsupported` when it doesn't or there is none.
  */
 export function judge(
 	record: ControlRecord,
 	context: ControlContext,
 ): {
 	readonly state: ControlState;
+	/** Whether it would move nobody any more (`ControlView.over`). */
+	readonly over: boolean;
 	readonly ack: ControlAckView | null;
-	readonly runner: { readonly name: string; readonly supports: boolean } | null;
+	readonly runner: ControlRunner | null;
 	readonly retriedBy: string | null;
 	readonly blockedReason: ControlBlockedReason | null;
 } {
 	const { control, ack } = record;
 	const attempt =
 		control.executionUid === null ? undefined : context.attempts.get(control.executionUid);
-	const runner =
-		attempt?.runner === null || attempt?.runner === undefined
-			? null
-			: {
-					name: attempt.runner.name,
-					supports: control.kind !== null && attempt.runner.controls.includes(control.kind),
-				};
+	const runner = controlRunner(attempt, control.kind);
 	const fault = ack === null ? null : faultOf(control, ack);
 	const counts = ack !== null && fault === null;
+	const said = ack === null ? null : saidBy(ack, ack.runner);
 	const view: ControlAckView | null =
-		ack === null
+		ack === null || said === null
 			? null
 			: {
 					id: ack.id ?? ack.name.replace(/\.md$/, ""),
 					uid: ack.uid,
 					file: ack.file,
 					outcome: ack.outcome,
-					runner: ack.runner,
-					actor: ack.actor,
-					agent: ack.agent,
-					via: ack.via,
-					session: ack.session,
+					runner: ack.unverified === null ? ack.runner : null,
+					...said.who,
 					created_at: ack.createdAt,
-					body: ack.body,
+					body: said.text,
 					counts,
+					unverified: ack.unverified,
+					from_file: said.fromFile,
 					revision: ack.revision,
 					diagnostics: sortDiagnostics([
 						...ack.diagnostics,
@@ -724,31 +886,67 @@ export function judge(
 			? "withdrawn"
 			: outcome === "refused"
 				? "refused"
-				: done
-					? "done"
-					: outcome === "accepted"
-						? "accepted"
-						: runner?.supports === true
-							? "pending"
-							: "unsupported";
+				: control.unverified !== null
+					? "unverified"
+					: done
+						? "done"
+						: outcome === "accepted"
+							? "accepted"
+							: runner?.supports === true
+								? "pending"
+								: "unsupported";
+	const over =
+		settled === "unverified"
+			? movesNobody(record, attempt, context)
+			: settled === "withdrawn" || settled === "refused" || settled === "done";
 	const blockedReasonNow =
 		(settled === "pending" || settled === "accepted") && context.blocking !== undefined
 			? blockedReason(control, attempt, settled, ack?.createdAt ?? null, context.blocking)
 			: null;
 	const state: ControlState = blockedReasonNow === null ? settled : "blocked";
-	return { state, ack: view, runner, retriedBy, blockedReason: blockedReasonNow };
+	return { state, over, ack: view, runner, retriedBy, blockedReason: blockedReasonNow };
+}
+
+/**
+ * Whether an unverified control would move nobody even if its writer were known, so nobody needs to hear of it: every
+ * control from before ShipFR sealed them that is long done, among others. It decides only what is said. A cancel, once its
+ * attempt here ended. A retry, once its issue is closed, an attempt at the issue started after it, or a file beside it
+ * refused or withdrew it and its attempt no longer runs: while one runs, a file from elsewhere quiets nothing.
+ */
+function movesNobody(
+	{ control, ack }: ControlRecord,
+	attempt: AttemptFacts | undefined,
+	context: ControlContext,
+): boolean {
+	if (!control.valid || attempt === undefined || attempt.here === false) return true;
+	if (control.kind === "cancel") return attempt.ended;
+	if (attempt.issueUid !== null) {
+		if (context.blocking?.issues.get(attempt.issueUid)?.closed === true) return true;
+		for (const other of context.attempts.values()) {
+			if (other.uid === attempt.uid || other.issueUid !== attempt.issueUid) continue;
+			if (other.startedAt !== null && atOrAfter(other.startedAt, control.createdAt)) return true;
+		}
+	}
+	return (
+		!attempt.live &&
+		ack?.valid === true &&
+		ack.controlUid === control.uid &&
+		(ack.outcome === "refused" || ack.outcome === "withdrawn")
+	);
 }
 
 /** A control as results show it, with its issue's and attempt's readable IDs when the project has them. */
 export function controlViewOf(record: ControlRecord, context: ControlContext): ControlView {
 	const { control } = record;
-	const { state, ack, runner, retriedBy, blockedReason: blocked } = judge(record, context);
-	const id = control.id ?? controlNameId(control.name) ?? control.name.replace(/\.md$/, "");
+	const { state, over, ack, runner, retriedBy, blockedReason: blocked } = judge(record, context);
+	const id = shownControlId(control);
+	const said = saidBy(control, null);
 	const attempt =
 		control.executionUid === null ? undefined : context.attempts.get(control.executionUid);
 	return {
 		id,
-		uid: control.uid,
+		// A copy has the first one's UID, so it is named by its file only.
+		uid: control.unverified === "copied" ? null : control.uid,
 		file: control.file,
 		issue: {
 			uid: control.issueUid,
@@ -758,14 +956,14 @@ export function controlViewOf(record: ControlRecord, context: ControlContext): C
 		},
 		execution: { uid: control.executionUid, id: attempt?.id ?? executionIdOf(id) },
 		kind: control.kind,
-		actor: control.actor,
-		agent: control.agent,
-		via: control.via,
-		session: control.session,
+		...said.who,
 		created_at: control.createdAt,
-		reason: control.body,
+		reason: said.text,
+		unverified: control.unverified,
+		from_file: said.fromFile,
 		state,
 		blocked_reason: blocked,
+		over,
 		runner,
 		retried_by: retriedBy,
 		ack,
@@ -781,41 +979,47 @@ function folderFailure(root: string, message: string): Outcome<never> {
 	});
 }
 
+/** What reading controls needs: the files, and the key that checks their seals. */
+export interface ControlReadPorts {
+	readonly content: ContentReader;
+	readonly seals: Pick<ReviewSeals, "check">;
+}
+
 /**
  * Every control of the project in `.shipfr/controls/` (`isControlName`, so a renamed one too, as `findControl` finds
  * it), each read and checked with its acknowledgement file, newest first. A file removed meanwhile is left out.
  */
 export async function loadControls(
-	content: ContentReader,
+	ports: ControlReadPorts,
 	root: string,
 	owner: ProjectOwner,
 ): Promise<Outcome<ControlRecord[]>> {
-	const folder = await content.listControlFiles(root);
+	const folder = await ports.content.listControlFiles(root);
 	if (folder.kind === "unreadable") return folderFailure(root, folder.message);
 	const names = new Set(folder.names);
 	const records = await Promise.all(
-		folder.names.filter(isControlName).map((name) => loadRecord(content, root, owner, name, names)),
+		folder.names.filter(isControlName).map((name) => loadRecord(ports, root, owner, name, names)),
 	);
 	return success(sortNewestFirst(records.filter((record) => record !== null)));
 }
 
-/** One control by its file name, with its acknowledgement when the folder (`names`) has one. */
+/** One control by its file name, with its acknowledgement when the folder (`names`) has one, both seals checked. */
 export async function loadRecord(
-	content: ContentReader,
+	{ content, seals }: ControlReadPorts,
 	root: string,
 	owner: ProjectOwner,
 	name: string,
-	names?: ReadonlySet<string>,
+	names: ReadonlySet<string>,
 ): Promise<ControlRecord | null> {
 	const read = await content.readControlFile(root, name);
 	if (read.kind === "missing") return null;
-	const control = viewControlFile(name, read, owner);
+	const control = await verifyControlFile(name, read, owner, seals, names);
 	const answer = ackName(name.slice(0, -3));
-	if (names !== undefined && !names.has(answer)) return { control, ack: null };
+	if (!names.has(answer)) return { control, ack: null };
 	const answered = await content.readControlFile(root, answer);
 	return {
 		control,
-		ack: answered.kind === "missing" ? null : viewAckFile(answer, answered, owner),
+		ack: answered.kind === "missing" ? null : await verifyAckFile(answer, answered, owner, seals),
 	};
 }
 
@@ -839,21 +1043,22 @@ function sortNewestFirst(records: readonly ControlRecord[]): ControlRecord[] {
 }
 
 /**
- * Finds a control in the project by ID (any case, by file name, else by frontmatter `id`) or by UID. Null when none
- * has it.
+ * Finds a control in the project by ID (any case, by file name, else by frontmatter `id`) or by UID, and never a copy
+ * of it for either. Null when none has it.
  */
 export async function findControl(
-	content: ContentReader,
+	ports: ControlReadPorts,
 	root: string,
 	owner: ProjectOwner,
 	ref: ControlRef,
 ): Promise<Outcome<ControlRecord | null>> {
+	const { content } = ports;
 	const folder = await content.listControlFiles(root);
 	if (folder.kind === "unreadable") return folderFailure(root, folder.message);
 	const names = new Set(folder.names);
 	if (ref.kind === "id") {
 		const exact = `${ref.id}.md`;
-		if (names.has(exact)) return success(await loadRecord(content, root, owner, exact, names));
+		if (names.has(exact)) return success(await loadRecord(ports, root, owner, exact, names));
 	}
 	// A control named otherwise, or asked for by UID: read each control file's frontmatter.
 	for (const name of folder.names) {
@@ -865,7 +1070,9 @@ export async function findControl(
 			ref.kind === "uid"
 				? typeof data.uid === "string" && data.uid.toLowerCase() === ref.uid
 				: typeof data.id === "string" && data.id.toLowerCase() === ref.id.toLowerCase();
-		if (hit) return success(await loadRecord(content, root, owner, name, names));
+		if (!hit) continue;
+		const record = await loadRecord(ports, root, owner, name, names);
+		if (record?.control.unverified !== "copied") return success(record);
 	}
 	return success(null);
 }

@@ -19,6 +19,7 @@ import {
 	controlStateText,
 	type IssueGate,
 	nextControlChange,
+	unverifiedText,
 	withdrawable,
 } from "../controls.ts";
 import { newKey } from "../edits.ts";
@@ -234,18 +235,40 @@ function ControlRow({
 						data-control-withdraw=""
 						onClick={() => void withdraw()}
 					>
-						{sending ? "Withdrawing…" : "Withdraw"}
+						{control.unverified !== null
+							? sending
+								? "Dismissing…"
+								: "Dismiss"
+							: sending
+								? "Withdrawing…"
+								: "Withdraw"}
 					</Button>
 				) : null}
 			</div>
-			<p className="text-muted-foreground text-xs" title={fullTime(control.created_at)}>
-				Asked by {controlAuthorText(control)}
-				{control.created_at === null ? "" : `, ${relativeTime(control.created_at, now)}`}
-			</p>
+			{control.unverified === null ? (
+				<p className="text-muted-foreground text-xs" title={fullTime(control.created_at)}>
+					Asked by {controlAuthorText(control)}
+					{control.created_at === null ? "" : `, ${relativeTime(control.created_at, now)}`}
+				</p>
+			) : (
+				<p className="text-muted-foreground text-xs" data-control-unverified={control.unverified}>
+					{unverifiedText(control.unverified, control.kind, control.over)}
+				</p>
+			)}
+			<FileText text={control.from_file?.text ?? null} />
 			{control.reason === null || control.reason.trim() === "" ? null : (
 				<p data-control-reason="">{control.reason}</p>
 			)}
-			{ack === null ? null : (
+			{ack === null || (ack.unverified !== null && control.over) ? null : ack.unverified !==
+				null ? (
+				<>
+					<p className="text-muted-foreground text-xs" data-control-ack-unverified={ack.unverified}>
+						A file in the project says {ack.outcome ?? "acknowledged"}. ShipFR can't tell who wrote
+						it, so it doesn't count.
+					</p>
+					<FileText text={ack.from_file?.text ?? null} />
+				</>
+			) : (
 				<p className="text-muted-foreground text-xs" data-control-ack={ack.outcome ?? ""}>
 					{ack.outcome === "withdrawn"
 						? "Withdrawn"
@@ -279,6 +302,19 @@ function ControlRow({
 				</p>
 			)}
 		</li>
+	);
+}
+
+/** The text of a file ShipFR can't verify, set apart and named as the file's; nothing when it has none. */
+function FileText({ text }: { text: string | null }): ReactElement | null {
+	if (text === null || text.trim() === "") return null;
+	return (
+		<figure className="flex flex-col gap-0.5 border-l-2 pl-2" data-control-file-text="">
+			<figcaption className="text-muted-foreground text-xs">The file's text</figcaption>
+			<blockquote className="whitespace-pre-wrap break-words text-muted-foreground">
+				{text.trim()}
+			</blockquote>
+		</figure>
 	);
 }
 

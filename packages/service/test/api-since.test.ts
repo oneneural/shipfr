@@ -117,6 +117,11 @@ describe("the minor a call needs", () => {
 		expect(apiMinorFor("importBundle", { mode: "dry_run" })).toBe(0);
 	});
 
+	it("is 5 for controls asked by the state unverified, which an older service refuses", () => {
+		expect(apiMinorFor("listControls", { state: ["pending", "unverified"] })).toBe(5);
+		expect(apiMinorFor("listControls", { state: ["pending"] })).toBe(0);
+	});
+
 	it("is a sent key's or value's when that is later, wherever it is, and only when it is sent", () => {
 		const since = {
 			editIssue: { inputs: { "items.later": 3, "status=parked": 4 } },

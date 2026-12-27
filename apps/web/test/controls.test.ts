@@ -8,6 +8,7 @@ import {
 	type IssueGate,
 	isOpenControl,
 	nextControlChange,
+	unverifiedText,
 	withdrawable,
 } from "../src/controls.ts";
 
@@ -53,9 +54,12 @@ const control = (over: Partial<ControlView> = {}): ControlView => ({
 	session: null,
 	created_at: "2026-12-07T10:06:00Z",
 	reason: "",
+	unverified: null,
+	from_file: null,
+	over: false,
 	state: "pending",
 	blocked_reason: null,
-	runner: { name: "herdr", supports: true },
+	runner: { name: "herdr", supports: true, here: true },
 	retried_by: null,
 	ack: null,
 	valid: true,
@@ -166,6 +170,8 @@ describe("a person's controls of an attempt from the web (ADR 0030)", () => {
 			created_at: "2026-12-07T10:07:00Z",
 			body: "",
 			counts: true,
+			unverified: null,
+			from_file: null,
 			revision: "a1",
 			diagnostics: [],
 		};
@@ -230,6 +236,8 @@ describe("a person's controls of an attempt from the web (ADR 0030)", () => {
 			created_at: "2026-12-07T10:10:00Z",
 			body: "",
 			counts: true,
+			unverified: null,
+			from_file: null,
 			revision: "a1",
 			diagnostics: [],
 		};
@@ -241,5 +249,33 @@ describe("a person's controls of an attempt from the web (ADR 0030)", () => {
 		expect(nextControlChange(show({}, [control()]), own, made + 31 * 60_000)).toBeNull();
 		expect(nextControlChange(show({}, [control({ state: "done" })]), own, made)).toBeNull();
 		expect(nextControlChange(show({}, [control({ runner: null })]), own, made)).toBeNull();
+	});
+});
+
+describe("a control this machine can't verify", () => {
+	const pulled = (over: Partial<ControlView> = {}) =>
+		control({ state: "unverified", unverified: "no_seal", actor: null, via: null, ...over });
+
+	it("stays on the panel until a person dismisses it, and leaves Cancel there to ask again", () => {
+		expect(isOpenControl(pulled().state)).toBe(false);
+		expect(withdrawable(pulled())).toBe(true);
+		expect(withdrawable(pulled({ valid: false }))).toBe(false);
+	});
+
+	it("raises no alarm once it is over: no Dismiss, and nothing to do", () => {
+		const over = pulled({ over: true });
+		expect(withdrawable(over)).toBe(false);
+		expect(controlStateText(over)).toBe("Over");
+		expect(unverifiedText("no_seal", "cancel", true)).toBe(
+			"From before ShipFR sealed these, or from another tool. It is over.",
+		);
+	});
+
+	it("says it is a file's and what to do, in the words of its kind", () => {
+		expect(unverifiedText("no_seal", "cancel", false)).toBe(
+			"From a file in the project. ShipFR can't tell who asked: it was written by another tool or an older ShipFR. No agent acts on it. If you asked for it elsewhere or before an upgrade, ask again here with Cancel attempt.",
+		);
+		expect(unverifiedText("bad_seal", "retry", false)).toContain("ask again here with Retry.");
+		expect(unverifiedText("copied", "cancel", false)).not.toContain("ask again");
 	});
 });

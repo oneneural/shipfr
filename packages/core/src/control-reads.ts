@@ -26,12 +26,13 @@ import { parseExecutionRef } from "./executions.ts";
 import type { IssueFile } from "./issue-view.ts";
 import { findIssue, loadProjectIssues, parseIssueRef, refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
-import type { ClaimReader, Clock, ContentReader } from "./ports.ts";
+import type { ClaimReader, Clock, ContentReader, ReviewSeals } from "./ports.ts";
 import { isSingleLine } from "./values.ts";
 import { statesOf } from "./workflow.ts";
 
 type ReadPorts = {
 	readonly content: ContentReader;
+	readonly seals: Pick<ReviewSeals, "check">;
 	readonly claims: { readonly reader: ClaimReader; readonly clock: Clock };
 };
 
@@ -52,7 +53,7 @@ export async function showControl(
 ): Promise<Outcome<ControlShow>> {
 	const ref = parseControlRef(input.id);
 	if (!ref.ok) return ref;
-	const found = await findControl(ports.content, project.path, project, ref.value);
+	const found = await findControl(ports, project.path, project, ref.value);
 	if (!found.ok) return found;
 	if (found.value === null) {
 		const shown = ref.value.kind === "id" ? ref.value.id : ref.value.uid;
@@ -155,7 +156,7 @@ export async function listControls(
 		}
 		executionUid = hit.uid;
 	}
-	const loaded = await loadControls(ports.content, project.path, project);
+	const loaded = await loadControls(ports, project.path, project);
 	if (!loaded.ok) return loaded;
 	const ran = runner.value === null ? null : runnersAttempts(context.value, runner.value);
 	const views = loaded.value
@@ -271,7 +272,9 @@ function runnersAttempts(
 
 /**
  * What a runner has to do (ADR 0030), from its attempts' controls (every state, before the `state` filter) and its
- * attempts. Stateless but for `to_stop`, which lists the ends since its previous check-in.
+ * attempts. Stateless but for `to_stop`, which lists the ends since its previous check-in. Only attempts that ran on this
+ * machine, and controls it can verify: a file from elsewhere that names the runner gives it nothing to do. What such a
+ * control still asks is in `unverified`.
  */
 function runnerGroups(
 	runner: { readonly name: string; readonly instance: string | null },
@@ -293,7 +296,10 @@ function runnerGroups(
 			? Number.NaN
 			: Math.floor((Date.parse(checkedIn.since) - STOP_MARGIN_MS) / 1000) * 1000;
 	const toStop: RunnerStop[] = [];
+	const ranHere = (view: ControlView): boolean =>
+		view.execution.uid !== null && attempts.get(view.execution.uid)?.here === true;
 	for (const attempt of attempts.values()) {
+		if (attempt.here !== true) continue;
 		if (only.issueUid !== null && attempt.issueUid !== only.issueUid) continue;
 		if (only.executionUid !== null && attempt.uid !== only.executionUid) continue;
 		const closed =
@@ -336,12 +342,15 @@ function runnerGroups(
 		since: checkedIn.since,
 		recorded: checkedIn.recorded,
 		// A blocked control is in its group underneath too: it still waits on this runner's answer or start.
-		to_answer: views.filter((view) => underlyingState(view) === "pending"),
+		to_answer: views.filter((view) => ranHere(view) && underlyingState(view) === "pending"),
 		to_start: views
-			.filter((view) => view.kind === "retry" && underlyingState(view) === "accepted")
+			.filter(
+				(view) => ranHere(view) && view.kind === "retry" && underlyingState(view) === "accepted",
+			)
 			.map((control) => ({ control, dispatch_key: control.id })),
 		to_stop: toStop,
-		blocked: views.filter((view) => view.state === "blocked"),
+		blocked: views.filter((view) => ranHere(view) && view.state === "blocked"),
+		unverified: views.filter((view) => view.state === "unverified" && !view.over),
 	};
 }
 
@@ -355,7 +364,7 @@ export async function attemptControls(
 	executionUid: string | null,
 ): Promise<ControlView[] | null> {
 	if (executionUid === null) return null;
-	const loaded = await loadControls(ports.content, project.path, project);
+	const loaded = await loadControls(ports, project.path, project);
 	if (!loaded.ok) return null;
 	const mine = loaded.value.filter((record) => record.control.executionUid === executionUid);
 	if (mine.length === 0) return null;

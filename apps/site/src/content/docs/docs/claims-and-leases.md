@@ -79,6 +79,21 @@ An execution records what runs it and where it works ([ADR 0030](https://github.
 
 Two live executions that change the same paths, or work in the same worktree, each warn about the other, so agents can split the work before it collides. The warning is advice, never a lock.
 
+### Stop an agent, or start it again
+
+```sh
+shipfr execution cancel MYP-2 --reason "The plan changed"
+shipfr execution retry MYP-2-e1
+shipfr control list --pending
+```
+
+The agent hears of it on its next call, or its harness when it checks in. ShipFR never stops a process itself. The issue page has the same two buttons.
+
+A request you didn't make on this machine shows as **unverified**: its file came with a `git pull`, was edited, or is from before an upgrade, so ShipFR can't tell who wrote it. No agent acts on it, and the agent tells you about it.
+
+- **It is yours,** from your other machine or from before the upgrade: ask again here, with Cancel attempt or Retry on the issue page or the commands above.
+- **It isn't:** choose Dismiss on the issue page, or run `shipfr control ack MYP-2-e1-c1 --withdraw` in a terminal.
+
 How an execution ends with a handoff or a submit: [Review and handoffs](/docs/review-and-handoffs/).
 
 ## The context pack

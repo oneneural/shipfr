@@ -7587,7 +7587,8 @@
                         "refused",
                         "withdrawn",
                         "done",
-                        "blocked"
+                        "blocked",
+                        "unverified"
                       ],
                       "type": "string"
                     },

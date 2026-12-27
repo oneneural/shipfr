@@ -190,7 +190,11 @@ export async function resumeExecution(
 				attempts,
 			),
 			await attemptControls(
-				{ content: ports.content, claims: { reader: ports.runtime, clock: ports.clock } },
+				{
+					content: ports.content,
+					claims: { reader: ports.runtime, clock: ports.clock },
+					seals: ports.seals,
+				},
 				project,
 				now.file.uid,
 			),

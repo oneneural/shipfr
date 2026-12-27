@@ -14,6 +14,12 @@ Wording, examples and new corpus cases that pin what the spec already says get n
 
 ## Entries
 
+### 2026-12-27: a control and its acknowledgement carry a seal
+
+- **First read by:** ShipFR 0.13.0-beta.10.
+- **What:** `seal` is a new optional key of a [control and an acknowledgement](records.md#controls-and-acknowledgements), as a review's and a resolution's. A valid control whose seal a reader can't verify gets `control.unverified`, a new note, and an acknowledgement whose seal it can't verify gets `control.ack_ignored`. A sealed one stays at its `schema_version` ([versioning](versioning.md)).
+- **An older reader** gives the note `metadata.unknown_key` for `seal`, and takes a control and an acknowledgement without one at their word. The files are valid either way.
+
 ### 2026-12-27: line endings alone don't change an answered request
 
 - **First read by:** ShipFR 0.13.0-beta.8.

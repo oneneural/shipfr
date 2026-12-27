@@ -136,6 +136,7 @@ Every code a file can get, by the page that gives it. The Key column is the `key
 | `review.unverified` | note | `seal` when the file has one; none otherwise | A review's seal can't be verified, so it counts for nothing | [Records of work](records.md#reviews) |
 | `request.resolution_ignored` | note | none | A valid resolution doesn't count for its request | [Records of work](records.md#requests-and-resolutions) |
 | `request.changed_since_answer` | warning | none | The request changed after it was resolved | [Records of work](records.md#requests-and-resolutions) |
+| `control.unverified` | note | none | A control's seal can't be verified, so nobody acts on it | [Records of work](records.md#controls-and-acknowledgements) |
 | `control.ack_ignored` | note | none | An acknowledgement doesn't answer its control | [Records of work](records.md#controls-and-acknowledgements) |
 | `execution.runner_ignored` | warning | `runner` | An execution's `runner` breaks its rule and is read as absent | [Records of work](records.md#executions) |
 | `execution.unknown_control` | note | `runner` | A runner's `controls` names a control the format doesn't define | [Records of work](records.md#executions) |

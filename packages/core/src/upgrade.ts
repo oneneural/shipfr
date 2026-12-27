@@ -532,6 +532,7 @@ function kindOf(path: string): FileKind {
 	if (!name.endsWith(".md") || name.startsWith(".")) return "other";
 	if (folder === ".shipfr/reviews") return "sealed";
 	if (folder === ".shipfr/requests" && name.endsWith("-resolution.md")) return "sealed";
+	if (folder === ".shipfr/controls") return "sealed";
 	return UPGRADE_FOLDERS.includes(folder) ? "record" : "other";
 }
 

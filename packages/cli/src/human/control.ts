@@ -2,6 +2,7 @@ import type {
 	ControlAck,
 	ControlAckView,
 	ControlCreate,
+	ControlFromFile,
 	ControlList,
 	ControlShow,
 	ControlState,
@@ -16,12 +17,18 @@ import {
 	labelled,
 	projectLine,
 } from "./format.ts";
+import { readable } from "./plain.ts";
 
 // Human output of controls and their acknowledgements (ADR 0030): cancel and retry, asked of an attempt's runner.
 
 /** A control's state, coloured for what it means. */
 function stateText(state: ControlState, ctx: HumanContext): string {
-	if (state === "pending" || state === "accepted" || state === "blocked") {
+	if (
+		state === "pending" ||
+		state === "accepted" ||
+		state === "blocked" ||
+		state === "unverified"
+	) {
 		return ctx.style.warning(state);
 	}
 	if (state === "done") return ctx.style.ok("done");
@@ -39,12 +46,48 @@ function whoText(one: {
 	return `${who}${agent}${one.via === null ? "" : ` (${one.via})`}`;
 }
 
+/** Who a file that isn't verified here names, as what it says and not as who it was. */
+function fileSays(file: ControlFromFile): string {
+	return `unknown; the file says ${whoText(readable(file))}`;
+}
+
+/** An unverified file's text under a line that says whose it is; none when it has none. */
+function fileText(file: ControlFromFile): string[] {
+	if (file.text === null || file.text.trim() === "") return [];
+	return [
+		"The file's text (from the project's files, not verified):",
+		indent(readable({ body: file.text }).body),
+	];
+}
+
+/** What an unverified control means here, and what a person does next. */
+function unverifiedHint(control: ControlView): string {
+	if (control.over) {
+		return control.unverified === "no_seal"
+			? "It is from before ShipFR sealed these, or from another tool. It is over: there is nothing to do."
+			: "This machine can't tell who asked. It is over: there is nothing to do.";
+	}
+	const kind = control.kind ?? "cancel";
+	const again =
+		control.execution.id === null
+			? "ask again here"
+			: `ask again here: shipfr execution ${kind} ${control.execution.id}`;
+	const dismiss =
+		control.ack === null
+			? ` To dismiss it, in a terminal: shipfr control ack ${control.id} --withdraw`
+			: "";
+	return `Unverified: this machine can't tell who asked, so nobody acts on it. If you asked for it on another machine, or before an upgrade, ${again}.${dismiss}`;
+}
+
 /** What the state means for whoever reads it next. */
 function stateHint(control: ControlView): string {
 	switch (control.state) {
 		case "pending":
 			return `Waiting for ${control.runner?.name ?? "the runner"} to acknowledge it: shipfr control ack ${control.id} --accept`;
 		case "unsupported":
+			if (control.runner?.here === false) {
+				return `The attempt ran on another machine, so no runner here acts on this. Ask on that machine, or start ${control.issue.id ?? "the issue"} again here.`;
+			}
 			return control.runner === null
 				? "The attempt names no runner, so nothing acts on it. Withdraw it, or stop the agent yourself."
 				: `${control.runner.name} doesn't act on ${control.kind ?? "this"}: nothing will. Withdraw it, or stop the agent yourself.`;
@@ -62,6 +105,8 @@ function stateHint(control: ControlView): string {
 			return "Withdrawn: nothing acts on it.";
 		case "blocked":
 			return blockedHint(control);
+		case "unverified":
+			return unverifiedHint(control);
 	}
 }
 
@@ -129,9 +174,9 @@ function controlLines(control: ControlView, ctx: HumanContext): string[] {
 					"Runner",
 					control.runner === null
 						? "none"
-						: `${control.runner.name}${control.runner.supports ? "" : ` (doesn't act on ${control.kind ?? "it"})`}`,
+						: `${control.runner.name}${control.runner.supports ? "" : control.runner.here === false ? " (ran on another machine)" : ` (doesn't act on ${control.kind ?? "it"})`}`,
 				],
-				["Asked by", whoText(control)],
+				["Asked by", control.from_file === null ? whoText(control) : fileSays(control.from_file)],
 				["Asked at", control.created_at ?? "unknown"],
 				...(control.retried_by === null ? [] : ([["Retried by", control.retried_by]] as const)),
 				["File", control.file],
@@ -140,6 +185,10 @@ function controlLines(control: ControlView, ctx: HumanContext): string[] {
 		),
 	];
 	if (control.reason !== null && control.reason !== "") lines.push("", control.reason);
+	if (control.from_file !== null) {
+		const text = fileText(control.from_file);
+		if (text.length > 0) lines.push("", ...text);
+	}
 	if (control.diagnostics.length > 0) lines.push("", diagnosticLines(control.diagnostics, ctx));
 	lines.push("");
 	if (control.ack !== null) lines.push(...ackLines(control.ack, ctx), "");
@@ -149,12 +198,17 @@ function controlLines(control: ControlView, ctx: HumanContext): string[] {
 
 function ackLines(ack: ControlAckView, ctx: HumanContext): string[] {
 	const { style } = ctx;
-	const heading = ack.outcome === null ? "Acknowledged" : capitalized(ack.outcome);
+	const heading =
+		ack.unverified !== null
+			? `A file says ${ack.outcome ?? "acknowledged"}`
+			: ack.outcome === null
+				? "Acknowledged"
+				: capitalized(ack.outcome);
 	const lines = [
 		`${style.bold(heading)}${ack.counts ? "" : `  ${style.warning("doesn't count")}`}`,
 		...labelled(
 			[
-				["By", whoText(ack)],
+				["By", ack.from_file === null ? whoText(ack) : fileSays(ack.from_file)],
 				...(ack.runner === null ? [] : ([["Runner", ack.runner]] as const)),
 				["At", ack.created_at ?? "unknown"],
 				["File", ack.file],
@@ -163,6 +217,10 @@ function ackLines(ack: ControlAckView, ctx: HumanContext): string[] {
 		),
 	];
 	if (ack.body !== null && ack.body !== "") lines.push("", indent(ack.body));
+	if (ack.from_file !== null) {
+		const text = fileText(ack.from_file);
+		if (text.length > 0) lines.push("", ...text);
+	}
 	if (ack.diagnostics.length > 0) lines.push("", diagnosticLines(ack.diagnostics, ctx));
 	return lines;
 }
@@ -195,7 +253,7 @@ function controlRows(controls: readonly ControlView[], ctx: HumanContext): strin
 			control.kind ?? "?",
 			control.blocked_reason === null ? control.state : `blocked (${control.blocked_reason})`,
 			control.runner?.name ?? "none",
-			control.agent ?? control.actor ?? "?",
+			control.from_file === null ? (control.agent ?? control.actor ?? "?") : "unknown",
 			control.created_at ?? "",
 		]),
 	]);
@@ -254,5 +312,13 @@ function runnerGroupsText(runner: RunnerControls, ctx: HumanContext): string {
 		"shipfr control show <id> says why",
 		runner.blocked.length === 0 ? [] : controlRows(runner.blocked, ctx),
 	);
+	const unverified = runner.unverified ?? [];
+	if (unverified.length > 0) {
+		group(
+			"Unverified",
+			"don't act on these: this machine can't tell who asked; shipfr control show <id> says what a person does",
+			controlRows(unverified, ctx),
+		);
+	}
 	return `${lines.join("\n")}\n`;
 }

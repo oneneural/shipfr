@@ -16,6 +16,8 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - A document saved again while its first save was still under way keeps the later text too: the second save is no longer dropped.
 - A document with Windows line endings that you empty, save and undo in the web app keeps its line endings.
 - Saving a document in the web app no longer shows a conflict when its text on disk is still the one you opened.
+- An agent or a runner is told to stop, start or go on only by a cancel, a retry or an answer given on this machine. One that comes with a `git pull` shows as unverified, names nobody as its author, and can't take back or close your own cancel. If you asked for it on another machine, ask again here.
+- At the upgrade, a cancel or retry that still waits for its agent turns unverified, and the agent tells you: ask again. This works once the newer service runs, so run `shipfr service stop`, then `shipfr service start`, after you install it.
 
 ## 0.13.0-beta.9 (2026-12-27)
 

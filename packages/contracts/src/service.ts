@@ -662,6 +662,7 @@ export const API_SINCE: Readonly<Partial<Record<keyof ShipfrApi, ApiAddition>>> 
 	// Before 1.4 the dry run, the import and the check all left out Backlog.md's finished tasks and didn't say so (SHIP-582).
 	importBacklog: { answer: 4, inputs: { completed: 4 } },
 	editIssue: { inputs: { description: 5 } },
+	listControls: { inputs: { "state=unverified": 5 } },
 };
 
 /** The lowest API minor for this call: its method's, its answer's, or a later key's or value's that the input sends. */
