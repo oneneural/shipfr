@@ -8,6 +8,7 @@ import {
 	type ProjectDetail,
 } from "@shipfr/contracts";
 import type { ExecutionEntrySource } from "@shipfr/markdown";
+import { withoutEnding } from "@shipfr/markdown";
 import {
 	type ExecutionFile,
 	type Liveness,
@@ -248,10 +249,17 @@ function listOf(entry: ExecutionEntrySource | null, field: string): string[] {
 
 /** A handoff's `Files` item as a path: no leading `./`, trailing `/` or trailing note in parentheses (` (new)`). */
 function filePath(item: string): string {
-	return item
-		.replace(/\s+\([^()]*\)$/, "")
-		.replace(/^(?:\.\/)+/, "")
-		.replace(/\/+$/, "");
+	return withoutEnding(withoutNote(item).replace(/^(?:\.\/)+/, ""), "/");
+}
+
+/** The item without ` (…)` at its end, when no other parenthesis is in it and white space comes before. */
+function withoutNote(item: string): string {
+	const last = item.length - 1;
+	if (item[last] !== ")") return item;
+	const open = item.lastIndexOf("(", last - 1);
+	if (open === -1 || item.lastIndexOf(")", last - 1) > open) return item;
+	const path = item.slice(0, open).trimEnd();
+	return path.length === open ? item : path;
 }
 
 function isLive(summary: ExecutionSummary): boolean {

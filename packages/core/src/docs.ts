@@ -753,6 +753,7 @@ export async function readDocumentFile(
 			: { kind: "skipped", reason: read.reason };
 	}
 	const name = file.path.slice(file.path.lastIndexOf("/") + 1);
+	content.workingOn?.(project.path, file.path);
 	const parsed = parseDocument(read.bytes, name);
 	if (!parsed.ok) return { kind: "skipped", reason: "not_markdown" };
 	const record = readRecordKeys(parsed.frontmatter);

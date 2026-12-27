@@ -27,6 +27,14 @@ The one funnel every log line goes through ([ADR 0033](../../../docs/adr/0033-tr
 - `mcp`: `shipfr <code>: <message>`, for MCP's client.
 - `crash`: an uncaught error, in the service's form.
 
+### `src/stall-watch.ts`
+
+A thread of the service's process that says which file keeps the service busy: every project runs on the service's one thread, so while it is on a file it answers nobody and can log nothing.
+The store and core say which file they work on (`ContentReader.workingOn`), and `createStallWatch` (`@shipfr/service`) keeps that in memory both threads share.
+When the service hasn't turned for 2 s and is on the same file, this thread writes a `busy` line to the log and [`service/busy.json`](../../../packages/store/docs/data-folder.md#the-services-files); both end when the service goes on.
+A command that gets no answer in time, and `service start`, `status` and `stop`, read that note (`src/busy.ts`) and name the file and the project. The service never sends it, so a page on another computer doesn't get it.
+It is a file of its own in the package (`dist/stall-watch.js`), since a thread starts from one.
+
 `test/log-paths.test.ts` fails on a write to stderr, stdout or an appended file anywhere else in the source.
 Where the cache lives and how it is kept: [the data folder](../../../packages/store/docs/data-folder.md#the-compile-cache).
 

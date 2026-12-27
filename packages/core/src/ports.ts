@@ -228,6 +228,11 @@ export interface ContentReader {
 	 * compared as text, `/` or `\` between folders (tests).
 	 */
 	readonly paths?: MachinePaths;
+	/**
+	 * Hears that core works on the text of `file`, in the project at `root`, from here on (SHIP-707): said before what
+	 * grows with the text, so the service can name a file that keeps it busy. None: nobody asks.
+	 */
+	readonly workingOn?: ((root: string, file: string) => void) | undefined;
 	/** The real path of the folder at `path` resolved against `base`, or null when there is no such folder. */
 	resolveDirectory(base: string, path: string): Promise<string | null>;
 	/**

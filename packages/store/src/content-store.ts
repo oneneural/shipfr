@@ -108,6 +108,8 @@ export interface ContentStoreOptions {
 	readonly platform?: NodeJS.Platform;
 	/** The person's own folders an absolute link may be spelled through (`LinkRules.places`); none by default. */
 	readonly places?: readonly string[];
+	/** Hears which file's text is worked on (`ContentReader.workingOn`): the service's, to name one that takes long. */
+	readonly workingOn?: (root: string, file: string | null) => void;
 }
 
 /**
@@ -122,6 +124,7 @@ export function createFileContentStore({
 	limits,
 	platform,
 	places = [],
+	workingOn,
 }: ContentStoreOptions = {}): ContentStore {
 	/** `limits.document_bytes` now: a file larger is not read, and no write leaves one larger (ADR 0033). */
 	const max = (): number => (limits?.current() ?? DEFAULT_LIMITS).document_bytes;
@@ -136,8 +139,20 @@ export function createFileContentStore({
 		linkOut: (path) => linkOut(root, path, { places }),
 	});
 	const runOf = createFolderRuns({ places });
+	/** `parse`, with the file at `path` named while it runs: its bytes were read, so its folder was judged before. */
+	const naming =
+		(root: string, path: string, parse: Parse = parseSource): Parse =>
+		(bytes) => {
+			if (workingOn === undefined) return parse(bytes);
+			workingOn(root, shipfrPath(path));
+			try {
+				return parse(bytes);
+			} finally {
+				workingOn(root, null);
+			}
+		};
 	const readRegular = (root: string, path: string, parse?: Parse): Promise<SourceRead> =>
-		readRegularUpTo(runOf(root, dirname(path)), path, max(), parse);
+		readRegularUpTo(runOf(root, dirname(path)), path, max(), naming(root, path, parse));
 	/**
 	 * Each named file of a record folder as `use` takes its bytes (null for one that isn't a regular file, or is over the
 	 * limit), read in one synchronous run: the folder is judged before it, and after it, when a link gives nothing.
@@ -167,7 +182,7 @@ export function createFileContentStore({
 	/** A file a recovery compares, read up to the highest limit. */
 	const recoveryFile = (links: ProjectLinks, path: string): Promise<FileNow | null> =>
 		regularFileUpTo(links, path, RECOVERY_MAX_BYTES);
-	// Each read of an issue file reads its bytes; their parse is reused while they are the same (SHIP-148.1).
+	// Each read of an issue file or a descriptor reads its bytes; their parse is reused while they are the same (SHIP-148.1).
 	const issueParses = createParseCache(parseCacheBytes);
 	// An execution file's the same (SHIP-410.2), with room of its own, so a list of either never pushes out the other's.
 	const executionParses = createParseCache(
@@ -466,6 +481,7 @@ export function createFileContentStore({
 		...createDocumentReader(openDocument, { places }),
 		...(limits === undefined ? {} : { limits }),
 		...(platform === undefined ? {} : { paths: createMachinePaths(platform) }),
+		...(workingOn === undefined ? {} : { workingOn }),
 
 		async resolveDirectory(base, path) {
 			const absolute = resolve(base, path);
@@ -507,10 +523,16 @@ export function createFileContentStore({
 		},
 
 		async readDescriptor(root): Promise<SourceRead> {
+			// Every command reads the descriptor of each registered project.
 			const path = descriptorPath(root);
 			const link = linkOut(root, path, { places });
 			if (link !== null) return throughLink(link);
-			return readSourceNow(path, constants.O_RDONLY, parseSource, max());
+			return readSourceNow(
+				path,
+				constants.O_RDONLY,
+				naming(root, path, (bytes) => issueParses.parse(path, bytes)),
+				max(),
+			);
 		},
 
 		listIssueFiles(root): Promise<IssueFolderRead> {

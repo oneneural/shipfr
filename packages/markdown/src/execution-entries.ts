@@ -1,5 +1,6 @@
 import { editSource } from "./edit-source.ts";
 import { revisionOf } from "./revision.ts";
+import { atxHeading } from "./text-ends.ts";
 
 /** The kinds of entry an execution file holds (ADR 0014; `Workspace`, ADR 0030). */
 export type ExecutionEntryKind =
@@ -34,7 +35,6 @@ export interface ExecutionBody {
 }
 
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
-const ATX = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
 const ENTRY = /^(?:(Progress|Handoff|Workspace|Resumed) ([1-9]\d*)|(Submitted|Ended))$/;
 const FACT = /^- ([A-Z][A-Za-z]*(?: [A-Za-z]+)*): (.*)$/;
 
@@ -66,12 +66,12 @@ function linesOf(body: string): Line[] {
 			lines.push({ text, fenced: true, level: 0, heading: "" });
 			continue;
 		}
-		const atx = fence === null ? ATX.exec(text) : null;
+		const atx = fence === null ? atxHeading(text) : null;
 		lines.push({
 			text,
 			fenced: fence !== null,
-			level: atx === null ? 0 : (atx[1] as string).length,
-			heading: atx === null ? "" : (atx[2] ?? ""),
+			level: atx?.level ?? 0,
+			heading: atx?.text ?? "",
 		});
 	}
 	return lines;

@@ -10,6 +10,7 @@ import {
 	PULL_REQUEST_STATES,
 	type PullRequestState,
 } from "@shipfr/contracts";
+import { trimBlankLines, withoutEnding } from "@shipfr/markdown";
 import { AGENT_NAME } from "./agents.ts";
 import { ownedText, ownsProjectUid, type ProjectOwner } from "./forks.ts";
 import {
@@ -143,7 +144,7 @@ export function parsePullRequestUrl(text: string): Outcome<PullRequestUrl> {
 		return bad("it carries a user name or password, which would land in a shared file");
 	}
 	if (parsed.hostname === "") return bad("it has no host");
-	const path = parsed.pathname.replace(/\/+$/, "");
+	const path = withoutEnding(parsed.pathname, "/");
 	if (path === "") return bad("it has no path");
 	const url = `https://${parsed.host.toLowerCase()}${path}`;
 	const known =
@@ -386,7 +387,7 @@ export function viewGitLink(
 	const id = value<string>("id");
 	diagnostics.push(...linkNameProblems(name, id, at));
 	const ordered = sortDiagnostics(diagnostics);
-	const note = trimBlankLines(source.body);
+	const note = trimmedText(source.body);
 	return {
 		name,
 		issueUid: value("issue_uid"),
@@ -424,12 +425,9 @@ export function viewGitLink(
 }
 
 /** The text without blank lines at its start and end, line endings as `\n`. */
-function trimBlankLines(text: string): string {
-	return text
-		.replace(/\r\n/g, "\n")
-		.replace(/^(?:[ \t]*\n)+/, "")
-		.replace(/(?:\n[ \t]*)+$/, "")
-		.replace(/^[ \t]*$/, "");
+function trimmedText(text: string): string {
+	const trimmed = trimBlankLines(text.replace(/\r\n/g, "\n"));
+	return /^[ \t]*$/.test(trimmed) ? "" : trimmed;
 }
 
 /** Whether a file name may hold one of the issue's Git links: its ID, `-g`, a number, in any case. */

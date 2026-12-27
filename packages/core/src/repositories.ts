@@ -1,4 +1,5 @@
 import type { Diagnostic, ProjectDetail, ProjectRepository } from "@shipfr/contracts";
+import { withoutEnding } from "@shipfr/markdown";
 import { checkPathForm } from "./doc-paths.ts";
 import type { ContentReader, RegistryBinding } from "./ports.ts";
 
@@ -45,7 +46,7 @@ export function readRepositories(value: unknown, line: number | undefined): Repo
 		warn("`repositories` is not a list of repositories, so nothing is bound.");
 		return { items: [], diagnostics };
 	}
-	const items: RepositoryItem[] = [];
+	const items = new Map<string, RepositoryItem>();
 	value.forEach((raw: unknown, index) => {
 		const name = `Repository ${index + 1} of \`repositories\``;
 		if (typeof raw !== "object" || raw === null || Array.isArray(raw)) {
@@ -67,13 +68,13 @@ export function readRepositories(value: unknown, line: number | undefined): Repo
 				...at,
 			});
 		}
-		if (items.some((other) => other.key === item.key)) {
+		if (items.has(item.key)) {
 			warn(`${name} uses the key \`${item.key}\` of an earlier repository, so it is skipped.`);
 			return;
 		}
-		items.push(item);
+		items.set(item.key, item);
 	});
-	return { items, diagnostics };
+	return { items: [...items.values()], diagnostics };
 }
 
 function readItem(entries: Readonly<Record<string, unknown>>): RepositoryItem | string {
@@ -138,10 +139,7 @@ export function normalizeRemote(url: string): string | null {
 	host = host.slice(host.lastIndexOf("@") + 1);
 	host = host.replace(/:\d*$/, "").toLowerCase();
 	if (!/^[a-z0-9][a-z0-9.-]*$/.test(host)) return null;
-	path = path
-		.replace(/^\/+/, "")
-		.replace(/\/+$/, "")
-		.replace(/\.git$/i, "");
+	path = withoutEnding(path.replace(/^\/+/, ""), "/").replace(/\.git$/i, "");
 	const segments = path.split("/");
 	if (path === "" || segments.some((s) => s === "" || s === "." || s === "..")) return null;
 	return `${host}/${path}`;

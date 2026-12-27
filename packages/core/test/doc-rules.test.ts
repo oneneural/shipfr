@@ -1,4 +1,6 @@
 import { describe, expect, it } from "vitest";
+import { cpuOf } from "../../../test/cpu.ts";
+import { madeUpTexts, numbers } from "../../../test/random.ts";
 import { checkPathForm, isMarkdownName, isWithin } from "../src/doc-paths.ts";
 import { exclusionsOf, isDefaultExcluded, patternProblem } from "../src/exclusions.ts";
 import { readMounts } from "../src/mounts.ts";
@@ -90,6 +92,67 @@ describe("exclusions", () => {
 		expect(patternProblem("../x")).toContain("`..`");
 		expect(patternProblem("a**b")).toContain("whole segment");
 		expect(patternProblem("a/**/b")).toBeNull();
+	});
+});
+
+/** What `exclusionsOf` answered with one regular expression a segment and a search over `**`, before SHIP-707. */
+function excludedByPatterns(pattern: string, path: string): boolean {
+	const parts = pattern.split("/").map((segment) => {
+		if (segment === "**") return null;
+		const source = [...segment].map((char) => {
+			if (char === "*") return "[^/]*";
+			return char === "?" ? "[^/]" : char.replace(/[\\^$.|+(){}[\]]/g, "\\$&");
+		});
+		return new RegExp(`^${source.join("")}$`, "u");
+	});
+	const segments = path.split("/");
+	const matches = (p: number, s: number): boolean => {
+		const part = parts[p];
+		if (part === undefined) return true;
+		if (part !== null)
+			return s < segments.length && part.test(segments[s] ?? "") && matches(p + 1, s + 1);
+		return Array.from({ length: segments.length - s + 1 }, (_, i) => s + i).some((next) =>
+			matches(p + 1, next),
+		);
+	};
+	return matches(0, 0);
+}
+
+describe("an exclusion pattern's matching", () => {
+	it("leaves out exactly what it did, for made-up patterns and paths", () => {
+		const names = ["a", "b", "ab", "/", "/", "ü", "😀", ".", "+", "(", "a", "-"];
+		const paths = [...madeUpTexts(names, 3000, { seed: 3 })]
+			.map((path) => path.replace(/\/+/g, "/").replace(/^\/|\/$/g, ""))
+			.filter((path) => path !== "" && path !== "." && !isDefaultExcluded(path));
+		const patterns = [...madeUpTexts([...names, "*", "?", "*", "/**/"], 6000, { seed: 4 })]
+			.map((pattern) => pattern.replace(/\/+/g, "/").replace(/^\/|\/$/g, ""))
+			.filter((pattern) => pattern !== "" && patternProblem(pattern) === null);
+		const next = numbers(5);
+		let excluded = 0;
+		for (const pattern of patterns) {
+			const { excludes } = exclusionsOf([pattern]);
+			for (let i = 0; i < 12; i += 1) {
+				const path = paths[next(paths.length)] ?? "a";
+				const want = excludedByPatterns(pattern, path);
+				if (want) excluded += 1;
+				if (excludes(path) !== want) expect({ pattern, path, excluded: !want }).toBeNull();
+			}
+		}
+		// Enough of them match for the comparison to mean something.
+		expect(excluded).toBeGreaterThan(1000);
+	});
+
+	it.each([
+		["many stars in one segment", "*a*a*a*b", `${"a".repeat(80)}.md`],
+		["many `**`", `${"**/a/".repeat(5)}b`, `${"a/".repeat(30)}c.md`],
+	])("doesn't take longer and longer with %s", (_, pattern, path) => {
+		const plain = exclusionsOf(["drafts", "*.txt"]);
+		const { excludes } = exclusionsOf([pattern]);
+		expect(excludes(path)).toBe(false);
+		const often = (read: (path: string) => boolean) => () => {
+			for (let i = 0; i < 50; i += 1) read(path);
+		};
+		expect(cpuOf(often(excludes), 1)).toBeLessThan(cpuOf(often(plain.excludes)) * 30 + 30);
 	});
 });
 

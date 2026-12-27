@@ -8,15 +8,15 @@ The issue format itself is [file format v1](../../../docs/adr/0001-file-format-v
 
 | Library | Version | Why |
 | --- | --- | --- |
-| [`yaml`][yaml] | 2.9.1, pinned exactly | Its document model gives each node's exact source range, keeps comments, anchors and scalar styles, and reports duplicate keys with positions. Pinned because edits rely on its ranges; a version change is reviewed against the golden tests. |
-| [`mdast-util-from-markdown`][from-markdown], [`mdast-util-to-string`][to-string] | 2.1.0, 4.0.0, pinned exactly | CommonMark parsing for a document's title only: the first top-level `#` heading as plain text. The remark parser, without its plugin pipeline. |
+| [`yaml`][yaml] | 2.9.1, pinned exactly | Its document model gives each node's exact source range, and keeps comments, anchors and scalar styles. Its own check for duplicate keys is off, since its time grows with the square of the keys: `read-yaml.ts` finds them. Pinned because edits rely on its ranges; a version change is reviewed against the golden tests. |
+| [`mdast-util-from-markdown`][from-markdown], [`mdast-util-to-string`][to-string] | 2.1.0, 4.0.0, pinned exactly | CommonMark parsing of links, headings for an import or an append, and the text of the heading that is a document's title. The remark parser, without its plugin pipeline. |
 | Node `node:crypto` | Node 24.16.0 or later (the installed package's minimum) | SHA-256 for revisions. |
 
 [yaml]: https://eemeli.org/yaml/
 [from-markdown]: https://github.com/syntax-tree/mdast-util-from-markdown
 [to-string]: https://github.com/syntax-tree/mdast-util-to-string
 
-Edits never parse the body: field edits don't touch it, and a body edit replaces it whole, so the body is opaque text. Only `parseDocument` parses Markdown, to find a document's title.
+Edits never parse the body: field edits don't touch it, and a body edit replaces it whole, so the body is opaque text. `parseDocument` finds a document's title line by line (`blocks.ts`): the library's tree of a whole body takes seconds for a few hundred KB, so only the heading's own text goes to it. The tests compare the scanner's blocks and titles with the library's.
 
 ## How an edit works
 
@@ -53,6 +53,7 @@ Otherwise `change` is `edited`, `edited` lists each changed key and whether it w
   At most 100 alias expansions, so an alias bomb is `malformed.yaml`.
   An alias inside the value its own anchor names is `malformed.yaml` at the alias, so no value contains itself and a walk over the data always ends (`plain-data.ts`, for frontmatter and whole YAML files alike).
   Duplicate keys are `malformed.duplicate_key`, naming the key.
+  Mappings and lists more than 100 levels deep are `malformed.yaml`, found from the parser's stack before any node is built (`read-yaml.ts`).
   Any other YAML error is `malformed.yaml` with yaml's message, at the line where the parser detects it (an unclosed `[` is reported on the line after it).
   Frontmatter that is not a mapping is `malformed.not_a_mapping`.
   Empty or comment-only frontmatter is an empty mapping.

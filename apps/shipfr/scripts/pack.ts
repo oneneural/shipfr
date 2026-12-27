@@ -158,7 +158,7 @@ function checkAscii(file: string, code: string): void {
 }
 
 /**
- * Bundles into two files: `dist/bin.js`, the entry, holds only bin.ts, compile-cache.ts and node-version.ts, so it
+ * Bundles into two files, and the watching thread's own (`bundleThread`): `dist/bin.js`, the entry, holds only bin.ts, compile-cache.ts and node-version.ts, so it
  * says when Node is too old and turns on Node's compile cache before it imports `dist/compose.js`, everything else,
  * which an old Node can't link and the cache then covers (ADR 0002's 2026-12-06 and 2026-12-25 amendments).
  */
@@ -219,7 +219,36 @@ async function bundle(target: string): Promise<ThirdParty[]> {
 	}
 	if (!main.code.startsWith("#!/usr/bin/env node\n")) fail("the bundle lost its #! line");
 	chmodSync(join(stage, "dist", "bin.js"), 0o755);
-	return judged(rest.moduleIds);
+	return judged([...rest.moduleIds, ...(await bundleThread(target))]);
+}
+
+/**
+ * The service's watching thread (stall-watch.ts), a file of its own with all it needs: a thread starts from a file, and
+ * one bundled with the rest would load the whole app again. Returns the modules in it.
+ */
+async function bundleThread(target: string): Promise<readonly string[]> {
+	const build = await rolldown({
+		input: join(app, "dist", "stall-watch.js"),
+		platform: "node",
+		transform: { target },
+		external: (id) => id.startsWith("node:") || builtinModules.includes(id),
+		logLevel: "warn",
+	});
+	const { output } = await build.write({
+		dir: join(stage, "dist"),
+		format: "esm",
+		entryFileNames: "stall-watch.js",
+		charset: "ascii",
+		comments: { jsdoc: false },
+	});
+	await build.close();
+	const [only] = output;
+	if (output.length !== 1 || only?.type !== "chunk") {
+		fail("expected the service's watching thread to be one file, dist/stall-watch.js");
+	}
+	checkAscii(only.fileName, only.code);
+	checkOnlyBuiltins([...only.imports, ...only.dynamicImports], only.code);
+	return only.moduleIds;
 }
 
 /** Writes the staged manifest, `@oneneural/shipfr` (npm-package.ts, ADR 0036), or stops with why it can't. */

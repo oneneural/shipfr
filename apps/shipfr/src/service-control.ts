@@ -24,6 +24,7 @@ import { errorText, sharedApiVersion } from "@shipfr/core";
 import {
 	ANY_IPV4,
 	createEventLog,
+	createStallWatch,
 	DEFAULT_IDLE_MS,
 	type EventLog,
 	LOOPBACK,
@@ -31,6 +32,7 @@ import {
 	portInUse,
 	portReserved,
 	runService,
+	type StallWatch,
 	type WebApp,
 } from "@shipfr/service";
 import {
@@ -45,6 +47,7 @@ import {
 	type ServiceSettingsFile,
 	staleFiles,
 } from "@shipfr/store";
+import { whyBusy } from "./busy.ts";
 import { createLocalClient } from "./local-client.ts";
 import { fitOf, type KeptOlder, olderWarning, type RunningService } from "./older-service.ts";
 
@@ -62,7 +65,10 @@ export interface ServiceControlDeps {
 	 * What the service runs: ShipFR in-process, publishing each change to `events`, and the watching of the projects'
 	 * files that publishes the changes made outside ShipFR to the same log.
 	 */
-	readonly serving: (events: EventLog) => {
+	readonly serving: (
+		events: EventLog,
+		workingOn?: StallWatch["working"],
+	) => {
 		readonly api: ShipfrApi;
 		/** Reads the images documents and issue bodies show (SHIP-305.3), for the service's image route. */
 		readonly images?: ImageReader;
@@ -83,6 +89,8 @@ export interface ServiceControlDeps {
 	readonly home?: string;
 	/** The OS user's UID: only their connections from this machine reach the service (ADR 0033). None on Windows. */
 	readonly ownerUid?: number;
+	/** The module of the thread that names a file which keeps the service busy (SHIP-707). None: nothing names it. */
+	readonly stallWatch?: URL;
 	/** The funnel for the foreground service's log lines (the log file, when started in the background). */
 	readonly log: LogSink;
 	/** Hands the funnel a credential the service holds (its token), so no log line shows it. */
@@ -268,6 +276,7 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 			address: record.address,
 			token: record.token,
 			timeoutMs: WAIT_MS,
+			whyNoAnswer: () => whyBusy(files),
 		});
 		const asked = await client.stop();
 		if (!asked.ok) return asked;
@@ -300,6 +309,7 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 			token: record.token,
 			apiVersion: sharedApiVersion(API_VERSION, api_version ?? API_VERSION),
 			timeoutMs: WAIT_MS,
+			whyNoAnswer: () => whyBusy(files),
 		}).listLiveClaims({});
 		if (!claims.ok || claims.warnings.some(({ code }) => code === "claims.unavailable")) {
 			return { why: "claims_unreadable" };
@@ -476,14 +486,19 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 					error: { ...error, details: { ...error.details, log: files.logPath, log_tail: tail } },
 				};
 			}
+			const why = exited === undefined ? await whyBusy(files) : null;
 			return failure(
 				"service.start_failed",
 				exited === undefined
-					? `The service did not answer within ${WAIT_MS / 1000} s.`
+					? `The service did not answer within ${WAIT_MS / 1000} s.${why === null ? "" : ` ${why.message}`}`
 					: `The service exited before it answered${exited === null ? "" : ` (exit ${exited})`}.`,
 				{
-					hint: `Its log is ${files.logPath}.`,
-					details: { log: files.logPath, ...(tail === "" ? {} : { log_tail: tail }) },
+					hint: `${why === null ? "" : `${why.hint} `}Its log is ${files.logPath}.`,
+					details: {
+						log: files.logPath,
+						...(tail === "" ? {} : { log_tail: tail }),
+						...why?.details,
+					},
 				},
 			);
 		});
@@ -525,7 +540,18 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 					if (before.kind === "busy") return unresponsive(before, files);
 					await files.removeStale({ unreachable: before.unreachable });
 					const events = createEventLog();
-					const { api, images, watching, recover, close, requestBytes } = deps.serving(events);
+					const stalls =
+						deps.stallWatch === undefined
+							? undefined
+							: createStallWatch({
+									module: deps.stallWatch,
+									notePath: files.busyPath,
+									log: deps.log,
+								});
+					const { api, images, watching, recover, close, requestBytes } = deps.serving(
+						events,
+						stalls?.working,
+					);
 					const web = await deps.web?.();
 					const run = (listenOn: number) =>
 						runService({
@@ -536,6 +562,7 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 							...(watching === undefined ? {} : { watching }),
 							...(recover === undefined ? {} : { recover }),
 							files,
+							...(stalls === undefined ? {} : { stalls }),
 							port: listenOn,
 							network: saved.network,
 							settings: saved,
@@ -648,6 +675,7 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 					address: record.address,
 					token,
 					apiVersion: sharedApiVersion(API_VERSION, api_version ?? API_VERSION),
+					whyNoAnswer: () => whyBusy(files),
 				});
 				const shown = await client.showProject(scope);
 				let project: WebOpen["project"] = null;
@@ -757,11 +785,24 @@ function writtenElsewhere(
 	};
 }
 
-function unresponsive(
+async function unresponsive(
 	{ state, message }: Extract<Probe, { kind: "busy" }>,
 	files: ServiceFiles,
-): Outcome<never> {
+): Promise<Outcome<never>> {
 	const { lock, lockFrom, present } = state;
+	const why = await whyBusy(files);
+	if (why !== null) {
+		// It runs and will go on, so its lock is no one's to delete.
+		return failure("service.unavailable", `${message} ${why.message}`, {
+			hint: why.hint,
+			details: {
+				pid: lock?.pid ?? null,
+				host: lock?.host ?? null,
+				lock: files.lockPath,
+				...why.details,
+			},
+		});
+	}
 	const unless =
 		lock === null || lockFrom === null || lockFrom === "here"
 			? "If no ShipFR service is running"

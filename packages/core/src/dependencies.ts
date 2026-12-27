@@ -51,18 +51,21 @@ export function splitLinks(
 	list: readonly LinkEntry[],
 	home: string | null,
 ): { readonly same: string[]; readonly cross: CrossProjectEntry[] } {
-	const plain: string[] = [];
-	const cross: CrossProjectEntry[] = [];
+	const plain = new Set<string>();
+	const cross = new Map<string, CrossProjectEntry>();
 	for (const entry of list) {
 		const target = targetOf(entry, home);
 		if (typeof entry === "string" || target.project === home) {
-			const uid = typeof entry === "string" ? entry : target.issue;
-			if (!plain.includes(uid)) plain.push(uid);
-		} else if (!cross.some((other) => same(targetOf(other, home), target))) {
-			cross.push({ project_uid: target.project, issue_uid: target.issue });
+			plain.add(typeof entry === "string" ? entry : target.issue);
+		} else {
+			// Neither UID holds a slash.
+			const key = `${target.project}/${target.issue}`;
+			if (!cross.has(key)) {
+				cross.set(key, { project_uid: target.project, issue_uid: target.issue });
+			}
 		}
 	}
-	return { same: plain, cross };
+	return { same: [...plain], cross: [...cross.values()] };
 }
 
 /**
@@ -182,9 +185,23 @@ export function blocksOf(files: readonly IssueFile[], uid: string | null): Block
 		}));
 }
 
+/** Each set of files' issues by UID, made at the first question: a list may name thousands of them. */
+const byUid = new WeakMap<readonly IssueFile[], ReadonlyMap<string, IssueFile["detail"]>>();
+
+function issuesByUid(files: readonly IssueFile[]): ReadonlyMap<string, IssueFile["detail"]> {
+	const known = byUid.get(files);
+	if (known !== undefined) return known;
+	const made = new Map<string, IssueFile["detail"]>();
+	for (const { detail } of files) {
+		if (detail.uid !== null && !made.has(detail.uid)) made.set(detail.uid, detail);
+	}
+	byUid.set(files, made);
+	return made;
+}
+
 /** A `blocked_by` entry with the issue it names, when one does. */
 export function blockerOf(files: readonly IssueFile[], uid: string): Blocker {
-	const blocker = files.find(({ detail }) => detail.uid === uid)?.detail;
+	const blocker = issuesByUid(files).get(uid);
 	return blocker === undefined
 		? { uid, resolved: false, id: null, title: null, status: null }
 		: { uid, resolved: true, id: blocker.id, title: blocker.title, status: blocker.status };

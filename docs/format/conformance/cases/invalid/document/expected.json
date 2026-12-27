@@ -13,6 +13,15 @@
 				}
 			]
 		},
+		"docs/deep.md": {
+			"valid": true,
+			"diagnostics": [
+				{
+					"code": "document.malformed_frontmatter",
+					"severity": "warning"
+				}
+			]
+		},
 		"docs/notes.md": {
 			"valid": true,
 			"diagnostics": [

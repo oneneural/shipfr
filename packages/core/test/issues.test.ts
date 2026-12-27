@@ -212,6 +212,17 @@ describe("listIssues", () => {
 		});
 	});
 
+	it("names each file it works on, and none that it couldn't read", async () => {
+		const { api, ports } = atlas({
+			"ATL-1-one.md": issueText(1),
+			"ATL-2-link.md": { unreadable: "it is a symbolic link, which ShipFR doesn't follow here" },
+		});
+		const named: string[] = [];
+		ports.content.workingOn = (root, file) => named.push(`${root}/${file}`);
+		expect((await api.listIssues({ scope: { cwd: ROOT } })).ok).toBe(true);
+		expect(named).toStrictEqual([`${ROOT}/.shipfr/issues/ATL-1-one.md`]);
+	});
+
 	it("lists files that can't be read or parsed as invalid, with their diagnostics", async () => {
 		const result = await list({
 			"ATL-1-link.md": { unreadable: "it is a symbolic link, which ShipFR doesn't follow here" },

@@ -46,6 +46,8 @@ const DIRECT = new RegExp(
 const ALLOWED: Readonly<Record<string, number>> = {
 	// The funnel over the process's stderr, its synchronous crash write, and the streams `main` gets.
 	"apps/shipfr/src/bin.ts": 5,
+	// The funnel of the service's watching thread, over the same stderr.
+	"apps/shipfr/src/stall-watch.ts": 1,
 	// The funnel over the stderr a test passes, when `bin.ts` made none.
 	"apps/shipfr/src/compose.ts": 1,
 };

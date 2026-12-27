@@ -1,5 +1,5 @@
 import { isMap, isScalar, isSeq, type Node, parseDocument, Scalar } from "yaml";
-import { YAML_OPTIONS } from "./plain-data.ts";
+import { YAML_OPTIONS } from "./read-yaml.ts";
 
 /** Where a new scalar is written: after `key: `, after `- ` in a block list, or inside `[...]` or `{...}`. */
 export type ScalarContext = "map" | "list" | "flow";

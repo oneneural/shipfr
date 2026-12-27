@@ -6,6 +6,7 @@
  * - `watch`: a watcher that failed, was started again or missed a change.
  * - `settle`: interrupted writes settled as the service starts.
  * - `activity`: a change the activity log couldn't record.
+ * - `busy`: a file that kept the service from answering, and when it was done with it.
  * - `mcp`: the MCP server's lines to its client's stderr.
  * - `crash`: an uncaught exception or unhandled rejection, just before the process exits.
  * - `console`: a library's console output in the service or MCP process, which would otherwise bypass the funnel.
@@ -17,6 +18,7 @@ export const LOG_CODES = [
 	"watch",
 	"settle",
 	"activity",
+	"busy",
 	"mcp",
 	"crash",
 	"console",

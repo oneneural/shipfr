@@ -1,7 +1,7 @@
 import type { ParsedSource } from "@shipfr/contracts";
 import { isScalar } from "yaml";
 import { type IssueSource, readIssueSource } from "./issue-source.ts";
-import { positionAt } from "./lines.ts";
+import { lineMap, positionAt } from "./lines.ts";
 import { bodyOf } from "./plan-body.ts";
 import { revisionOf } from "./revision.ts";
 
@@ -44,10 +44,11 @@ function bodyLine({ text, block }: IssueSource): number {
 
 function keyLines({ text, block, root }: IssueSource): ReadonlyMap<string, number> {
 	const lines = new Map<string, number>();
+	const places = lineMap(text.slice(0, block.end));
 	for (const pair of root?.items ?? []) {
 		const key = pair.key;
 		if (!isScalar(key) || typeof key.value !== "string" || key.range == null) continue;
-		lines.set(key.value, positionAt(text, block.start + key.range[0]).line);
+		lines.set(key.value, places.at(block.start + key.range[0]).line);
 	}
 	return lines;
 }

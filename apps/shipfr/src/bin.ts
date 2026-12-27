@@ -70,6 +70,8 @@ process.exitCode = await main({
 	execPath: process.execPath,
 	entry: process.argv[1] ?? "",
 	pid: process.pid,
+	// Built beside this file, and a file of its own: a thread starts from one (SHIP-707).
+	stallWatch: new URL("./stall-watch.js", import.meta.url),
 	onShutdownSignal: (stop) => {
 		process.once("SIGTERM", stop);
 		process.once("SIGINT", stop);

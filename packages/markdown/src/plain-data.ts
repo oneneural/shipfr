@@ -1,15 +1,8 @@
-import { type Alias, type Document, type Node, visit } from "yaml";
-
-/** How both YAML parsers read: 1.2 core schema, duplicate keys rejected, no custom tags. */
-export const YAML_OPTIONS = {
-	version: "1.2",
-	schema: "core",
-	strict: true,
-	uniqueKeys: true,
-	prettyErrors: false,
-} as const;
+import { Alias, type Document, type Scalar, visit, type YAMLMap, type YAMLSeq } from "yaml";
 
 const MAX_ALIAS_COUNT = 100;
+
+type Anchored = Scalar | YAMLMap | YAMLSeq;
 
 export type PlainData =
 	| { readonly ok: true; readonly data: Readonly<Record<string, unknown>> }
@@ -23,7 +16,7 @@ export type PlainData =
  */
 export function plainData(document: Document, text: string): PlainData {
 	try {
-		const inside = text.includes("&") ? aliasInsideItsAnchor(document) : null;
+		const inside = text.includes("*") ? resolveAliases(document) : null;
 		if (inside !== null) {
 			return {
 				ok: false,
@@ -44,13 +37,14 @@ export function plainData(document: Document, text: string): PlainData {
 }
 
 /**
- * The first alias inside the value it stands for, or null. An alias means the last node before it with its anchor, and
- * can only reach back, so every loop has one whose node is still open around it.
+ * Gives each alias the node it stands for, and returns the first alias inside that node, or null. An alias means the
+ * last node before it with its anchor, and can only reach back, so every loop has one whose node is still open around
+ * it.
  */
-function aliasInsideItsAnchor(document: Document): Alias | null {
-	const anchored = new Map<string, Node>();
+function resolveAliases(document: Document): Alias | null {
+	const anchored = new Map<string, Anchored>();
 	let found: Alias | null = null;
-	const remember = (_: unknown, node: Node & { anchor?: string }): void => {
+	const remember = (_: unknown, node: Anchored): void => {
 		if (node.anchor) anchored.set(node.anchor, node);
 	};
 	visit(document, {
@@ -59,10 +53,27 @@ function aliasInsideItsAnchor(document: Document): Alias | null {
 		Scalar: remember,
 		Alias(_, alias, path) {
 			const target = anchored.get(alias.source);
+			resolveTo(alias, target);
 			if (target === undefined || !path.includes(target)) return undefined;
 			found = alias;
 			return visit.BREAK;
 		},
 	});
 	return found;
+}
+
+/**
+ * Tells an alias its node, which the library would look for among all anchors of the document each time. Its count of
+ * what aliases expand to stays the library's.
+ */
+function resolveTo(alias: Alias, target: Anchored | undefined): void {
+	alias.resolve = (document, context) => {
+		if (context === undefined || target === undefined) return target;
+		const counted = context.anchors.get(target);
+		// A value that expands to nothing is measured again for each alias, and stays nothing.
+		if (counted !== undefined && counted.count > 1 && counted.aliasCount === 0) return target;
+		// The library looks for the alias's anchor in this list, so it finds the node at once.
+		context.aliasResolveCache = [target];
+		return Alias.prototype.resolve.call(alias, document, context) as Anchored | undefined;
+	};
 }

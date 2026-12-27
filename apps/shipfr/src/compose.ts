@@ -43,6 +43,7 @@ import {
 	createWebApp,
 	loadWebApp,
 	type ProjectWatching,
+	type StallWatch,
 	type WatchFolders,
 } from "@shipfr/service";
 import {
@@ -147,6 +148,8 @@ export interface AppIo {
 	readonly pid?: number;
 	/** Registers what a running service does on SIGTERM or SIGINT. */
 	readonly onShutdownSignal?: (stop: () => void) => void;
+	/** The module of the service's thread that names a file which keeps it busy (SHIP-707). None: nothing names it. */
+	readonly stallWatch?: URL;
 	/** The process's own standard input and output, for `shipfr mcp start` to speak MCP over. */
 	readonly stdio?: { readonly input: Readable; readonly output: Writable };
 	/**
@@ -200,6 +203,8 @@ function realPorts(
 	serviceStatus: () => Promise<ServiceStatus | null>,
 	/** The process `shipfr doctor`'s checks run in (ADR 0034): the service's judges no install. */
 	ranIn: HealthRanIn,
+	/** Hears which file's text is worked on: the service's stall watch. */
+	workingOn?: StallWatch["working"],
 ): Ports & {
 	readonly health: HealthPorts;
 	readonly activity: FileActivityStore;
@@ -237,6 +242,7 @@ function realPorts(
 			limits,
 			platform: io.platform,
 			places: placesOf(io),
+			...(workingOn === undefined ? {} : { workingOn }),
 			...(io.fileOps === undefined ? {} : { fileOps: io.fileOps }),
 		}),
 		limits,
@@ -344,7 +350,10 @@ export function createServing(
 	log: LogSink,
 	/** For diagnostics; none answers that the service's state can't be told. */
 	serviceStatus: () => Promise<ServiceStatus | null> = async () => null,
-): (events: EventSink) => {
+): (
+	events: EventSink,
+	workingOn?: StallWatch["working"],
+) => {
 	api: ShipfrApi;
 	images: ImageReader;
 	watching: ProjectWatching;
@@ -352,8 +361,8 @@ export function createServing(
 	close: () => void;
 	requestBytes: number;
 } {
-	return (events) => {
-		const base = realPorts(io, serviceStatus, "service");
+	return (events, workingOn) => {
+		const base = realPorts(io, serviceStatus, "service", workingOn);
 		// Read once as the service starts (ADR 0033): a change needs a restart, which setSettings says.
 		const requestBytes = base.limits.current().request_bytes;
 		const ports = { ...base, runningService: async () => ({ request_bytes: requestBytes }) };
@@ -470,6 +479,7 @@ export function main(io: AppIo): Promise<number> {
 			...(io.execPath === undefined ? {} : { execPath: io.execPath }),
 			...(io.entry === undefined ? {} : { entry: io.entry }),
 			...(io.onShutdownSignal === undefined ? {} : { onShutdownSignal: io.onShutdownSignal }),
+			...(io.stallWatch === undefined ? {} : { stallWatch: io.stallWatch }),
 			...(readOnly ? { readOnly } : {}),
 		});
 	const service = makeControl(false);

@@ -654,12 +654,14 @@ try {
 	await afterStart();
 	progress("Doctor...");
 	measureDoctor();
-	if (browser !== null) {
+	if (browser !== null && longListRuns > 0) {
 		// Last, and added only now, so the other measures are of the 19.7 workspace alone.
 		progress("Long lists...");
 		const long = writeLongProjects(join(fixture.home, "long"), options.seed);
 		for (const { path } of [long.all, long.open]) shipfr(["project", "add", path]);
 		longLists = await measureLongLists(browser, running().address, long, longListRuns, progress);
+	}
+	if (browser !== null && homeRuns > 0) {
 		// On two services of its own, so this one stops first.
 		stopService();
 		progress("Home...");

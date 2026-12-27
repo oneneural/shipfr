@@ -1,5 +1,6 @@
-import { fromMarkdown } from "mdast-util-from-markdown";
+import { isParagraph } from "./blocks.ts";
 import { type BodyLineEdit, bodyLines } from "./body-lines.ts";
+import { withoutClosingHashes } from "./text-ends.ts";
 
 /** One `##` section of a body (ADR 0017): its heading's line and the line after its last, counted from 0. */
 export interface BodySection {
@@ -82,7 +83,7 @@ export function sectionKey(name: string): string {
 }
 
 function titleOf(text: string): string {
-	return text.replace(/(?:^|[ \t]+)#+[ \t]*$/, "").trim();
+	return withoutClosingHashes(text).trim();
 }
 
 /**
@@ -114,8 +115,7 @@ const FOOTNOTE = /^ {0,3}\[\^[^\]\s]+\]:/;
  */
 export function startsWithBlock(lines: readonly string[]): boolean {
 	const [first = "", second = ""] = lines;
-	const block = fromMarkdown(first).children[0];
-	if (block !== undefined && block.type !== "paragraph") return true;
+	if (/[^ \t]/.test(first) && !isParagraph(first)) return true;
 	return FOOTNOTE.test(first) || isTableHead(first, second);
 }
 

@@ -13,7 +13,7 @@ import {
 	type Outcome,
 	type ProjectDetail,
 } from "@shipfr/contracts";
-import { readPlan } from "@shipfr/markdown";
+import { readPlan, trimBlankLines } from "@shipfr/markdown";
 import { AGENT_NAME } from "./agents.ts";
 import { shownClaim } from "./claims.ts";
 import { readCriteria } from "./criteria.ts";
@@ -586,10 +586,7 @@ function parseBody(given: unknown): Outcome<string> {
 			details: { field: "body" },
 		});
 	}
-	const text = given
-		.replace(/\r\n?/g, "\n")
-		.replace(/^(?:[ \t]*\n)+/, "")
-		.replace(/(?:\n[ \t]*)+$/, "");
+	const text = trimBlankLines(given.replace(/\r\n?/g, "\n"));
 	if (text.trim() === "") return success("");
 	const bytes = encoder.encode(text).length;
 	if (bytes > EVIDENCE_BODY_MAX) {

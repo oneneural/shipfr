@@ -2,7 +2,7 @@
 // issues it shipped, and the changelog derived from the released and rolled-back releases. Pure: no reads, no writes.
 
 import { CHANGELOG_MARKER } from "@shipfr/contracts";
-import { openFence } from "@shipfr/markdown";
+import { openFence, trimBlankLines } from "@shipfr/markdown";
 
 /** One shipped issue as the notes name it. */
 export interface NoteIssue {
@@ -140,7 +140,7 @@ export function changelogMarkdown(releases: readonly ChangelogRelease[]): string
 		const date = at === null ? "no date" : new Date(at).toISOString().slice(0, 10);
 		const rolled = release.status === "rolled_back" ? " (rolled back)" : "";
 		parts.push(`## ${oneLine(name)} (${date})${rolled}`);
-		const notes = trimBlankLines(release.body ?? "");
+		const notes = trimmedText(release.body ?? "");
 		if (notes !== "") parts.push(closed(notes));
 	}
 	return `${parts.join("\n\n")}\n`;
@@ -165,10 +165,6 @@ function numberOf(id: string | null): bigint | null {
 	return match === null ? null : BigInt(match[1] as string);
 }
 
-function trimBlankLines(text: string): string {
-	return text
-		.replace(/\r\n/g, "\n")
-		.replace(/^(?:[ \t]*\n)+/, "")
-		.replace(/(?:\n[ \t]*)+$/, "")
-		.trimEnd();
+function trimmedText(text: string): string {
+	return trimBlankLines(text.replace(/\r\n/g, "\n")).trimEnd();
 }

@@ -13,7 +13,13 @@ import {
 	type IssueCriteria,
 	type Outcome,
 } from "@shipfr/contracts";
-import { applyBodyLines, type BodyLineEdit, bodyLines, openFenceIn } from "@shipfr/markdown";
+import {
+	applyBodyLines,
+	type BodyLineEdit,
+	bodyLines,
+	openFenceIn,
+	withoutClosingHashes,
+} from "@shipfr/markdown";
 import { text } from "./edit-values.ts";
 import { failure, success } from "./outcome.ts";
 
@@ -102,8 +108,7 @@ export function readCriteria(body: string): ReadCriteria {
 		}
 		const titled = SECTION_HEADING.exec(line);
 		if (titled !== null) {
-			const title = (titled[1] ?? "")
-				.replace(/(?:^|[ \t]+)#+[ \t]*$/, "")
+			const title = withoutClosingHashes(titled[1] ?? "")
 				.trim()
 				.toLowerCase();
 			// Only the table's own names: `## Constructor` or `## __proto__` is no section (ADR 0037 C7).

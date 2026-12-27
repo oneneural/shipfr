@@ -117,6 +117,20 @@ export interface ExaminedServiceFiles extends ServiceFilesState {
 	readonly present: readonly string[];
 }
 
+/**
+ * `service/busy.json` (SHIP-707): the file a running service has been working on for a while, answering nothing. Written
+ * by the service's own watching thread and removed once it goes on; a killed service leaves it, so `readBusy` gives only
+ * the one of the service that holds the lock.
+ */
+interface ServiceBusy {
+	readonly schema_version: 1;
+	readonly session: string;
+	/** The project's folder, and the file in it. */
+	readonly project: string;
+	readonly file: string;
+	readonly since: string;
+}
+
 /** Which files are left by a service that no longer runs. */
 export interface StaleFiles {
 	readonly lock: boolean;
@@ -134,6 +148,7 @@ export interface ServiceFiles {
 	readonly recordPath: string;
 	readonly lockPath: string;
 	readonly logPath: string;
+	readonly busyPath: string;
 	/** What is there now. Never creates anything, not even the data folder. */
 	read(): Promise<ServiceFilesState>;
 	/**
@@ -168,6 +183,8 @@ export interface ServiceFiles {
 	readHandover(): Promise<ServiceHandover | null>;
 	/** Removes the note, only if it is about this session's service. */
 	removeHandover(session: string): Promise<void>;
+	/** The file the service that holds the lock is busy with, or null for none, or when that service is gone. */
+	readBusy(): Promise<ServiceBusy | null>;
 	/** Opens the log for a new service, replacing the last one's, mode 0600. */
 	openLog(): Promise<FileHandle>;
 	/** The log's last lines, or "" when there is none. */
@@ -204,6 +221,7 @@ export function createServiceFiles(
 	const lockPath = join(folder, "service.lock");
 	const logPath = join(folder, "service.log");
 	const handoverPath = join(folder, "replacing.json");
+	const busyPath = join(folder, "busy.json");
 
 	const look = async (me: LockMachine | null): Promise<ExaminedServiceFiles> => {
 		const recordText = await readText(recordPath);
@@ -267,6 +285,7 @@ export function createServiceFiles(
 		recordPath,
 		lockPath,
 		logPath,
+		busyPath,
 		async read() {
 			const {
 				lockFrom: _from,
@@ -354,6 +373,13 @@ export function createServiceFiles(
 		async removeHandover(session) {
 			if (parseHandover(await readText(handoverPath))?.session !== session) return;
 			await unlink(handoverPath).catch(() => undefined);
+		},
+
+		async readBusy() {
+			const busy = parseBusy(await readText(busyPath));
+			if (busy === null) return null;
+			const { lock, lockDead } = await look(machine.known());
+			return lock?.session === busy.session && !lockDead ? busy : null;
 		},
 
 		async openLog() {
@@ -615,6 +641,22 @@ function parseHandover(text: string | null): ServiceHandover | null {
 	}
 	const { session, pid, version, port, asked_by, at } = v;
 	return { schema_version: 1, session, pid, version, port, started, asked_by, at };
+}
+
+function parseBusy(text: string | null): ServiceBusy | null {
+	const v = parseJson(text);
+	if (
+		v === null ||
+		v.schema_version !== 1 ||
+		typeof v.session !== "string" ||
+		typeof v.project !== "string" ||
+		typeof v.file !== "string" ||
+		typeof v.since !== "string"
+	) {
+		return null;
+	}
+	const { session, project, file, since } = v;
+	return { schema_version: 1, session, project, file, since };
 }
 
 /** The lock a service on this host, in this process, takes. */

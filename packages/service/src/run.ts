@@ -30,6 +30,7 @@ import {
 	type OwnerCheck,
 	windowsAccount,
 } from "./owner.ts";
+import type { StallWatch } from "./stall.ts";
 import type { ProjectWatching } from "./watch.ts";
 import type { WebApp } from "./web.ts";
 
@@ -100,6 +101,8 @@ export interface RunServiceOptions {
 	readonly browserKey?: BrowserKey;
 	/** The largest request body, `limits.request_bytes` as the service read it when it started (ADR 0033). */
 	readonly requestBytes?: number;
+	/** Says which file keeps the service busy (SHIP-707): started once it holds the lock, before it reads a project. */
+	readonly stalls?: Pick<StallWatch, "start" | "close">;
 	readonly files: ServiceFiles;
 	/** How it was started, for its record: what a restart keeps, and whether ShipFR may restart it (SHIP-421). */
 	readonly started?: ServiceStarted;
@@ -165,6 +168,7 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 
 	const claim = await files.claim(serviceLockFor(session, pid, startedAt));
 	if (!claim.claimed) return { kind: "held", holder: claim.holder };
+	options.stalls?.start(session);
 
 	let port = 0;
 	let inFlight = 0;
@@ -306,6 +310,7 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 					clearTimeout(cut);
 				});
 			});
+			await options.stalls?.close();
 			await files.releaseLock(session).catch(() => undefined);
 			log("service", `stopped: ${STOP_REASON[reason]}`);
 			markStopped();
@@ -326,6 +331,7 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 		}
 		await listen(server, options.port, host);
 	} catch (error) {
+		await options.stalls?.close();
 		await files.releaseLock(session).catch(() => undefined);
 		const reason = error instanceof Error ? error.message : String(error);
 		log("service", "could not listen", error);
@@ -372,6 +378,7 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 	} catch (error) {
 		await watching?.close().catch(() => undefined);
 		await new Promise<void>((resolve) => server.close(() => resolve()));
+		await options.stalls?.close();
 		await files.releaseLock(session).catch(() => undefined);
 		const shipfr = (error as { error?: ShipfrError }).error;
 		return {

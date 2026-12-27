@@ -77,8 +77,11 @@ export async function currentFiles(
 	for (const { name, stamp } of issues.kind === "read" ? issues.files : []) {
 		files.set(indexKey("issue", name), {
 			stamp,
-			load: async () =>
-				issueEntry(name, stamp, project.uid, await content.readIssueFile(project.path, name)),
+			load: async () => {
+				const read = await content.readIssueFile(project.path, name);
+				if (read.kind === "read") content.workingOn?.(project.path, `.shipfr/issues/${name}`);
+				return issueEntry(name, stamp, project.uid, read);
+			},
 		});
 	}
 	// Comment files (ADR 0021), by the same rule as issues: listed and stamped, opened only when they changed. A folder
@@ -88,8 +91,11 @@ export async function currentFiles(
 		for (const { name, stamp } of comments.files) {
 			files.set(indexKey("comment", name), {
 				stamp,
-				load: async () =>
-					commentEntry(name, stamp, await content.readCommentFile(project.path, name), project),
+				load: async () => {
+					const read = await content.readCommentFile(project.path, name);
+					if (read.kind === "read") content.workingOn?.(project.path, `.shipfr/comments/${name}`);
+					return commentEntry(name, stamp, read, project);
+				},
 			});
 		}
 	} else if (comments.link === undefined) unlisted.add("comment");
@@ -103,6 +109,7 @@ export async function currentFiles(
 				if (read.kind === "skipped")
 					return unsearchable("document", path, file.stamp, mount.mount.key);
 				const { title, body, archived_at: archivedAt } = read.document;
+				content.workingOn?.(project.path, path);
 				// Each link's line counts the file's lines, frontmatter included (ADR 0027).
 				const offset = bodyOffset(read.document.frontmatter_source);
 				return {

@@ -1119,13 +1119,13 @@ function relatedOf(
 			.filter((file) => naming(file, list(file)))
 			.map((file) => blockerOf(files, file.detail.uid ?? ""));
 	const key = (blocker: Blocker): string => `${blocker.project_uid ?? home}/${blocker.uid}`;
-	const related: Blocker[] = [];
+	const related = new Map<string, Blocker>();
 	for (const blocker of [...own, ...here((file) => file.related ?? []), ...elsewhere.related]) {
-		if (!related.some((other) => key(other) === key(blocker))) related.push(blocker);
+		if (!related.has(key(blocker))) related.set(key(blocker), blocker);
 	}
 	return {
 		own,
-		related,
+		related: [...related.values()],
 		duplicateOf,
 		duplicates: [
 			...here((file) => (file.duplicate == null ? [] : [file.duplicate])),
@@ -1235,7 +1235,9 @@ export async function loadProjectIssues(
 	const files: IssueFile[] = [];
 	// A file removed between listing and reading is gone, not a problem.
 	for (const [name, read] of reads) {
-		if (read.kind !== "missing") files.push(viewIssue(name, read, project.uid, slugs, credentials));
+		if (read.kind === "missing") continue;
+		if (read.kind === "read") content.workingOn?.(project.path, `${ISSUES_FOLDER}/${name}`);
+		files.push(viewIssue(name, read, project.uid, slugs, credentials));
 	}
 	return success({ files: sortByNumber(checkIssueSet(project, files)), workflow });
 }

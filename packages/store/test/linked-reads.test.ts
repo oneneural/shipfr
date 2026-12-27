@@ -77,7 +77,10 @@ const record = (folder: string, run: Read): Scenario => ({
 });
 
 type Reads =
-	| Exclude<keyof ContentReader, "limits" | "paths" | "resolveDirectory" | "folderNow">
+	| Exclude<
+			keyof ContentReader,
+			"limits" | "paths" | "resolveDirectory" | "folderNow" | "workingOn"
+	  >
 	| "documentIdentity"
 	| "documentRevision"
 	| "listRemovalTemps"
@@ -228,6 +231,15 @@ function linkTo(root: string, folder: string, to: string, absolute = false): voi
 	symlinkSync(target, join(root, folder), absolute ? "junction" : "dir");
 }
 
+/** A store, and each file it named as worked on (SHIP-707): one is named only once its folder was judged. */
+function namingStore(): { readonly store: ContentStore; readonly named: string[] } {
+	const named: string[] = [];
+	const workingOn = (root: string, file: string | null): void => {
+		if (file !== null) named.push(join(root, file));
+	};
+	return { store: createFileContentStore({ workingOn }), named };
+}
+
 const outsideOf = (root: string): string => join(dirname(dirname(root)), "outside");
 const scenarios = Object.entries(READERS).map(([method, scenario]) => ({ method, scenario }));
 const linkedOut = scenarios.flatMap(({ method, scenario }) =>
@@ -251,8 +263,13 @@ describe("reading through a folder that links out of the project", () => {
 
 	it.each(scenarios)("$method reads real folders", async ({ scenario }) => {
 		const root = project(scenario);
-		const answer = await scenario.run(createFileContentStore(), root);
+		const { store, named } = namingStore();
+		const answer = await scenario.run(store, root);
 		expect(answer).not.toEqual(scenario.out);
+		// Whatever is parsed is named, with the path it has in the project.
+		const parsed = (answer as { source?: unknown } | null)?.source !== undefined;
+		const file = scenario.folder === ".shipfr" ? "project.md" : (scenario.file ?? HERE);
+		expect(named).toStrictEqual(parsed ? [join(root, scenario.folder, file)] : []);
 	});
 
 	it.each(linkedOut)(
@@ -262,8 +279,10 @@ describe("reading through a folder that links out of the project", () => {
 			const outside = outsideOf(root);
 			linkTo(root, linked, outside, absolute);
 			looksIn(outside);
-			const answer = await scenario.run(createFileContentStore(), root);
+			const { store, named } = namingStore();
+			const answer = await scenario.run(store, root);
 			expect(looksIn(outside)).toStrictEqual([]);
+			expect(named).toStrictEqual([]);
 			expect(answer).toEqual(scenario.out);
 			if (scenario.out === unreadable) {
 				const target = absolute ? outside : relative(dirname(join(root, linked)), outside);
