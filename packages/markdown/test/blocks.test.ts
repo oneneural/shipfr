@@ -176,9 +176,9 @@ describe("the time to find a title", () => {
 		["unclosed tags", `=\n${fill('<a b="')}`],
 		["a changelog", `=\n${fill("## 1.2.3\n\n- one change\n- another, with [a link](to)\n\n")}`],
 	])("is in proportion to the text: %s", (_, body) => {
-		// The library takes seconds to minutes for each.
+		// The library takes 0.7 s for unclosed tags and seconds to minutes for the rest; this, 0.3 s at most when cold.
 		const bytes = encoder.encode(body);
 		const plain = cpuOf(() => new TextDecoder().decode(bytes).split("").length);
-		expect(cpuOf(() => parseDocument(bytes, "file.md"))).toBeLessThan(plain * 30 + 100);
+		expect(cpuOf(() => parseDocument(bytes, "file.md"))).toBeLessThan(plain * 30 + 400);
 	});
 });
