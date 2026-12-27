@@ -1,7 +1,8 @@
 import type { Blocker } from "@shipfr/contracts";
-import { useQueryClient } from "@tanstack/react-query";
+import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Info, X } from "lucide-react";
 import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
+import { issueQuery } from "../api.ts";
 import { isAway } from "../connection.ts";
 import { cn } from "../lib/cn.ts";
 import {
@@ -9,8 +10,11 @@ import {
 	type LinkChange,
 	type LinkLine,
 	type LinkNotice,
+	linkMade,
+	type SentLink,
 	sendLink,
 } from "../linking.ts";
+import { foundSaved } from "../saves.ts";
 import { typedIn, useUnsaved } from "../unsaved.ts";
 import { KeptValue } from "./kept-value.tsx";
 
@@ -19,7 +23,8 @@ const NOTICE_MS = 8_000;
 
 /** Linking the issue a URL names (ADR 0031): related issues and its duplicate, with what the last change said. */
 export interface Linking {
-	readonly link: (change: LinkChange) => void;
+	/** `lost` is what the same change went under before, when its answer was lost. */
+	readonly link: (change: LinkChange, lost?: SentLink) => void;
 	/** What the last change said, and any other line's that still keeps one to send again. */
 	readonly notices: readonly LinkNotice[];
 	readonly dismiss: (line: LinkLine) => void;
@@ -42,8 +47,20 @@ export function useLinking(projectUid: string, issueRef: string): Linking {
 			...(notice === null ? [] : [notice]),
 		]);
 	}, []);
+	// The file, each time it is read: a change that may have been saved, and was, is no longer offered.
+	const read = useQuery({ ...issueQuery(projectUid, issueRef), enabled: false }).data;
+	useEffect(() => {
+		if (read === undefined) return;
+		const made = notices.filter(
+			({ kept }) =>
+				kept?.lost !== undefined && kept.sending !== true && linkMade(read, kept.change),
+		);
+		if (made.length === 0) return;
+		for (const { kept } of made) if (kept?.lost !== undefined) foundSaved(kept.lost.said);
+		setNotices((all) => all.filter((each) => !made.includes(each)));
+	}, [read, notices]);
 	const link = useCallback(
-		(change: LinkChange): void => {
+		(change: LinkChange, lost?: SentLink): void => {
 			const line = LINK_LINE[change.kind];
 			setNotices((all) =>
 				all.flatMap((each) => {
@@ -53,7 +70,7 @@ export function useLinking(projectUid: string, issueRef: string): Linking {
 						: [];
 				}),
 			);
-			sendLink(queryClient, projectUid, issueRef, change, (notice) => tell(line, notice));
+			sendLink(queryClient, projectUid, issueRef, change, (notice) => tell(line, notice), lost);
 		},
 		[queryClient, projectUid, issueRef, tell],
 	);
@@ -188,7 +205,7 @@ export function LinkNoticeView({
 						what={LINE_LABEL[notice.line]}
 						text={kept.text}
 						sending={kept.sending}
-						onTryAgain={() => linking.link(kept.change)}
+						onTryAgain={() => linking.link(kept.change, kept.lost?.sent)}
 					/>
 				)}
 			</span>

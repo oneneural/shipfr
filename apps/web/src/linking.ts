@@ -1,15 +1,22 @@
-import { answerLost } from "@shipfr/client";
 import {
+	type Blocker,
 	type EditIssueInput,
 	type IssueEdit,
 	type IssueList,
 	type IssueShow,
 	isRetryable,
-	type Outcome,
 } from "@shipfr/contracts";
 import type { QueryClient } from "@tanstack/react-query";
-import { issueQuery, issuesQuery, NO_FOLDER, service } from "./api.ts";
+import { issueQuery, issuesQuery, NO_FOLDER } from "./api.ts";
 import { newKey, unreachableText } from "./edits.ts";
+import {
+	isRepeat,
+	lostText,
+	readSoon,
+	type SentAnswer,
+	type SentEdit,
+	sendEdit,
+} from "./lost-edits.ts";
 import { beginSave } from "./saves.ts";
 import { enqueueWrite } from "./write-queue.ts";
 
@@ -75,7 +82,37 @@ export interface LinkNotice {
 		readonly text: string;
 		/** It is on its way again: the notice stays until the answer, since the line shows no link before it. */
 		readonly sending?: boolean;
+		/** Set when its answer was lost: what it went under, and what the status bar says of it. */
+		readonly lost?: { readonly sent: SentLink; readonly said: string };
 	};
+}
+
+/** What a link change went under, and what the issue was marked a duplicate of (a UID) when the person made it. */
+export interface SentLink extends SentEdit {
+	/** Undefined when the page hadn't read the issue. */
+	readonly duplicateOf: string | null | undefined;
+}
+
+/** Whether the issue, as it was read, is as the change would leave it. */
+export function linkMade(show: IssueShow, { kind, ref }: LinkChange): boolean {
+	const named = (issue: Blocker): boolean =>
+		issue.uid === ref || (issue.id !== null && issue.id.toUpperCase() === ref?.toUpperCase());
+	switch (kind) {
+		case "wait":
+			return show.blockers.some(named);
+		case "unwait":
+			return !show.blockers.some(named);
+		case "document":
+			return show.documents.some(({ path }) => path === ref);
+		case "undocument":
+			return !show.documents.some(({ path }) => path === ref);
+		case "relate":
+			return (show.related ?? []).some(named);
+		case "unrelate":
+			return !(show.related ?? []).some(named);
+		case "duplicate":
+			return show.duplicate_of === undefined ? ref === null : named(show.duplicate_of);
+	}
 }
 
 /** The sentence for an answered link change that wrote nothing: already so, from either side. */
@@ -95,6 +132,24 @@ export function unchangedText(edit: IssueEdit, change: LinkChange): string | nul
 		: `${name} is already a duplicate of ${otherName}.`;
 }
 
+/**
+ * Why a duplicate isn't marked or cleared after a stale revision: an issue has one, and somebody else changed it since
+ * the person saw it. Null when nobody did, and for a change to a list, which writes over nothing.
+ */
+export function duplicateChanged(
+	show: IssueShow,
+	change: LinkChange,
+	seen: string | null | undefined,
+): string | null {
+	const now = show.duplicate_of;
+	if (change.kind !== "duplicate" || seen === undefined || (now?.uid ?? null) === seen) return null;
+	if (linkMade(show, change)) return null;
+	const name = show.issue.id ?? "The issue";
+	return now === undefined
+		? `${name} was unmarked as a duplicate meanwhile, so this wasn't saved.`
+		: `${name} was marked a duplicate of ${now.id ?? now.uid} meanwhile, so this wasn't saved.`;
+}
+
 /** What a change that wasn't made was to do, for its notice: the link to add by `name`, or the one to remove. */
 export function keptText({ kind }: LinkChange, name: string | null): string {
 	if (name === null) return "None";
@@ -106,8 +161,10 @@ export function keptText({ kind }: LinkChange, name: string | null): string {
 /**
  * Sends a link change for the issue a URL names, one write at a time for the issue (`enqueueWrite`, shared with field
  * edits and box ticks), under the revision the page shows. A link names an issue or a document, not a value the person
- * saw, so a file changed since the page read it is read again and the change sent once more. A lost answer is sent again
- * with the same key, so it lands at most once. The issue is read again after, and its project's list, since a
+ * saw, so a file changed since the page read it is read again and the change sent once more; only a duplicate that
+ * somebody else changed meanwhile stops it, and is kept to send again knowingly. A lost answer is sent again
+ * with the same key, so it lands at most once; lost again, the file tells whether it was saved, and until it does the
+ * change is kept, to send again as it went (`lost`). The issue is read again after, and its project's list, since a
  * duplicate moves it and a row says what it waits on; the other side refreshes from its own change event.
  */
 export function sendLink(
@@ -116,53 +173,92 @@ export function sendLink(
 	issueRef: string,
 	change: LinkChange,
 	answered: (notice: LinkNotice | null) => void,
+	lost?: SentLink,
 ): void {
 	const { queryKey } = issueQuery(projectUid, issueRef);
-	const save = beginSave(
-		projectUid,
-		queryClient.getQueryData<IssueShow>(queryKey)?.issue.id ?? issueRef,
-	);
+	const shown = queryClient.getQueryData<IssueShow>(queryKey);
+	const label = shown?.issue.id ?? issueRef;
+	const duplicateOf =
+		lost === undefined ? shown && (shown.duplicate_of?.uid ?? null) : lost.duplicateOf;
+	const save = beginSave(projectUid, label);
 	enqueueWrite(projectUid, issueRef, async () => {
-		const send = async (revision: string | null): Promise<Outcome<IssueEdit>> => {
-			const input: EditIssueInput = {
-				scope: { cwd: NO_FOLDER, project: projectUid },
-				ref: issueRef,
-				...linkInput(change),
-				idempotency_key: newKey(),
-				...(revision === null ? {} : { expected_revision: revision }),
-			};
-			const outcome = await service.editIssue(input);
-			return answerLost(outcome) ? service.editIssue(input) : outcome;
-		};
-		let outcome = await send(queryClient.getQueryData<IssueShow>(queryKey)?.issue.revision ?? null);
-		if (!outcome.ok && outcome.error.code === "conflict.stale_revision") {
-			const fresh = await queryClient.fetchQuery({
-				...issueQuery(projectUid, issueRef),
-				staleTime: 0,
-			});
-			outcome = await send(fresh.issue.revision);
-		}
-		await Promise.all([
-			queryClient.invalidateQueries({ queryKey }),
-			queryClient.invalidateQueries({ queryKey: issuesQuery(projectUid).queryKey }),
-		]);
-		if (outcome.ok) {
+		const readAgain = (): Promise<unknown> =>
+			Promise.all([
+				queryClient.invalidateQueries({ queryKey }),
+				queryClient.invalidateQueries({ queryKey: issuesQuery(projectUid).queryKey }),
+			]);
+		const saved = async (text: string | null): Promise<void> => {
+			await readAgain();
 			save.saved();
-			const text = unchangedText(outcome.value, change);
 			answered(
 				text === null ? null : { kind: "unchanged", line: LINK_LINE[change.kind], message: text },
 			);
+		};
+		const refused = (message: string, keep: boolean, sentLost?: SentLink): void => {
+			const said = sentLost === undefined ? message : `${label}: ${message}`;
+			save.failed(said, sentLost !== undefined);
+			const rows = queryClient.getQueryData<IssueList>(issuesQuery(projectUid).queryKey)?.issues;
+			const text = keptText(change, rows?.find((row) => row.uid === change.ref)?.id ?? change.ref);
+			const kept = {
+				change,
+				text,
+				...(sentLost === undefined ? {} : { lost: { sent: sentLost, said } }),
+			};
+			answered({
+				kind: "refused",
+				line: LINK_LINE[change.kind],
+				message,
+				...(keep ? { kept } : {}),
+			});
+		};
+		let sent: SentLink = lost ?? {
+			duplicateOf,
+			revision: queryClient.getQueryData<IssueShow>(queryKey)?.issue.revision ?? null,
+			key: newKey(),
+		};
+		const send = (before: boolean): Promise<SentAnswer> =>
+			sendEdit(
+				{
+					scope: { cwd: NO_FOLDER, project: projectUid },
+					ref: issueRef,
+					...linkInput(change),
+					idempotency_key: sent.key,
+					...(sent.revision === null ? {} : { expected_revision: sent.revision }),
+				},
+				before,
+			);
+		let answer = await send(lost !== undefined);
+		const stale = !answer.outcome.ok && answer.outcome.error.code === "conflict.stale_revision";
+		// Stuck, asked for again: the file says whether it was saved, and what is left to do goes under a new key.
+		if (stale || (answer.stuck && lost !== undefined)) {
+			const fresh = await queryClient
+				.fetchQuery({ ...issueQuery(projectUid, issueRef), staleTime: 0 })
+				.catch(() => undefined);
+			if (fresh === undefined) {
+				if (answer.stuck) refused(lostText(false), true, sent);
+				else
+					refused(
+						"The issue changed and ShipFR couldn't read it again, so this wasn't saved.",
+						true,
+					);
+				return;
+			}
+			if (lost !== undefined && linkMade(fresh, change)) return saved(null);
+			const changed = duplicateChanged(fresh, change, duplicateOf);
+			if (changed !== null) return refused(changed, true);
+			sent = { duplicateOf, revision: fresh.issue.revision, key: newKey() };
+			answer = await send(false);
+		}
+		const { outcome, unsure } = answer;
+		if (outcome.ok) return saved(isRepeat(outcome) ? null : unchangedText(outcome.value, change));
+		if (unsure) {
+			const fresh = await readSoon(queryClient, projectUid, issueRef);
+			if (fresh !== undefined && linkMade(fresh, change)) return saved(null);
+			refused(lostText(fresh !== undefined), true, sent);
+			void readAgain();
 			return;
 		}
-		const message = unreachableText(outcome.error) ?? outcome.error.message;
-		save.failed(message, answerLost(outcome));
-		const rows = queryClient.getQueryData<IssueList>(issuesQuery(projectUid).queryKey)?.issues;
-		const text = keptText(change, rows?.find((row) => row.uid === change.ref)?.id ?? change.ref);
-		answered({
-			kind: "refused",
-			line: LINK_LINE[change.kind],
-			message,
-			...(isRetryable(outcome.error) && !answerLost(outcome) ? { kept: { change, text } } : {}),
-		});
+		await readAgain();
+		refused(unreachableText(outcome.error) ?? outcome.error.message, isRetryable(outcome.error));
 	});
 }

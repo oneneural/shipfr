@@ -411,8 +411,9 @@ interface LostWrite {
  *
  * A write whose answer was lost may have been saved. The same write made again, now or once the service answers, goes
  * under the same idempotency key, so it is never done twice, and until then its answer stays "it may have been".
- * That holds too when the service refuses the next try because it couldn't check who called. A form that keeps its own
- * key for all this (`OWN_KEY`) is left to it.
+ * That holds too when the service refuses the next try because it couldn't check who called. A key whose write stopped
+ * halfway (`conflict.idempotency_pending`) can answer so for good: a write under a revision then goes under its new key,
+ * since one that was saved has changed the revision. A form that keeps its own key for all this (`OWN_KEY`) is left to it.
  */
 export function whileAnswering(client: ServiceClient): ServiceClient {
 	const lost = new Map<string, LostWrite>();
@@ -441,7 +442,11 @@ export function whileAnswering(client: ServiceClient): ServiceClient {
 				}
 				if (write !== null) {
 					if (noAnswer) lost.set(write.same, { key: before?.key ?? write.key, outcome });
-					else if (outcome.ok || outcome.error.code !== "conflict.idempotency_pending") {
+					else if (
+						outcome.ok ||
+						outcome.error.code !== "conflict.idempotency_pending" ||
+						"expected_revision" in write.input
+					) {
 						lost.delete(write.same);
 					}
 				}

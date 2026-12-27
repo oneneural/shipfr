@@ -82,6 +82,11 @@ function tells(issue: IssueSummary, field: EditField): boolean {
 	return !NOT_IN_A_ROW.includes(field) || field in issue;
 }
 
+/** Whether the issue, as it was read, has `value` in `field`. */
+export function holdsValue(issue: IssueSummary, field: EditField, value: FieldValue): boolean {
+	return tells(issue, field) && sameValue(fieldValue(issue, field), value);
+}
+
 export function fieldValue(issue: AnyIssue, field: EditField): FieldValue {
 	switch (field) {
 		case "type":

@@ -1,6 +1,13 @@
-import type { IssueEdit } from "@shipfr/contracts";
+import type { IssueEdit, IssueShow } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
-import { keptText, LINK_LINE, linkInput, unchangedText } from "../src/linking.ts";
+import {
+	duplicateChanged,
+	keptText,
+	LINK_LINE,
+	linkInput,
+	linkMade,
+	unchangedText,
+} from "../src/linking.ts";
 
 // ADR 0031: what the issue page and the palette send for a link change, and what an answer that wrote nothing says.
 
@@ -19,6 +26,51 @@ const answer = (over: Partial<IssueEdit> = {}): IssueEdit =>
 const web7 = { uid: "u-7", resolved: true, id: "WEB-7", title: "Sign-in", status: "todo" };
 
 describe("link changes", () => {
+	it("tells from a read whether a change that may have been saved was", () => {
+		const show = (over: Partial<IssueShow>): IssueShow =>
+			({ blockers: [], documents: [], ...over }) as unknown as IssueShow;
+		const doc = { path: "docs/a.md" } as IssueShow["documents"][number];
+		const cases = [
+			["wait", "unwait", "web-7", show({ blockers: [web7] })],
+			["wait", "unwait", "u-7", show({ blockers: [web7] })],
+			["relate", "unrelate", "WEB-7", show({ related: [web7] })],
+			["document", "undocument", "docs/a.md", show({ documents: [doc] })],
+		] as const;
+		for (const [make, remove, ref, held] of cases) {
+			expect(linkMade(held, { kind: make, ref }), make).toBe(true);
+			expect(linkMade(held, { kind: remove, ref }), remove).toBe(false);
+			expect(linkMade(show({}), { kind: make, ref }), make).toBe(false);
+			expect(linkMade(show({}), { kind: remove, ref }), remove).toBe(true);
+		}
+		const marked = show({ duplicate_of: web7 });
+		expect(linkMade(marked, { kind: "duplicate", ref: "WEB-7" })).toBe(true);
+		expect(linkMade(marked, { kind: "duplicate", ref: "WEB-8" })).toBe(false);
+		expect(linkMade(marked, { kind: "duplicate", ref: null })).toBe(false);
+		expect(linkMade(show({}), { kind: "duplicate", ref: null })).toBe(true);
+		expect(linkMade(show({}), { kind: "duplicate", ref: "WEB-7" })).toBe(false);
+	});
+
+	it("says when somebody else changed the duplicate, and never for a list", () => {
+		const show = (duplicate_of?: typeof web7): IssueShow =>
+			({
+				issue: { id: "ATL-42" },
+				blockers: [],
+				documents: [],
+				duplicate_of,
+			}) as unknown as IssueShow;
+		const mark = { kind: "duplicate", ref: "ATL-7" } as const;
+		expect(duplicateChanged(show(web7), mark, null)).toBe(
+			"ATL-42 was marked a duplicate of WEB-7 meanwhile, so this wasn't saved.",
+		);
+		expect(duplicateChanged(show(), mark, "u-7")).toBe(
+			"ATL-42 was unmarked as a duplicate meanwhile, so this wasn't saved.",
+		);
+		expect(duplicateChanged(show(web7), mark, "u-7")).toBeNull();
+		expect(duplicateChanged(show(web7), { kind: "duplicate", ref: "WEB-7" }, null)).toBeNull();
+		expect(duplicateChanged(show(web7), mark, undefined)).toBeNull();
+		expect(duplicateChanged(show(web7), { kind: "wait", ref: "ATL-7" }, null)).toBeNull();
+	});
+
 	it("says what a change kept to send again was to do", () => {
 		expect(keptText({ kind: "wait", ref: "u-7" }, "WEB-7")).toBe("WEB-7");
 		expect(keptText({ kind: "undocument", ref: "docs/a.md" }, "docs/a.md")).toBe(

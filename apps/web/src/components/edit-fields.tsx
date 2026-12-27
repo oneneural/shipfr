@@ -1257,15 +1257,15 @@ export function ConflictView({
 			</span>
 			<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5">
 				<dt className="text-muted-foreground">Theirs</dt>
-				<dd data-conflict-theirs="" className="break-words">
+				<dd data-conflict-theirs="" className="wrap-anywhere">
 					{valueText(field, theirs, states, name)}
 				</dd>
 				<dt className="text-muted-foreground">Yours</dt>
-				<dd data-conflict-yours="" className="break-words">
+				<dd data-conflict-yours="" className="wrap-anywhere">
 					{valueText(field, conflict.yours, states, name)}
 				</dd>
 			</dl>
-			<span className="flex gap-2">
+			<span className="flex flex-wrap gap-2">
 				<Button size="sm" onClick={onKeepMine} data-keep-mine="">
 					Keep mine
 				</Button>

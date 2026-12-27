@@ -50,6 +50,18 @@ describe("the save store's steps", () => {
 		expect(step.resolve(state, "p1:ATL-1").conflicts).toStrictEqual([]);
 	});
 
+	it("counts a lost write as saved once the file has it, and only that one", () => {
+		const lost = step.failed(step.begin(NO_SAVES), { message: "ATL-1: no answer.", lost: true });
+		expect(step.foundSaved(lost, "ATL-1: no answer.", 7)).toStrictEqual({
+			...lost,
+			failure: null,
+			savedAt: 7,
+		});
+		expect(step.foundSaved(lost, "ATL-2: no answer.", 7)).toBe(lost);
+		const refused = step.failed(step.begin(NO_SAVES), { message: "No.", lost: false });
+		expect(step.foundSaved(refused, "No.", 7)).toBe(refused);
+	});
+
 	it("dismisses the failure only", () => {
 		const state = step.failed(step.begin(NO_SAVES), { message: "No.", lost: true });
 		expect(step.dismissFailure(state)).toStrictEqual({ ...state, failure: null });
