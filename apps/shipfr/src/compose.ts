@@ -318,7 +318,15 @@ function healthPorts(io: ApiIo, dataFolder: string, ranIn: HealthRanIn): HealthP
 								...(io.env.PATHEXT === undefined ? {} : { pathext: io.env.PATHEXT }),
 							}),
 						readMcpClients: (ask) =>
-							readMcpClients({ home: io.home, env: io.env, platform: io.platform }, ask),
+							readMcpClients(
+								{
+									home: io.home,
+									env: io.env,
+									platform: io.platform,
+									...(io.entry === undefined ? {} : { entry: io.entry }),
+								},
+								ask,
+							),
 					},
 				}),
 	};
@@ -558,6 +566,7 @@ export function main(io: AppIo): Promise<number> {
 						env: io.env,
 						home: io.home,
 						platform: io.platform,
+						...(io.entry === undefined ? {} : { entry: io.entry }),
 					},
 					input,
 				),

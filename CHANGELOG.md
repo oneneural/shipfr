@@ -15,6 +15,8 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - Fixed: a name typed right after you open an issue's assignee, delegate or labels keeps its first letters, and Tab right after you close a property's choices goes to the next property.
 - Fixed: while an issue loads, the web app no longer says that its epic, cycle or release isn't one of the project's.
 - Fixed: what you approve, answer, record or cancel in the web app is always what you read. When it changes while you decide, the page says so and sends nothing.
+- Fixed: `shipfr doctor` and `shipfr mcp doctor` call an MCP entry ShipFR's only when it starts the `shipfr` on your `PATH` or the one you run. An entry in a project's `.mcp.json` that starts another program, or sets a variable such as `NODE_OPTIONS` that can make ShipFR run other code, is now named, and `mcp doctor` says "Not ready". After you upgrade, run `shipfr mcp doctor --client claude-code` in projects that other people write to.
+- Fixed: `shipfr mcp doctor --client claude-code` shows a variable in an entry's agent name as the file has it, `${NAME}`, never its value from your shell. If the doctor showed you a key there, look at that session's transcript or log and renew the key.
 
 ## 0.13.0-beta.8 (2026-12-27)
 

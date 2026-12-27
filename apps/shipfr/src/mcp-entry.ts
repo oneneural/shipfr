@@ -58,6 +58,22 @@ export function throughCmd(entry: McpEntry): McpEntry | null {
 	return command === undefined ? null : { command, args };
 }
 
+/** Whether an entry's `command` is Windows' own cmd: by its name, or by its path in the system folder. */
+export function isSystemCmd(command: string, env: Env): boolean {
+	const path = /\.exe$/i.test(command) ? command : `${command}.exe`;
+	return path.toLowerCase() === "cmd.exe" || sameWindowsFolder(path, windowsTool("cmd", env));
+}
+
+/** Whether two paths name the same place on Windows: either separator, any case, a trailing separator or none. */
+export function sameWindowsFolder(a: string, b: string): boolean {
+	const plain = (path: string): string =>
+		path
+			.replaceAll("/", "\\")
+			.replace(/(?<=.)\\+$/, "")
+			.toLowerCase();
+	return plain(a) === plain(b);
+}
+
 /** Whether `current` starts `entry` through cmd: ShipFR's own entry for Windows, however old. */
 export function startsThroughCmd(current: McpEntry, entry: McpEntry): boolean {
 	const run = throughCmd(current);

@@ -581,6 +581,7 @@ This changes [the MCP entry on Windows](#the-mcp-entry-on-windows-ship-197-call-
 - **`mcp doctor`'s own `cmd /c shipfr`** starts as the entry does.
 - **The shared `.mcp.json` keeps `shipfr mcp start`.** The repository that holds that file could name any command in it, so the client's question about trusting it is what protects there. A person's local entry of the same name is used before it.
 - **Nothing else is generated for Windows** that leaves a name to the project's folder: ShipFR writes no hooks and no scheduled jobs, and the web app's command for a coding tool is typed by the person and takes the folder as an argument.
+- **2026-12-27, SHIP-678:** on every system, the doctors take an entry for ShipFR's only when its command leads to the `shipfr` on the `PATH` or to this one ([ADR 0015](0015-the-context-pack-and-mcp-setup-and-preflight.md#2026-12-27-an-entry-is-shipfrs-when-it-leads-to-shipfr-ship-678-ship-681)). Here that also means a `cmd` that is Windows' own, and no argument that cmd reads as a second command.
 - **Proven on Windows** by harmless stand-ins (`shipfr.cmd`, `shipfr.bat`, `shipfr.exe`, `cmd.exe`, `node.exe`) in a project's folder: each runs from the old entry, none from the new ones (`mcp-windows.test.ts`).
 
 ## Sources

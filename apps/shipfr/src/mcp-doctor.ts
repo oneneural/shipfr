@@ -551,7 +551,13 @@ async function clientCheck(
 	input: McpDoctorInput,
 ): Promise<Ran> {
 	const read = await readMcpClient(
-		{ home: deps.home, env: deps.env, platform: deps.platform ?? osPlatform() },
+		{
+			home: deps.home,
+			env: deps.env,
+			platform: deps.platform ?? osPlatform(),
+			cwd: deps.cwd,
+			...(deps.entry === undefined ? {} : { entry: deps.entry }),
+		},
 		client,
 		folders,
 	);
@@ -593,7 +599,7 @@ async function clientCheck(
 			"mcp.client_entry_differs",
 			`${startsWith(read, agent)}, not the ${input.agent} this doctor checked.`,
 			`Run the doctor without --agent, or change it in ${path ?? "its file"}.`,
-			{ ...read.details, agent: agent.name },
+			{ ...read.details, agent: agent.text },
 		);
 	}
 	if (read.status === "ok")
@@ -616,26 +622,36 @@ async function agentRefused(
 	const profile = await deps.api.showAgent({ name: agent.name });
 	if (profile.ok) return null;
 	const { code, details } = profile.error;
+	// The lookup's own words can repeat the name, which can hold the value of a variable of the shell (SHIP-681).
+	const written = agent.text === agent.name;
 	// `invalid_input`: a name no profile can have, which `agent add` refuses too.
 	const unknown = code === "not_found.agent";
-	if (!unknown && code !== "invalid_input") return failure("client", profile.error);
+	if (!unknown && code !== "invalid_input") {
+		if (written) return failure("client", profile.error);
+		return failure("client", {
+			code,
+			message: `${startsWith(read, agent)}, and ShipFR couldn't look that agent profile up.`,
+			hint: "Run `shipfr agent list` to see why.",
+		});
+	}
 	const change = `${agent.from === "client" ? "set SHIPFR_AGENT" : `change it in ${read.details.path}`} to one from \`shipfr agent list\`.`;
 	return failure("client", {
 		code: "invalid_input",
 		message: `${startsWith(read, agent)}, which names no agent profile, so mcp start would refuse it.`,
-		hint: unknown
-			? `Run \`shipfr agent add ${agent.name}\`, or ${change}`
-			: `${change.charAt(0).toUpperCase()}${change.slice(1)}`,
-		details: { ...read.details, field: "agent", value: agent.name, agents: details?.agents ?? [] },
+		hint:
+			unknown && written
+				? `Run \`shipfr agent add ${agent.name}\`, or ${change}`
+				: `${change.charAt(0).toUpperCase()}${change.slice(1)}`,
+		details: { ...read.details, field: "agent", value: agent.text, agents: details?.agents ?? [] },
 	});
 }
 
-/** The entry and its agent, as the person finds them: the flag, or the variable and where it is set. */
-function startsWith({ client, details }: McpEntryRead, { name, from }: EntryAgent): string {
+/** The entry and its agent, as the person finds them in the file: the flag, or the variable and where it is set. */
+function startsWith({ client, details }: McpEntryRead, { text, from }: EntryAgent): string {
 	const agent =
 		from === "args"
-			? `--agent ${name}`
-			: `SHIPFR_AGENT=${name} ${from === "env" ? "in its env" : "from this shell"}`;
+			? `--agent ${text}`
+			: `SHIPFR_AGENT=${text} ${from === "env" ? "in its env" : "from this shell"}`;
 	return `${client}'s entry ${details.name} in ${details.path} starts the server with ${agent}`;
 }
 

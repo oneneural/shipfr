@@ -122,7 +122,10 @@ const PLATFORM_OTHERS: readonly {
 }[] = [
 	{ row: "programs ShipFR starts", files: ["packages/store/test/windows-programs.test.ts"] },
 	{ row: "opening the browser", files: ["apps/shipfr/test/browser.test.ts"] },
-	{ row: "MCP client entries", files: ["apps/shipfr/test/mcp-windows.test.ts"] },
+	{
+		row: "MCP client entries",
+		files: ["apps/shipfr/test/mcp-windows.test.ts", "apps/shipfr/test/mcp-pulled-entry.test.ts"],
+	},
 	{ row: "shell completion", files: ["packages/cli/test/completion-powershell.test.ts"] },
 	{
 		row: "private files",
