@@ -86,6 +86,7 @@ const MAP: Readonly<Record<string, readonly string[]>> = {
 		"number",
 		"block",
 		"menu",
+		"name",
 		"toolbar",
 		"check",
 		"check.tree",

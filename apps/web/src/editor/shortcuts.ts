@@ -29,6 +29,11 @@ export const EDITOR_SHORTCUTS = [
 	{ id: "block", title: "Code block", keys: [[["Mod", "Shift", "\\"]]], code: "Backslash" },
 	{ id: "menu", title: "Menu of blocks", keys: [[["/"]]] },
 	{
+		id: "name",
+		title: "Name an issue, a record or a document; an issue's ID does too",
+		keys: [[["@"]], [["[["]]],
+	},
+	{
 		id: "toolbar",
 		title: "To the toolbar of selected text, or a table's menu",
 		keys: [[["Alt", "F10"]]],

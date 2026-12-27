@@ -33,12 +33,50 @@ export interface CodeSpan {
 	readonly className: string;
 }
 
+/** What a person types to name something: an ID, a wiki link's target after `[[`, or words after an `@`. */
+export interface Sought {
+	readonly by: "id" | "wiki" | "any";
+	readonly text: string;
+}
+
+/** Something the text can name, and the reference that names it. */
+export interface Suggestion {
+	/** Its own among all that can be named. */
+	readonly key: string;
+	readonly kind: "issue" | "record" | "document";
+	readonly id: string | null;
+	readonly title: string;
+	readonly detail: string | null;
+	/** What is written for it; null when Markdown can't name it, with `why`. */
+	readonly text: string | null;
+	readonly why?: string;
+	/** Whether each word typed starts a word of its name: a best match that isn't sure waits to be picked. */
+	readonly sure: boolean;
+}
+
+export interface Suggestions {
+	/** The best matches, the best first. */
+	readonly options: readonly Suggestion[];
+	/** How many match in all. */
+	readonly total: number;
+	/** Why there may be more than this: still loading, or not to be had. */
+	readonly note: string | null;
+}
+
+export interface Suggester {
+	/** Reads what isn't known yet. `opening` when a menu opens: then also what is out of date, or failed before. */
+	readonly ask: (sought: Sought, opening: boolean) => void;
+	/** What matches in what the host knows now. Null when nothing here could be meant. */
+	readonly find: (sought: Sought) => Suggestions | null;
+}
+
 export interface Lookups {
 	readonly references: (text: string) => readonly Reference[];
 	readonly wiki: (target: string) => WikiAnswer;
 	readonly image: (address: string) => ImageAnswer;
 	readonly highlight: (language: string, code: string) => readonly CodeSpan[];
 	readonly diagram: (text: string) => DiagramAnswer;
+	readonly suggest: Suggester;
 }
 
 export const NO_LOOKUPS: Lookups = {
@@ -47,6 +85,7 @@ export const NO_LOOKUPS: Lookups = {
 	image: () => null,
 	highlight: () => [],
 	diagram: () => null,
+	suggest: { ask: () => {}, find: () => null },
 };
 
 export const lookups = Facet.define<Lookups, Lookups>({
