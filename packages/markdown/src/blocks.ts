@@ -3,6 +3,18 @@
 // The rules are CommonMark's as `micromark` reads them, its few departures included, so both see the same blocks; the
 // tests compare them over the fixtures and made-up texts.
 
+import {
+	addressEnd,
+	isBlank,
+	labelEnd,
+	skipBlanks,
+	skipSpace,
+	type TitleCloser,
+	titleCloser,
+	titleEnd,
+	writtenAddress,
+} from "./link-syntax.ts";
+
 /** A block whose text is read for emphasis, links and the like: a heading or a paragraph. */
 export interface TextBlock {
 	readonly kind: "heading" | "paragraph";
@@ -10,6 +22,10 @@ export interface TextBlock {
 	readonly level: number;
 	/** How many quotes and list items it is in; 0 at the top level of the body. */
 	readonly depth: number;
+	/** Its first line in the body, from 1. */
+	readonly line: number;
+	/** Where the part of each of its lines that `text` gives starts and ends in the body, one after the other. */
+	readonly lines: readonly number[];
 	/**
 	 * Its lines as written, without the marks of the quotes and lists around it, joined by LF; to ask for while the block
 	 * is visited. A `#` heading has its marks. One with a line under it is without that line, and starts with the link
@@ -38,9 +54,17 @@ type Container = Quote | ListItem;
 
 const QUOTE: Quote = { list: false };
 
+interface Paragraph {
+	readonly kind: "paragraph";
+	/** The number of its first line in the body. */
+	readonly line: number;
+	/** The start and end of each of its lines. */
+	readonly lines: number[];
+}
+
 /** The block still open after a line. A `fence` and `html` take every line of their containers, whatever is in it. */
 type Open =
-	| { readonly kind: "paragraph"; readonly lines: number[] }
+	| Paragraph
 	| { readonly kind: "indented" }
 	| { readonly kind: "fence"; readonly mark: string; readonly length: number }
 	/** `end` closes it, on the line it is in; null when a blank line does. */
@@ -136,10 +160,6 @@ class Cursor {
 	}
 }
 
-function isBlank(char: string | undefined): boolean {
-	return char === " " || char === "\t";
-}
-
 /**
  * Calls `visit` with each heading and paragraph of the body, in order, until it returns true. A paragraph comes once
  * the line after it is read, and with it the link definitions at its start.
@@ -154,12 +174,15 @@ export function visitText(body: string, visit: (block: TextBlock) => boolean): v
 		containers.length = depth;
 		while ((quotes.at(-1) ?? -1) >= depth) quotes.pop();
 	};
-	const paragraph = (lines: readonly number[], depth: number): TextBlock => ({
-		kind: "paragraph",
-		level: 0,
+	const paragraph = ({ line, lines }: Paragraph, depth: number, level = 0): TextBlock => ({
+		kind: level > 0 ? "heading" : "paragraph",
+		level,
 		depth,
+		line,
+		lines,
 		text: () => joined(body, lines),
 	});
+	let number = 0;
 
 	// The library leaves out a byte order mark at the start.
 	const breaks = /[\r\n]/g;
@@ -167,6 +190,7 @@ export function visitText(body: string, visit: (block: TextBlock) => boolean): v
 		breaks.lastIndex = start;
 		const end = breaks.exec(body)?.index ?? body.length;
 		const line = new Cursor(body, start, end);
+		number += 1;
 		start = body[end] === "\r" && body[end + 1] === "\n" ? end + 2 : end + 1;
 
 		// 1. The containers this line is still in.
@@ -200,7 +224,7 @@ export function visitText(body: string, visit: (block: TextBlock) => boolean): v
 			const item = takeItem(line, false, container.marker);
 			if (item === null) break;
 			// The next item of the list: what was open in the one before is not any more.
-			if (open?.kind === "paragraph" && visit(paragraph(open.lines, before))) return;
+			if (open?.kind === "paragraph" && visit(paragraph(open, before))) return;
 			open = null;
 			leave(kept);
 			containers.push(item);
@@ -219,7 +243,7 @@ export function visitText(body: string, visit: (block: TextBlock) => boolean): v
 				const container = takeContainer(line, interrupts);
 				if (container === null) break;
 				if (!started) {
-					if (open?.kind === "paragraph" && visit(paragraph(open.lines, before))) return;
+					if (open?.kind === "paragraph" && visit(paragraph(open, before))) return;
 					open = null;
 					leave(kept);
 					started = true;
@@ -231,14 +255,14 @@ export function visitText(body: string, visit: (block: TextBlock) => boolean): v
 		}
 
 		// 3. The block it goes on with, or ends.
-		let ended: number[] | null = null;
+		let ended: Paragraph | null = null;
 		if (open !== null) {
 			if (open.kind === "paragraph") {
 				if (!line.blank && goesOn(line, lazy)) {
 					open.lines.push(line.at, line.end);
 					continue;
 				}
-				ended = open.lines;
+				ended = open;
 				open = null;
 			} else if (!lazy) {
 				const takes = takesLine(open, line);
@@ -261,10 +285,8 @@ export function visitText(body: string, visit: (block: TextBlock) => boolean): v
 		// 4. The block that starts on it.
 		if (ended !== null) {
 			const level = lazy ? 0 : underline(line);
-			if (level > 0 && !isOnlyDefinitions(body, ended)) {
-				const lines = ended;
-				const heading = { kind: "heading", level, depth, text: () => joined(body, lines) } as const;
-				if (visit(heading)) return;
+			if (level > 0 && !isOnlyDefinitions(body, ended.lines)) {
+				if (visit(paragraph(ended, depth, level))) return;
 				continue;
 			}
 			if (visit(paragraph(ended, before))) return;
@@ -276,15 +298,16 @@ export function visitText(body: string, visit: (block: TextBlock) => boolean): v
 		}
 		const level = atxLevel(line);
 		if (level > 0) {
-			if (visit({ kind: "heading", level, depth, text: () => line.rest() })) return;
+			const lines = [line.at, line.end];
+			if (visit(paragraph({ kind: "paragraph", line: number, lines }, depth, level))) return;
 			continue;
 		}
 		if ("*-_".includes(line.next) && line.isBreak()) continue;
 		open = fenceAt(line) ?? htmlAt(line, false);
-		if (open === null) open = { kind: "paragraph", lines: [line.at, line.end] };
+		if (open === null) open = { kind: "paragraph", line: number, lines: [line.at, line.end] };
 		else if (open.kind === "html" && open.end?.test(line.rest()) === true) open = null;
 	}
-	if (open?.kind === "paragraph") visit(paragraph(open.lines, containers.length));
+	if (open?.kind === "paragraph") visit(paragraph(open, containers.length));
 }
 
 /** Whether a line on its own is a paragraph: no other block, in no quote or list, and no link definition. */
@@ -535,22 +558,32 @@ function htmlAt(line: Cursor, endsParagraph: boolean): Extract<Open, { kind: "ht
 	return !endsParagraph && isWholeTag(text) ? until(null) : null;
 }
 
-/** The labels of the link definitions a paragraph starts with, as written, and where the line after them starts. */
+/** A link definition: its label and address as written, and where it is in the text, with the blanks after it. */
+export interface Definition {
+	readonly label: string;
+	readonly address: string;
+	readonly start: number;
+	readonly end: number;
+}
+
+/** The link definitions a paragraph starts with, and where the line after them starts. */
 export function definitionsAt(text: string): {
-	readonly labels: readonly string[];
+	readonly definitions: readonly Definition[];
 	readonly end: number;
 } {
-	const labels: string[] = [];
+	const definitions: Definition[] = [];
 	let at = 0;
 	let end = 0;
+	if (text[at] !== "[") return { definitions, end };
+	const close = titleCloser(text);
 	while (text[at] === "[") {
-		const found = definition(text, at);
+		const found = definition(text, at, close);
 		if (found === null) break;
-		labels.push(found.label);
+		definitions.push(found);
 		end = Math.min(found.end + 1, text.length);
 		at = skipBlanks(text, end);
 	}
-	return { labels, end };
+	return { definitions, end };
 }
 
 function isOnlyDefinitions(body: string, lines: readonly number[]): boolean {
@@ -559,69 +592,24 @@ function isOnlyDefinitions(body: string, lines: readonly number[]): boolean {
 	return definitionsAt(text).end === text.length;
 }
 
-/** A label holds at most 999 characters, no bracket without a backslash, and something other than blanks. */
-const LABEL = /\[((?:[^[\]\\]|\\[[\]\\]|\\(?![[\]\\]))*)\]:/y;
-
-function definition(text: string, start: number): { label: string; end: number } | null {
-	LABEL.lastIndex = start;
-	const [whole, label = ""] = LABEL.exec(text) ?? [];
-	if (whole === undefined || label.length > 999 || /^[ \t\n]*$/.test(label)) return null;
-	const target = destination(text, skipSpace(text, start + whole.length));
-	if (target === null) return null;
-	const titled = title(text, target);
-	const end = titled ?? skipBlanks(text, target);
-	return end === text.length || text[end] === "\n" ? { label, end } : null;
-}
-
-function skipBlanks(text: string, from: number): number {
-	let at = from;
-	while (isBlank(text[at])) at += 1;
-	return at;
-}
-
-function skipSpace(text: string, from: number): number {
-	let at = from;
-	while (isBlank(text[at]) || text[at] === "\n") at += 1;
-	return at;
-}
-
-/** Where the address that starts here ends, or null when none does. */
-function destination(text: string, start: number): number | null {
-	if (text[start] === "<") {
-		for (let at = start + 1; at < text.length; at += 1) {
-			const char = text[at];
-			if (char === ">") return at + 1;
-			if (char === "<" || char === "\n") return null;
-			if (char === "\\" && "<>\\".includes(text[at + 1] ?? " ")) at += 1;
-		}
-		return null;
-	}
-	let depth = 0;
-	let at = start;
-	for (; at < text.length; at += 1) {
-		const char = text.charAt(at);
-		if (depth === 0 && (char === ")" || isBlank(char) || char === "\n")) break;
-		if (char <= " " || char === "\u007f") return null;
-		if (char === "(") depth += 1;
-		else if (char === ")") depth -= 1;
-		else if (char === "\\" && "()\\".includes(text[at + 1] ?? " ")) at += 1;
-	}
-	return at === start || depth > 0 ? null : at;
-}
-
-/** Where the title after an address ends, with the blanks after it, when one ends at the end of a line; else null. */
-function title(text: string, target: number): number | null {
-	const start = skipSpace(text, target);
-	const opener = text.charAt(start);
-	if (start === target || opener === "" || !"\"'(".includes(opener)) return null;
-	const closer = opener === "(" ? ")" : opener;
-	for (let at = start + 1; at < text.length; at += 1) {
-		const char = text[at];
-		if (char === closer) {
-			const end = skipBlanks(text, at + 1);
-			return end === text.length || text[end] === "\n" ? end : null;
-		}
-		if (char === "\\" && (text[at + 1] === closer || text[at + 1] === "\\")) at += 1;
-	}
-	return null;
+function definition(text: string, start: number, close: TitleCloser): Definition | null {
+	const label = labelEnd(text, start);
+	if (label === null || text[label] !== ":") return null;
+	const from = skipSpace(text, label + 1);
+	const to = addressEnd(text, from);
+	if (to === null) return null;
+	const title = skipSpace(text, to);
+	const titled = title === to ? null : titleEnd(text, title, close);
+	// What follows the address on its own line, or a title that isn't the end of its line, is no title.
+	const end = [titled, to]
+		.filter((place) => place !== null)
+		.map((place) => skipBlanks(text, place))
+		.find((place) => place === text.length || text[place] === "\n");
+	if (end === undefined) return null;
+	return {
+		label: text.slice(start + 1, label - 1),
+		address: writtenAddress(text, from, to),
+		start,
+		end,
+	};
 }

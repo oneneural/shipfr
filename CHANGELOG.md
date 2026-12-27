@@ -24,6 +24,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - **Changed:** ShipFR no longer reads through a `.shipfr` folder, or a folder in it, that is a symbolic link out of the project: before, it only refused to write there. The message names the link and where it leads. Put the real folder in the link's place, or work in the folder it leads to.
 - Fixed: a symbolic link that leads out of a project is told by its own text, for documents and images too, so ShipFR never looks at what it leads to. Links to a folder inside the project, a `~/ShipFR` that is a link and Git worktrees work as before.
 - Fixed: a file with very many keys, mounts or empty lines, or with a very long line, no longer holds up your other projects, and a long document no longer slows every list of documents. Such a file is read in time in proportion to its size.
+- Fixed: a document with very many brackets, or with lists or quotes nested very deep, no longer holds up your other projects, and the links of a long changelog are read in a small part of the time.
 - When one file keeps the service busy, its log and a command that gets no answer from it name the file and its project.
 - Fixed: on a slow machine, Windows most of all, ShipFR no longer says it belongs to another user when it only couldn't check in time who is calling. It says that, and that nothing was read or changed; the command line and your agents try once more by themselves, and the web app offers Try again. Another user is refused as before.
 

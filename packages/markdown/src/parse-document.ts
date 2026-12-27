@@ -4,6 +4,7 @@ import { toString as textOf } from "mdast-util-to-string";
 import { definitionsAt, visitText } from "./blocks.ts";
 import { decodeUtf8, isUtf8Text } from "./decode.ts";
 import { readIssueSource } from "./issue-source.ts";
+import { labelKey } from "./link-syntax.ts";
 import { plainText } from "./plain-text.ts";
 import { bodyOf } from "./plan-body.ts";
 import { revisionOf } from "./revision.ts";
@@ -177,7 +178,7 @@ function definitionsOf(body: string): Map<string, string> {
 	const labels = new Map<string, string>();
 	visitText(body, (block) => {
 		const text = block.kind === "heading" && block.text().startsWith("#") ? "" : block.text();
-		for (const label of definitionsAt(text).labels) labels.set(labelKey(label), label);
+		for (const { label } of definitionsAt(text).definitions) labels.set(labelKey(label), label);
 		return false;
 	});
 	return labels;
@@ -192,13 +193,4 @@ function labelsIn(written: string, defined: ReadonlyMap<string, string> | undefi
 		if (known !== undefined) named.add(known);
 	}
 	return [...named];
-}
-
-/** How CommonMark compares labels: white space collapsed, in any case. */
-function labelKey(label: string): string {
-	return label
-		.replace(/[\t\n\r ]+/g, " ")
-		.replace(/^ | $/g, "")
-		.toLowerCase()
-		.toUpperCase();
 }
