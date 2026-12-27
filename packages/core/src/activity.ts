@@ -56,6 +56,7 @@ export function activityOf(change: Change, at: Date): ActivityRecord | null {
 		execution: null,
 		fields: null,
 		move: null,
+		via: null,
 		allow_secret: change.allow_secret === true,
 	} satisfies Partial<ActivityRecord>;
 	if (change.kind === "document.changed") {
@@ -77,6 +78,7 @@ export function activityOf(change: Change, at: Date): ActivityRecord | null {
 		...base,
 		kind,
 		agent: change.agent ?? null,
+		via: change.via ?? null,
 		issue:
 			change.issue === null
 				? null
@@ -361,6 +363,7 @@ function entryOf(
 		project: record.project,
 		actor: record.actor,
 		agent: record.agent,
+		via: record.via,
 		issue:
 			issue === null
 				? null

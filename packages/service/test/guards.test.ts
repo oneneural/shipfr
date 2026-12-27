@@ -108,7 +108,7 @@ describe("API_GUARD (ADR 0035)", () => {
 			editView: required("editView"),
 			removeView: required("removeView"),
 		}).toStrictEqual({
-			editIssue: ['{"body":true}', '{"section.mode":"set"}'],
+			editIssue: ['{"body":true}', '{"description":true}', '{"section.mode":"set"}'],
 			editMilestone: ['{"body":true}'],
 			editEpic: ['{"body":true}'],
 			editCycle: ['{"body":true}'],

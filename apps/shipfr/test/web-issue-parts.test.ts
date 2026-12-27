@@ -197,10 +197,12 @@ describe.skipIf(browser === null)("an issue in parts (SHIP-433.2)", () => {
 		await page.waitForSelector("[data-comments]");
 		await page.waitForSelector("[data-issue-page] [data-edit]");
 		for (const part of PARTS.slice(1, 8)) {
+			// The description's part is only the place to start one (SHIP-427).
+			if (part === "[data-issue-description]") continue;
 			expect(await js(page, `${at(part)} === null`), part).toBe(true);
 		}
 		expect(await js<string>(page, text("[data-issue-body]"))).toMatch(
-			/^Link a branch, commit or PRComments\s*Add a comment with shipfr issue comment ATL-44 /,
+			/^Add a descriptionLink a branch, commit or PRComments\s*Add a comment with shipfr issue comment ATL-44 /,
 		);
 	});
 

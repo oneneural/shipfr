@@ -144,8 +144,8 @@ function withNewBlock(
 /**
  * Replaces a document's whole text with `source`, exactly as given, guarded by the expected revision (SHIP-305.5). The
  * file's byte order mark stays. Lines the edit left alone (the common leading and trailing lines) keep their own line
- * endings; new and changed lines take the file's first newline (LF in a file with none), so a CRLF file stays CRLF and
- * a file with mixed endings changes only where it was edited. A lone CR is text. A source that differs from the file
+ * endings; new and changed lines take the file's first newline, so a CRLF file stays CRLF and a file with mixed endings
+ * changes only where it was edited. A file with no line ending (emptied, or a single line) takes the source's own. A lone CR is text. A source that differs from the file
  * only in its line endings is `unchanged`. Frontmatter is text here, never parsed: what was typed is what is written.
  */
 function replaceSource(
@@ -184,7 +184,8 @@ function replaceSource(
 			body: null,
 		};
 	}
-	const newline = oldEnds[0] ?? "\n";
+	const newline = oldEnds[0];
+	const nextEnds = source.match(LINE_END_ALL) ?? [];
 	let head = 0;
 	while (head < old.length && head < next.length && old[head] === next[head]) head += 1;
 	let tail = 0;
@@ -196,9 +197,9 @@ function replaceSource(
 		out += next[at];
 		if (at === next.length - 1) break;
 		// The line's own ending when it is one the edit left alone and it had one, or every line's own when the edit
-		// kept the line count (a rename's link rewrites, ADR 0027); else the file's newline.
+		// kept the line count (a rename's link rewrites, ADR 0027); else the file's newline, or the source's own when it has none.
 		const was = shift === 0 || at < head ? at : at >= next.length - tail ? at + shift : -1;
-		out += (was >= 0 ? oldEnds[was] : undefined) ?? newline;
+		out += (was >= 0 ? oldEnds[was] : undefined) ?? newline ?? nextEnds[at];
 	}
 	const written = encoder.encode(`${bom}${out}`);
 	return {

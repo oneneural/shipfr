@@ -30,8 +30,8 @@ export function activityList(list: ActivityList, ctx: HumanContext): string {
 		localTime(entry.at, ctx.timeZone),
 		...(workspace ? [entry.project.key ?? entry.project.uid] : []),
 		whoOf(entry),
-		// A write that added a secret because it said so says that too (ADR 0033).
-		`${whatOf(entry, list.workflow_states[entry.project.uid])}${entry.allow_secret ? "  (secret allowed)" : ""}`,
+		// Where it was made, when the write said (SHIP-427). A write that added a secret because it said so says that too (ADR 0033).
+		`${whatOf(entry, list.workflow_states[entry.project.uid])}${entry.via === null ? "" : `  via ${entry.via}`}${entry.allow_secret ? "  (secret allowed)" : ""}`,
 	]);
 	return `${[
 		style.bold(heading),

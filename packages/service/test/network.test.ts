@@ -32,7 +32,7 @@ const status = (requests: number): ServiceStatus => ({
 	pid: 42,
 	address: LOOPBACK,
 	version: "0.2.0-pre.1",
-	api_version: "1.4",
+	api_version: "1.5",
 	started_at: "2026-11-30T10:00:00Z",
 	uptime_seconds: 5,
 	requests,
@@ -392,7 +392,10 @@ describe("the network setting on", () => {
 		});
 		expect(edit.status).toBe(200);
 		expect(calls.map(([name]) => name)).toStrictEqual(["listIssues", "editIssue"]);
-		expect(calls.at(-1)).toMatchObject(["editIssue", { title: "From the laptop", actor: "dana" }]);
+		expect(calls.at(-1)).toMatchObject([
+			"editIssue",
+			{ title: "From the laptop", actor: "dana", via: "web" },
+		]);
 		const events = await send(`${NETWORK}${EVENTS_ROUTE}`, {
 			method: "GET",
 			headers: { "sec-fetch-site": "same-origin" },

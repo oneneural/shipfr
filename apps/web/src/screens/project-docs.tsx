@@ -815,7 +815,7 @@ function DocumentView({
 	const blocked = shown === undefined || mounts === undefined ? null : editBlock(project, mount);
 	const canEdit = shown !== undefined && mounts !== undefined && blocked === null;
 	useShortcuts({
-		"doc.edit": () => {
+		"text.edit": () => {
 			if (!canEdit || editing) return false;
 			setEditing(true);
 			return true;

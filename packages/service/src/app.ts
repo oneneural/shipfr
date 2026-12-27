@@ -1173,7 +1173,11 @@ function asBrowser(
 		method === "editIssue" && rest.status !== undefined
 			? { reopen: { ...reason, via: "web" } }
 			: {};
-	return user === undefined ? { ...rest, ...web } : { ...rest, ...web, actor: user };
+	// The activity log says the edit came from the web (SHIP-427). An order isn't recorded with where it was made.
+	const from = method === "editIssue" ? { via: "web" } : {};
+	return user === undefined
+		? { ...rest, ...web, ...from }
+		: { ...rest, ...web, ...from, actor: user };
 }
 
 /** Whether a `Content-Type` names JSON: `application/json`, with or without parameters. */

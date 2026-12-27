@@ -5,6 +5,7 @@ import { join } from "node:path";
 import type {
 	Envelope,
 	IssueList,
+	IssueShow,
 	ProjectDetail,
 	ProjectList,
 	ServiceSet,
@@ -176,6 +177,30 @@ describe.skipIf(here === undefined)(
 				expect(edit.status).toBe(200);
 				expect(shipfr(["issue", "show", "ATL-42"], atlas, m).stdout).toContain(
 					"Add email sign-in, from the laptop",
+				);
+				// Its description too (SHIP-427), as the local user's, made on the web.
+				const issue = await send(port, "/v1/showIssue", {
+					method: "POST",
+					headers: fromPage,
+					body: JSON.stringify({ scope: { cwd: "/", project: "ATL" }, ref: "ATL-42" }),
+				});
+				const { revision } = (JSON.parse(issue.body) as { value: IssueShow }).value.issue;
+				const described = await send(port, "/v1/editIssue", {
+					method: "POST",
+					headers: fromPage,
+					body: JSON.stringify({
+						scope: { cwd: "/", project: "ATL" },
+						ref: "ATL-42",
+						description: "Written on the laptop.",
+						expected_revision: revision,
+					}),
+				});
+				expect(described.status, described.body).toBe(200);
+				expect(shipfr(["issue", "show", "ATL-42"], atlas, m).stdout).toContain(
+					"Written on the laptop.",
+				);
+				expect(shipfr(["activity", "--limit", "1"], atlas, m).stdout).toMatch(
+					/edited ATL-42 \(body\).*via web/,
 				);
 
 				// A foreign page, a cross-site request, a foreign host and a token-only route are still refused.

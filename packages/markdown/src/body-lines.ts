@@ -25,7 +25,7 @@ export type BodyLineEdit =
 			readonly from: number;
 			/** The line after the last one replaced: the body's line count to replace up to its end; above `from`. */
 			readonly to: number;
-			/** At least one, each without line breaks. */
+			/** Each without line breaks; none takes the lines out. */
 			readonly lines: readonly string[];
 	  };
 
@@ -113,7 +113,6 @@ export function applyBodyLines(
 					message: `The body has no lines ${edit.from} to ${edit.to} to replace.`,
 				};
 			}
-			if (edit.lines.length === 0) return { ok: false, message: "Replace with at least one line." };
 			if (edit.lines.some((text) => BREAK.test(text))) {
 				return { ok: false, message: "A new line must not hold a line break." };
 			}
@@ -175,7 +174,8 @@ function insertion(
 /**
  * Whole lines `from` to `to` (not included), with their line breaks, swapped for new lines. Each new line ends in the
  * line break of the last line replaced; when that is the body's last line and has none, the new lines are joined by
- * the line break before them and the body still ends without one.
+ * the line break before them and the body still ends without one. Without new lines, the lines before keep their own
+ * line breaks.
  */
 function replacement(
 	body: string,

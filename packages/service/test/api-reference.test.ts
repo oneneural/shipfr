@@ -120,12 +120,13 @@ describe("the API reference (ADR 0035)", () => {
 	it("fails on a released fixture missing, emptied, or changed anywhere, its components included", () => {
 		const versions = read(join(fixtures, "versions.json")) as unknown as RecordedVersion[];
 		const bytes = readFileSync(join(fixtures, "v1.0.json"));
-		// Once API 1.4 is current, 1.0's to 1.3's fixtures must be there.
+		// Were API 1.4 current, every other version's fixture must be there.
 		expect(fixtureProblems(versions, new Map(), "1.4")).toStrictEqual([
 			"v1.0.json: missing",
 			"v1.1.json: missing",
 			"v1.2.json: missing",
 			"v1.3.json: missing",
+			"v1.5.json: missing",
 		]);
 		const first = versions.filter((entry) => entry.version === "1.0");
 		expect(fixtureProblems(first, new Map([["1.0", Buffer.from("{}\n")]]))).toStrictEqual([
@@ -459,6 +460,32 @@ describe("the compatibility check (ADR 0035)", () => {
 		]);
 	});
 
+	it("allows a new mode of an input key the release refused, which none of its calls can be in", () => {
+		const guardOf = (reference: Mutable): Mutable =>
+			at(reference, "paths", API_ROUTES.editIssue, "post", "x-shipfr-guard");
+		const mode = (key: string) => ({
+			when: { [key]: true },
+			class: "revision_required",
+			fields: ["expected_revision"],
+		});
+		const added = (key: string) => (reference: Mutable) => {
+			(body(reference, "editIssue").properties as Mutable)[key] = { type: "string" };
+			(guardOf(reference).modes as unknown[]).push(mode(key));
+		};
+		expect(broken(added("brand_new"))).toStrictEqual([]);
+		// A key it took is another matter, and so is one an open body would have let through.
+		expect(broken(added("title"))).toStrictEqual([
+			'POST /v1/editIssue guard when {"title":true}: revision_optional became revision_required',
+		]);
+		const open = base();
+		delete body(open, "editIssue").additionalProperties;
+		const next = structuredClone(open);
+		added("brand_new")(next);
+		expect(incompatibilities(open, next)).toStrictEqual([
+			'POST /v1/editIssue guard when {"brand_new":true}: revision_optional became revision_required',
+		]);
+	});
+
 	it("fails on a guard added where there was none", () => {
 		expect(
 			broken((reference) => {
@@ -479,12 +506,16 @@ describe("the compatibility check (ADR 0035)", () => {
 				const guard = at(reference, "paths", API_ROUTES.removeView, "post", "x-shipfr-guard");
 				guard.modes = [
 					...((guard.modes as unknown[] | undefined) ?? []),
-					{ when: { force: true }, class: "revision_required", fields: ["other_revision"] },
+					{
+						when: { idempotency_key: true },
+						class: "revision_required",
+						fields: ["other_revision"],
+					},
 				];
 			}),
 		).toStrictEqual([
-			'POST /v1/removeView guard when {"force":true}: no longer reads expected_revision',
-			'POST /v1/removeView guard when {"force":true}: needs other_revision now',
+			'POST /v1/removeView guard when {"idempotency_key":true}: no longer reads expected_revision',
+			'POST /v1/removeView guard when {"idempotency_key":true}: needs other_revision now',
 		]);
 	});
 

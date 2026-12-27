@@ -69,6 +69,8 @@ const MIGRATIONS: readonly string[] = [
 	"ALTER TABLE activity ADD COLUMN move_override TEXT;",
 	// 6: the write added a secret because it said `allow_secret` (ADR 0033): 1, else 0.
 	"ALTER TABLE activity ADD COLUMN allow_secret INTEGER NOT NULL DEFAULT 0;",
+	// 7: where the change was made, when its write said (SHIP-427): `web`.
+	"ALTER TABLE activity ADD COLUMN via TEXT;",
 ];
 
 export const ACTIVITY_SCHEMA_VERSION = MIGRATIONS.length;
@@ -145,6 +147,8 @@ interface Row {
 	readonly move_override?: string | null;
 	/** Absent from a log of schema version 1 to 5, read before a write migrates it. */
 	readonly allow_secret?: number | bigint | null;
+	/** Absent from a log of schema version 1 to 6, read before a write migrates it. */
+	readonly via?: string | null;
 	readonly execution_id: string | null;
 	readonly execution_outcome: string | null;
 	readonly fields: string | null;
@@ -231,8 +235,8 @@ export function createFileActivityStore(
 					`INSERT INTO activity (at, at_ms, project_uid, project_key, kind, origin, actor, actor_folded, agent,
 						agent_folded, issue_uid, issue_id, issue_file, document_path, document_mount, document_previous,
 						comment_id, execution_id, execution_outcome, fields, move_from, move_to, git_link, review_id, review_decision,
-						evidence, move_override, allow_secret)
-					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
+						evidence, move_override, allow_secret, via)
+					VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
 				).run(
 					record.at,
 					Number.isFinite(atMs) ? atMs : 0,
@@ -262,6 +266,7 @@ export function createFileActivityStore(
 					record.evidence === null ? null : JSON.stringify(record.evidence),
 					record.move?.override == null ? null : JSON.stringify(record.move.override),
 					record.allow_secret ? 1 : 0,
+					record.via,
 				);
 				if (Number.isFinite(atMs)) {
 					try {
@@ -437,6 +442,7 @@ function recordOf(row: Row): (ActivityRecord & { readonly seq: number }) | null 
 		project: { uid: row.project_uid, key: row.project_key },
 		actor: row.actor,
 		agent: row.agent,
+		via: row.via ?? null,
 		issue:
 			row.issue_file === null
 				? null

@@ -285,7 +285,7 @@ export interface UpdateDocInput extends SecretAllowance {
 	/**
 	 * The document's whole new text, frontmatter included, without a byte order mark (SHIP-305.5): written as given,
 	 * keeping the file's byte order mark, and the line endings of the lines it leaves alone, new lines taking the
-	 * file's newline. Only alone: not with `body` or a key.
+	 * file's newline, or this text's own in a file that has none. Only alone: not with `body` or a key.
 	 */
 	readonly source?: string;
 	/** A single line; null clears the key. */

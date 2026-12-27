@@ -227,6 +227,30 @@ describe.each(["page", "token"] as const)("a %s on another machine", (who) => {
 		expect(calls).toStrictEqual([]);
 	});
 
+	it("may edit an issue's description, which is text wherever it is sent from (SHIP-427)", async () => {
+		const { calls, send } = setup();
+		const edit = {
+			ref: "ATL-1",
+			expected_revision: "sha256:abc",
+			description: "See /etc/hosts\n\n../x",
+		};
+		const answered = await send(who, "lan", API_ROUTES.editIssue, {
+			scope: { cwd: "/home/dana", project: "ATL" },
+			...edit,
+		});
+		expect(answered.status).toBe(200);
+		expect(calls).toStrictEqual([
+			[
+				"editIssue",
+				{
+					scope: { cwd: "", project: "ATL" },
+					...edit,
+					...(who === "page" ? { via: "web", actor: "dana" } : {}),
+				},
+			],
+		]);
+	});
+
 	it("is refused the same through the image route, which keeps an address that climbs inside the project", async () => {
 		const { calls, send } = setup();
 		const image = (query: Record<string, string>) =>

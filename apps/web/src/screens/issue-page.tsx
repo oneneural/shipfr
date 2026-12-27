@@ -2,6 +2,7 @@ import type { IssueSummary } from "@shipfr/contracts";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import { type ReactElement, useEffect, useRef, useState } from "react";
+import { EditDescriptionButton, useDescriptionEditing } from "../components/description-editor.tsx";
 import { EditableTitle } from "../components/edit-fields.tsx";
 import { IssueBody } from "../components/issue-body.tsx";
 import { IssueMenu } from "../components/issue-menu.tsx";
@@ -66,6 +67,11 @@ export function IssuePage({
 	);
 	const title = shown === null ? null : (shown.issue.title ?? null);
 	const editing = useEditing(projectUid, issueRef, gone || error !== null ? null : shown, final);
+	const description = useDescriptionEditing(
+		gone || error !== null ? null : shown,
+		editing !== null,
+	);
+	const drawn = description.kept ?? (gone || error !== null ? null : shown);
 	// A sub-issue's breadcrumb goes through its parent, as in Linear.
 	const parent = shown?.kind === "full" ? shown.parent : null;
 
@@ -193,23 +199,28 @@ export function IssuePage({
 					>
 						<article className="mx-auto flex max-w-[760px] flex-col gap-7 px-8 pt-6 pb-8 max-sm:px-6">
 							<header className="flex flex-col gap-3">
-								{editing !== null && title !== null ? (
-									<EditableTitle
-										as="h1"
-										value={title}
-										onSave={(next, seen) => editing.edit("title", next, seen)}
-										className="font-semibold text-xl leading-7"
-									/>
-								) : (
-									<h1
-										className={cn(
-											"font-semibold text-xl leading-7",
-											title === null && "text-muted-foreground",
+								<div className="flex items-start gap-3">
+									<div className="min-w-0 flex-1">
+										{editing !== null && title !== null ? (
+											<EditableTitle
+												as="h1"
+												value={title}
+												onSave={(next, seen) => editing.edit("title", next, seen)}
+												className="font-semibold text-xl leading-7"
+											/>
+										) : (
+											<h1
+												className={cn(
+													"font-semibold text-xl leading-7",
+													title === null && "text-muted-foreground",
+												)}
+											>
+												{title ?? (shown === null ? heading : fileName(shown.issue.file))}
+											</h1>
 										)}
-									>
-										{title ?? (shown === null ? heading : fileName(shown.issue.file))}
-									</h1>
-								)}
+									</div>
+									<EditDescriptionButton description={description} />
+								</div>
 								{shown === null ? null : (
 									<FieldExtras editing={editing} field="title" issue={shown.issue} />
 								)}
@@ -217,22 +228,24 @@ export function IssuePage({
 									<PropertyChips shown={shown} project={project} final={final} editing={editing} />
 								)}
 							</header>
-							{gone ? (
+							{drawn !== null ? (
+								<IssueBody
+									shown={drawn}
+									final={final}
+									projectUid={projectUid}
+									project={project}
+									issueRef={issueRef}
+									description={description}
+									removed={gone}
+								/>
+							) : gone ? (
 								<p className="text-muted-foreground">{goneText(heading, projectName)}</p>
 							) : error !== null ? (
 								<div role="alert">
 									<p className="font-medium">ShipFR couldn't read {heading}.</p>
 									<p className="text-muted-foreground">{error}</p>
 								</div>
-							) : shown === null ? null : (
-								<IssueBody
-									shown={shown}
-									final={final}
-									projectUid={projectUid}
-									project={project}
-									issueRef={issueRef}
-								/>
-							)}
+							) : null}
 						</article>
 					</div>
 					{wide && known ? (

@@ -132,7 +132,8 @@ What ShipFR writes, by what the file has:
   A heading in the body is never the title (ADR 0001).
 - **A whole source** (`editDocument` with `source`, documents only, [ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-05-the-browser-edits-a-documents-source-ship-3055)): the file's whole text is replaced with the text given, frontmatter included and never parsed, so what was typed is what is written, alone (not with keys or a body).
   The file's BOM stays.
-  The lines the edit left alone, the common leading and trailing lines, keep their own line endings; the new and changed lines between them take the file's first newline (LF in a file with none), so a CRLF file stays CRLF and a file with mixed endings changes only where it was edited.
+  The lines the edit left alone, the common leading and trailing lines, keep their own line endings; the new and changed lines between them take the file's first newline, so a CRLF file stays CRLF and a file with mixed endings changes only where it was edited.
+  A file with no line ending at all (emptied, or a single line) has none to take: the source's own line endings are written as given.
   A lone CR is text. A source that differs from the file only in its line endings is unchanged.
 
 **Line edits of the body** (acceptance criteria and Definition of Done):
@@ -150,6 +151,15 @@ and `sectionTextProblem(lines)` finds a heading or an open fence in new text tha
 `readPlan(body)` finds the plan as a `plan` write does and gives its revision, and `planTextRevision(text)` the revision of a plan's text ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#the-plans-revision)); both only read.
 
 Numbers are written as the shortest decimal that reads back as the same number (`3`, `2.5`). Booleans are written plain, `true` or `false` (ShipFR's `blocked`, ADR 0012); a value that already reads as the same boolean (`True`) is left alone.
+
+### An issue's description
+
+`readDescription` gives the text before the first section read apart, with the lines it covers and what of the body stands after it that no section holds.
+
+- **A section starts** at a line that begins with `## ` and names, in any case, `Acceptance criteria`, `Definition of done`, `Plan`, `Notes` or `Summary` (or Backlog.md's `Implementation Plan`, `Implementation Notes` or `Final Summary`, when the body has no section of the short name).
+  Spaces around the name and closing `#`s don't count, so `## plan ##` starts one.
+  `##Plan`, `Plan` over a line of dashes, a heading of another level, an indented one, and one inside a quote, a list or a code block start none.
+- **An edit replaces only the lines that differ.** The blank lines around the description stay, also when it is emptied, and new lines take the file's newline.
 
 ## What is refused
 

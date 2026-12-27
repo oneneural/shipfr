@@ -79,6 +79,7 @@ async function openWorkspace(): Promise<Opened> {
 			project: { uid: ATLAS_UID, key: "ATL" },
 			actor: "agent-old",
 			agent: null,
+			via: null,
 			issue: { ...ATL_42, file: ".shipfr/issues/ATL-42-add-email-sign-in.md" },
 			document: null,
 			comment: { id: `c${n}` },

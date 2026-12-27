@@ -115,6 +115,7 @@ describe("activityOf", () => {
 			origin: "shipfr",
 			project: { uid: ATLAS_UID, key: "ATL" },
 			actor: "dana",
+			via: null,
 			document: null,
 			comment: null,
 			review: null,
@@ -127,6 +128,13 @@ describe("activityOf", () => {
 			kind: "issue.edited",
 			agent: "ship-cl",
 			issue: { uid: uid(1), id: "ATL-1", file: ONE },
+		});
+	});
+
+	it("records where an edit was made, when its write said (SHIP-427)", () => {
+		expect(activityOf({ ...edited(["body"]), actor: "dana", via: "web" }, AT)).toMatchObject({
+			actor: "dana",
+			via: "web",
 		});
 	});
 

@@ -30,6 +30,11 @@ import {
 	releasesQuery,
 } from "../api.ts";
 import { lastChangeBy } from "../changes.ts";
+import {
+	type DescriptionEditing,
+	EditDescriptionButton,
+	useDescriptionEditing,
+} from "../components/description-editor.tsx";
 import { ConflictView, EditableTitle, FieldNoticeView } from "../components/edit-fields.tsx";
 import { IssueBody } from "../components/issue-body.tsx";
 import { type Linking, useLinking } from "../components/issue-link-edit.tsx";
@@ -340,6 +345,10 @@ export function IssueDetailPanel({
 		row,
 		listLoaded,
 	);
+	const known = gone || error !== null ? null : shown;
+	const editing = useEditing(projectUid, issueRef, known, final);
+	const description = useDescriptionEditing(known, editing !== null);
+	const drawn = description.kept ?? known;
 
 	return (
 		<IssueStates states={states}>
@@ -360,22 +369,25 @@ export function IssueDetailPanel({
 					</div>
 				</div>
 				<div className="@container relative min-h-0 flex-1 overflow-y-auto">
-					{gone ? (
+					{drawn !== null ? (
+						<Content
+							shown={drawn}
+							project={project}
+							final={final}
+							projectUid={projectUid}
+							issueRef={issueRef}
+							editing={editing}
+							description={description}
+							removed={gone}
+						/>
+					) : gone ? (
 						<p className="px-5 py-6 text-muted-foreground">{goneText(heading, projectName)}</p>
 					) : error !== null ? (
 						<div role="alert" className="px-5 py-6">
 							<p className="font-medium">ShipFR couldn't read {heading}.</p>
 							<p className="text-muted-foreground">{error}</p>
 						</div>
-					) : shown === null ? null : (
-						<Content
-							shown={shown}
-							project={project}
-							final={final}
-							projectUid={projectUid}
-							issueRef={issueRef}
-						/>
-					)}
+					) : null}
 				</div>
 			</div>
 		</IssueStates>
@@ -389,35 +401,45 @@ function Content({
 	final,
 	projectUid,
 	issueRef,
+	editing,
+	description,
+	removed,
 }: {
 	shown: Shown;
 	project: string;
 	final: boolean;
 	projectUid: string;
 	issueRef: string;
+	editing: Editing | null;
+	description: DescriptionEditing;
+	removed: boolean;
 }): ReactElement {
 	const { issue } = shown;
-	const editing = useEditing(projectUid, issueRef, shown, final);
 	return (
 		<article className="flex flex-col animate-in fade-in [animation-duration:150ms]">
 			<div className="flex flex-col gap-3 px-5 pt-5">
-				{editing !== null && issue.title !== null ? (
-					<EditableTitle
-						as="h2"
-						value={issue.title}
-						onSave={(title, seen) => editing.edit("title", title, seen)}
-						className="font-semibold text-xl leading-7"
-					/>
-				) : (
-					<h2
-						className={cn(
-							"font-semibold text-xl leading-7",
-							issue.title === null && "text-muted-foreground",
+				<div className="flex items-start gap-3">
+					<div className="min-w-0 flex-1">
+						{editing !== null && issue.title !== null ? (
+							<EditableTitle
+								as="h2"
+								value={issue.title}
+								onSave={(title, seen) => editing.edit("title", title, seen)}
+								className="font-semibold text-xl leading-7"
+							/>
+						) : (
+							<h2
+								className={cn(
+									"font-semibold text-xl leading-7",
+									issue.title === null && "text-muted-foreground",
+								)}
+							>
+								{issue.title ?? fileName(issue.file)}
+							</h2>
 						)}
-					>
-						{issue.title ?? fileName(issue.file)}
-					</h2>
-				)}
+					</div>
+					<EditDescriptionButton description={description} />
+				</div>
 				<FieldExtras editing={editing} field="title" issue={issue} />
 				<PropertyChips shown={shown} project={project} final={final} editing={editing} />
 			</div>
@@ -428,6 +450,8 @@ function Content({
 					projectUid={projectUid}
 					project={project}
 					issueRef={issueRef}
+					description={description}
+					removed={removed}
 				/>
 			</div>
 		</article>

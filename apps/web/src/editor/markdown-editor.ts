@@ -75,6 +75,8 @@ export interface MarkdownEditorOptions {
 	readonly keys?: readonly { readonly key: string; readonly run: () => void }[];
 	/** Attributes for the editable element. */
 	readonly attributes?: Readonly<Record<string, string>>;
+	/** How many pixels at the foot of the window something covers, such as a bar: the cursor stays above them. */
+	readonly covered?: () => number;
 }
 
 export interface MarkdownEditor {
@@ -89,7 +91,8 @@ export interface MarkdownEditor {
 	 * person isn't in the editor: the key is the host's then.
 	 */
 	link(): boolean;
-	focus(): void;
+	/** Gives it the focus, with the cursor at `at` when given. */
+	focus(at?: number): void;
 	destroy(): void;
 }
 
@@ -281,6 +284,7 @@ export function mountMarkdownEditor(
 				drawnSelection,
 				tooltips({ tooltipSpace: insideWindow }),
 				EditorView.lineWrapping,
+				EditorView.scrollMargins.of(() => ({ bottom: options.covered?.() ?? 0 })),
 				EditorView.editorAttributes.of({ class: "lv" }),
 				EditorView.contentAttributes.of({
 					"aria-label": options.label,
@@ -317,7 +321,11 @@ export function mountMarkdownEditor(
 			openFind(view);
 		},
 		link: () => view.state.field(place) !== "none" && openLink(view),
-		focus() {
+		focus(at) {
+			if (at !== undefined) {
+				const anchor = Math.min(at, view.state.doc.length);
+				view.dispatch({ selection: { anchor }, scrollIntoView: true });
+			}
 			view.focus();
 		},
 		destroy() {

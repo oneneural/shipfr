@@ -36,14 +36,13 @@ type Keys = readonly string[];
 export type Shortcut = readonly Keys[];
 
 /** The reference's groups of shortcuts, in its order. */
-export type ShortcutGroup = "general" | "go" | "issue" | "list" | "document";
+export type ShortcutGroup = "general" | "go" | "issue" | "list";
 
 export const SHORTCUT_GROUP_LABEL: Readonly<Record<ShortcutGroup, string>> = {
 	general: "General",
 	go: "Go to",
 	issue: "Issue",
 	list: "List and board",
-	document: "Document",
 };
 
 /**
@@ -82,6 +81,13 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
 		group: "general",
 		keys: [[["Mod", "Shift", "P"]]],
 		anywhere: true,
+	},
+	// One key for the text of the page: an open issue's description (SHIP-427), or the document (SHIP-305.5).
+	{
+		id: "text.edit",
+		title: "Edit the issue's description, or the document",
+		group: "general",
+		keys: [[["E"]]],
 	},
 	{ id: "back", title: "Back to the previous selection", group: "general", keys: [[["B"]]] },
 	// [ as in Linear; the sidebar is on the left (SHIP-299.6).
@@ -190,8 +196,6 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
 		repeats: true,
 	},
 	{ id: "select.all", title: "Select every issue in view", group: "list", keys: [[["Mod", "A"]]] },
-	// Saving (⌘S) and leaving (Escape) belong to the editor itself (SHIP-305.5): it has focus while they matter.
-	{ id: "doc.edit", title: "Edit the document's source", group: "document", keys: [[["E"]]] },
 	{
 		id: "order.up",
 		title: "Move up in its group",

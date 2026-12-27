@@ -960,8 +960,9 @@ export function CommandPalette({
 							<span className="ml-auto flex min-w-0 items-center gap-1.5">
 								<ShortcutKeys shortcut={PALETTE_SHORTCUT} />
 								<span className="truncate">
-									{/* While a document is edited, the key has a second meaning there. */}
-									{open && document.querySelector("[data-doc-editor]") !== null
+									{/* While a text is edited, the key has a second meaning there. */}
+									{open &&
+									document.querySelector("[data-doc-editor], [data-description-editor]") !== null
 										? "Toggle, or a link on selected text"
 										: "Toggle"}
 								</span>

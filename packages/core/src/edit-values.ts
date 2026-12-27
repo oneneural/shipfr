@@ -16,6 +16,7 @@ import {
 } from "@shipfr/contracts";
 import { type CriteriaAsk, parseCriteriaAsk } from "./criteria.ts";
 import { type CycleAsk, parseCycleAsk } from "./cycles.ts";
+import { parseDescription } from "./description.ts";
 import { parseEpicRef } from "./epics.ts";
 import { type IssueRef, parseIssueRef } from "./issues.ts";
 import { type MilestoneRef, parseMilestoneRef } from "./milestones.ts";
@@ -76,6 +77,8 @@ export interface AskedValues {
 	readonly taskItem?: TaskItemAsk;
 	/** A section write (ADR 0017), planned against the body under the lock. Never with `body`, `criteria` or `taskItem`. */
 	readonly section?: SectionAsk;
+	/** A new description (SHIP-427), planned against the body under the lock. Never with another edit of the body. */
+	readonly description?: string;
 	/**
 	 * The new parent (ADR 0017), as a reference resolved under the lock, where a cycle is checked and its UID set as
 	 * `parent_uid`; null clears it.
@@ -234,6 +237,22 @@ export function parseAskedValues(
 			},
 		);
 	}
+	const description =
+		input.description === undefined ? undefined : parseDescription(input.description);
+	if (description !== undefined && !description.ok) return description;
+	if (
+		description !== undefined &&
+		(body !== undefined ||
+			criteria !== undefined ||
+			taskItem !== undefined ||
+			section !== undefined)
+	) {
+		return failure(
+			"invalid_input",
+			"Set the description on its own, not with another change to the body in the same edit.",
+			{ details: { field: "description" } },
+		);
+	}
 
 	const none =
 		text.size === 0 &&
@@ -249,6 +268,7 @@ export function parseAskedValues(
 		taskItem === undefined &&
 		parent === undefined &&
 		section === undefined &&
+		description === undefined &&
 		milestone === undefined &&
 		epic === undefined &&
 		cycle === undefined &&
@@ -272,6 +292,7 @@ export function parseAskedValues(
 		...(criteria === undefined ? {} : { criteria: criteria.value }),
 		...(taskItem === undefined ? {} : { taskItem: taskItem.value }),
 		...(section === undefined ? {} : { section: section.value }),
+		...(description === undefined ? {} : { description: description.value }),
 		...(parent === undefined ? {} : { parent: parent.value }),
 		...(milestone === undefined ? {} : { milestone: milestone.value }),
 		...(epic === undefined ? {} : { epic: epic.value }),

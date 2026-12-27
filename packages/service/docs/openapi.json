@@ -5,7 +5,7 @@
         "description": "The API version that made the answer, on every answer under /v1/.",
         "schema": {
           "examples": [
-            "1.4"
+            "1.5"
           ],
           "type": "string"
         }
@@ -19,7 +19,7 @@
         "required": false,
         "schema": {
           "examples": [
-            "1.4"
+            "1.5"
           ],
           "type": "string"
         }
@@ -559,7 +559,7 @@
       "name": "AGPL-3.0-or-later"
     },
     "title": "ShipFR local HTTP API",
-    "version": "1.4"
+    "version": "1.5"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -4913,6 +4913,9 @@
                       "null"
                     ]
                   },
+                  "description": {
+                    "type": "string"
+                  },
                   "documents": {
                     "anyOf": [
                       {
@@ -5260,6 +5263,15 @@
               ],
               "when": {
                 "body": true
+              }
+            },
+            {
+              "class": "revision_required",
+              "fields": [
+                "expected_revision"
+              ],
+              "when": {
+                "description": true
               }
             },
             {

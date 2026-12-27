@@ -147,10 +147,10 @@ describe.skipIf(browser === null)("unsaved text and the service that goes away (
 			const again = shipfr(["service", "start", "--port", String(port), "--json"], at.m.home, at.m);
 			track(data<ServiceStart>(again).status.pid as number, at.m);
 			await shows(doc, `${noticeKind} === "none"`);
-			await doc.waitForSelector("[data-doc-changed-on-disk]");
+			await doc.waitForSelector("[data-text-changed-on-disk]");
 			await doc.focus("[data-doc-editor]");
 			await doc.keyboard.press("ControlOrMeta+s");
-			await doc.waitForSelector("[data-doc-compare]");
+			await doc.waitForSelector("[data-text-compare]");
 			expect(readFileSync(at.guide, "utf8")).toBe(theirs);
 			expect(await js(doc, editorText)).toBe(`${GUIDE}${TYPED.doc}`);
 		},

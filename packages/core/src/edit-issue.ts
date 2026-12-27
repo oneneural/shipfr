@@ -46,6 +46,7 @@ import {
 } from "./cross-projects.ts";
 import { loadCycles, localToday, resolveCycleAsk } from "./cycles.ts";
 import { blockerOf, nextBlockedBy, splitLinks, unreadWarning } from "./dependencies.ts";
+import { DESCRIPTION_REPLACES, planDescription } from "./description.ts";
 import { findDocument, refusedDocument } from "./docs.ts";
 import {
 	type AskedValues,
@@ -280,13 +281,15 @@ async function editOne(
 	if (!ref.ok) return ref;
 	const expected = parseExpectedRevision(input.expected_revision);
 	if (!expected.ok) return expected;
-	// A whole body, or a section's whole text, replaces what the caller must have read (ADR 0035).
+	// A whole body, a description or a section's whole text replaces what the caller must have read (ADR 0035).
 	const replaces =
 		input.body !== undefined
 			? WHOLE_BODY
-			: asked.value.section?.mode === "set"
-				? "Setting a section replaces its text, which you must have read"
-				: null;
+			: input.description !== undefined
+				? DESCRIPTION_REPLACES
+				: asked.value.section?.mode === "set"
+					? "Setting a section replaces its text, which you must have read"
+					: null;
 	if (replaces !== null) {
 		const refused = revisionRequired<IssueEdit>(
 			input.expected_revision,
@@ -328,11 +331,15 @@ async function editOne(
 		idempotency_key: _key,
 		check: _check,
 		dry_run: _dryRun,
+		via: _via,
 		...submitted
 	} = input;
 	// Who the change event names: the holder (with its profile and session), else the caller's actor (a signed-in
 	// browser's local user).
-	const by = attributionOf(holder, actor);
+	const by = {
+		...attributionOf(holder, actor),
+		...(input.via === undefined ? {} : { via: input.via }),
+	};
 	// Who an appended section entry names (ADR 0017): the session's agent profile, else the actor.
 	const author = holder?.agent ?? holder?.actor ?? actor;
 	if (asked.value.section?.mode === "append" && author === null) {
@@ -445,7 +452,17 @@ async function editOne(
 				// task item's box under Acceptance criteria or Definition of Done: the one rule for every box.
 				const guarded = [...fenced];
 				if (values.text.has("status") && !guarded.includes("status")) guarded.push("status");
-				const newBody = asked.value.body ?? taskBody;
+				// A new description too, planned like the task item: a refusal waits for the revision check.
+				const description =
+					values.description === undefined
+						? undefined
+						: planDescription(detail.body ?? "", values.description, {
+								shown,
+								file: detail.file,
+								bodyLine: found.value.bodyLine ?? 1,
+							});
+				const describedBody = description?.ok ? description.value.body : undefined;
+				const newBody = asked.value.body ?? taskBody ?? describedBody;
 				if (newBody !== undefined && detail.body !== null) {
 					const flipped = flipsABox(readCriteria(detail.body), readCriteria(newBody));
 					for (const section of flipped) if (!guarded.includes(section)) guarded.push(section);
@@ -517,6 +534,7 @@ async function editOne(
 					return stale(shown, detail.file, expected.value, revision);
 				}
 				if (taskItem !== undefined && !taskItem.ok) return taskItem;
+				if (description !== undefined && !description.ok) return description;
 				let documents: readonly string[] | undefined;
 				if (values.documents !== undefined) {
 					const next = await nextDocuments(
@@ -705,6 +723,10 @@ async function editOne(
 					lines = planned.value.lines;
 					criteriaBody = planned.value.body;
 					sectionEdit = planned.value.edit;
+				}
+				if (description !== undefined && description.value.lines.length > 0) {
+					lines = description.value.lines;
+					criteriaBody = description.value.body;
 				}
 				const changes = changesOf(
 					values,

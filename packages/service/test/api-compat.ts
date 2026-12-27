@@ -58,7 +58,7 @@ function operation(where: string, old: Node, cur: Node, found: string[]): void {
 	for (const scheme of schemes(old.security)) {
 		if (!kept.includes(scheme)) found.push(`${where}: no longer open to ${scheme}`);
 	}
-	guard(where, old["x-shipfr-guard"], cur["x-shipfr-guard"], found);
+	guard(where, old["x-shipfr-guard"], cur["x-shipfr-guard"], bodySchema(oldBody), found);
 }
 
 /** A read stays a read for the read token, and a read that writes with a key keeps that key. */
@@ -120,9 +120,16 @@ function applying(guard: Node | undefined, when: string | undefined): Node {
  * idempotency key), a mode or the whole guard gone. Each mode either reference names, and a call in none of them, is
  * compared on its own: what it meets now against what it met. Any other change is a break: another class (`state` to
  * `claim`, `revision_optional` to `revision_required`, none to any), a field it read renamed or gone, or a new field a
- * required revision reads.
+ * required revision reads. A mode of an input key the release refused (`oldBody` is closed and hasn't it) is new: no
+ * call it answered is in that mode.
  */
-function guard(where: string, oldValue: unknown, newValue: unknown, found: string[]): void {
+function guard(
+	where: string,
+	oldValue: unknown,
+	newValue: unknown,
+	oldBody: Node | undefined,
+	found: string[],
+): void {
 	if (newValue === undefined) return;
 	const old = oldValue === undefined ? undefined : object(oldValue);
 	const cur = object(newValue);
@@ -136,8 +143,16 @@ function guard(where: string, oldValue: unknown, newValue: unknown, found: strin
 	// A call in none of the named modes meets the guard that holds always, if any.
 	guardPart(`${at} otherwise`, applying(old, undefined), applying(cur, undefined), found);
 	for (const when of [...whens].sort()) {
+		if (oldBody !== undefined && Object.keys(JSON.parse(when)).some((key) => refused(oldBody, key)))
+			continue;
 		guardPart(`${at} when ${when}`, applying(old, when), applying(cur, when), found);
 	}
+}
+
+/** Whether a released body refused this top-level key: it is closed to other keys, and doesn't name it. */
+function refused(body: Node, key: string): boolean {
+	const [name = ""] = key.split(".");
+	return body.additionalProperties === false && !Object.hasOwn(object(body.properties), name);
 }
 
 /** What one call meets against what it met: the class, and the fields it reads. */

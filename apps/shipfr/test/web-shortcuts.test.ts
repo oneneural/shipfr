@@ -15,7 +15,15 @@ import { browser, js, PANE_COOKIE, shows } from "./web-harness.ts";
 
 /** Every entry of the map (apps/web `SHORTCUTS`), by group, in the reference's order. */
 const MAP: Readonly<Record<string, readonly string[]>> = {
-	general: ["palette", "reference", "go.search", "go.project", "back", "sidebar.toggle"],
+	general: [
+		"palette",
+		"reference",
+		"go.search",
+		"go.project",
+		"text.edit",
+		"back",
+		"sidebar.toggle",
+	],
 	go: [
 		"go.home",
 		"go.my-work",
@@ -66,7 +74,6 @@ const MAP: Readonly<Record<string, readonly string[]>> = {
 		"move.undo",
 		"move.redo",
 	],
-	document: ["doc.edit"],
 	// The document editor's own keys (SHIP-224.2), loaded as the reference opens.
 	editor: [
 		"bold",

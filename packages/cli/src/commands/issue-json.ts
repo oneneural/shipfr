@@ -39,6 +39,8 @@ export type EditJson = Omit<
 	| "dry_run"
 	| "section"
 	| "task_item"
+	| "description"
+	| "via"
 	| "allow_secret"
 >;
 

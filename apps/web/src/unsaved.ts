@@ -64,6 +64,11 @@ export function useAnyUnsaved(): boolean {
 	return useSyncExternalStore(subscribe, () => held.length > 0);
 }
 
+/** Whether anything unsaved goes with the view it is typed in: a draft kept for the page's life doesn't. */
+export function useAnyUnsavedHere(): boolean {
+	return useSyncExternalStore(subscribe, () => held.some((each) => each.staysAt === undefined));
+}
+
 /**
  * Holds a form's text while it is typed and not saved; null while there is none. It is let go as the form closes.
  *
