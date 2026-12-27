@@ -4,8 +4,8 @@ import { useLocation } from "@tanstack/react-router";
 import { AlertTriangle, Bot } from "lucide-react";
 import { memo, type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
 import { commentsQuery } from "../api.ts";
+import { commentKey, useCommentDraft } from "../comment-draft.ts";
 import {
-	addCommentCommand,
 	commentAnchor,
 	commentAuthor,
 	commentByAgent,
@@ -16,31 +16,43 @@ import {
 } from "../comments.ts";
 import { useIssueRefs } from "../issue-refs.ts";
 import { fullTime, shortTime } from "../issues.ts";
+import { CommentField } from "./comment-field.tsx";
 import { Markdown } from "./markdown.tsx";
 import { Problems } from "./problems.tsx";
 import { Button } from "./ui/button.tsx";
 
 /**
- * An issue's comments (ADR 0021, SHIP-300.5), read-only, under its body on the page and in the pane: oldest first, each
- * with its author, how it came and when, and its Markdown rendered as the body is, safely. They follow the files live
- * through the issue's read. The latest `COMMENTS_SHOWN` come with it; the earlier ones are read when asked for.
+ * An issue's comments (ADR 0021, SHIP-300.5) under its body on the page and in the pane: oldest first, each with its
+ * author, how it came and when, and its Markdown rendered as the body is, safely, then the field that adds one
+ * (SHIP-428). They follow the files live through the issue's read. The latest `COMMENTS_SHOWN` come with it; the
+ * earlier ones are read when asked for.
  */
 export function IssueComments({
 	projectUid,
 	issueRef,
-	issueId,
+	issueUid,
+	name,
 	comments,
 	unreadable,
+	writable,
+	removed,
 }: {
 	projectUid: string;
 	/** The issue as the URL names it: the key its read is cached under. */
 	issueRef: string;
-	/** Its readable ID, for the command that adds a comment. */
-	issueId: string | null;
+	/** Its UID, which a comment names; null when its file has none. */
+	issueUid: string | null;
+	/** What it goes by: its ID, else its UID. */
+	name: string;
 	comments: Comments;
 	/** Why `.shipfr/comments/` can't be read, when it can't. */
 	unreadable: string | undefined;
+	/** Whether the page may write in the project now. */
+	writable: boolean;
+	/** The issue is gone from the project. */
+	removed: boolean;
 }): ReactElement {
+	const typed = useCommentDraft(issueUid === null ? null : commentKey(projectUid, issueUid));
 	const [wantsEarlier, setWantsEarlier] = useState(false);
 	const earlier = useQuery({ ...commentsQuery(projectUid, issueRef), enabled: wantsEarlier });
 	const all = wantsEarlier ? earlier.data : undefined;
@@ -100,11 +112,16 @@ export function IssueComments({
 					</ol>
 				</>
 			)}
-			{issueId === null || unreadable !== undefined ? null : (
-				<p data-comments-add="" className="py-2 text-muted-foreground text-sm">
-					Add a comment with{" "}
-					<code className="break-words font-mono text-[13px]">{addCommentCommand(issueId)}</code>
-				</p>
+			{/* What is typed stays, also where nothing can be written any more: sending then says why. */}
+			{issueUid === null ||
+			((!writable || unreadable !== undefined) && typed.text.trim() === "") ? null : (
+				<CommentField
+					projectUid={projectUid}
+					issueRef={issueRef}
+					issueUid={issueUid}
+					name={name}
+					removed={removed}
+				/>
 			)}
 		</section>
 	);

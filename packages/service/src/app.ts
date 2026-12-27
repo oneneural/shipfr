@@ -540,13 +540,31 @@ export function createServiceApp(options: ServiceAppOptions): Hono {
 					),
 				);
 			}
-			// Only a page is `web` (ADR 0029): a token call that claims it, to pass for a person's answer, is refused.
-			if (REQUEST_WRITES.has(method) && vias.get(c) !== "browser" && viaOf(body) === "web") {
+			// A page's comment is the local user's (SHIP-428): it names no author, its own included, so none it sends could
+			// pass for one the service chose.
+			if (method === "addComment" && vias.get(c) === "browser" && namesAuthor(body)) {
 				return answer(
 					c,
 					fail(
 						"invalid_input",
-						"Only the web page answers as `web`; a program names its own surface (`cli`, `terminal`, `mcp <client>`). Nothing was written.",
+						"A page's comment is written as the user ShipFR runs as, so a page can't name its author. Nothing was written.",
+						{ field: "author" },
+						"Leave `author` out.",
+					),
+				);
+			}
+			// Only a page is `web` (ADR 0029): a token call that claims it, to pass for a person's answer or comment, is
+			// refused.
+			if (
+				(REQUEST_WRITES.has(method) || method === "addComment") &&
+				vias.get(c) !== "browser" &&
+				viaOf(body) === "web"
+			) {
+				return answer(
+					c,
+					fail(
+						"invalid_input",
+						"Only the web page writes as `web`; a program names its own surface (`cli`, `terminal`, `mcp <client>`). Nothing was written.",
 						{ field: "author.via" },
 					),
 				);
@@ -990,6 +1008,7 @@ const NEEDS_USER: Partial<Record<Method, { readonly who: string; readonly comman
 	reviewPlan: { who: "who reviewed the plan", command: "shipfr issue approve" },
 	addEvidence: { who: "who observed it", command: "shipfr issue evidence" },
 	addGitLink: { who: "who linked Git", command: "shipfr issue link" },
+	addComment: { who: "who wrote the comment", command: "shipfr issue comment" },
 	answerRequest: { who: "who answered", command: "shipfr request answer" },
 	withdrawRequest: { who: "who withdrew it", command: "shipfr request withdraw" },
 	createEpic: { who: "who created the epic", command: "shipfr epic create" },
@@ -1046,6 +1065,11 @@ function asElicited(input: unknown, user: string | undefined): unknown {
 	if (typeof input !== "object" || input === null) return input;
 	const { author, ...rest } = input as { readonly author: { actor: string; via: string } };
 	return { ...rest, author: { actor: user ?? author.actor, via: author.via } };
+}
+
+/** Whether a request body has an `author`, whatever it holds. */
+function namesAuthor(input: unknown): boolean {
+	return typeof input === "object" && input !== null && Object.hasOwn(input, "author");
 }
 
 function viaOf(input: unknown): string | null {
@@ -1136,8 +1160,9 @@ function asBrowser(
 		} = input as { readonly author?: unknown; readonly runner?: unknown };
 		return user === undefined ? rest : { ...rest, author: { actor: user, via: "web" } };
 	}
-	if (method === "addEvidence") {
-		// A page's evidence is the local user's observation, from the web (ADR 0026): never a name the page sent.
+	if (method === "addEvidence" || method === "addComment") {
+		// A page's evidence is the local user's observation, from the web (ADR 0026), and so is its comment (SHIP-428):
+		// never a name the page sent.
 		const { author: _author, ...rest } = input as { readonly author?: unknown };
 		return user === undefined ? rest : { ...rest, author: { actor: user, via: "web" } };
 	}

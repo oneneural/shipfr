@@ -22,6 +22,7 @@ import {
 } from "../saves.ts";
 import { indexLabel } from "../search.ts";
 import { type Connection, projectRef } from "../state.ts";
+import { useAnyUnsaved } from "../unsaved.ts";
 import { CodedText } from "./hint.tsx";
 import { Popover, PopoverContent, PopoverTitle, PopoverTrigger } from "./ui/popover.tsx";
 
@@ -160,13 +161,13 @@ function IndexState(): ReactElement {
 
 /**
  * Whether the browser's writes saved (`saves.ts`): Saving… until ShipFR answers, then Saved with a check that rests as
- * All saved; Not saved with the reason when one fails; and, while the page isn't connected, how many changes wait. A
+ * All saved, or as Unsaved text while the page holds one that isn't; Not saved with the reason when one fails; and, while the page isn't connected, how many changes wait. A
  * screen reader hears each change once, politely.
  */
 function SaveState({ connection }: { connection: Connection }): ReactElement {
 	const saves = useSaves();
 	const now = useSavedClock(saves.savedAt);
-	const shown = saveShown(saves, connection, now);
+	const shown = saveShown(saves, connection, now, useAnyUnsaved());
 	const failed = shown.kind === "failed" || shown.kind === "lost";
 	return (
 		<span className="flex min-w-0 items-center gap-1.5">

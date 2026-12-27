@@ -17,7 +17,7 @@ import {
 } from "./web-harness.ts";
 
 // SHIP-300.5: an issue's comments (ADR 0021) in a real browser (web-harness.ts), against the built binary and web
-// build: read-only, in order with author, via and time, the Markdown rendered as the body is, safely; following
+// build: in order with author, via and time, the Markdown rendered as the body is, safely; following
 // comments added from the CLI and MCP (`comment.added`) and comment files edited or removed by hand (the service
 // watches `.shipfr/comments/` and says `comment.changed`). Its live tests wait for file events, so the file runs after
 // the rest of the suite, one file at a time (vitest.config.ts, project shipfr-watch). A ShipFR write is the 2 s budget;
@@ -178,16 +178,14 @@ describe.skipIf(browser === null)("an issue's comments in the browser (SHIP-300.
 		expect(await js<boolean>(page, "window.__sameDocument === true")).toBe(true);
 	});
 
-	it("says only how to add one when there are none, in the pane, and shows one from MCP live", async () => {
+	it("shows only the field when there are none, in the pane, and shows one from MCP live", async () => {
 		const m = machine();
 		const atlas = m.project("atlas");
 		expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
 		const page = await opened(m, atlas, true);
 		await page.click('[data-issue="ATL-42"]');
-		await shows(page, `document.querySelector("[data-open-issue] [data-comments-add]")`);
-		expect(
-			await js<string>(page, `document.querySelector("[data-comments-add]").textContent`),
-		).toBe('Add a comment with shipfr issue comment ATL-42 "…"');
+		await shows(page, `document.querySelector("[data-open-issue] [data-comment-field]")`);
+		expect(await js(page, `document.querySelector("[data-comments-count]") === null`)).toBe(true);
 		await page.evaluate("window.__sameDocument = true");
 
 		await mcpCall(m, atlas, "issue_comment", { ref: "ATL-42", body: "From an agent." });

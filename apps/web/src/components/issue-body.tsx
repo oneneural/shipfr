@@ -165,7 +165,8 @@ export function IssueBody({
 	const listed = useQuery(projectsQuery).data?.projects.find((each) => each.uid === projectUid);
 	// A review is a write (ADR 0026): an archived project's issues are read, never written (ADR 0013).
 	const writable = (listed === undefined || !isArchived(listed)) && full !== null && full.valid;
-	// A request's answer or withdrawal also needs a project ShipFR writes (as the inbox): not a read-only one.
+	// A request's answer or withdrawal, and a comment, also need a project ShipFR writes (as the inbox): not a read-only
+	// one.
 	const requestsWritable = writable && listed?.state === "ok";
 	const states = useStates();
 	const gate: IssueGate | null =
@@ -322,9 +323,12 @@ export function IssueBody({
 						<IssueComments
 							projectUid={projectUid}
 							issueRef={issueRef}
-							issueId={read.issue.id}
+							issueUid={read.issue.uid}
+							name={read.issue.id ?? read.issue.uid ?? "this issue"}
 							comments={read.comments}
 							unreadable={read.commentsUnreadable}
+							writable={requestsWritable}
+							removed={removed}
 						/>
 					)}
 				</>

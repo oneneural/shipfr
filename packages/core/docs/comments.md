@@ -15,7 +15,7 @@ How core writes, orders and reads comments ([ADR 0021](../../../docs/adr/0021-co
 
 `addComment` checks before it locks: the reference, the text and the author.
 The text's line endings become LF, blank lines at both ends are trimmed and one final newline is added; empty text or text over `COMMENT_BODY_MAX` (64 KiB) is `invalid_input` with `field: "body"`.
-`author.actor` and `author.via` are single lines; `agent` is a profile name and `session` a UID when given.
+`author.actor` and `author.via` are single lines; `agent` is a profile name and `session` a UID when given. A call without an author is refused: the service gives a page's comment its own user and `web` before core sees it.
 The idempotency key covers the reference and the text, not the author, so a resend from a new MCP session matches.
 
 Then, under the project lock, inside `journaledWrite` (operation `comment.add`, expected revision none):
@@ -24,7 +24,7 @@ Then, under the project lock, inside `journaledWrite` (operation `comment.add`, 
 2. The folder is listed. The number is one more than the highest among the issue's names and the `id`s in those files (`nextCommentId`), so a renamed file still holds its number.
 3. The file is created with the fields in order (`schema_version`, `uid`, `id`, `project_uid`, `issue_uid`, `actor`, `agent`, `via`, `session`, `created_at`) and the text as the body. `created_at` is the clock's time in whole seconds, taken under the lock.
 4. If the name exists (another writer without this lock, or a hand copy), the attempt's journal entry is discarded and the next number is tried, three times in all, then `conflict.issue_exists`.
-5. `comment.added` is published after the file is in place, with the author's `actor`, `agent` and `session`.
+5. `comment.added` is published after the file is in place, with the author's `actor`, `agent` and `session`, and `via` when it is `web`, for the activity log.
 
 No claim is checked and the issue file is never written, so a comment can't make an edit stale and can't be refused for one.
 The journal settles a stopped comment write as it settles an issue create: a file that landed is rolled forward and its key gets the planned answer; one that didn't is rolled back and its key freed.

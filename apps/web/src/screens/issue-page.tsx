@@ -2,6 +2,7 @@ import type { IssueSummary } from "@shipfr/contracts";
 import { Link } from "@tanstack/react-router";
 import { ArrowLeft } from "lucide-react";
 import { type ReactElement, useEffect, useRef, useState } from "react";
+import { useCommentKept } from "../components/comment-field.tsx";
 import { EditDescriptionButton, useDescriptionEditing } from "../components/description-editor.tsx";
 import { EditableTitle } from "../components/edit-fields.tsx";
 import { IssueBody } from "../components/issue-body.tsx";
@@ -71,7 +72,9 @@ export function IssuePage({
 		gone || error !== null ? null : shown,
 		editing !== null,
 	);
-	const drawn = description.kept ?? (gone || error !== null ? null : shown);
+	const read = gone || error !== null ? null : shown;
+	const typed = useCommentKept(projectUid, read);
+	const drawn = description.kept ?? read ?? typed;
 	// A sub-issue's breadcrumb goes through its parent, as in Linear.
 	const parent = shown?.kind === "full" ? shown.parent : null;
 

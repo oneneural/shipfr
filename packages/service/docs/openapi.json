@@ -897,8 +897,7 @@
                 "required": [
                   "scope",
                   "ref",
-                  "body",
-                  "author"
+                  "body"
                 ],
                 "type": "object"
               }
@@ -963,13 +962,17 @@
         "security": [
           {
             "token": []
+          },
+          {
+            "browser": []
           }
         ],
         "x-shipfr-access": {
           "class": "write"
         },
         "x-shipfr-browser": {
-          "page": false
+          "local_only": false,
+          "page": true
         },
         "x-shipfr-guard": {
           "class": "create",

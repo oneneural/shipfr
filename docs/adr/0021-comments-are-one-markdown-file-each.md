@@ -1,6 +1,6 @@
 # ADR 0021: Comments are one Markdown file each
 
-- **Status:** Accepted, 2026-12-25. Proposed 2026-12-05 (answers 1-A, 2-a, 3-b), within the direction that comments are Markdown files (decision-48, item 5)
+- **Status:** Accepted, 2026-12-25. Proposed 2026-12-05 (answers 1-A, 2-a, 3-b), within the direction that comments are Markdown files (decision-48, item 5). Amended 2026-12-27 by SHIP-428 ([comments written in the web app](#2026-12-27-comments-written-in-the-web-app-ship-428)).
 - **Date:** 2026-12-05
 - **Task:** SHIP-300.4, in M3 (SHIP-300); the comment part of SHIP-75
 - **Deciders:** the maintainers
@@ -143,3 +143,13 @@ The view this record moved out of SHIP-300.4 (3-b), as built:
 ## 2026-12-05: imported comments, as built (SHIP-293.6)
 
 The bundle importer now writes the format in "Importing and exporting comments" above. `via` is `import bundle` (the config's `source`), a missing `created_at` is the import's start time, and an author is mapped as an assignee is (the source's name when there is none). `comments: write` is the default and `wait` is refused. Imported comments sort by their `created_at`, then their number, which agree because the import numbers them in time order. The details are in [ADR 0019](0019-importing-from-any-source.md#2026-12-05-as-built-ship-2936).
+
+## 2026-12-27: comments written in the web app (SHIP-428)
+
+The web app adds comments now. The file format, the numbering and the order are as above: `via` is a line of text, and a page's comment has `web` there.
+
+- **The browser may call `addComment`** ([ADR 0020](0020-browser-writes.md#2026-12-27-a-person-comments-from-the-browser-ship-428)): the service writes its own user as the author, with no agent and no session, and refuses a page that names one. This replaces "both need the token" under Surfaces and "read-only" in the browser's view above.
+- **A field ends the comments,** on the page and in the pane, in place of the command. It is not there where nothing can be written: an archived or read-only project, an issue whose file isn't valid.
+- **What is typed is kept** in the page's memory, by issue, until it is sent or emptied. A description asks before it is left, because it depends on the text it was opened on. A comment depends on nothing, so going to another issue asks nothing and closing the tab does.
+- **`comment.added` carries `via` for a page's comment,** so Activity says "via web" as it does of an edit ([ADR 0024](0024-activity-is-a-machine-local-log.md#2026-12-27-where-an-edit-was-made-and-schema-7-ship-427)). It says nothing of the CLI and MCP, as before.
+- **Still not there:** replying to a comment, changing or removing one, and images in one.

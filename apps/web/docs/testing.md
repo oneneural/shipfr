@@ -12,6 +12,7 @@ pnpm --filter @shipfr/web typecheck   # the app with its own tsconfig.json
 The `web` project covers the pure parts:
 
 - `src/state.ts`, `src/issues.ts`, `src/edits.ts`, `src/criteria.ts`, `src/checklist.ts`, `src/issue-view.ts`, `src/search.ts`, `src/comments.ts`, `src/docs.ts`, `src/milestones.ts`, `src/issue-refs.ts`, `src/theme.ts`, `src/sidebar-state.ts`, `src/hints.ts` and `src/places.ts`;
+- a comment being written and sent, `src/comment-draft.ts`: one landing for a lost answer, two for one said twice;
 - `src/palette.ts`, with the command registry `src/commands.ts`;
 - Home and My work's rules, `src/home.ts`, the inbox's, `src/inbox.ts`, and the names you go by, `src/me.ts`;
 - a refusal's next step: its code spans and commands to copy (`src/next-step.ts`), and `Hint` rendered with no backtick (`next-step.test.ts`);
@@ -58,6 +59,7 @@ They cover:
 - search, with its keys and the index's state, and with axe in light and dark;
 - docs: the tree and its keys, a document and its links, a hostile document and paths outside a mount; `web-doc-live` follows a document's file on disk; `web-doc-edit` edits a document's source and `web-doc-edit-live` edits one that changes on disk; `web-editor-keys` types in the Markdown editor with real keys, `web-editor-format` formats in it (the shortcuts, the toolbar, the menu of blocks, a link's field, diagrams, with axe in light and dark), `web-editor-suggest` and `web-editor-suggest-lists` name issues and documents in it, and `web-editor-bytes` compares what it saves on disk;
 - where projects live, bindings, sub-issues, milestones, decisions and record IDs (`web-move`); `web-milestone-live` follows a milestone's file on disk;
+- a comment written: by its key and its button, before the editor loads, with an input method, a paste, what is refused, each issue's draft (`web-comment`); and what changes meanwhile: somebody else's comment, a lost answer, a stopped service, an issue archived, removed or renamed (`web-comment-changes`);
 - an issue in parts: the question first and its number keys, the description in one place from its first frame however late the question is read, the records and the links into them, an issue with nothing, an agent writing meanwhile (`web-issue-parts`); its properties while they are read, Add property, keys typed as a picker opens or closes, and the narrow page (`web-issue-properties`); next and previous over every kind of list (`web-issue-walk`); every action by keyboard alone (`web-issue-keyboard`); forms whose subject changes under them (`web-held-forms`). Their full issue comes from `issue-harness.ts`;
 - an issue's comments in order, safely, on the page and in the pane, none, an unreadable one, the earlier ones, a comment found by search, and comments from the CLI, MCP and the files followed live (`web-issue-comments`);
 - accessibility: axe over every main screen in both themes, the core actions by keyboard with the focus ring, reduced motion, names, focus return and live announcements (`web-accessibility`).

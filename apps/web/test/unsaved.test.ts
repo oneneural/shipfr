@@ -56,6 +56,8 @@ const HELD: ReadonlyMap<string, number> = new Map([
 	["components/attempt-controls.tsx", 1],
 	// The title, and the pickers' search, which holds nothing to save.
 	["components/edit-fields.tsx", 2],
+	// The draft is comment-draft.ts's, which holds it.
+	["components/comment-field.tsx", 1],
 	["components/issue-evidence.tsx", 2],
 	["components/issue-git-links.tsx", 3],
 	["components/issue-link-edit.tsx", 1],
@@ -89,7 +91,7 @@ test("every text field holds its text as unsaved, or says why not", () => {
 		const source = readFileSync(join(SRC, file), "utf8");
 		const fields = textFields(source);
 		if (fields === 0 || NOT_HELD.has(file)) continue;
-		const holds = /\b(?:useUnsaved|holdUnsaved)\(/.test(source);
+		const holds = /\b(?:useUnsaved|holdUnsaved|holdComment)\(/.test(source);
 		if (holds && HELD.get(file) === fields) continue;
 		problems.push(
 			`src/${file} has ${fields} text ${fields === 1 ? "field" : "fields"}, ${HELD.get(file) ?? 0} counted here. ` +

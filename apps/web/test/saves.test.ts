@@ -77,6 +77,10 @@ describe("saveShown", () => {
 			kind: "idle",
 		});
 		expect(saveShown(NO_SAVES, "live", 0)).toStrictEqual({ kind: "idle" });
+		// Never "All saved" over a text that isn't (SHIP-428); a write's own state still comes first.
+		expect(saveShown(saves({ savedAt: 1000 }), "live", 1000 + SAVED_MS, true).kind).toBe("unsaved");
+		expect(saveLabel({ kind: "unsaved" })).toBe("Unsaved text");
+		expect(saveShown(saves({ pending: 1 }), "live", 0, true).kind).toBe("saving");
 	});
 
 	it("shows a failure, or a lost answer, until the next write starts", () => {

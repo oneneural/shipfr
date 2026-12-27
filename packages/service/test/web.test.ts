@@ -302,6 +302,8 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"cancelExecution",
 			"retryExecution",
 			"ackControl",
+			// ADR 0021: a comment, as the local user (SHIP-428).
+			"addComment",
 			// ADR 0034: from this machine's loopback, as the local user.
 			"addProject",
 			"mountDocs",
@@ -573,6 +575,8 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 			"addEvidence",
 			"listGitLinks",
 			"addGitLink",
+			// A person comments on an issue, as the local user (SHIP-428).
+			"addComment",
 			"showRequest",
 			"listRequests",
 			"answerRequest",
@@ -634,8 +638,6 @@ describe("a browser's calls, with no token and no cookie (ADR 0023)", () => {
 				"releaseClaim",
 				"revokeClaim",
 				"renewClaim",
-				// The browser reads comments but never writes one (ADR 0021, SHIP-300.5).
-				"addComment",
 				// It reads ready work and executions for Home (SHIP-299.4), but never takes or works one.
 				"nextIssue",
 				"startExecution",
@@ -1239,6 +1241,94 @@ describe("a review of the plan through the service (ADR 0026)", () => {
 		expect(await response.json()).toMatchObject({
 			error: { code: "invalid_input", hint: expect.stringContaining("shipfr issue approve") },
 		});
+		expect(context.calls).toStrictEqual([]);
+	});
+});
+
+describe("a comment through the service (ADR 0021, SHIP-428)", () => {
+	const comment = {
+		scope: { cwd: "/", project: "ATL" },
+		ref: "ATL-1",
+		body: "Works on my phone.",
+		idempotency_key: "web-1",
+	};
+	const post = (
+		context: ReturnType<typeof setup>,
+		body: unknown,
+		headers: Record<string, string>,
+	) =>
+		context.request(API_ROUTES.addComment, {
+			method: "POST",
+			headers: { "content-type": "application/json", ...headers },
+			body: JSON.stringify(body),
+		});
+	const page = { origin: BASE, "sec-fetch-site": "same-origin" };
+	const token = { authorization: `Bearer ${TOKEN}` };
+
+	it("is the local user's, from the web, with no agent and no session, when a page writes it", async () => {
+		const context = setup("dana");
+		expect((await post(context, comment, page)).status).toBe(200);
+		// A secret the person confirmed goes with it, as in every write of the page (ADR 0033).
+		expect((await post(context, { ...comment, allow_secret: true }, page)).status).toBe(200);
+		const author = { actor: "dana", via: "web" };
+		expect(context.inputs).toStrictEqual([
+			{ ...comment, author },
+			{ ...comment, allow_secret: true, author },
+		]);
+	});
+
+	it.each([
+		["another person", { actor: "mallory", via: "web" }],
+		["an agent", { actor: "claude-1", via: "mcp claude-code", agent: "claude-1" }],
+		["the local user", { actor: "dana", via: "web" }],
+		["nobody", null],
+	])("refuses a page that names %s as the author, with nothing written", async (_who, author) => {
+		const context = setup("dana");
+		const response = await post(context, { ...comment, author }, page);
+		expect(response.status).toBe(400);
+		expect(await response.json()).toMatchObject({
+			ok: false,
+			error: { code: "invalid_input", details: { field: "author" } },
+		});
+		expect(context.calls).toStrictEqual([]);
+	});
+
+	it("refuses a page's comment when the service can't name the local user", async () => {
+		const context = setup();
+		const response = await post(context, comment, page);
+		expect(response.status).toBe(400);
+		expect(await response.json()).toMatchObject({
+			error: { code: "invalid_input", hint: expect.stringContaining("shipfr issue comment") },
+		});
+		expect(context.calls).toStrictEqual([]);
+	});
+
+	it("takes a token call's author as sent, and refuses one that claims the web", async () => {
+		const context = setup("dana");
+		const sent = { ...comment, author: { actor: "ship-cl", via: "cli" } };
+		expect((await post(context, sent, token)).status).toBe(200);
+		const claimed = await post(
+			context,
+			{ ...comment, author: { actor: "dana", via: "web" } },
+			token,
+		);
+		expect(claimed.status).toBe(400);
+		expect(await claimed.json()).toMatchObject({
+			error: { code: "invalid_input", details: { field: "author.via" } },
+		});
+		expect(context.inputs).toStrictEqual([sent]);
+	});
+
+	it.each([
+		["another site's page", { origin: "https://evil.example", "sec-fetch-site": "cross-site" }],
+		["another port's page", { origin: `http://127.0.0.1:${PORT + 1}` }],
+		["a request without an origin", {}],
+		["a form", { ...page, "content-type": "application/x-www-form-urlencoded" }],
+	])("refuses %s before anything is read", async (_who, headers) => {
+		const context = setup("dana");
+		const response = await post(context, comment, headers as Record<string, string>);
+		expect([401, 403]).toContain(response.status);
+		expect(await response.json()).toMatchObject({ error: { code: "service.refused" } });
 		expect(context.calls).toStrictEqual([]);
 	});
 });

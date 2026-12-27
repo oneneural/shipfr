@@ -30,6 +30,7 @@ import {
 	releasesQuery,
 } from "../api.ts";
 import { lastChangeBy } from "../changes.ts";
+import { useCommentKept } from "../components/comment-field.tsx";
 import {
 	type DescriptionEditing,
 	EditDescriptionButton,
@@ -348,7 +349,8 @@ export function IssueDetailPanel({
 	const known = gone || error !== null ? null : shown;
 	const editing = useEditing(projectUid, issueRef, known, final);
 	const description = useDescriptionEditing(known, editing !== null);
-	const drawn = description.kept ?? known;
+	const typed = useCommentKept(projectUid, known);
+	const drawn = description.kept ?? known ?? typed;
 
 	return (
 		<IssueStates states={states}>

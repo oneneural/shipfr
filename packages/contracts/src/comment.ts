@@ -18,12 +18,13 @@ export const COMMENTS_LIMIT_MAX = 200;
 
 /**
  * Who writes a comment, as shown (ADR 0021, attribution as ADR 0014's): a label, not proof. The CLI sends its actor
- * and `cli`; an MCP session sends its actor, `mcp` and the client's name, its profile and its session ID.
+ * and `cli`; an MCP session sends its actor, `mcp` and the client's name, its profile and its session ID. The service
+ * writes a page's comment as the user it runs as, and `web`.
  */
 export interface CommentAuthor {
 	/** A non-empty single line: `SHIPFR_ACTOR`, `--actor`, or the OS user. */
 	readonly actor: string;
-	/** `cli`, or `mcp` and the MCP client's name. */
+	/** `cli`, `mcp` and the MCP client's name, or `web` for a page's, which only the service writes. */
 	readonly via: string;
 	/** The MCP session's agent profile (`mcp start --agent`); left out without one. */
 	readonly agent?: string;
@@ -67,8 +68,11 @@ export interface AddCommentInput extends SecretAllowance {
 	readonly ref: string;
 	/** Markdown, at least one character that isn't white space, at most `COMMENT_BODY_MAX` bytes in UTF-8. */
 	readonly body: string;
-	/** Who writes it. Not part of the idempotency comparison. */
-	readonly author: CommentAuthor;
+	/**
+	 * Who writes it. Every caller but a page names one. A page leaves it out: the service writes the local user, via
+	 * `web`, and refuses a page that sends one (SHIP-428). Not part of the idempotency comparison.
+	 */
+	readonly author?: CommentAuthor;
 	/** Makes the write safe to send again, as for an edit (SHIP-36). */
 	readonly idempotency_key?: string;
 }

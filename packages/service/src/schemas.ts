@@ -512,7 +512,8 @@ const createIssue = exact<CreateIssueInput>()(
 	}),
 );
 
-// A comment's author is a label, not proof (ADR 0021): no token, so nothing secret.
+// A comment's author is a label, not proof (ADR 0021): no token, so nothing secret. A page leaves it out and the
+// service fills it in (SHIP-428); core refuses a token call without one.
 const addComment = exact<AddCommentInput>()(
 	z.strictObject({
 		allow_secret,
@@ -526,7 +527,8 @@ const addComment = exact<AddCommentInput>()(
 				agent: text.exactOptional(),
 				session: text.exactOptional(),
 			})
-			.readonly(),
+			.readonly()
+			.exactOptional(),
 		idempotency_key: text.exactOptional(),
 	}),
 );

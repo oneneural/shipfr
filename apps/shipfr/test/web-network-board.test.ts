@@ -1,6 +1,13 @@
 import { readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import type { ActivityList, Envelope, IssueList, MilestoneList, ViewShow } from "@shipfr/contracts";
+import type {
+	ActivityList,
+	CommentList,
+	Envelope,
+	IssueList,
+	MilestoneList,
+	ViewShow,
+} from "@shipfr/contracts";
 import type { Browser, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { skipped } from "../../../test/skips.ts";
@@ -305,6 +312,29 @@ describe.skipIf(browser === null)("the board at the machine's network address (S
 			expect(answers[0]).not.toContain(m.home);
 			const { entries } = data<ActivityList>("activity", "--kind", "issue.edited");
 			expect(entries[0]).toMatchObject({ via: "web", issue: { id: "ATL-43" } });
+			expect(refused()).toStrictEqual([]);
+		},
+	);
+
+	it.skipIf(why !== undefined)(
+		skipped("comments on an issue, and is told no folder by it (SHIP-428)", why),
+		spawns,
+		async () => {
+			const { m, page, refused, atlas, data } = await board("/projects/ATL/issues/ATL-43");
+			const answers: string[] = [];
+			page.on("response", async (response) => {
+				if (response.url().endsWith("/v1/addComment")) answers.push(await response.text());
+			});
+			await page.waitForSelector("[data-comment-field]");
+			await page.keyboard.press("m");
+			await page.waitForSelector("[data-comment-editor]");
+			await page.keyboard.type("See /etc/hosts.");
+			await page.keyboard.press("ControlOrMeta+Enter");
+			await until(() => answers.length === 1);
+			expect(answers[0]).not.toContain(atlas);
+			expect(answers[0]).not.toContain(m.home);
+			const { comments } = data<CommentList>("issue", "comments", "ATL-43");
+			expect(comments).toMatchObject([{ body: "See /etc/hosts.", via: "web", agent: null }]);
 			expect(refused()).toStrictEqual([]);
 		},
 	);

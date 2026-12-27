@@ -251,6 +251,27 @@ describe.each(["page", "token"] as const)("a %s on another machine", (who) => {
 		]);
 	});
 
+	it("may comment on an issue, whose text is no place wherever it is sent from (SHIP-428)", async () => {
+		const { calls, send } = setup();
+		const comment = { ref: "ATL-1", body: "See /etc/hosts\n\n../x", idempotency_key: "k-1" };
+		const answered = await send(who, "lan", API_ROUTES.addComment, {
+			scope: { cwd: "/home/dana", project: "ATL" },
+			...comment,
+			...(who === "page" ? {} : { author: { actor: "ship-cl", via: "cli" } }),
+		});
+		expect(answered.status, answered.body).toBe(200);
+		expect(calls).toStrictEqual([
+			[
+				"addComment",
+				{
+					scope: { cwd: "", project: "ATL" },
+					...comment,
+					author: who === "page" ? { actor: "dana", via: "web" } : { actor: "ship-cl", via: "cli" },
+				},
+			],
+		]);
+	});
+
 	it("is refused the same through the image route, which keeps an address that climbs inside the project", async () => {
 		const { calls, send } = setup();
 		const image = (query: Record<string, string>) =>
