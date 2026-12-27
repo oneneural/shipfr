@@ -18,7 +18,7 @@ import { fileURLToPath } from "node:url";
 import { parseArgs } from "node:util";
 import { type Browser, chromium } from "playwright-core";
 import { DEFAULT_SEED, DEV_BIN, writeHomeProjects } from "./bench-fixture.ts";
-import { at, still } from "./bench-long-list.ts";
+import { at, clocked, still } from "./bench-long-list.ts";
 
 type Page = "Home" | "A small project";
 type Which = "all" | "open";
@@ -153,7 +153,7 @@ async function load(
 			});
 		})()`);
 		await tab.goto(`${address}${path}`, { waitUntil: "commit" });
-		const timed = (await tab.evaluate("globalThis.timedLoad")) as Omit<PageLoad, "busy">;
+		const timed = await clocked<Omit<PageLoad, "busy">>(tab, "globalThis.timedLoad", page);
 		return { ...timed, busy: await still(cdp) };
 	} finally {
 		await context.close();

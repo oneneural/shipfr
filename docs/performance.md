@@ -41,6 +41,8 @@ node apps/shipfr/scripts/bench-long-list.ts   # the long lists alone [--runs 15]
 node apps/shipfr/scripts/bench-home.ts        # Home alone [--runs 15] [--start-runs 5] [--port 4500] [--bin <bin.js>] [--json] [--mbps <n> --latency <ms>] [--network]
 ```
 
+The browser parts take the longest. `--long-list-runs 0` and `--home-runs 0` leave them out of `pnpm bench`, and the two scripts above run each by itself.
+
 It writes the fixture, then, with its own service on `--port` (or the next free port):
 
 1. **Cold start:** with no search index, starts the service, gets the board's address from `shipfr open`, and opens it in the installed Google Chrome (playwright-core, a new profile each time) until the first issue rows show; then the first search in a project and across the workspace, which bring the index up to date.

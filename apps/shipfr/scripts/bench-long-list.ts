@@ -53,6 +53,25 @@ export async function busyMs(cdp: CDPSession): Promise<number> {
 	return (metrics.find((metric) => metric.name === "TaskDuration")?.value ?? 0) * 1000;
 }
 
+/** How long a page may take to show what a step waits for: far above any measure here. */
+const SHOWN_WITHIN_MS = 30_000;
+
+/** What the page's own clock gives for a step. A page that never shows it fails the run, naming the step. */
+export async function clocked<T>(page: Page, clock: string, step: string): Promise<T> {
+	let timer: ReturnType<typeof setTimeout> | undefined;
+	const late = new Promise<never>((_, reject) => {
+		timer = setTimeout(() => {
+			const text = `"${step}" didn't show within ${SHOWN_WITHIN_MS / 1000} s at ${page.url()}: does the script still look for what the page has?`;
+			reject(new Error(text));
+		}, SHOWN_WITHIN_MS);
+	});
+	try {
+		return await Promise.race([page.evaluate(clock) as Promise<T>, late]);
+	} finally {
+		clearTimeout(timer);
+	}
+}
+
 /** Arms the page: its next click starts the clock, which stops at the first frame painted once `done` holds. */
 function arm(page: Page, done: string): Promise<unknown> {
 	return page.evaluate(`(() => {
@@ -140,7 +159,7 @@ async function measureOnce(
 			});
 		})()`);
 		await page.goto(`${address}/projects/${project.key}`);
-		const load = (await page.evaluate("globalThis.timedLoad")) as number;
+		const load = await clocked<number>(page, "globalThis.timedLoad", `Load the page, ${layout}`);
 		note("Load the page", load, await still(cdp));
 
 		const timed = async (
@@ -151,7 +170,7 @@ async function measureOnce(
 			await arm(page, done);
 			const before = await still(cdp);
 			await click();
-			const shown = (await page.evaluate("globalThis.timedAction")) as number;
+			const shown = await clocked<number>(page, "globalThis.timedAction", `${action}, ${layout}`);
 			note(action, shown, (await still(cdp)) - before);
 		};
 		// An issue opened beside the list, then closed again (not timed).
@@ -168,7 +187,7 @@ async function measureOnce(
 		await page.locator('[data-filter-field="milestones"]').click();
 		const item = page.getByRole("menuitemcheckbox", { name: LONG_MILESTONE.title });
 		await item.waitFor({ state: "visible" });
-		const count = `document.querySelectorAll('[data-view-title] span')[0]?.textContent ?? ""`;
+		const count = `document.querySelector("[data-view-title]")?.textContent ?? ""`;
 		await timed("Filter by a milestone", `(${count}).includes(" of ")`, () => item.click());
 		await page.keyboard.press("Escape");
 		await page.keyboard.press("Escape");
