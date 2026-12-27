@@ -1,4 +1,9 @@
-import type { ServiceClient, SubscribeOptions, SubscriptionEnd } from "@shipfr/client";
+import {
+	answerLost,
+	type ServiceClient,
+	type SubscribeOptions,
+	type SubscriptionEnd,
+} from "@shipfr/client";
 import type { Outcome, ServiceEvent, WebKey } from "@shipfr/contracts";
 import { beforeEach, expect, test, vi } from "vitest";
 
@@ -265,6 +270,60 @@ test("a write whose answer was lost says so, and goes again under its first key"
 	expect(await create("k2")).toEqual(ok("made"));
 	expect(await create("k3")).toEqual(ok("another"));
 	expect(keys).toEqual(["k1", "k1", "k3"]);
+});
+
+/** The service's refusal of a call whose user it couldn't check (ADR 0033): this try never ran. */
+const UNCHECKED: Outcome<never> = {
+	ok: false,
+	error: {
+		code: "service.refused",
+		message: "ShipFR couldn't check who is calling. Nothing was read or changed.",
+		details: { reason: "owner_unchecked" },
+	},
+};
+
+test("a lost write whose next try couldn't be checked still may have been saved, and keeps its first key", async () => {
+	const p = open("own");
+	// The first create lands and its answer is lost; the next is refused; the third is answered.
+	const answers = [gone(true), UNCHECKED, null, UNCHECKED];
+	const keys: string[] = [];
+	const made = new Set<string>();
+	const client = page.whileAnswering({
+		createIssue: ({ idempotency_key: key }: { idempotency_key: string }) => {
+			keys.push(key);
+			const answer = answers.shift();
+			if (answer !== UNCHECKED) made.add(key);
+			return Promise.resolve(answer ?? ok("made"));
+		},
+	} as unknown as ServiceClient);
+	const create = (key: string) =>
+		client.createIssue({ title: "Share links", idempotency_key: key } as never);
+	await tick();
+	p.now().options.onEvent(READY);
+	const lost = await create("k1");
+	expect(lost).toMatchObject({ error: { details: { sent: true } } });
+	expect(await create("k2")).toEqual(lost);
+	expect(await create("k3")).toEqual(ok("made"));
+	expect(keys).toEqual(["k1", "k1", "k1"]);
+	expect(made.size).toBe(1);
+	// With no lost try before it, the refusal says its own words.
+	expect(await create("k4")).toEqual(UNCHECKED);
+});
+
+test("an edit's own second send that couldn't be checked is told as lost", async () => {
+	const p = open("own");
+	const answers = [gone(true), UNCHECKED];
+	const client = page.whileAnswering({
+		editIssue: () => Promise.resolve(answers.shift()),
+	} as unknown as ServiceClient);
+	await tick();
+	p.now().options.onEvent(READY);
+	const input = { ref: "ATL-1", title: "Share links", idempotency_key: "k1" } as never;
+	// As `editing.ts` sends an edit: once more, the same, when its answer is lost.
+	const first = await client.editIssue(input);
+	expect(answerLost(first)).toBe(true);
+	expect(answerLost(await client.editIssue(input))).toBe(true);
+	expect(answers).toHaveLength(0);
 });
 
 test("says that the service couldn't check who calls, never that it is another's, and goes on once it can", async () => {

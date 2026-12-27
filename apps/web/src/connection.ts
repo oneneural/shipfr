@@ -405,6 +405,7 @@ interface LostWrite {
  *
  * A write whose answer was lost may have been saved. The same write made again, now or once the service answers, goes
  * under the same idempotency key, so it is never done twice, and until then its answer stays "it may have been".
+ * That holds too when the service refuses the next try because it couldn't check who called.
  */
 export function whileAnswering(client: ServiceClient): ServiceClient {
 	const lost = new Map<string, LostWrite>();
@@ -426,6 +427,10 @@ export function whileAnswering(client: ServiceClient): ServiceClient {
 				if (noAnswer && !doubted && askKey !== null) {
 					doubt();
 					void mayAsk();
+				}
+				// This try never ran (ADR 0033), which says nothing of the lost one before it: that may have been saved.
+				if (before !== undefined && !outcome.ok && isOwnerUnchecked(outcome.error)) {
+					return before.outcome;
 				}
 				if (write !== null) {
 					if (noAnswer) lost.set(write.same, { key: before?.key ?? write.key, outcome });

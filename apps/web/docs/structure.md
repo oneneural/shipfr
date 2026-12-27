@@ -658,7 +658,7 @@ A service can stop, or be replaced by a newer one ([ADR 0004](../../../docs/adr/
 - **The notice** (`components/service-notice.tsx`, `data-service-notice`) says what happened, gives the command that starts the service at this page's port, and lists the unsaved texts, each with Copy.
 - **Reads wait:** TanStack Query is paused, so a read goes on later instead of failing and putting an error in a form's place.
 - **Writes are refused, never queued:** `whileAnswering` answers "ShipFR can't be reached, so nothing was sent". Nothing goes out by itself when the service is back. A title or a link field stays open with its text.
-- **A write whose answer was lost** says it may have been saved. The same write made again goes under its first idempotency key, so it is done once.
+- **A write whose answer was lost** says it may have been saved. The same write made again goes under its first idempotency key, so it is done once. A next try the service refuses because it couldn't check who is calling changes neither: the page still says it may have been saved.
 - **The page keeps asking** at its address, from 0.5 s to 5 s apart, and goes on by itself when its own service answers: everything is read again, and an old revision is refused as always.
 - **A dropped event stream alone** turns nothing off: the page asks for its key at once, and says Reconnecting while that answers.
 
