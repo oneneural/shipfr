@@ -10,24 +10,35 @@ import { createLogFunnel } from "./log-funnel.ts";
 // nothing of the service, and a line or a note it can't write is left out.
 
 const { shared, session, notePath, limitMs } = workerData as StallWatchData;
-/** How often it looks again at a file the service is on; while the service reads none, it sleeps. */
+/** How often it looks while the service reads files. After some looks without one it sleeps until it is woken. */
 const LOOK_MS = 500;
 /** Looks in a row, not a clock: a computer that slept shows no gap. */
 const LOOKS = Math.ceil(limitMs / LOOK_MS);
 
-const numbers = new Int32Array(shared, 0, 3);
+const numbers = new Int32Array(shared, 0, 4);
 // Its own stream would wait for the service's thread: written at once.
 const log = createLogFunnel((text) => fs.writeSync(2, text), { mode: "service" }).service;
 
 /** A note that is there, or that couldn't be removed yet: tried again at the next file. */
 let noted = false;
+/** Looks in a row at a service that is on no file. */
+let idle = 0;
 
 for (;;) {
 	const mark = Atomics.load(numbers, STALL.mark);
 	if (mark === 0) {
-		Atomics.wait(numbers, STALL.mark, 0);
+		idle += 1;
+		const sleeps = idle > LOOKS;
+		// A file named from here on is seen: the wait ends at once when the mark isn't 0 any more.
+		if (sleeps) Atomics.store(numbers, STALL.asleep, 1);
+		Atomics.wait(numbers, STALL.mark, 0, sleeps ? Number.POSITIVE_INFINITY : LOOK_MS);
+		if (sleeps) {
+			Atomics.store(numbers, STALL.asleep, 0);
+			idle = 0;
+		}
 		continue;
 	}
+	idle = 0;
 	if (noted) noted = !removed();
 	const since = new Date();
 	if (!stays(mark, LOOKS)) continue;

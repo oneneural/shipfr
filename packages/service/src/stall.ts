@@ -41,12 +41,17 @@ const STALL_LIMIT_MS = 2_000;
 
 /** The numbers at the start of the shared memory, then the text: the project's folder and the file, one after the other. */
 export const STALL = {
-	/** Another number for each file; 0 while on none. The thread sleeps on it. */
+	/** Another number for each file; 0 while on none. */
 	mark: 0,
 	rootBytes: 1,
 	fileBytes: 2,
+	/**
+	 * 1 while the thread sleeps until it is woken: the service has read nothing for a while. Only the thread writes it:
+	 * were it reset here, a thread that falls asleep between two files right then would never be woken again.
+	 */
+	asleep: 3,
 	/** Where the text starts, in bytes. */
-	text: 12,
+	text: 16,
 } as const;
 
 /** The most bytes of a folder or a file name kept: longer than any system's path. */
@@ -56,9 +61,12 @@ const UNNAMED = "the log won't name a file that keeps the service busy";
 
 export function createStallWatch(options: StallWatchOptions): StallWatch {
 	const shared = new SharedArrayBuffer(STALL.text + 2 * NAME_MAX);
-	const numbers = new Int32Array(shared, 0, 3);
+	const numbers = new Int32Array(shared, 0, 4);
 	const text = Buffer.from(shared, STALL.text);
 	let marks = 0;
+	/** The folder whose name is in the memory already: most files are of the same project as the one before. */
+	let rootNow: string | undefined;
+	let rootBytes = 0;
 	let clearing = false;
 	let thread: Worker | undefined;
 
@@ -72,17 +80,22 @@ export function createStallWatch(options: StallWatchOptions): StallWatch {
 			// On none while the names change, so the thread never reads half of each.
 			Atomics.store(numbers, STALL.mark, 0);
 			if (file === null) return;
-			const rootBytes = text.write(root, 0, NAME_MAX);
-			numbers[STALL.rootBytes] = rootBytes;
+			if (root !== rootNow) {
+				rootNow = root;
+				rootBytes = text.write(root, 0, NAME_MAX);
+				numbers[STALL.rootBytes] = rootBytes;
+			}
 			numbers[STALL.fileBytes] = text.write(file, rootBytes, NAME_MAX);
 			marks = (marks % 0x7fff_ffff) + 1;
 			Atomics.store(numbers, STALL.mark, marks);
-			// Work on a file never outlasts this turn of the loop. The thread is woken once a turn, not for each file.
+			// Work on a file is synchronous, so it is over when the next microtask runs. Never `setImmediate`: one in each
+			// turn that reads a file keeps the loop from waiting, and a long list takes longer.
 			if (!clearing) {
 				clearing = true;
-				setImmediate(clear);
-				Atomics.notify(numbers, STALL.mark);
+				queueMicrotask(clear);
 			}
+			// Waking it takes longer than all the rest: only when it sleeps, not in each of a list's many turns.
+			if (Atomics.load(numbers, STALL.asleep) === 1) Atomics.notify(numbers, STALL.mark);
 		},
 		start(session) {
 			// One a killed service left: this one holds the lock now.

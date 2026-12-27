@@ -1,6 +1,7 @@
-import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { createServiceClient } from "@shipfr/client";
+import { createStallWatch } from "@shipfr/service";
 import type { ServiceFiles } from "@shipfr/store";
 import { describe, expect, it } from "vitest";
 import { whyBusy } from "../src/busy.ts";
@@ -32,15 +33,25 @@ async function heldService(m: Machine & ReturnType<typeof machine>) {
 		NODE_OPTIONS: `--import ${PRELOAD}`,
 		SHIPFR_TEST_HOLD: go,
 	});
-	writeFileSync(join(atlas, FILE), "---\nHOLD-HERE\n---\n");
 	const record = serviceFiles(m).read();
 	const client = createServiceClient({
 		address: service.address,
 		token: record?.token ?? "",
 		timeoutMs: 50_000,
 	});
-	const waiting = client.listIssues({ scope: { cwd: atlas } });
-	return { atlas, service, waiting, release: () => writeFileSync(go, "") };
+	/** Writes the file and asks for the issues, whose answer waits until `release`. */
+	const ask = (text: string) => {
+		writeFileSync(join(atlas, FILE), text);
+		return client.listIssues({ scope: { cwd: atlas } });
+	};
+	return {
+		atlas,
+		service,
+		ask,
+		waiting: ask("---\nHOLD-HERE\n---\n"),
+		hold: () => rmSync(go),
+		release: () => writeFileSync(go, ""),
+	};
 }
 
 const log = (m: Machine): string => readFileSync(serviceFiles(m).log, "utf8");
@@ -50,7 +61,7 @@ const said = (run: Ran): string => `${run.stdout}${run.stderr}`;
 describe("a file that keeps the service busy", () => {
 	it("is named by the log and by the commands that wait, until the service goes on", async () => {
 		const m = machine();
-		const { atlas, service, waiting, release } = await heldService(m);
+		const { atlas, service, ask, waiting, hold, release } = await heldService(m);
 		await until(() => existsSync(notePath(m)), 20_000);
 		expect(log(m)).toContain(`busy: on ${FILE} of the project in ${atlas} for`);
 
@@ -71,6 +82,42 @@ describe("a file that keeps the service busy", () => {
 		const after = shipfr(["service", "status"], m.home, m);
 		expect(after.code, ranAs(after)).toBe(0);
 		expect(said(after)).not.toContain(FILE);
+
+		// With nothing read for a while the watching thread sleeps, and the next file wakes it. On a slow machine it may
+		// be awake still: then this passes too.
+		hold();
+		await new Promise((done) => setTimeout(done, 3_000));
+		const again = ask("---\nHOLD-HERE again\n---\n");
+		await until(() => existsSync(notePath(m)), 20_000);
+		release();
+		expect((await again).ok).toBe(true);
+	});
+
+	it("is named after a burst of other files, whether the watching thread slept or not", async () => {
+		const notePath = join(machine().root, "busy.json");
+		const cell = new Int32Array(new SharedArrayBuffer(4));
+		for (let round = 0; round < 4; round += 1) {
+			const watch = createStallWatch({
+				module: new URL("../dist/stall-watch.js", import.meta.url),
+				notePath,
+				limitMs: 1,
+				log: () => {},
+			});
+			watch.start("session");
+			try {
+				// About when it falls asleep, so a file may come at any moment of that.
+				await new Promise((done) => setTimeout(done, 1_150 + round * 90));
+				for (let n = 0; n < 30_000; n += 1) watch.working("/atlas", `.shipfr/issues/ATL-${n}.md`);
+				watch.working("/atlas", "docs/held.md");
+				// This thread is held as the service's is, until the note is there.
+				for (let look = 0; look < 1_000 && !existsSync(notePath); look += 1)
+					Atomics.wait(cell, 0, 0, 20);
+				expect(readFileSync(notePath, "utf8")).toContain("docs/held.md");
+			} finally {
+				await watch.close();
+			}
+			expect(existsSync(notePath)).toBe(false);
+		}
 	});
 
 	it("doesn't keep the service from stopping when its note can't be written", async () => {
