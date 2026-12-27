@@ -71,6 +71,26 @@ If you have 0.13.0-beta.4 or earlier, stop the service and restart your agents o
 - Fixed: a code block that is never closed can't cost an issue its other sections. `shipfr issue note --set`, and `issue_section` over MCP, deleted the sections after it. Such a write, and a note there, is now refused with the line of the block, so you can close it first. `shipfr issue create` refuses a body that would hide its criteria this way, and an import reports such an issue before it writes anything.
 - Fixed: `shipfr release changelog` closes a code block that a release's notes leave open, so the older releases stay readable.
 
+## Open an issue in your agent (December 2026)
+
+Two things kept getting between you and your coding agent: carrying the issue over to it, and updating ShipFR under it. 0.13.0-beta.5 takes on both.
+
+- **Open any issue in your coding tool.** **Open in** is on every issue, row and card, and in the palette. It asks Claude Code, Claude Desktop, Claude Cowork or VS Code to open in the folder where the issue's code is, with a prompt waiting that you send yourself. Codex and Cursor get a command and the prompt to paste, and any other tool a prompt to copy. If nothing opens, copy the prompt from the notice.
+- **Never a guessed folder.** The menu shows the full path first. An agent's worktree comes first when one is on the issue. With several repositories you pick, and ShipFR remembers. When it doesn't know where the code is, it says so and gives you the command that tells it.
+- **Make it yours.** Hide the tools you don't use, choose the one that `O` opens, and write the prompt in your own words. These choices stay in your browser.
+- **An upgrade no longer cuts off running agents,** from this version on. A session goes on with the newer ShipFR, claim and all, and an older service is replaced by itself once no agent holds a claim.
+- **An open page keeps what you typed** when ShipFR is upgraded, stops or restarts. It says what happened, lets you copy the text, and saves again once ShipFR is back at the same address. Leaving a page with unsaved text asks first.
+- **Security fixes: update soon.**
+
+**Upgrade:** coming from 0.13.0-beta.4 or earlier, restart once, this time.
+
+1. Save what you are typing in the web app.
+2. Run `npm install -g @oneneural/shipfr`.
+3. Run `shipfr service stop`, then `shipfr service start`.
+4. Restart your agent sessions, and open the web app again with `shipfr open`.
+
+Every change is in the 0.13.0-beta.5 list. How Open in works: [the web app](https://shipfr.dev/docs/web-app/#open-an-issue-in-your-coding-tool).
+
 ## 0.13.0-beta.5 (2026-12-26)
 
 **At this upgrade,** restart the ShipFR service and your agents once, since the versions up to 0.13.0-beta.4 can't do it themselves:
@@ -111,6 +131,21 @@ If you have 0.13.0-beta.4 or earlier, stop the service and restart your agents o
 - Fixed: a diagram is whole when your system's reduced motion setting is on. Flowcharts, and class, state, entity relationship, mindmap, timeline and other diagrams, lost their right side or bottom, or came out at the wrong size.
 - Fixed: `shipfr project show` no longer waits on a disk that doesn't answer, such as a network mount that went away. ShipFR looks for half a second at most.
 - The HTTP API is 1.3. `showProject` says whether each bound checkout is on the disk now (`repositories[].local.folder`), and a live row of `listExecutions` for one issue whether its work tree is (`work_folder`): the folder to start in, or null. A page of the web app may read an issue's context pack, with the secrets ShipFR recognizes masked, no path of your machine added to its text, and `AGENTS.md` only on the machine ShipFR runs on; the answer still names the project's folder to a page on that machine, as `showProject` does. Nothing of 1.2 changed for a program ([versions](packages/service/docs/http-api.md#versions)).
+
+## A beta that holds up (December 2026)
+
+The first beta worked on day one. The three releases since, 0.13.0-beta.2 to 0.13.0-beta.4, are about month three: a long list of finished work, a plan that changed, several agents writing at once, and a Windows machine in the mix.
+
+- **Long projects stay fast.** On a project of 800 issues, 720 of them Done, the list shows in about 0.25 s, where it took 0.6 s, and an issue opens beside it in about 0.05 s, where it took 0.3 s. Home shows in about half the time. Nothing is hidden: what's in view shows first. From another machine on your network, pages now arrive compressed. (beta.4)
+- **Put milestones in the order you'll work them.** Drag one on the Milestones page, press Alt with ↑ or ↓, or run `shipfr milestone rank m-3 --before m-2`. The filters, the terminal and your agents follow the same order. (beta.3)
+- **Take back a move.** ⌘Z (Ctrl+Z) puts a card or row back in the status and place it came from, a bulk status change included. If someone else moved the issue since, it stays where they put it, and the page says who. (beta.3)
+- **ShipFR runs on Windows 10 and 11 (x64),** beside macOS and Linux. Every release is installed and run end to end on all three before it's published. Windows on ARM is untested. (beta.2)
+- **Agents wait their turn instead of failing.** Two agents writing to one project at once no longer trip over its lock, a slow Git no longer holds it, and a lock left by a crash no longer blocks a restart on macOS and Linux when the computer's name changed. (beta.2 and beta.3)
+- **It says what's wrong.** On a Node that's too old, `shipfr` names the version you need, and `shipfr mcp doctor --client` catches an entry that names an agent profile that doesn't exist. (beta.3)
+
+**Upgrade:** `npm install -g @oneneural/shipfr`, then `shipfr service stop` if ShipFR is running. Your files stay as they are.
+
+Every change is in each version's own list. New here? Start with the [quickstart](https://shipfr.dev/docs/quickstart/).
 
 ## 0.13.0-beta.4 (2026-12-26)
 
