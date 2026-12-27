@@ -1,5 +1,6 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { toString as plainOf } from "mdast-util-to-string";
+import { type UnclosedBlock, visitText } from "./blocks.ts";
 
 /**
  * A heading written in a Markdown body (ADR 0027, append under a heading): an ATX heading (`## Install`) or a setext one
@@ -34,8 +35,6 @@ interface BlockNode {
 /** Nothing can be a heading without one of these: a body without them is never parsed. */
 const MAY_HEAD = /#|^ {0,3}(?:=+|-+)[ \t]*$/m;
 const MAY_FENCE = /^ {0,3}(?:`{3,}|~{3,})/m;
-const FENCE_OPEN = /^ {0,3}(`{3,}|~{3,})/;
-const FENCE_CLOSE = /^ {0,3}(`{3,}|~{3,})[ \t]*$/;
 
 /**
  * Every heading at the top level of a Markdown body, in order (CommonMark, as `parseDocument` reads bodies). Headings
@@ -67,23 +66,20 @@ export function readHeadings(body: string): BodyHeading[] {
  * closes where its container ends, so it is not one. Reads only.
  */
 export function openFence(body: string): number | null {
-	if (!MAY_FENCE.test(body)) return null;
-	for (const node of fromMarkdown(body).children) {
-		const position = (node as BlockNode).position;
-		if (node.type !== "code" || position === undefined) continue;
-		const { start, end } = position;
-		if (start.offset === undefined || end.offset === undefined) continue;
-		const lines = body.slice(start.offset, end.offset).split(/\r?\n/);
-		const opening = FENCE_OPEN.exec(lines[0] ?? "")?.[1];
-		// Indented code has no fence to leave open.
-		if (opening === undefined) continue;
-		const closing =
-			lines.length > 1 ? FENCE_CLOSE.exec(lines[lines.length - 1] ?? "")?.[1] : undefined;
-		const closed =
-			closing !== undefined && closing[0] === opening[0] && closing.length >= opening.length;
-		if (!closed) return start.line;
-	}
-	return null;
+	const open = MAY_FENCE.test(body) ? unclosed(body) : null;
+	return open?.kind === "fence" ? open.line : null;
+}
+
+/**
+ * The first line of a block at the top level of a Markdown body that would take in a heading written after it, though
+ * a blank line comes between: a fence, or HTML such as a comment, never closed. Null when there is none. Reads only.
+ */
+export function openBlock(body: string): number | null {
+	return unclosed(body)?.line ?? null;
+}
+
+function unclosed(body: string): UnclosedBlock | null {
+	return visitText(body, () => false);
 }
 
 /**

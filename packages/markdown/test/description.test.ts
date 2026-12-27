@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { applyBodyLines, coveringBlock, readDescription } from "../src/index.ts";
+import { applyBodyLines, openBlock, readDescription } from "../src/index.ts";
 
 const of = (body: string) => readDescription(body);
 
@@ -82,12 +82,13 @@ describe("readDescription (SHIP-427)", () => {
 	});
 });
 
-describe("coveringBlock", () => {
-	it("names the first line of a block that runs over a line, by the parser that draws the body", () => {
-		expect(coveringBlock("Why.\n\n<!-- open\n\n## Plan\n", 4)).toBe(2);
-		expect(coveringBlock("Why.\n\n<!-- shut -->\n\n## Plan\n", 4)).toBeNull();
-		expect(coveringBlock("<div>\n\n## Plan\n", 2)).toBeNull();
-		expect(coveringBlock("```\n## Plan\n", 1)).toBe(0);
+describe("openBlock", () => {
+	it("is the first line of the comment or fence a text never closes, and none for other blocks", () => {
+		expect(openBlock("Why.\n\n<!-- open")).toBe(3);
+		expect(openBlock("Why.\n\n<!-- shut -->")).toBeNull();
+		expect(openBlock("<div>")).toBeNull();
+		expect(openBlock("```")).toBe(1);
+		expect(openBlock("- ```\n  <!--")).toBeNull();
 	});
 });
 

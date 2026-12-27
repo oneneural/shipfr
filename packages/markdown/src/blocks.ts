@@ -26,6 +26,9 @@ export interface TextBlock {
 	readonly line: number;
 	/** Where the part of each of its lines that `text` gives starts and ends in the body, one after the other. */
 	readonly lines: readonly number[];
+	/** Where it ends in the body, and its last line: the line under a heading that has one is in it. */
+	readonly end: number;
+	readonly endLine: number;
 	/**
 	 * Its lines as written, without the marks of the quotes and lists around it, joined by LF; to ask for while the block
 	 * is visited. A `#` heading has its marks. One with a line under it is without that line, and starts with the link
@@ -160,15 +163,28 @@ class Cursor {
 	}
 }
 
+/** A block at the top level that the body never closes, so it would take in whatever is written after a blank line. */
+export interface UnclosedBlock {
+	readonly kind: "fence" | "html";
+	/** Its first line in the body, from 1. */
+	readonly line: number;
+}
+
 /**
  * Calls `visit` with each heading and paragraph of the body, in order, until it returns true. A paragraph comes once
- * the line after it is read, and with it the link definitions at its start.
+ * the line after it is read, and with it the link definitions at its start. Gives the block the body leaves open at its
+ * end; null when there is none, or when `visit` ended the reading.
  */
-export function visitText(body: string, visit: (block: TextBlock) => boolean): void {
+export function visitText(
+	body: string,
+	visit: (block: TextBlock) => boolean,
+): UnclosedBlock | null {
 	const containers: Container[] = [];
 	/** Where the quotes are among them: a blank line ends the first one it meets and stays in every list item. */
 	const quotes: number[] = [];
 	let open: Open | null = null;
+	/** The line the open fence or HTML block starts on. */
+	let openedAt = 0;
 
 	const leave = (depth: number): void => {
 		containers.length = depth;
@@ -180,6 +196,8 @@ export function visitText(body: string, visit: (block: TextBlock) => boolean): v
 		depth,
 		line,
 		lines,
+		end: lines.at(-1) ?? 0,
+		endLine: line + lines.length / 2 - 1,
 		text: () => joined(body, lines),
 	});
 	let number = 0;
@@ -224,7 +242,7 @@ export function visitText(body: string, visit: (block: TextBlock) => boolean): v
 			const item = takeItem(line, false, container.marker);
 			if (item === null) break;
 			// The next item of the list: what was open in the one before is not any more.
-			if (open?.kind === "paragraph" && visit(paragraph(open, before))) return;
+			if (open?.kind === "paragraph" && visit(paragraph(open, before))) return null;
 			open = null;
 			leave(kept);
 			containers.push(item);
@@ -243,7 +261,7 @@ export function visitText(body: string, visit: (block: TextBlock) => boolean): v
 				const container = takeContainer(line, interrupts);
 				if (container === null) break;
 				if (!started) {
-					if (open?.kind === "paragraph" && visit(paragraph(open, before))) return;
+					if (open?.kind === "paragraph" && visit(paragraph(open, before))) return null;
 					open = null;
 					leave(kept);
 					started = true;
@@ -278,7 +296,7 @@ export function visitText(body: string, visit: (block: TextBlock) => boolean): v
 		if (lazy && !(ended !== null && waits(line))) leave(kept);
 		const depth = containers.length;
 		if (line.blank) {
-			if (ended !== null && visit(paragraph(ended, before))) return;
+			if (ended !== null && visit(paragraph(ended, before))) return null;
 			continue;
 		}
 
@@ -286,10 +304,11 @@ export function visitText(body: string, visit: (block: TextBlock) => boolean): v
 		if (ended !== null) {
 			const level = lazy ? 0 : underline(line);
 			if (level > 0 && !isOnlyDefinitions(body, ended.lines)) {
-				if (visit(paragraph(ended, depth, level))) return;
+				if (visit({ ...paragraph(ended, depth, level), end: line.end, endLine: number }))
+					return null;
 				continue;
 			}
-			if (visit(paragraph(ended, before))) return;
+			if (visit(paragraph(ended, before))) return null;
 		}
 		if (line.blanks(TAB - 1) === TAB - 1 && line.next === " ") {
 			// On a line outside the containers of the one before, the library has the code end with the line.
@@ -299,15 +318,57 @@ export function visitText(body: string, visit: (block: TextBlock) => boolean): v
 		const level = atxLevel(line);
 		if (level > 0) {
 			const lines = [line.at, line.end];
-			if (visit(paragraph({ kind: "paragraph", line: number, lines }, depth, level))) return;
+			if (visit(paragraph({ kind: "paragraph", line: number, lines }, depth, level))) return null;
 			continue;
 		}
 		if ("*-_".includes(line.next) && line.isBreak()) continue;
 		open = fenceAt(line) ?? htmlAt(line, false);
+		openedAt = number;
 		if (open === null) open = { kind: "paragraph", line: number, lines: [line.at, line.end] };
 		else if (open.kind === "html" && open.end?.test(line.rest()) === true) open = null;
 	}
 	if (open?.kind === "paragraph") visit(paragraph(open, containers.length));
+	if (open === null || containers.length > 0) return null;
+	if (open.kind !== "fence" && (open.kind !== "html" || open.end === null)) return null;
+	return { kind: open.kind, line: openedAt };
+}
+
+/** Where something is in the body: `[start, end)`, and its first line, from 1. */
+export interface Place {
+	readonly start: number;
+	readonly end: number;
+	readonly line: number;
+}
+
+/** Where a part of a block's text is in the body, and its first line. */
+export function placer({ line, lines }: TextBlock): (start: number, end: number) => Place {
+	/** Where each line starts in the text, where a line break is one character. */
+	const starts: number[] = [];
+	for (let i = 0, at = 0; i < lines.length; i += 2) {
+		starts.push(at);
+		at += (lines[i + 1] ?? 0) - (lines[i] ?? 0) + 1;
+	}
+	const lineOf = (at: number): number => {
+		let low = 0;
+		let high = starts.length - 1;
+		while (low < high) {
+			const middle = (low + high + 1) >> 1;
+			if ((starts[middle] ?? 0) <= at) low = middle;
+			else high = middle - 1;
+		}
+		return low;
+	};
+	const placeOf = (at: number, index: number): number =>
+		(lines[2 * index] ?? 0) + at - (starts[index] ?? 0);
+	return (start, end) => {
+		const first = lineOf(start);
+		return {
+			start: placeOf(start, first),
+			// By its last character: the place after it may be the next line's.
+			end: placeOf(end - 1, lineOf(end - 1)) + 1,
+			line: line + first,
+		};
+	};
 }
 
 /** Whether a line on its own is a paragraph: no other block, in no quote or list, and no link definition. */

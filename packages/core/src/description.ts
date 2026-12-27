@@ -2,9 +2,8 @@ import type { Outcome } from "@shipfr/contracts";
 import {
 	applyBodyLines,
 	type BodyLineEdit,
-	bodyLines,
-	coveringBlock,
 	type Description,
+	openBlock,
 	openFenceIn,
 	readDescription,
 } from "@shipfr/markdown";
@@ -70,8 +69,8 @@ export function planDescription(
 		if (html !== null && openBlock(before.text) === null) {
 			return refused(
 				"unclosed_html",
-				first + html + 1,
-				`The HTML that starts on line ${first + html + 1} of the text is never closed, so it would hide the rest of the issue. Nothing was written.`,
+				first + html,
+				`The HTML that starts on line ${first + html} of the text is never closed, so it would hide the rest of the issue. Nothing was written.`,
 				"Close it, such as a comment with -->.",
 			);
 		}
@@ -118,12 +117,6 @@ function refused(
 		hint,
 		details: { field: "description", reason, line },
 	});
-}
-
-/** The line (from 0) of a block the text leaves open, which would take in a heading put after it; null for none. */
-function openBlock(text: string): number | null {
-	if (text === "") return null;
-	return coveringBlock(`${text}\n\n## Next\n`, bodyLines(text).length + 1);
 }
 
 /** The body's line the new text's first line goes on. */

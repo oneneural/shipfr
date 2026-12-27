@@ -1,6 +1,6 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { toString as textOf } from "mdast-util-to-string";
-import { definitionsAt, type TextBlock, visitText } from "./blocks.ts";
+import { definitionsAt, placer, type TextBlock, visitText } from "./blocks.ts";
 import { inlineLinks } from "./inline.ts";
 import { labelKey, namesIn, readAddress } from "./link-syntax.ts";
 import { type WikiParts, wikiParts } from "./wiki-links.ts";
@@ -78,40 +78,6 @@ function linksOf(body: string, wiki: boolean): FoundLink[] {
 	}
 	while (given < definitions.length) links.push(definitions[given++] as FoundLink);
 	return links;
-}
-
-/** Where a part of a block's text is in the body, and its first line. */
-function placer({
-	line,
-	lines,
-}: TextBlock): (start: number, end: number) => Pick<BodyLink, "start" | "end" | "line"> {
-	/** Where each line starts in the text, where a line break is one character. */
-	const starts: number[] = [];
-	for (let i = 0, at = 0; i < lines.length; i += 2) {
-		starts.push(at);
-		at += (lines[i + 1] ?? 0) - (lines[i] ?? 0) + 1;
-	}
-	const lineOf = (at: number): number => {
-		let low = 0;
-		let high = starts.length - 1;
-		while (low < high) {
-			const middle = (low + high + 1) >> 1;
-			if ((starts[middle] ?? 0) <= at) low = middle;
-			else high = middle - 1;
-		}
-		return low;
-	};
-	const placeOf = (at: number, index: number): number =>
-		(lines[2 * index] ?? 0) + at - (starts[index] ?? 0);
-	return (start, end) => {
-		const first = lineOf(start);
-		return {
-			start: placeOf(start, first),
-			// By its last character: the place after it may be the next line's.
-			end: placeOf(end - 1, lineOf(end - 1)) + 1,
-			line: line + first,
-		};
-	};
 }
 
 /** The character of each named reference in the addresses, by the library's table: each name is looked up once. */
