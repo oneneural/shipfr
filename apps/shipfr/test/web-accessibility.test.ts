@@ -592,16 +592,16 @@ describe.skipIf(browser === null)("accessibility of the passing states (SHIP-149
 				source: "# Guide\n\nOne.\n\nTheirs.\n",
 			});
 			if (!theirs.ok) throw new Error(JSON.stringify(theirs.error));
-			await page.waitForSelector("[data-doc-changed-on-disk]");
+			await page.waitForSelector("[data-text-changed-on-disk]");
 			await accessible(page, "document changed on disk");
-			await page.click('[data-doc-changed-on-disk] button:has-text("Compare")');
-			await page.waitForSelector('[data-doc-compare="changed"]');
+			await page.click('[data-text-changed-on-disk] button:has-text("Compare")');
+			await page.waitForSelector('[data-text-compare="changed"]');
 			await accessible(page, "document comparison");
 			await page.focus("[data-doc-editor]");
 			await page.keyboard.press("ControlOrMeta+s");
-			await page.waitForSelector('[data-doc-compare="conflict"]');
+			await page.waitForSelector('[data-text-compare="conflict"]');
 			await accessible(page, "refused document save");
-			await page.click("[data-doc-compare] [data-doc-take-theirs]");
+			await page.click("[data-text-compare] [data-text-take-theirs]");
 			await shows(page, `document.querySelector("[data-doc-unsaved]") === null`);
 			await page.keyboard.press("Escape");
 			await page.waitForSelector("[data-doc-body] h1");

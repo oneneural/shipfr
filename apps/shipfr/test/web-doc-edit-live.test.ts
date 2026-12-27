@@ -70,7 +70,7 @@ describe.skipIf(browser === null)(
 					page,
 					m,
 					{ wroteAt, name: "guide.md", system },
-					`document.querySelector("[data-doc-changed-on-disk]") !== null`,
+					`document.querySelector("[data-text-changed-on-disk]") !== null`,
 				);
 				expect(await js(page, editorText), theme).toBe(`${before}${mine}\n\n`);
 
@@ -78,18 +78,18 @@ describe.skipIf(browser === null)(
 				await page.focus("[data-doc-editor]");
 				await page.keyboard.press("ControlOrMeta+s");
 				await shows(page, `${saveState} === "conflict"`);
-				await page.waitForSelector('[data-doc-compare="conflict"]');
+				await page.waitForSelector('[data-text-compare="conflict"]');
 				expect(readFileSync(file, "utf8")).toBe(theirs);
 				expect(
 					await js(
 						page,
-						`Array.from(document.querySelectorAll('[data-doc-theirs] [data-diff="theirs"]')).map((line) => line.textContent.trim())`,
+						`Array.from(document.querySelectorAll('[data-text-theirs] [data-diff="theirs"]')).map((line) => line.textContent.trim())`,
 					),
 				).toStrictEqual([`−Theirs only: Theirs, by hand in the ${theme}.`]);
 				expect(
 					await js(
 						page,
-						`Array.from(document.querySelectorAll('[data-doc-theirs] [data-diff="mine"]')).map((line) => line.textContent.trim())`,
+						`Array.from(document.querySelectorAll('[data-text-theirs] [data-diff="mine"]')).map((line) => line.textContent.trim())`,
 					),
 				).toStrictEqual([
 					`+Yours only: ${mine}`,
@@ -99,12 +99,12 @@ describe.skipIf(browser === null)(
 
 				if (theme === "light") {
 					// Keep mine: written over theirs, exactly as typed.
-					await page.click("[data-doc-compare] [data-doc-keep-mine]");
+					await page.click("[data-text-compare] [data-text-keep-mine]");
 					await shows(page, `${saveState} === "saved"`);
 					expect(readFileSync(file, "utf8")).toBe(`${before}${mine}\n\n`);
 				} else {
 					// Take theirs: mine is dropped, and the editor holds the file as it is.
-					await page.click("[data-doc-compare] [data-doc-take-theirs]");
+					await page.click("[data-text-compare] [data-text-take-theirs]");
 					await shows(page, `document.querySelector("[data-doc-unsaved]") === null`);
 					expect(await js(page, editorText)).toBe(theirs);
 					expect(readFileSync(file, "utf8")).toBe(theirs);
@@ -125,7 +125,7 @@ describe.skipIf(browser === null)(
 					`${editorText} === ${JSON.stringify(quiet)}`,
 				);
 				expect(
-					await js(page, `document.querySelector("[data-doc-changed-on-disk]") === null`),
+					await js(page, `document.querySelector("[data-text-changed-on-disk]") === null`),
 				).toBe(true);
 				await page.keyboard.press("Escape");
 				await page.waitForSelector("[data-doc-body] h1");
@@ -140,7 +140,7 @@ describe.skipIf(browser === null)(
 				page,
 				m,
 				{ wroteAt, name: "guide.md", system },
-				`document.querySelector("[data-doc-gone]") !== null`,
+				`document.querySelector("[data-text-gone]") !== null`,
 			);
 			expect(await js(page, editorText)).toContain(kept);
 			expect(await js(page, `document.querySelector("[data-doc-save]").disabled`)).toBe(true);
