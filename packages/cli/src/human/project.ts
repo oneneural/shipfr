@@ -15,6 +15,7 @@ import { repositoryPlace } from "./binding.ts";
 import {
 	columns,
 	count,
+	DESCRIPTOR_FILE,
 	diagnosticLines,
 	type HumanContext,
 	indent,
@@ -58,7 +59,7 @@ export function projectList({ projects, home }: ProjectList, ctx: HumanContext):
 	const summary = `${count(projects.length, "project")}, ${inHome} in the home (${tilde(home.path, ctx.home)})${archived > 0 ? `, ${archived} archived` : ""}${troubled.length > 0 ? `, ${troubled.length} with problems` : ""}`;
 	const problems = projects
 		.filter((p) => p.diagnostics.length > 0)
-		.map((p) => `${style.bold(heading(p, ctx))}\n${diagnosticLines(p.diagnostics, ctx)}`);
+		.map((p) => `${style.bold(problemHeading(p, ctx))}\n${diagnosticLines(p.diagnostics, ctx)}`);
 	return [
 		table.join("\n"),
 		"",
@@ -402,6 +403,13 @@ function archivedAt(project: ProjectSummary): string | null {
 
 function issueCount(n: number | null): string {
 	return n === null ? "-" : String(n);
+}
+
+/** `heading`, with the file in place of the folder when the problems listed under it are the descriptor's. */
+function problemHeading(project: ProjectSummary, ctx: HumanContext): string {
+	if (project.state !== "invalid") return heading(project, ctx);
+	const file = shownIn(tilde(project.path, ctx.home), DESCRIPTOR_FILE);
+	return project.key === null ? file : `${project.key}  ${file}`;
 }
 
 function heading(project: ProjectSummary, ctx: HumanContext): string {

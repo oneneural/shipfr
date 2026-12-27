@@ -42,6 +42,9 @@ export interface HumanContext {
 	readonly timeZone?: string;
 }
 
+/** A project's own file, from its folder. */
+export const DESCRIPTOR_FILE = ".shipfr/project.md";
+
 export const STATE_LABEL: Readonly<Record<ProjectState, string>> = {
 	ok: "",
 	read_only: "read-only",
@@ -214,7 +217,12 @@ export function diagnosticLines(diagnostics: readonly Diagnostic[], ctx: HumanCo
 }
 
 export function projectLine(project: ProjectRef, ctx: HumanContext): string {
-	const state = project.state === "ok" ? "" : `  ${STATE_LABEL[project.state]}`;
+	const state =
+		project.state === "ok"
+			? ""
+			: project.state === "invalid"
+				? `  invalid: fix ${DESCRIPTOR_FILE} (\`shipfr project check\` says where)`
+				: `  ${STATE_LABEL[project.state]}`;
 	const from =
 		ctx.worktree !== undefined
 			? `  (from worktree ${tilde(ctx.worktree, ctx.home)})`

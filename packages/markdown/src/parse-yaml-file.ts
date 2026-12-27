@@ -2,14 +2,12 @@ import type { Diagnostic } from "@shipfr/contracts";
 import { isMap, parseDocument } from "yaml";
 import { decodeUtf8 } from "./decode.ts";
 import { sourceError } from "./diagnostic.ts";
-import { YAML_OPTIONS } from "./issue-source.ts";
 import { positionAt } from "./lines.ts";
+import { plainData, YAML_OPTIONS } from "./plain-data.ts";
 
 export type ParsedYamlFile =
 	| { readonly ok: true; readonly data: Readonly<Record<string, unknown>> }
 	| { readonly ok: false; readonly diagnostics: readonly Diagnostic[] };
-
-const MAX_ALIAS_COUNT = 100;
 
 /**
  * Reads a whole file of YAML that holds a mapping (Backlog.md's `config.yml`), as frontmatter is read: YAML 1.2's
@@ -42,21 +40,12 @@ export function parseYamlFile(bytes: Uint8Array): ParsedYamlFile {
 			],
 		};
 	}
-	try {
-		return {
-			ok: true,
-			data: (document.toJS({ maxAliasCount: MAX_ALIAS_COUNT }) ?? {}) as Record<string, unknown>,
-		};
-	} catch (error) {
-		return {
-			ok: false,
-			diagnostics: [
-				sourceError(
-					"malformed.yaml",
-					`YAML: ${error instanceof Error ? error.message : String(error)}`,
-					1,
-				),
-			],
-		};
-	}
+	const read = plainData(document, text);
+	if (read.ok) return read;
+	const { line, column } = positionAt(text, read.offset ?? 0);
+	const at = read.offset === null ? undefined : column;
+	return {
+		ok: false,
+		diagnostics: [sourceError("malformed.yaml", `YAML: ${read.message}`, line, at)],
+	};
 }

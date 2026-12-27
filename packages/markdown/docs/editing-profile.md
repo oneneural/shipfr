@@ -51,6 +51,7 @@ Otherwise `change` is `edited`, `edited` lists each changed key and whether it w
 - **YAML:** 1.2 core schema, strict, no custom tags, so nothing but plain data (strings, numbers, booleans, null, lists, mappings) is ever built.
   An unknown tag such as `!js/function` stays a string.
   At most 100 alias expansions, so an alias bomb is `malformed.yaml`.
+  An alias inside the value its own anchor names is `malformed.yaml` at the alias, so no value contains itself and a walk over the data always ends (`plain-data.ts`, for frontmatter and whole YAML files alike).
   Duplicate keys are `malformed.duplicate_key`, naming the key.
   Any other YAML error is `malformed.yaml` with yaml's message, at the line where the parser detects it (an unclosed `[` is reported on the line after it).
   Frontmatter that is not a mapping is `malformed.not_a_mapping`.

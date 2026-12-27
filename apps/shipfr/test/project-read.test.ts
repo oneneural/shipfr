@@ -98,7 +98,7 @@ describe("shipfr project list", () => {
 				"",
 				`5 projects, 0 in the home (${tilded("ShipFR")}), 3 with problems`,
 				"",
-				`inv  ${tilded("dev", "invalid")}`,
+				`inv  ${tilded("dev", "invalid", ".shipfr", "project.md")}`,
 				'  error   line 4   `key` must be 2 to 10 characters: an uppercase letter, then uppercase letters or digits (ATL); found "inv". (validation.bad_value)',
 				'  error   line 5   `name` must be a non-empty string without line breaks; found "". (validation.bad_value)',
 				'  error   line 6   `created_at` must be an RFC 3339 UTC timestamp such as "2026-11-29T10:05:00Z"; found "2026-02-30T10:00:00Z". (validation.bad_value)',

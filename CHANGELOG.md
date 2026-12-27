@@ -5,6 +5,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 ## Unreleased
 
 - Fixed: in the context pack, and in what the commands print, a value from a project's file stays on its own line, its line breaks and control characters shown as `\u000a`, so an agent can tell the project's instructions from everything else. Upgrade to get it.
+- Fixed: one project file that can't be read, because a YAML value in it contains itself, no longer stops ShipFR in your other projects. ShipFR names the file and the line, and `project list`, `issue list` and `doctor` point to it. Upgrade, then run `shipfr service stop` and `shipfr service start` if a service is running, since with such a file an older one isn't replaced by itself; `shipfr project list` then shows what to fix.
 
 ## 0.13.0-beta.7 (2026-12-27)
 
