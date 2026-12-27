@@ -1,5 +1,5 @@
 import type { Diagnostic, DocMount } from "@shipfr/contracts";
-import { checkPathForm, isMarkdownName, isWithin } from "./doc-paths.ts";
+import { checkPathForm, isMarkdownName } from "./doc-paths.ts";
 import { isDefaultExcluded, patternProblem } from "./exclusions.ts";
 
 /** A mount's key (ADR 0010): 2 to 32 characters, a lowercase letter, then lowercase letters, digits and hyphens. */
@@ -38,6 +38,9 @@ export function readMounts(value: unknown, line: number | undefined): Mounts {
 		return { mounts: [], diagnostics };
 	}
 	const mounts: DocMount[] = [];
+	const keys = new Set<string>();
+	const paths = new Map<string, DocMount>();
+	const places = mountPlaces();
 	value.forEach((item: unknown, index) => {
 		const name = `Mount ${index + 1} of \`documentation\``;
 		if (typeof item !== "object" || item === null || Array.isArray(item)) {
@@ -69,27 +72,62 @@ export function readMounts(value: unknown, line: number | undefined): Mounts {
 				...at,
 			});
 		}
-		const sameKey = mounts.find((other) => other.key === mount.key);
-		if (sameKey !== undefined) {
+		if (keys.has(mount.key)) {
 			warn(`${name} uses the key \`${mount.key}\` of an earlier mount, so it is skipped.`);
 			return;
 		}
-		const samePath = mounts.find((other) => other.path === mount.path);
+		const samePath = paths.get(mount.path);
 		if (samePath !== undefined) {
 			warn(`${name} mounts \`${mount.path}\`, as \`${samePath.key}\` does, so it is skipped.`);
 			return;
 		}
-		const overlap = mounts.find(
-			(other) => isWithin(other.path, mount.path) || isWithin(mount.path, other.path),
-		);
+		const overlap = mounts[places.add(mount.path, mounts.length)];
 		if (overlap !== undefined) {
 			warn(
 				`Mount \`${mount.key}\` (${mount.path}) overlaps mount \`${overlap.key}\` (${overlap.path}); a document under both is listed under \`${overlap.key}\`.`,
 			);
 		}
 		mounts.push(mount);
+		keys.add(mount.key);
+		paths.set(mount.path, mount);
 	});
 	return { mounts, diagnostics };
+}
+
+/** A folder on the way to a mount: the mount at it, the first one at or below it, and the folders in it. */
+interface Place {
+	mount: number;
+	first: number;
+	readonly folders: Map<string, Place>;
+}
+
+/** The mounts' folders as a tree, so a mount is compared with those above and below it and with no other. */
+function mountPlaces(): {
+	/** Adds the mount number `index` and gives the first earlier one that holds it or is inside it; -1 when none is. */
+	add(path: string, index: number): number;
+} {
+	const none = Number.POSITIVE_INFINITY;
+	const root: Place = { mount: none, first: none, folders: new Map() };
+	return {
+		add(path, index) {
+			let place = root;
+			let first = none;
+			for (const segment of path === "." ? [] : path.split("/")) {
+				first = Math.min(first, place.mount);
+				place.first = Math.min(place.first, index);
+				let next = place.folders.get(segment);
+				if (next === undefined) {
+					next = { mount: none, first: none, folders: new Map() };
+					place.folders.set(segment, next);
+				}
+				place = next;
+			}
+			first = Math.min(first, place.first);
+			place.first = Math.min(place.first, index);
+			place.mount = Math.min(place.mount, index);
+			return first === none ? -1 : first;
+		},
+	};
 }
 
 /** One mount's values, or what is wrong with them (to follow "Mount n of `documentation`"). */
