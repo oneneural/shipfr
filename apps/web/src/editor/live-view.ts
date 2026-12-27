@@ -6,6 +6,7 @@ import {
 	type Range,
 	RangeSet,
 	RangeValue,
+	type SelectionRange,
 } from "@codemirror/state";
 import {
 	BlockWrapper,
@@ -19,11 +20,14 @@ import { wikiParts } from "@shipfr/markdown/wiki-links";
 import { childrenOf, type SyntaxNode, treeOf } from "./language.ts";
 import { type CodeSpan, type Lookups, lookups, NO_LOOKUPS } from "./lookups.ts";
 import { type LineText, lineText, lineTextAt, planned } from "./source.ts";
+import { cellOn, DASHES, placeAt, rowOn, shownIn, type Table, tableAt, tableOf } from "./tables.ts";
 import {
+	BetweenWidget,
 	BulletWidget,
 	CheckboxWidget,
 	DiagramFailedWidget,
 	DiagramWidget,
+	EmptyCellWidget,
 	FenceWidget,
 	ImageWidget,
 	NumberWidget,
@@ -53,6 +57,8 @@ export interface Drawing {
 	/** What the cursor passes over in one step. */
 	readonly atomic: readonly Range<RangeValue>[];
 	readonly wrappers: readonly Range<BlockWrapper>[];
+	/** A table's cells, each an element around the marks in it. */
+	readonly cells: readonly Range<Decoration>[];
 	/** Text that isn't drawn. */
 	readonly hidden: readonly Span[];
 	/** Where a line's own text starts, by the line's start: after its hidden indent, quote, list and heading marks. */
@@ -65,6 +71,8 @@ class Atomic extends RangeValue {}
 const ATOMIC = new Atomic();
 
 const HIDE = Decoration.replace({});
+/** The pipes and the padding between two cells. */
+const BETWEEN = Decoration.replace({ widget: new BetweenWidget() });
 const MARK = Decoration.mark({ class: "lv-mark" });
 const RAW = Decoration.mark({ class: "lv-raw-inline" });
 
@@ -89,7 +97,6 @@ const STYLED: ReadonlyMap<string, Styled> = new Map([
 const SOURCE: ReadonlyMap<string, string> = new Map([
 	["CodeBlock", "lv-indented"],
 	["Frontmatter", "lv-front"],
-	["Table", "lv-table"],
 	["HTMLBlock", "lv-raw"],
 	["CommentBlock", "lv-raw"],
 	["ProcessingInstructionBlock", "lv-raw"],
@@ -114,6 +121,8 @@ interface Line extends LineText {
 	source: boolean;
 	readonly quotes: number[];
 	readonly classes: Set<string>;
+	/** Styles of its own, before those of its indent. */
+	style: string;
 	readonly attributes: Record<string, string>;
 }
 
@@ -163,6 +172,7 @@ export function draw(
 	const out: Range<Decoration>[] = [];
 	const atomic: Range<RangeValue>[] = [];
 	const wrappers: Range<BlockWrapper>[] = [];
+	const cells: Range<Decoration>[] = [];
 	const hidden: Span[] = [];
 	const prefixes = new Map<number, number>();
 	const gaps = new Set<number>();
@@ -181,6 +191,7 @@ export function draw(
 			source: false,
 			quotes: [],
 			classes: new Set(),
+			style: "",
 			attributes: {},
 		};
 		lines.set(number, line);
@@ -279,8 +290,13 @@ export function draw(
 				markOrHide(first.from, first.to, show);
 				markOrHide(last.from, last.to, show);
 				add(first.to, last.from, style.decoration);
-				if (name === "InlineCode") taken.push(node);
-				else visit(node);
+				if (name === "InlineCode") {
+					taken.push(node);
+					// In a table a pipe in code has a backslash too, which is no part of the code.
+					if (block.name === "TableCell")
+						for (const found of doc.sliceString(from, to).matchAll(/\\\|/g))
+							markOrHide(from + found.index, from + found.index + 1, show);
+				} else visit(node);
 				return;
 			}
 			switch (name) {
@@ -381,6 +397,110 @@ export function draw(
 			if (line.number === first) line.classes.add("lv-first");
 			if (line.number === last) line.classes.add("lv-last");
 			line.attributes.spellcheck = "false";
+		}
+	};
+
+	/**
+	 * Draws a table's rows as a grid over their own lines. A cell is its text with one space of the padding after it, so
+	 * there is a character of its own after the cursor at its end, and what is typed or composed there stays in it.
+	 */
+	const table = (node: SyntaxNode): void => {
+		const own = tableOf(state, node);
+		const { main } = selection;
+		wrappers.push(
+			BlockWrapper.create({
+				tagName: "div",
+				attributes: {
+					role: "table",
+					class: "lv-table",
+					"aria-rowcount": String(own.rows.length - 1),
+					"aria-colcount": String(own.columns),
+				},
+				rank: 5,
+			}).range(doc.lineAt(own.from).from, own.to),
+		);
+		const { template, least } = gridOf(own);
+		for (const line of linesOf(node)) {
+			const row = rowOn(own, line.number);
+			if (row === null) continue;
+			const index = line.number - (own.rows[0]?.line ?? 0);
+			const crossed =
+				reveal === "found" &&
+				main.from < row.to &&
+				main.to > row.from &&
+				!row.cells.some((cell) => main.from >= cell.from && main.to <= cell.to);
+			// The dashes show while they are being written, and a row in full when what is found goes over a pipe.
+			if (crossed || (index === DASHES && active(line))) {
+				line.source = true;
+				line.classes.add("lv-source").add("lv-row-source");
+				line.attributes.spellcheck = "false";
+				readTo(line, row.from);
+				continue;
+			}
+			line.source = true;
+			readTo(line, row.from);
+			if (index === DASHES) {
+				line.classes.add("lv-dashes");
+				line.attributes["aria-hidden"] = "true";
+				if (row.to > row.from) out.push(BETWEEN.range(row.from, row.to));
+				atomic.push(ATOMIC.range(line.pos, row.to));
+				continue;
+			}
+			const header = index === 0;
+			line.classes.add("lv-tr");
+			if (header) line.classes.add("lv-th");
+			line.attributes.role = "row";
+			line.attributes["aria-rowindex"] = String(header ? 1 : index);
+			delete line.attributes["aria-level"];
+			line.style = `grid-template-columns:${template};min-width:${least + line.indent * 24}px;`;
+			let from = row.from;
+			const between = (until: number): void => {
+				if (until <= from) return;
+				out.push(BETWEEN.range(from, until));
+				atomic.push(ATOMIC.range(from, until));
+			};
+			row.cells.forEach((cell, column) => {
+				const role = header ? "columnheader" : "cell";
+				const place = `grid-column:${column + 1}`;
+				const shown = focused ? shownIn(cell, main.head) : cell;
+				const align = own.aligns[column] ?? "left";
+				const drawn = (from: number, to: number, more = ""): void => {
+					const mark = Decoration.mark({
+						inclusive: true,
+						class: `lv-td${align === "left" ? "" : ` lv-${align}`}${column < own.columns ? "" : " lv-extra"}${more}`,
+						attributes: {
+							role,
+							style: place,
+							...(column < own.columns ? {} : { title: "Not shown to a reader" }),
+						},
+					});
+					cells.push(mark.range(from, to));
+				};
+				if (focused && main.empty && main.head === cell.from && cell.from === cell.end) {
+					// An empty cell with no space in it has no text to write in: an input method would compose in the cell before it.
+					// With the cursor there it holds the pipe beside it, unseen.
+					const pipe = cell.missing === true ? cell.from - 1 : cell.from;
+					between(pipe);
+					drawn(pipe, pipe + 1, " lv-pipe");
+					from = pipe + 1;
+					return;
+				}
+				between(shown.from);
+				const room = /[ \t]/.test(doc.sliceString(shown.to, Math.min(shown.to + 1, cell.end)));
+				const until = shown.to + (room ? 1 : 0);
+				if (until === shown.from) {
+					const widget = new EmptyCellWidget(role, place);
+					out.push(Decoration.widget({ widget, side: 1 }).range(until));
+				} else {
+					drawn(shown.from, until);
+				}
+				from = until;
+			});
+			between(row.to);
+		}
+		for (let cell = node.childAfter(start); cell !== null; cell = cell.nextSibling) {
+			if (cell.from > end) break;
+			if (cell.name === "TableCell") inline(cell);
 		}
 	};
 
@@ -586,6 +706,9 @@ export function draw(
 			case "FencedCode":
 				code(node);
 				return;
+			case "Table":
+				table(node);
+				return;
 			case "HorizontalRule": {
 				const line = lineAt(doc.lineAt(node.from).number);
 				readTo(line, node.from);
@@ -635,7 +758,7 @@ export function draw(
 			hide(line.to, line.to + 1);
 			atomic.push(ATOMIC.range(line.to, line.to + 1));
 		}
-		let style = "";
+		let { style } = line;
 		if (line.indent > 0) style += `padding-left:${line.indent * 24}px;`;
 		if (line.lead !== null) style += "text-indent:-24px;";
 		if (line.quotes.length > 0) {
@@ -651,7 +774,17 @@ export function draw(
 			);
 		}
 	}
-	return { decorations: out, atomic, wrappers, hidden, prefixes, gaps };
+	return { decorations: out, atomic, wrappers, cells, hidden, prefixes, gaps };
+}
+
+function gridOf({ widths }: Table): { template: string; least: number } {
+	const least = widths.map((width) => Math.max(48, Math.min(width, 20) * 7 + 24));
+	return {
+		template: widths
+			.map((width, at) => `minmax(${least[at] ?? 48}px,${Math.max(width, 4) + 3}fr)`)
+			.join(" "),
+		least: least.reduce((sum, each) => sum + each, 0),
+	};
 }
 
 /** The colours of the blocks drawn last: a key outside a block, or a move of the cursor, doesn't colour it again. */
@@ -678,6 +811,7 @@ export const liveView = ViewPlugin.fromClass(
 		decorations: DecorationSet = Decoration.none;
 		atomic: RangeSet<RangeValue> = RangeSet.empty;
 		wrappers: RangeSet<BlockWrapper> = RangeSet.empty;
+		cells: DecorationSet = Decoration.none;
 
 		constructor(view: EditorView) {
 			this.read(view);
@@ -705,12 +839,14 @@ export const liveView = ViewPlugin.fromClass(
 			this.decorations = Decoration.set([...drawn.decorations], true);
 			this.atomic = RangeSet.of([...drawn.atomic], true);
 			this.wrappers = BlockWrapper.set([...drawn.wrappers], true);
+			this.cells = Decoration.set([...drawn.cells], true);
 		}
 	},
 	{
 		decorations: (plugin) => plugin.decorations,
 		provide: (plugin) => [
 			EditorView.blockWrappers.of((view) => view.plugin(plugin)?.wrappers ?? RangeSet.empty),
+			EditorView.outerDecorations.of((view) => view.plugin(plugin)?.cells ?? Decoration.none),
 			EditorView.atomicRanges.of((view) => view.plugin(plugin)?.atomic ?? RangeSet.empty),
 		],
 	},
@@ -730,9 +866,56 @@ export function isGap(state: EditorState, pos: number): boolean {
 	return lineAlone(state, pos).gaps.has(state.doc.lineAt(pos).from);
 }
 
+/** The place before or after a cell at whose edge the cursor is: the next cell, or the line beside the table. */
+function besideCell(state: EditorState, head: number, back: boolean): number {
+	const place = placeAt(state, head);
+	if (place === null) return head;
+	const { table, row, column } = place;
+	const { doc } = state;
+	const own = table.rows[row]?.cells[column + (back ? -1 : 1)];
+	if (own !== undefined) return back ? own.to : own.from;
+	const near = row + (back ? -1 : 1);
+	const next = table.rows[near === DASHES ? near + (back ? -1 : 1) : near];
+	const cell = back ? next?.cells.at(-1) : next?.cells[0];
+	if (cell !== undefined) return back ? cell.to : cell.from;
+	const line = (back ? table.rows[0] : table.rows.at(-1))?.line ?? 0;
+	if (back) return line > 1 ? lineText(state, line - 1).to : head;
+	return line < doc.lines ? textStart(state, doc.line(line + 1).from) : head;
+}
+
+/** The nearest place to `pos` in a table where text can be: in a cell. `pos` itself outside a table. */
+export function inCell(state: EditorState, pos: number, back: boolean): number {
+	const table = tableAt(state, pos);
+	if (table === null) return pos;
+	const number = state.doc.lineAt(pos).number;
+	let row = rowOn(table, number);
+	if (row === table.rows[DASHES]) row = table.rows[back ? 0 : DASHES + 1] ?? table.rows[0] ?? null;
+	const cell = row === null ? null : cellOn(row, pos)?.cell;
+	return cell == null ? pos : Math.min(cell.to, Math.max(cell.from, pos));
+}
+
+/**
+ * A cursor between a cell's text and the pipe that touches it (`|a|`) belongs to the text: on the pipe's side Chrome
+ * writes what is typed into the next cell. It only looks at the characters, so that a key doesn't read a table twice.
+ */
+export const stayInCell = EditorState.transactionFilter.of((tr) => {
+	if (!tr.docChanged && tr.selection === undefined) return tr;
+	const { main, ranges } = tr.newSelection;
+	if (!main.empty || main.assoc < 0 || ranges.length > 1) return tr;
+	const line = tr.newDoc.lineAt(main.head);
+	const [before, after] = [line.text[main.head - line.from - 1], line.text[main.head - line.from]];
+	const last = after === undefined || after === "\r";
+	if (before === undefined || /\s/.test(before) || (before === "|" && !last)) return tr;
+	if (after !== "|" && !(last && line.text.includes("|"))) return tr;
+	const { head, goalColumn, bidiLevel } = main;
+	const cursor = EditorSelection.cursor(head, -1, bidiLevel ?? undefined, goalColumn);
+	return [tr, { selection: EditorSelection.create([cursor]), sequential: true }];
+});
+
 /**
  * Keeps the cursor out of a line's hidden start. Moving left from a line's first character goes to the line above, as
  * it does where nothing is hidden. A selection of whole lines keeps their marks, so what is copied or cut is the source.
+ * In a table the cursor is always in a cell: a move that ends on a pipe goes on to the next one.
  */
 export const keepOutOfHidden = EditorState.transactionFilter.of((tr) => {
 	if (tr.docChanged || tr.selection === undefined || tr.annotation(planned)) return tr;
@@ -740,7 +923,13 @@ export const keepOutOfHidden = EditorState.transactionFilter.of((tr) => {
 	const { doc } = state;
 	const old = state.selection.main.head;
 	const pointer = tr.isUserEvent("select.pointer");
+	const tables = nearTables(state, tr.selection.ranges);
 	const cursor = (pos: number): number => {
+		if (tables && tableAt(state, pos) !== null) {
+			const at = inCell(state, pos, pos < old);
+			// A click there, or an arrow at the cell's edge.
+			return at === old && pos !== old && !pointer ? besideCell(state, old, pos < old) : at;
+		}
 		const begin = textStart(state, pos);
 		if (pos >= begin) return pos;
 		const line = doc.lineAt(pos);
@@ -759,7 +948,12 @@ export const keepOutOfHidden = EditorState.transactionFilter.of((tr) => {
 		let { from, to } = range;
 		if (from === 0 && to === doc.length) return range;
 		const first = doc.lineAt(from);
-		if (pointer && from === first.from && to === first.to + 1) {
+		const cell = tables ? placeAt(state, from) : null;
+		if (pointer && from === first.from && to === first.to + 1 && cell !== null) {
+			// Three clicks in a table select the cell: the first of them put the cursor in it.
+			const own = placeAt(state, old);
+			({ from, to } = own?.row === cell.row && own.table === cell.table ? own.cell : cell.cell);
+		} else if (pointer && from === first.from && to === first.to + 1) {
 			// Three clicks select a line: its text, not its marks or its break.
 			from = textStart(state, from);
 			to = Math.max(from, lineTextAt(state, from).to);
@@ -771,6 +965,7 @@ export const keepOutOfHidden = EditorState.transactionFilter.of((tr) => {
 			const finish = textStart(state, to);
 			if (to < finish) to = whole && first.number !== last.number ? last.from : finish;
 		}
+		if (tables) [from, to] = inCells(state, range, from, to);
 		if (from === range.from && to === range.to) return range;
 		const [anchor, head] = range.anchor <= range.head ? [from, to] : [to, from];
 		return EditorSelection.range(anchor, head, range.goalColumn);
@@ -778,3 +973,31 @@ export const keepOutOfHidden = EditorState.transactionFilter.of((tr) => {
 	if (next.every((range, at) => range === ranges[at])) return tr;
 	return [tr, { selection: EditorSelection.create(next, mainIndex), sequential: true }];
 });
+
+/** Whether any end of a selection is in a table. */
+const nearTables = (state: EditorState, ranges: readonly SelectionRange[]): boolean =>
+	ranges.some(({ from, to }) => tableAt(state, from) !== null || tableAt(state, to) !== null);
+
+/**
+ * A selection's ends in cells. One that covers a table from a line above to a line below has none in it. When the end
+ * that moves is held back at a cell's edge, it goes on to the next cell.
+ */
+function inCells(
+	state: EditorState,
+	range: SelectionRange,
+	from: number,
+	to: number,
+): [number, number] {
+	const { head: old, empty } = state.selection.main;
+	const start = inCell(state, from, false);
+	const end = inCell(state, to, true);
+	const back = range.head < range.anchor;
+	const held = back ? start === old && from < old : end === old && to > old;
+	const anchored = empty ? old : state.selection.main.anchor;
+	if (held && range.anchor === anchored) {
+		const next = besideCell(state, old, back);
+		if (back) return next < end ? [next, end] : [start, end];
+		return next > start ? [start, next] : [start, end];
+	}
+	return [Math.min(start, end), Math.max(start, end)];
+}

@@ -14,6 +14,7 @@ import type { IconName } from "./icons.ts";
 import { type InlineKind, inlineOn, linkHere, setLink, toggleInline } from "./inline.ts";
 import { nodeAt } from "./language.ts";
 import { type EditorShortcutId, editorShortcut } from "./shortcuts.ts";
+import { tableAt } from "./tables.ts";
 
 /** The formatting commands as the toolbar, the slash menu and the keys give them: one name, icon and shortcut each. */
 
@@ -82,6 +83,15 @@ export const TOOLS: readonly (readonly Format[])[] = [
 	HEADINGS,
 	[...LISTS, QUOTE],
 ];
+
+/** Whether a command writes marks around words, and not a block. */
+export const isInline = ({ id }: Format): boolean => id === LINK.id || id in INLINE;
+const INLINE: Readonly<Record<InlineKind, true>> = {
+	bold: true,
+	italic: true,
+	strike: true,
+	code: true,
+};
 
 /** Every command a key runs, by the shortcut's ID. */
 export const KEYED: ReadonlyMap<EditorShortcutId, Format> = new Map(
@@ -163,17 +173,19 @@ export const canRun = (state: EditorState, run: StateCommand): boolean =>
 const WHERE: readonly (readonly [string, readonly string[]])[] = [
 	["in code", ["FencedCode", "CodeBlock", "InlineCode"]],
 	["in frontmatter", ["Frontmatter"]],
-	["in a table", ["Table"]],
 	["in raw HTML", ["HTMLBlock", "CommentBlock", "ProcessingInstructionBlock"]],
 	["in a link", ["Link", "LinkReference", "URL", "Autolink", "WikiLink"]],
 ];
 
 /** Why a command does nothing here, to follow its name: "not in code". */
-export function whyNot(state: EditorState): string {
+export function whyNot(state: EditorState, blocks = true): string {
 	const { from, to } = state.selection.main;
 	for (const [where, names] of WHERE)
 		if (nodeAt(state, from, names) !== null || nodeAt(state, to, names) !== null)
 			return `not ${where}`;
+	// The words of a cell can be formatted: what can't be there is a block.
+	if (tableAt(state, from) !== null || tableAt(state, to) !== null)
+		return blocks ? "not in a table" : "Markdown can't write it here";
 	const paragraph = nodeAt(state, from, ["Paragraph"]);
 	if (paragraph !== null && hiddenIn(state, paragraph)?.name === "Table") return "not in a table";
 	return "Markdown can't write it here";

@@ -1,5 +1,5 @@
 import { StateEffect, StateField } from "@codemirror/state";
-import { type EditorView, EditorView as View, ViewPlugin } from "@codemirror/view";
+import { type EditorView, EditorView as View, ViewPlugin, type ViewUpdate } from "@codemirror/view";
 import { beside } from "./live-view.ts";
 
 /** What the toolbar, the link's field and the menu share: where the focus is, and the quiet line under the text. */
@@ -55,6 +55,9 @@ export function button(label: string, title = label): HTMLButtonElement {
 	return made;
 }
 
+/** Why a change wasn't made, from a rule that sees only the text. */
+export const refused = StateEffect.define<string>();
+
 /** How long the line stays when nothing else happens. */
 const NOTE_MS = 5_000;
 
@@ -74,8 +77,10 @@ export const note = ViewPlugin.fromClass(
 			this.dom.textContent = text;
 			if (text !== "") this.timer = window.setTimeout(() => this.say(""), NOTE_MS);
 		}
-		update({ docChanged, selectionSet }: { docChanged: boolean; selectionSet: boolean }): void {
+		update({ docChanged, selectionSet, transactions }: ViewUpdate): void {
 			if ((docChanged || selectionSet) && this.dom.textContent !== "") this.say("");
+			for (const { effects } of transactions)
+				for (const effect of effects) if (effect.is(refused)) this.say(effect.value);
 		}
 		destroy(): void {
 			window.clearTimeout(this.timer);

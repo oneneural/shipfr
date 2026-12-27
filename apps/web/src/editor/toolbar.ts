@@ -8,11 +8,12 @@ import {
 	ViewPlugin,
 } from "@codemirror/view";
 import { button, follow, place, say } from "./beside.ts";
-import { canRun, type Format, keysOf, LINK, TOOLS, whyNot } from "./formats.ts";
+import { canRun, type Format, isInline, keysOf, LINK, TOOLS, whyNot } from "./formats.ts";
 import { icon } from "./icons.ts";
 import { hasText } from "./inline.ts";
 import { linking, openLink } from "./link-field.ts";
 import { finding } from "./live-view.ts";
+import { openTableMenu } from "./table-view.ts";
 
 /** The toolbar over selected text: Tab or Alt+F10 goes to it, the arrows move in it, Escape closes it. */
 
@@ -22,7 +23,7 @@ export function runFormat(view: EditorView, format: Format): true {
 		if (!openLink(view)) say(view, "Link: select the words first");
 		return true;
 	}
-	if (!format.run(view)) say(view, `${format.label}: ${whyNot(view.state)}`);
+	if (!format.run(view)) say(view, `${format.label}: ${whyNot(view.state, !isInline(format))}`);
 	else if (format.on !== undefined) {
 		const now = format.on(view.state) ? "on" : "off";
 		view.dispatch({ effects: EditorView.announce.of(`${format.label} ${now}`) });
@@ -89,11 +90,14 @@ const createBar = (view: EditorView): ReturnType<Tooltip["create"]> => {
 		const { state } = view;
 		const { from, to } = state.selection.main;
 		if (to - from > READ) return;
-		const why = whyNot(state);
+		const why = { block: whyNot(state), inline: whyNot(state, false) };
 		for (const { dom: each, tool } of buttons) {
 			const can = canRun(state, tool.run);
 			each.setAttribute("aria-disabled", String(!can));
-			each.setAttribute("aria-label", can ? tool.label : `${tool.label}, ${why}`);
+			each.setAttribute(
+				"aria-label",
+				can ? tool.label : `${tool.label}, ${why[isInline(tool) ? "inline" : "block"]}`,
+			);
 		}
 	};
 	let timer = window.setTimeout(ask, 0);
@@ -201,6 +205,7 @@ const pointer = ViewPlugin.fromClass(
 
 const toBar: Command = (view) => {
 	const { state } = view;
+	if (state.selection.main.empty && openTableMenu(view)) return true;
 	if (state.field(bar).tip === null) {
 		// Closed with Escape, it comes back for the key.
 		if (state.selection.main.empty) say(view, "Toolbar: select the words first");

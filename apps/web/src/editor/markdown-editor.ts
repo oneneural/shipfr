@@ -15,7 +15,7 @@ import {
 	type Extension,
 	type StateCommand,
 } from "@codemirror/state";
-import { type Command, drawSelection, EditorView, keymap, tooltips } from "@codemirror/view";
+import { type Command, EditorView, keymap, tooltips } from "@codemirror/view";
 import { note, place } from "./beside.ts";
 import { leaveCode, typedBlocks } from "./blocks.ts";
 import {
@@ -42,11 +42,21 @@ import {
 	moveLinesUp,
 } from "./lines.ts";
 import { linkField, openLink } from "./link-field.ts";
-import { isGap, keepOutOfHidden, liveView, textStart, toggler } from "./live-view.ts";
+import { isGap, keepOutOfHidden, liveView, stayInCell, textStart, toggler } from "./live-view.ts";
 import { type Lookups, lookups } from "./lookups.ts";
 import { byPlace, editorShortcut } from "./shortcuts.ts";
 import { slashMenu } from "./slash-menu.ts";
 import { keepLineEndings, lineTextAt, planned } from "./source.ts";
+import {
+	breakCell,
+	enterCell,
+	leaveTable,
+	madeRow,
+	nextCell,
+	wholeLines,
+} from "./table-editing.ts";
+import { copyRows, guardTables } from "./table-guard.ts";
+import { drawnSelection, edgeOfCell, tableView, throughCells } from "./table-view.ts";
 import { runFormat, toolbar } from "./toolbar.ts";
 
 /**
@@ -89,9 +99,13 @@ export const writing: readonly Extension[] = [
 	EditorState.lineSeparator.of("\n"),
 	history(),
 	markdown,
+	// Filters run from the last to the first: line endings, hidden marks, tables, what is typed, then the cursor's side.
+	stayInCell,
 	pendingMarks,
 	typedBlocks,
-	// Filters run from the last to the first: line endings, then hidden marks.
+	madeRow,
+	copyRows,
+	guardTables,
 	keepOutOfHidden,
 	guardPrefixes,
 	keepLineEndings,
@@ -140,13 +154,28 @@ const toggleTask =
 
 const homeKeys = { run: home(false), shift: home(true) };
 const indent: StateCommand = tab(false);
+const [cellStart, cellEnd] = [false, true].map((end) => ({
+	run: edgeOfCell(end, false),
+	shift: edgeOfCell(end, true),
+}));
+const edgeKeys = [
+	{ key: "Home", mac: "Cmd-ArrowLeft", ...cellStart },
+	{ mac: "Home", ...cellStart },
+	{ mac: "Ctrl-a", ...cellStart },
+	{ key: "End", mac: "Cmd-ArrowRight", ...cellEnd },
+	{ mac: "End", ...cellEnd },
+	{ mac: "Ctrl-e", ...cellEnd },
+];
 
 const keys = keymap.of([
+	{ key: "Enter", run: enterCell, shift: breakCell },
 	{ key: "Enter", run: enter, shift: lineBreak },
+	{ key: "Tab", run: nextCell(false), shift: nextCell(true) },
 	{ key: "Tab", run: indent, shift: tab(true) },
 	{ key: "Mod-]", run: indent },
 	{ key: "Mod-[", run: tab(true) },
 	{ key: "Mod-Enter", run: leaveCode },
+	{ key: "Mod-Enter", run: leaveTable },
 	{ key: "Mod-Enter", run: toggleTask(false) },
 	{ key: "Mod-Shift-Enter", run: toggleTask(true) },
 	...[...KEYED.values()].flatMap((format) => {
@@ -169,17 +198,20 @@ const keys = keymap.of([
 	{ key: "Mod-Backspace", mac: "Alt-Backspace", run: backspace },
 	{ mac: "Mod-Backspace", run: backspace },
 	{ key: "Delete", run: deleteForward },
+	...edgeKeys,
 	{ key: "Home", mac: "Cmd-ArrowLeft", ...homeKeys },
 	{ mac: "Home", ...homeKeys },
 	{ mac: "Ctrl-a", ...homeKeys },
+	{ key: "ArrowUp", run: throughCells(false, false), shift: throughCells(false, true) },
+	{ key: "ArrowDown", run: throughCells(true, false), shift: throughCells(true, true) },
 	{ key: "ArrowUp", run: pastGap(cursorLineUp), shift: pastGap(selectLineUp) },
 	{ key: "ArrowDown", run: pastGap(cursorLineDown), shift: pastGap(selectLineDown) },
 	{ key: "Mod-Enter", run: blankLine },
-	{ key: "Alt-ArrowUp", run: moveLinesUp },
-	{ key: "Alt-ArrowDown", run: moveLinesDown },
-	{ key: "Shift-Alt-ArrowUp", run: copyLinesUp },
-	{ key: "Shift-Alt-ArrowDown", run: copyLinesDown },
-	{ key: "Shift-Mod-k", run: deleteLines },
+	{ key: "Alt-ArrowUp", run: wholeLines("move", moveLinesUp) },
+	{ key: "Alt-ArrowDown", run: wholeLines("move", moveLinesDown) },
+	{ key: "Shift-Alt-ArrowUp", run: wholeLines("copy", copyLinesUp) },
+	{ key: "Shift-Alt-ArrowDown", run: wholeLines("copy", copyLinesDown) },
+	{ key: "Shift-Mod-k", run: wholeLines("delete", deleteLines) },
 	...defaultKeymap,
 	...historyKeymap,
 ]);
@@ -242,10 +274,11 @@ export function mountMarkdownEditor(
 				writing,
 				looks.of(lookups.of(options.lookups)),
 				liveView,
+				tableView,
 				toggler.of((view, pos) => {
 					toggleTaskAt(view.state, view.dispatch, pos);
 				}),
-				drawSelection(),
+				drawnSelection,
 				tooltips({ tooltipSpace: insideWindow }),
 				EditorView.lineWrapping,
 				EditorView.editorAttributes.of({ class: "lv" }),

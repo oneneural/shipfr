@@ -73,64 +73,157 @@ const wikiLinks: MarkdownConfig = {
 };
 
 // Tables. The library's own parser misses a table whose dash row ends in `|` and then a space or the CR of a CRLF, which
-// is valid. This is its method with both allowed. A table is one node here, since the editor shows it as source.
+// is valid. This is its method with both allowed. A table holds its cells, each with its text's own elements; what is
+// between them (pipes, padding, the dash row) has no node, and `readRow` says where it is.
 
 const DASHES = /^\|?(?:\s*:?-+:?\s*\|)+(?:\s*:?-+:?)?\s*$/;
 const PIPE = /(?:^|[^\\])(?:\\\\)*\|/;
+/** What can start an inline element. The words of a cell with none of it are only words, which most are. */
+const INLINE = /[\\`*_~[\]<>!&@]|www\.|https?:|mailto:|xmpp:/i;
 
-/** How many cells a row has: a pipe after a backslash is text, and one at either end of the row only closes it. */
-function cellsIn(row: string): number {
-	const cells = row.trim().match(/(?:\\.|[^|\\])+|\|/gs) ?? [];
-	let count = 0;
+/** A cell's place in a row: between its pipes, and its text without the space around it. Both alike when it is empty. */
+export interface CellSpan {
+	readonly start: number;
+	readonly end: number;
+	readonly from: number;
+	readonly to: number;
+}
+
+export interface RowSpan {
+	readonly cells: readonly CellSpan[];
+	/** Whether the row starts, and ends, with a pipe. */
+	readonly open: boolean;
+	readonly closed: boolean;
+}
+
+const isBlank = (code: number): boolean => code === 32 || (code >= 9 && code <= 13);
+
+/** Reads a table's row. A pipe after a backslash is text, and one at either end of the row only closes it. */
+export function readRow(row: string): RowSpan {
+	const cells: CellSpan[] = [];
+	let start = 0;
+	let from = -1;
+	let to = 0;
 	let open = false;
-	cells.forEach((each, at) => {
-		if (each !== "|") {
-			count += 1;
-			open = true;
-		} else {
-			if (!open && at > 0) count += 1;
-			open = false;
+	let pipes = 0;
+	const cell = (end: number): void => {
+		// An empty cell's text goes after one space of its padding.
+		const at = start + (end - start > 1 ? 1 : 0);
+		cells.push(from < 0 ? { start, end, from: at, to: at } : { start, end, from, to });
+	};
+	for (let at = 0; at < row.length; at++) {
+		const code = row.charCodeAt(at);
+		if (code === 124) {
+			if (pipes === 0 && from < 0) open = true;
+			else cell(at);
+			pipes += 1;
+			start = at + 1;
+			from = -1;
+		} else if (!isBlank(code)) {
+			if (from < 0) from = at;
+			if (code === 92 && at + 1 < row.length && !isBlank(row.charCodeAt(at + 1))) at += 1;
+			to = at + 1;
 		}
-	});
-	return count;
+	}
+	if (from >= 0) cell(row.length);
+	return { cells, open, closed: pipes > (open ? 1 : 0) && from < 0 };
+}
+
+/** Whether two lines are a table's first: a header, and dashes for as many cells. */
+const starts = (header: string, dashes: string): boolean =>
+	DASHES.test(dashes) && cellsIn(header) === cellsIn(dashes);
+
+const cellsIn = (row: string): number => readRow(row).cells.length;
+
+/**
+ * The trees of cells, by their text. The library reads a whole table again on each key in it; with its cells kept, a key
+ * in a table of 500 rows costs little more than one in a short table.
+ */
+const cellTrees = new Map<string, Tree>();
+const KEPT_CELLS = 5_000;
+
+function cellTree(cx: BlockContext, text: string): Tree {
+	const known = cellTrees.get(text);
+	if (known !== undefined) return known;
+	const cell = cx.elt("TableCell", 0, text.length, cx.parser.parseInline(text, 0));
+	const tree = (cell as Element & { toTree(nodes: unknown): Tree }).toTree(cx.parser.nodeSet);
+	if (cellTrees.size >= KEPT_CELLS) cellTrees.clear();
+	cellTrees.set(text, tree);
+	return tree;
 }
 
 class TableReader implements LeafBlockParser {
 	/** Null before the second line, then whether that line is the table's dashes. */
-	private table: boolean | null = null;
+	table: boolean | null = null;
 
-	nextLine(_cx: BlockContext, line: Line, leaf: LeafBlock): boolean {
+	nextLine(cx: BlockContext, line: Line, leaf: LeafBlock): boolean {
 		if (this.table === null) {
 			const text = line.text.slice(line.pos);
-			this.table = DASHES.test(text) && cellsIn(leaf.content) === cellsIn(text);
+			this.table = depthOf(line) >= cx.depth && starts(leaf.content, text);
 		}
 		return false;
 	}
 
 	finish(cx: BlockContext, leaf: LeafBlock): boolean {
 		if (this.table !== true) return false;
-		cx.addLeafElement(leaf, cx.elt("Table", leaf.start, leaf.start + leaf.content.length));
+		const cells: Element[] = [];
+		let start = leaf.start;
+		leaf.content.split("\n").forEach((row, at) => {
+			if (at !== 1)
+				for (const { from, to } of readRow(row).cells) {
+					if (from === to) continue;
+					const text = row.slice(from, to);
+					cells.push(
+						INLINE.test(text)
+							? cx.elt(cellTree(cx, text), start + from)
+							: cx.elt("TableCell", start + from, start + to),
+					);
+				}
+			start += row.length + 1;
+		});
+		cx.addLeafElement(leaf, cx.elt("Table", leaf.start, leaf.start + leaf.content.length, cells));
 		return true;
 	}
 }
 
 const tables: MarkdownConfig = {
-	defineNodes: [{ name: "Table", block: true }],
+	defineNodes: [{ name: "Table", block: true }, { name: "TableCell" }],
 	parseBlock: [
 		{
 			name: "Table",
 			leaf: (_cx, leaf) => (PIPE.test(leaf.content) ? new TableReader() : null),
 			endLeaf(cx, line, leaf) {
-				if (leaf.parsers.some((each) => each instanceof TableReader)) return false;
+				const reader = leaf.parsers.find((each) => each instanceof TableReader);
+				// A line outside the quote or list is no row of its table, and of its paragraph only more text.
+				if (depthOf(line) < cx.depth) return reader?.table === true;
+				if (reader?.table === true) return false;
 				const text = line.text.slice(line.basePos);
-				if (!PIPE.test(text)) return false;
-				const next = cx.peekLine();
-				return DASHES.test(next) && cellsIn(text) === cellsIn(next);
+				if (!PIPE.test(text) || (reader?.table === null && starts(leaf.content, text)))
+					return false;
+				const next = within(line.text.slice(0, line.basePos), cx.peekLine());
+				return next !== null && starts(text, next);
 			},
 			before: "SetextHeading",
 		},
 	],
 };
+
+/** A line without what starts the one before it, its quote marks and its list's indent; null where it lacks them. */
+function within(before: string, line: string): string | null {
+	const quotes = before.split(">").length - 1;
+	const lead = new RegExp(`^(?: {0,3}>){${quotes}}`).exec(line)?.[0];
+	if (lead === undefined) return null;
+	const own = /^[ \t]*/.exec(line.slice(lead.length))?.[0] ?? "";
+	const wanted = before.slice(before.lastIndexOf(">") + 1);
+	// A quote mark's one space may be missing.
+	return widthOf(own) >= widthOf(wanted) - (quotes > 0 ? 1 : 0)
+		? line.slice(lead.length + own.length)
+		: null;
+}
+const widthOf = (space: string): number => space.replaceAll("\t", "    ").length;
+
+/** The library's own count of the lists and quotes a line goes on with. */
+const depthOf = (line: Line): number => (line as Line & { readonly depth: number }).depth;
 
 const TAG = /^<(?!(?:script|pre|style|textarea)(?:\s|>|$)|[!?])/i;
 
@@ -150,8 +243,7 @@ const html: MarkdownConfig = {
 				const from = cx.lineStart + line.pos;
 				const marks: Element[] = [];
 				while (cx.nextLine()) {
-					// The library's own count of the lists and quotes this line goes on with.
-					if ((line as Line & { readonly depth: number }).depth < cx.depth) break;
+					if (depthOf(line) < cx.depth) break;
 					if (line.text.slice(line.basePos).trim() === "") break;
 					marks.push(...line.markers);
 				}

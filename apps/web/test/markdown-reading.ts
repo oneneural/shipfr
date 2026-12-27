@@ -48,6 +48,8 @@ function placesOf(source: string, shown: string, code: boolean): number[] | null
 		places[index] = at;
 		if (/\s/.test(char)) continue;
 		while (at < source.length && source[at] !== char && /[\s>]/.test(source[at] ?? "")) at += 1;
+		// In a table a pipe has a backslash before it, in code too.
+		if (char === "|" && source.startsWith("\\|", at)) at += 1;
 		if (source[at] !== char) return null;
 		places[index] = at;
 		at += 1;

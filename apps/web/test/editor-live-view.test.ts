@@ -65,12 +65,15 @@ describe("what is hidden", () => {
 		expect(shown(text, "none")).toBe(text);
 	});
 
-	it("a table's marks all show", () => {
+	it("a table's cells hide their marks, and an escaped pipe its backslash", () => {
 		const state = EditorState.create({
-			doc: "| a | b |\n|---|---|\n| **x** | `y` |\n",
+			doc: "| a | b |\n|---|---|\n| **x** | `y \\| z` |\n",
 			extensions: writing,
 		});
-		expect(draw(state, { from: 0, to: state.doc.length }, "none").hidden).toEqual([]);
+		const { hidden } = draw(state, { from: 0, to: state.doc.length }, "none");
+		expect(hidden.map(({ from, to }) => state.sliceDoc(from, to)).sort()).toEqual(
+			["**", "**", "\\", "`", "`"].sort(),
+		);
 	});
 });
 

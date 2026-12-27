@@ -44,3 +44,12 @@ The toolbar, the menu of blocks and the shortcuts write Markdown marks into the 
 - **A command checks itself before it writes.** It reads the text it would give, and writes only when the words are the same and nothing but what was asked changed. Otherwise it does nothing and says why.
 - **Tested by a second parser.** A seeded test runs every command on the conformance files and the hard cases, and reads the result with micromark, which the reading view uses, not with the editor's own parser.
 - **`⌘K` (Ctrl+K) has two meanings while editing:** a link when text is selected or the cursor is in one, else the palette. The shortcuts help and the palette both say so.
+
+## 2026-12-27: tables (SHIP-224.3)
+
+A well-formed table no longer shows as source (point 5). It is edited where it stands, a grid drawn over its own lines:
+
+- **A key changes only the cell it is typed in.** ShipFR never lines a table up. A row without outer pipes gets the one it needs when its first or last cell would otherwise make it something else.
+- **A change near a table is read again before it is made.** Unless the table is still there, with the rows and cells it should have, nothing is written and a line says why.
+- **A row is one line of the file,** so Enter goes to the cell below, and Shift+Enter says why it does nothing.
+- **Tested by the same second parser,** with selections that start or end in a table, and with editors broken on purpose.

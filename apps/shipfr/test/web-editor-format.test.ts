@@ -168,7 +168,7 @@ describe.skipIf(browser === null)("formatting in the Markdown editor (SHIP-224.2
 		await page.focus("[data-doc-editor]");
 	});
 
-	it("waits for the pointer, and stays away from code, tables and frontmatter", async () => {
+	it("waits for the pointer, and stays away from code and frontmatter", async () => {
 		const { page } = await writing();
 		await write(page, "some words to pick\n|");
 		const line = await page.locator(".cm-line").first().boundingBox();
@@ -183,9 +183,10 @@ describe.skipIf(browser === null)("formatting in the Markdown editor (SHIP-224.2
 			await write(page, text);
 			expect(await js(page, absent(BAR)), text).toBe(true);
 		}
+		// In a table it is there for the text of a cell.
 		await load(page, "| a | b |\n| - | - |\n| c | d |\n");
-		await put(page, 2, 7);
-		expect(await js(page, absent(BAR))).toBe(true);
+		await put(page, 2, 3);
+		await shows(page, present(BAR));
 	});
 
 	it("keeps Tab for lists: with text selected in one it indents", async () => {

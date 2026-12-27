@@ -21,7 +21,9 @@ import { toggleTaskTree } from "../src/editor/editing.ts";
 import { type InlineKind, setLink, toggleInline } from "../src/editor/inline.ts";
 import { writing } from "../src/editor/markdown-editor.ts";
 import type { Failure } from "./editor-bytes.ts";
+import { HALVES } from "./editor-bytes.ts";
 import { bodyOf, type Letter, lettersOf } from "./markdown-reading.ts";
+import { cellsOf, placeIn, TABLE_COMMANDS } from "./table-reading.ts";
 
 /**
  * The byte check of the formatting commands (SHIP-224.2 AC-2): each command, on seeded selections of every sample.
@@ -41,6 +43,7 @@ interface Tried {
 	readonly name: string;
 	readonly command: StateCommand;
 	readonly wrong: Rule;
+	readonly inTable?: true;
 }
 
 const withLetters = (letters: readonly Letter[]): string =>
@@ -66,7 +69,7 @@ function changed(before: string, after: string): { from: number; to: number } {
 }
 
 const TEXT = (letter: Letter): boolean =>
-	!letter.blocks.some((block) => /^(?:code|html|table|thematicBreak|definition)$/.test(block));
+	!letter.blocks.some((block) => /^(?:code|html|thematicBreak|definition)$/.test(block));
 
 /** Bold, italic, strikethrough or code, turned on or off. */
 const inlineRule =
@@ -99,7 +102,7 @@ const inlineRule =
 			// What is formatted whole, and letters whose place isn't known, may go with the ones beside them.
 			if (a.at === null || (a.whole !== null && wholes.has(a.whole.from))) continue;
 			if (/^[[\]|!]$/.test(a.char) || inWiki(before, a.at)) continue;
-			if (from === to) continue;
+			if (from === to || before.startsWith("\\\\", a.at)) continue;
 			if (has(b) !== (inside(a) && TEXT(a) ? wanted : has(a)))
 				return `${a.char} at ${a.at} is ${has(b) ? "" : "not "}${kind}`;
 		}
@@ -240,6 +243,14 @@ const boxRule: Rule = (before, after) => {
 	return null;
 };
 
+/** A table's own command, on a cell: the cursor goes to one. */
+const TABLE: readonly Tried[] = TABLE_COMMANDS.map(([name, command, wrong]) => ({
+	name,
+	command,
+	wrong,
+	inTable: true,
+}));
+
 const INLINE: readonly (readonly [InlineKind, RegExp])[] = [
 	["bold", /[*_]/g],
 	["italic", /[*_]/g],
@@ -301,6 +312,7 @@ const COMMANDS: readonly Tried[] = [
 		wrong: insertRule(block, text),
 	})),
 	{ name: "code block", command: codeBlock, wrong: codeRule },
+	...TABLE,
 	{ name: "check with those under it", command: toggleTaskTree, wrong: boxRule },
 ];
 
@@ -363,7 +375,17 @@ export function checkCommands(
 		if (rnd.int(3) === 0) state = open();
 		const before = state.doc.toString();
 		const place = selectionIn(before, rnd);
-		const { name: edit, command, wrong } = rnd.pick(COMMANDS);
+		const { name: edit, command, wrong, inTable } = rnd.pick(COMMANDS);
+		const cells = inTable === true || rnd.int(6) === 0 ? cellsOf(before) : [];
+		if (inTable === true && cells.length === 0) continue;
+		if (cells.length > 0) {
+			// From a place in one cell to one in a cell near it.
+			const at = rnd.int(cells.length);
+			const near = Math.min(cells.length - 1, at + rnd.pick([0, 0, 1, 4]));
+			place.from = placeIn(before, cells[at], rnd);
+			place.to = rnd.int(2) === 0 ? place.from : placeIn(before, cells[near], rnd);
+			if (place.to < place.from) [place.from, place.to] = [place.to, place.from];
+		}
 		// Few places are in a link, so a command for one goes to one.
 		const links = edit === "unlink" ? [...before.matchAll(/\[[^[\]\n]+\]\([^()\n]+\)/g)] : [];
 		const [link] = links.length > 0 ? [rnd.pick(links)] : [];
@@ -425,30 +447,35 @@ export function toldOf({ file, edit, why, before, after }: Failure): string {
 const PARTS = 4;
 
 export function commandsPart(part: number): void {
-	const files = samples()
+	const own = samples()
 		.filter(({ text }) => text.length < 6_000)
 		.filter((_, at) => at % PARTS === part - 1);
 	describe(`commands change only what they format, part ${part} of ${PARTS}`, () => {
-		it(`${files.length} files, ${EDITS} commands each, seed ${SEED}`, { timeout: TIMEOUT }, () => {
-			const reports = files.map((file) => checkCommands(file, writing));
-			const failures = reports.flatMap((report) => report.failures);
-			const total = new Map<string, { tried: number; wrote: number }>();
-			for (const { pressed } of reports)
-				for (const [name, { tried, wrote }] of pressed) {
-					const seen = total.get(name) ?? { tried: 0, wrote: 0 };
-					total.set(name, { tried: seen.tried + tried, wrote: seen.wrote + wrote });
-				}
-			if (process.env.SHIPFR_EDITOR_TOLD)
-				process.stdout.write(
-					`${failures.length} ${[...total].map(([name, { tried, wrote }]) => `${name} ${wrote}/${tried}`).join(", ")}\n${failures
-						.slice(0, Number(process.env.SHIPFR_EDITOR_TOLD))
-						.map(toldOf)
-						.join("\n")}\n`,
-				);
-			expect(failures.slice(0, 5).map(toldOf)).toEqual([]);
-			// A command that never writes would pass too.
-			for (const [name, { tried, wrote }] of total)
-				if (tried > 40) expect(wrote, name).toBeGreaterThan(0);
-		});
+		it.each(HALVES)(
+			`${EDITS} commands in each file, seed ${SEED}, half %i`,
+			{ timeout: TIMEOUT },
+			(half) => {
+				const files = own.filter((_, at) => at % HALVES.length === half);
+				const reports = files.map((file) => checkCommands(file, writing));
+				const failures = reports.flatMap((report) => report.failures);
+				const total = new Map<string, { tried: number; wrote: number }>();
+				for (const { pressed } of reports)
+					for (const [name, { tried, wrote }] of pressed) {
+						const seen = total.get(name) ?? { tried: 0, wrote: 0 };
+						total.set(name, { tried: seen.tried + tried, wrote: seen.wrote + wrote });
+					}
+				if (process.env.SHIPFR_EDITOR_TOLD)
+					process.stdout.write(
+						`${failures.length} ${[...total].map(([name, { tried, wrote }]) => `${name} ${wrote}/${tried}`).join(", ")}\n${failures
+							.slice(0, Number(process.env.SHIPFR_EDITOR_TOLD))
+							.map(toldOf)
+							.join("\n")}\n`,
+					);
+				expect(failures.slice(0, 5).map(toldOf)).toEqual([]);
+				// A command that never writes would pass too.
+				for (const [name, { tried, wrote }] of total)
+					if (tried > 20) expect(wrote, name).toBeGreaterThan(0);
+			},
+		);
 	});
 }
