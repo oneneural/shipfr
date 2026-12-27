@@ -93,7 +93,7 @@ article.comment header { color: var(--muted-foreground); font-size: 12px; }
 .body > div > :first-child { margin-top: 0; }
 .body p { margin: 0.6em 0; }
 .body ul, .body ol { margin: 0.5em 0; padding-left: 1.4em; }
-.body li.task-list-item, .body li[data-task-line], .body li[data-criterion] { list-style: none; position: relative; }
+.body li[data-checked], .body li:has(> p:first-child > input[type="checkbox"]) { list-style: none; position: relative; }
 .body ul.contains-task-list { padding-left: 0.4em; }
 .body li[data-criterion] > span:nth-child(2), .body li[data-criterion] .font-mono { color: var(--muted-foreground); font-size: 12px; margin-right: 6px; }
 .body li[data-removed="true"] { text-decoration: line-through; color: var(--muted-foreground); }

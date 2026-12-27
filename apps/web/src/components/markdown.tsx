@@ -940,10 +940,7 @@ function markdownComponents(variant: MarkdownVariant, docLinks: DocLinks | undef
 			// A read-only box, as in a document: still named by its text (SHIP-149).
 			if (checked !== null) return <TaskItem checked={checked}>{children}</TaskItem>;
 			return (
-				<li
-					className={className === "task-list-item" ? "relative pl-6 [&>p]:my-0" : "pl-0.5"}
-					{...props}
-				>
+				<li className={className === "task-list-item" ? BOX_ITEM : "pl-0.5"} {...props}>
 					{children}
 				</li>
 			);
@@ -974,26 +971,30 @@ function markdownComponents(variant: MarkdownVariant, docLinks: DocLinks | undef
 	};
 }
 
+/** An item with a checkbox: the box stands in the 24 px before its text, in the place of the list's marker. */
+const BOX_ITEM = "relative list-none pl-6 [&>p]:my-0";
+
+/**
+ * How a list is set, given GFM's class for it. In one with checkboxes the plain items keep their marker (SHIP-581), and
+ * are indented on their own, so their text lines up with the text beside a box.
+ */
+function useListClass(className: string | undefined): string {
+	const rows = useContext(BodyContext).mark !== undefined;
+	return cn(
+		"my-2 flex flex-col marker:text-muted-foreground",
+		className === "contains-task-list"
+			? cn("[&>li:not(.list-none)]:ml-5.5", rows ? "[&>li:not([data-criterion])]:my-1" : "gap-1.5")
+			: "gap-1 pl-5",
+	);
+}
+
 const SHARED: Components = {
 	img: ({ node: _node, src, alt }) => <MarkdownImage src={src} alt={alt} />,
-	ul: ({ node: _node, className, ...props }) => {
-		const rows = useContext(BodyContext).mark !== undefined;
-		return (
-			<ul
-				className={
-					className === "contains-task-list"
-						? cn("my-2 flex flex-col", rows ? "[&>li:not([data-criterion])]:my-1" : "gap-1.5")
-						: "my-2 flex list-disc flex-col gap-1 pl-5 marker:text-muted-foreground"
-				}
-				{...props}
-			/>
-		);
-	},
-	ol: ({ node: _node, ...props }) => (
-		<ol
-			className="my-2 flex list-decimal flex-col gap-1 pl-5 marker:text-muted-foreground"
-			{...props}
-		/>
+	ul: ({ node: _node, className, ...props }) => (
+		<ul className={cn("list-disc", useListClass(className))} {...props} />
+	),
+	ol: ({ node: _node, className, ...props }) => (
+		<ol className={cn("list-decimal", useListClass(className))} {...props} />
 	),
 	input: ({ node: _node, ...props }) => (
 		<input
@@ -1257,11 +1258,7 @@ function TaskItem({
 	const id = useId();
 	const rest = withoutBoxAndId(children, { id: null }, { leading: true });
 	return (
-		<li
-			data-task-line={line}
-			data-checked={checked ? "true" : "false"}
-			className="relative pl-6 [&>p]:my-0"
-		>
+		<li data-task-line={line} data-checked={checked ? "true" : "false"} className={BOX_ITEM}>
 			<TaskBox
 				checked={checked}
 				aria-labelledby={id}
@@ -1301,7 +1298,8 @@ function CriterionItem({
 			data-checked={item.checked ? "true" : "false"}
 			data-removed={item.removed ? "true" : "false"}
 			className={cn(
-				"relative flex items-baseline gap-2 pl-6 [&>p]:my-0",
+				BOX_ITEM,
+				"flex items-baseline gap-2",
 				// A row of its own, its mark at the end; under 560 px the mark goes under the text.
 				mark !== undefined &&
 					"border-b border-border/60 py-1.5 leading-6 [&>span:first-child]:top-[11px]",
