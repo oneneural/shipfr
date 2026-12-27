@@ -4,6 +4,7 @@ import { createFileActivityStore } from "@shipfr/store";
 import type { Browser, ConsoleMessage, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { machine } from "./harness.ts";
+import { noon, ZONE } from "./noon-zone.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows } from "./web-harness.ts";
 
@@ -61,14 +62,15 @@ interface Opened {
 
 /**
  * 60 comments an agent made yesterday already in the log (written to it directly, as an earlier service would have),
- * then Atlas and Studio added, a move and a comment from the terminal, and the service.
+ * from noon in the browser's zone, so to the page they are yesterday's at any time of the day; then Atlas and Studio
+ * added, a move and a comment from the terminal, and the service.
  */
 async function openWorkspace(): Promise<Opened> {
 	const m = machine();
 	const atlas = m.project("atlas");
 	const studio = m.folder("dev/studio");
 	const store = createFileActivityStore(m.data);
-	const yesterday = Date.now() - 24 * 60 * 60_000;
+	const yesterday = noon(-1);
 	for (let n = 0; n < 60; n++) {
 		store.record({
 			at: new Date(yesterday + n * 60_000).toISOString(),
@@ -111,6 +113,7 @@ async function openWorkspace(): Promise<Opened> {
 		const context = await (browser as Browser).newContext({
 			viewport: { width: 1440, height: 900 },
 			colorScheme: scheme,
+			timezoneId: ZONE,
 		});
 		onTestFinished(() => context.close());
 		const page = await context.newPage();
