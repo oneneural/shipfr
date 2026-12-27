@@ -1,6 +1,7 @@
 import type { ProjectSummary } from "@shipfr/contracts";
 import { useEffect, useRef, useSyncExternalStore } from "react";
 import { SHORTCUTS, type ShortcutEntry } from "./commands.ts";
+import type { Creation } from "./creating.ts";
 import { keyReader } from "./keys.ts";
 
 /**
@@ -205,6 +206,27 @@ export const addFolder = store(false);
  * mount made meanwhile, which ends the empty state, leaves the dialog and its refusal in view.
  */
 export const mountDocsFor = store<ProjectSummary | null>(null);
+
+/** The full form of a new issue (SHIP-430.2), as it was asked for. */
+export interface NewIssueRequest {
+	readonly project: ProjectSummary;
+	/** What was typed in the quick-create row, which opens the form with it; empty elsewhere. */
+	readonly title: string;
+	/** The state it starts in; null for the workflow's first. */
+	readonly status: string | null;
+	/** The row's own sending, so a create whose answer was lost there is never made twice; null for a new one. */
+	readonly creation: Creation | null;
+	/** What gets focus back when the form closes without an issue. */
+	readonly from: Element | null;
+	/** Selects the issue in the list the form was opened from; null where there is none, and the form goes to the list. */
+	readonly onCreated: ((ref: string) => void) | null;
+}
+
+/**
+ * The new issue being filled in, or null. It belongs to the app's frame and not to the list that opens it, so what is
+ * typed stays when the project is archived, unavailable or gone meanwhile.
+ */
+export const newIssue = store<NewIssueRequest | null>(null);
 
 /** The project whose new-epic dialog is open (ADR 0031), or null: the Epics page's button and the palette open it. */
 export const newEpic = store<string | null>(null);

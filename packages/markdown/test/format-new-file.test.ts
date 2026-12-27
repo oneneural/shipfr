@@ -147,6 +147,13 @@ describe("formatNewFile", () => {
 		expect(() => formatNewFile([{ key: "a", value: [{ "a b": "x" }] }])).toThrow(/not a plain key/);
 	});
 
+	it("writes a list that holds strings and mappings, as ADR 0013's link entries", () => {
+		const value = ["u-1", { project_uid: "p-1", issue_uid: "u-2" }, "u-3"];
+		expect(decode(formatNewFile([{ key: "blocked_by", value, quote: true }]))).toBe(
+			'---\nblocked_by:\n  - "u-1"\n  - project_uid: "p-1"\n    issue_uid: "u-2"\n  - "u-3"\n---\n',
+		);
+	});
+
 	it("refuses an empty list or mapping and mapping keys that are not plain", () => {
 		expect(() => formatNewFile([{ key: "labels", value: [] }])).toThrow(/empty/);
 		expect(() => formatNewFile([{ key: "estimate", value: {} }])).toThrow(/empty/);

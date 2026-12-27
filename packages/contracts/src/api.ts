@@ -648,6 +648,8 @@ export interface CreateIssueInput extends SecretAllowance {
 	 * gets the parent's UID in `parent_uid`.
 	 */
 	readonly parent?: string;
+	/** Files the new issue under a milestone of the project (ADR 0017), open or done, by its ID (`m-1`) or UID. */
+	readonly milestone?: string;
 	/**
 	 * Puts the new issue in an epic of the project (ADR 0031), by its ID (`epic-3`, any case) or UID; null for none.
 	 * Left out, a child gets its parent's `epic_uid` (call 3), and a top-level issue none.
@@ -685,8 +687,39 @@ export interface CreateIssueInput extends SecretAllowance {
 	 * created (else `not_found.document`, with the reason, and no file is written); the file gets its listed spelling.
 	 */
 	readonly documents?: readonly string[];
+	/**
+	 * Whether the issue starts blocked (ADR 0012), whatever its status. The four parts below go only with `true`, by
+	 * `EditIssueInput`'s rules.
+	 */
+	readonly blocked?: boolean;
+	/** `prerequisite`, `decision`, `environment`, `external` or `conflict`, any case. */
+	readonly blocked_type?: string;
+	/** Why it is blocked: a single line, as for the title. */
+	readonly blocked_reason?: string;
+	/** Who acts next, a person or an agent. */
+	readonly blocked_owner?: string;
+	/** What unblocks it. */
+	readonly blocked_next_action?: string;
+	/**
+	 * The issues it waits on, as `EditIssueInput.add_blocked_by` adds them (ADR 0013): readable IDs or UIDs of this
+	 * project, or readable IDs of another registered project's; `[]` is the same as none. They count at once for the
+	 * `prerequisites` gate of the state it is created in.
+	 */
+	readonly blocked_by?: readonly string[];
+	/** The issues it is related to, as `EditIssueInput.add_related` adds them (ADR 0031); `[]` is the same as none. */
+	readonly related?: readonly string[];
+	/**
+	 * The issue it duplicates, as `EditIssueInput.duplicate_of` (ADR 0031). Without a `status`, it is created in the
+	 * workflow's first `canceled` state; a status given is kept.
+	 */
+	readonly duplicate_of?: string;
 	/** Markdown text without NUL, at most 1 MiB in UTF-8, written after the closing `---` line with LF newlines. */
 	readonly body?: string;
+	/**
+	 * The text before the issue's sections, by `EditIssueInput.description`'s rules: a heading that would start one of
+	 * them, and a code or HTML block left open, are refused at their line. Never with `body`.
+	 */
+	readonly description?: string;
 	/**
 	 * Acceptance criteria, numbered `AC-1` up and added to the body as ADR 0012 says: each a non-empty single line, as
 	 * for `CriteriaEditInput.texts`. The project's Definition of Done, if its workflow has one, is added after them.

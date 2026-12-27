@@ -627,7 +627,7 @@ export function isWriteCall(method: keyof ShipfrApi, input: unknown): boolean {
  * goes up by one in a change that adds to the API. Within a major only additions are made, so a program written for
  * `1.0` keeps working on every `1.N`.
  */
-export const API_VERSION = "1.5";
+export const API_VERSION = "1.6";
 
 /**
  * The header that says the API version (ADR 0035): on every answer under `/v1/`, `API_VERSION`; on a request,
@@ -662,6 +662,20 @@ export const API_SINCE: Readonly<Partial<Record<keyof ShipfrApi, ApiAddition>>> 
 	// Before 1.4 the dry run, the import and the check all left out Backlog.md's finished tasks and didn't say so (SHIP-582).
 	importBacklog: { answer: 4, inputs: { completed: 4 } },
 	editIssue: { inputs: { description: 5 } },
+	createIssue: {
+		inputs: {
+			milestone: 6,
+			blocked: 6,
+			blocked_type: 6,
+			blocked_reason: 6,
+			blocked_owner: 6,
+			blocked_next_action: 6,
+			blocked_by: 6,
+			related: 6,
+			duplicate_of: 6,
+			description: 6,
+		},
+	},
 	listControls: { inputs: { "state=unverified": 5 } },
 };
 

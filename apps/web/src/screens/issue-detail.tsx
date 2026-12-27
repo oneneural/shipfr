@@ -206,7 +206,15 @@ export function IssueStates({
 }
 
 /** Editing the shown issue in place (ADR 0020), with what its pickers suggest; null while it can't be edited. */
-export interface Editing extends IssueEdits {
+export interface Editing extends IssueEdits, FieldChoices {
+	/** Related issues and the duplicate (ADR 0031), what it waits on (ADR 0013) and its documents (ADR 0010). */
+	readonly linking: Linking;
+}
+
+const NO_LABELS: readonly string[] = [];
+
+/** What the pickers of an issue's fields offer in its project. */
+export interface FieldChoices {
 	readonly assignees: readonly string[];
 	readonly delegates: readonly string[];
 	readonly labels: readonly string[];
@@ -223,22 +231,10 @@ export interface Editing extends IssueEdits {
 	/** The project's issues, which name a parent; undefined until they are read. */
 	readonly issues: readonly IssueListItem[] | undefined;
 	readonly projectUid: string;
-	/** Related issues and the duplicate (ADR 0031), what it waits on (ADR 0013) and its documents (ADR 0010). */
-	readonly linking: Linking;
 }
 
-/**
- * The shown issue's editing: open once it has an ID or UID, a revision, and a valid file (a read-only or invalid file
- * is never written). The pickers suggest the values the project's issues use, and the agent profiles' names.
- */
-export function useEditing(
-	projectUid: string,
-	issueRef: string,
-	shown: Shown | null,
-	final: boolean,
-): Editing | null {
-	const edits = useIssueEdits(projectUid, issueRef);
-	const linking = useLinking(projectUid, issueRef);
+/** Those choices, from the project's own reads; `chosen` are the labels it has already. */
+export function useFieldChoices(projectUid: string, chosen: readonly string[]): FieldChoices {
 	const issues = useQuery(issuesQuery(projectUid)).data?.issues;
 	const agents = useQuery(agentsQuery).data?.agents;
 	const epicList = useQuery(epicsQuery(projectUid)).data?.epics;
@@ -249,11 +245,6 @@ export function useEditing(
 	const releases = useMemo(() => releaseChoices(releaseList ?? []), [releaseList]);
 	const milestones = useQuery(milestonesQuery(projectUid)).data?.milestones;
 	const types = useMemo(() => typeChoices(issues ?? []), [issues]);
-	// An archived project's issues are read, never written (ADR 0013).
-	const archived = useQuery(projectsQuery).data?.projects.some(
-		(project) => project.uid === projectUid && isArchived(project),
-	);
-	const issue = shown?.issue;
 	const assignees = useMemo(
 		() =>
 			suggestions(
@@ -274,10 +265,39 @@ export function useEditing(
 			),
 		[issues, agents],
 	);
-	const labels = useMemo(
-		() => suggestions(issues ?? [], "labels", [], issue?.labels ?? []),
-		[issues, issue?.labels],
+	const labels = useMemo(() => suggestions(issues ?? [], "labels", [], chosen), [issues, chosen]);
+	return {
+		assignees,
+		delegates,
+		labels,
+		epics,
+		cycles,
+		releases,
+		types,
+		milestones,
+		issues,
+		projectUid,
+	};
+}
+
+/**
+ * The shown issue's editing: open once it has an ID or UID, a revision, and a valid file (a read-only or invalid file
+ * is never written). The pickers suggest the values the project's issues use, and the agent profiles' names.
+ */
+export function useEditing(
+	projectUid: string,
+	issueRef: string,
+	shown: Shown | null,
+	final: boolean,
+): Editing | null {
+	const edits = useIssueEdits(projectUid, issueRef);
+	const linking = useLinking(projectUid, issueRef);
+	const choices = useFieldChoices(projectUid, shown?.issue.labels ?? NO_LABELS);
+	// An archived project's issues are read, never written (ADR 0013).
+	const archived = useQuery(projectsQuery).data?.projects.some(
+		(project) => project.uid === projectUid && isArchived(project),
 	);
+	const issue = shown?.issue;
 	const editable =
 		!final &&
 		issue !== undefined &&
@@ -288,23 +308,14 @@ export function useEditing(
 	return editable
 		? {
 				...edits,
-				assignees,
-				delegates,
-				labels,
-				epics,
-				cycles,
-				releases,
-				types,
-				milestones,
-				issues,
-				projectUid,
+				...choices,
 				linking,
 			}
 		: null;
 }
 
-/** What a record's UID stands for in a conflict, from what the pickers know; null when they don't. */
-function recordName(editing: Editing, field: EditField, uid: string): string | null {
+/** What a record's UID stands for, from what the pickers know; null when they don't. */
+export function recordName(editing: FieldChoices, field: EditField, uid: string): string | null {
 	const named = (
 		records:
 			| readonly {

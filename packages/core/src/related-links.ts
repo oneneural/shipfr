@@ -17,6 +17,7 @@ import {
 } from "./cross-projects.ts";
 import {
 	blockerOf,
+	type LinkHolder,
 	type LinkWords,
 	resolveTarget,
 	same,
@@ -100,7 +101,7 @@ export interface NextRelated {
  */
 export async function nextRelated(
 	files: readonly IssueFile[],
-	issue: IssueFile,
+	issue: LinkHolder,
 	project: ProjectDetail,
 	edit: BlockedByEdit,
 	shown: string,
@@ -194,7 +195,7 @@ export async function nextRelated(
  */
 async function removedTargets(
 	files: readonly IssueFile[],
-	issue: IssueFile,
+	issue: LinkHolder,
 	project: ProjectDetail,
 	ref: IssueRef,
 	shown: string,
@@ -264,7 +265,7 @@ export interface NextDuplicate {
  */
 export async function nextDuplicate(
 	files: readonly IssueFile[],
-	issue: IssueFile,
+	issue: LinkHolder,
 	project: ProjectDetail,
 	ref: IssueRef | null,
 	shown: string,

@@ -202,8 +202,9 @@ export type SearchArgs = Project & {
 	readonly limit?: number;
 	readonly cursor?: string;
 };
-/** A dry run is the CLI's for now (SHIP-300.6). */
-export type IssueCreateArgs = Project & Omit<CreateIssueInput, "scope" | "actor" | "dry_run">;
+/** A dry run is the CLI's for now (SHIP-300.6), and the description alone the web page's: a body holds it. */
+export type IssueCreateArgs = Project &
+	Omit<CreateIssueInput, "scope" | "actor" | "dry_run" | "description">;
 export type IssueCommentArgs = Project &
 	SecretAllowance & {
 		readonly ref: string;
@@ -1001,6 +1002,9 @@ export const issueCreateSchema = exact<IssueCreateArgs>()(
 				"Create it as a child of this issue of the project, by readable ID (ATL-42) or UID: its ID is the parent's, a dot and the next number under it (ATL-42.3).",
 			)
 			.exactOptional(),
+		milestone: milestoneRef
+			.describe("File it under this milestone of the project, by ID (m-1) or UID, done or not.")
+			.exactOptional(),
 		epic: epicRef
 			.nullable()
 			.describe(
@@ -1018,7 +1022,11 @@ export const issueCreateSchema = exact<IssueCreateArgs>()(
 			.describe("Plan it for this planned release of the project; null or left out for none.")
 			.exactOptional(),
 		type: issueType.exactOptional(),
-		status: status.describe("The status; todo when left out.").exactOptional(),
+		status: status
+			.describe(
+				"The status; todo when left out, and the first canceled state for a duplicate (duplicate_of).",
+			)
+			.exactOptional(),
 		priority: priority.exactOptional(),
 		assignee: assignee.exactOptional(),
 		delegate: delegate.exactOptional(),
@@ -1029,6 +1037,33 @@ export const issueCreateSchema = exact<IssueCreateArgs>()(
 			.describe(
 				"Documents to link, as paths from doc_list (relative to the project root), each once. Each must be a document now: else not_found.document with details.reason, and no issue is created.",
 			)
+			.exactOptional(),
+		blocked: z
+			.boolean()
+			.describe(
+				"true: it starts blocked, whatever its status. The blocked_ fields go only with it.",
+			)
+			.exactOptional(),
+		blocked_type: text
+			.describe(
+				"Why it is blocked: prerequisite, decision, environment, external or conflict, as issue_block's type.",
+			)
+			.exactOptional(),
+		blocked_reason: text.describe("The note saying why, as one line.").exactOptional(),
+		blocked_owner: text
+			.describe("Who acts next, a person or an agent, as one line.")
+			.exactOptional(),
+		blocked_next_action: text.describe("What unblocks it, as one line.").exactOptional(),
+		blocked_by: list
+			.describe(
+				"Issues it waits on, by readable ID (WEB-7 for another registered project's) or UID, as issue_dep_add adds them.",
+			)
+			.exactOptional(),
+		related: list
+			.describe("Issues it is related to, by readable ID or UID, as issue_edit's add_related.")
+			.exactOptional(),
+		duplicate_of: text
+			.describe("The issue it duplicates, by readable ID or UID, in this project or another.")
 			.exactOptional(),
 		body: body.exactOptional(),
 		acceptance_criteria: list

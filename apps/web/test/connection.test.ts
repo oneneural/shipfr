@@ -250,13 +250,13 @@ test("a write whose answer was lost says so, and goes again under its first key"
 	const answers: Outcome<unknown>[] = [gone(true), ok("made"), ok("another")];
 	const keys: unknown[] = [];
 	const client = page.whileAnswering({
-		createIssue: (input: { idempotency_key: string }) => {
+		createEpic: (input: { idempotency_key: string }) => {
 			keys.push(input.idempotency_key);
 			return Promise.resolve(answers.shift());
 		},
 	} as unknown as ServiceClient);
-	const create = (key: string, title = "Share links") =>
-		client.createIssue({ title, idempotency_key: key } as never);
+	const create = (key: string, title = "Sharing") =>
+		client.createEpic({ title, idempotency_key: key } as never);
 	await tick();
 	p.now().options.onEvent(READY);
 	const own = p.service.key;
@@ -289,7 +289,7 @@ test("a lost write whose next try couldn't be checked still may have been saved,
 	const keys: string[] = [];
 	const made = new Set<string>();
 	const client = page.whileAnswering({
-		createIssue: ({ idempotency_key: key }: { idempotency_key: string }) => {
+		createEpic: ({ idempotency_key: key }: { idempotency_key: string }) => {
 			keys.push(key);
 			const answer = answers.shift();
 			if (answer !== UNCHECKED) made.add(key);
@@ -297,7 +297,7 @@ test("a lost write whose next try couldn't be checked still may have been saved,
 		},
 	} as unknown as ServiceClient);
 	const create = (key: string) =>
-		client.createIssue({ title: "Share links", idempotency_key: key } as never);
+		client.createEpic({ title: "Sharing", idempotency_key: key } as never);
 	await tick();
 	p.now().options.onEvent(READY);
 	const lost = await create("k1");
@@ -318,7 +318,7 @@ test("an edit's own second send that couldn't be checked is told as lost", async
 	} as unknown as ServiceClient);
 	await tick();
 	p.now().options.onEvent(READY);
-	const input = { ref: "ATL-1", title: "Share links", idempotency_key: "k1" } as never;
+	const input = { ref: "ATL-1", title: "Sharing", idempotency_key: "k1" } as never;
 	// As `editing.ts` sends an edit: once more, the same, when its answer is lost.
 	const first = await client.editIssue(input);
 	expect(answerLost(first)).toBe(true);
@@ -336,7 +336,7 @@ test("a key whose write stopped halfway holds up no write under a revision, and 
 	};
 	const client = page.whileAnswering({
 		editIssue: stopped,
-		createIssue: stopped,
+		createEpic: stopped,
 	} as unknown as ServiceClient);
 	await tick();
 	p.now().options.onEvent(READY);
@@ -347,7 +347,7 @@ test("a key whose write stopped halfway holds up no write under a revision, and 
 	expect(await edit("k2")).toEqual(ok("made"));
 	keys.length = 0;
 	const create = (key: string) =>
-		client.createIssue({ title: "Share links", idempotency_key: key } as never);
+		client.createEpic({ title: "Sharing", idempotency_key: key } as never);
 	await create("k3");
 	await create("k4");
 	expect(await create("k5")).toEqual(pending);
@@ -383,26 +383,29 @@ test("says that the service couldn't check who calls, never that it is another's
 	p.controller.abort();
 });
 
-test("a comment's own form keeps its key: the same text sent on purpose is never turned into the first one", async () => {
-	const p = open("own");
-	const answers: Outcome<unknown>[] = [gone(true), ok("one"), ok("two")];
-	const keys: unknown[] = [];
-	const client = page.whileAnswering({
-		addComment: (input: { idempotency_key: string }) => {
-			keys.push(input.idempotency_key);
-			return Promise.resolve(answers.shift());
-		},
-	} as unknown as ServiceClient);
-	const say = (key: string) => client.addComment({ body: "+1", idempotency_key: key } as never);
-	await tick();
-	p.now().options.onEvent(READY);
-	await say("k1");
-	expect(await say("k1")).toEqual(ok("one"));
-	expect(await say("k2")).toEqual(ok("two"));
-	expect(keys).toEqual(["k1", "k1", "k2"]);
-	// And after one that was lost, the form alone says which key the next has.
-	answers.push(gone(true), ok("three"));
-	await say("k3");
-	expect(await say("k4")).toEqual(ok("three"));
-	expect(keys.at(-1)).toBe("k4");
-});
+test.each(["addComment", "createIssue"] as const)(
+	"%s: a comment's own form keeps its key: the same text sent on purpose is never turned into the first one",
+	async (method) => {
+		const p = open("own");
+		const answers: Outcome<unknown>[] = [gone(true), ok("one"), ok("two")];
+		const keys: unknown[] = [];
+		const client = page.whileAnswering({
+			[method]: (input: { idempotency_key: string }) => {
+				keys.push(input.idempotency_key);
+				return Promise.resolve(answers.shift());
+			},
+		} as unknown as ServiceClient);
+		const say = (key: string) => client[method]({ body: "+1", idempotency_key: key } as never);
+		await tick();
+		p.now().options.onEvent(READY);
+		await say("k1");
+		expect(await say("k1")).toEqual(ok("one"));
+		expect(await say("k2")).toEqual(ok("two"));
+		expect(keys).toEqual(["k1", "k1", "k2"]);
+		// And after one that was lost, the form alone says which key the next has.
+		answers.push(gone(true), ok("three"));
+		await say("k3");
+		expect(await say("k4")).toEqual(ok("three"));
+		expect(keys.at(-1)).toBe("k4");
+	},
+);

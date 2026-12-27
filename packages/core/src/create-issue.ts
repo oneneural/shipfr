@@ -3,15 +3,20 @@ import {
 	type Diagnostic,
 	FORMAT_VERSION,
 	type IssueCreate,
+	type LinkEntry,
 	type Outcome,
 	type ProjectDetail,
+	type WorkflowState,
 } from "@shipfr/contracts";
 import { formatNewFile, parseSource } from "@shipfr/markdown";
 import { attributionOf, parseActor } from "./claims.ts";
 import { hidesAdded, newIssueBody } from "./criteria.ts";
+import { crossReader } from "./cross-projects.ts";
 import { loadCycles, localToday, resolveCycleAsk } from "./cycles.ts";
+import { type LinkHolder, nextBlockedBy, splitLinks } from "./dependencies.ts";
+import { planDescription } from "./description.ts";
 import { findDocument, refusedDocument } from "./docs.ts";
-import { type NewIssueValues, parseNewIssueValues, statusWord } from "./edit-values.ts";
+import { inField, type NewIssueValues, parseNewIssueValues, statusWord } from "./edit-values.ts";
 import { EPIC, loadEpics, readEpicsForLinks } from "./epics.ts";
 import { publish } from "./events.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
@@ -19,6 +24,7 @@ import { heldNumbers, numbersOfId } from "./issue-ids.ts";
 import { ISSUES_FOLDER, type IssueFile, viewIssue } from "./issue-view.ts";
 import { loadIssues, refOf } from "./issues.ts";
 import { dryRunWrite, journaledWrite, type WriteSession } from "./journal.ts";
+import { loadMilestones, resolveMilestone } from "./milestones.ts";
 import { moveReasons, parseDryRun, refusedMove } from "./move.ts";
 import { failure, success } from "./outcome.ts";
 import { resolveParent } from "./parents.ts";
@@ -35,6 +41,7 @@ import type {
 	RuntimeStore,
 } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
+import { nextDuplicate, nextRelated } from "./related-links.ts";
 import { loadReleases, resolveReleaseTarget } from "./releases.ts";
 import { wholeSeconds } from "./time.ts";
 import { checkWorkflowValid, readWorkflow, statesOf } from "./workflow.ts";
@@ -55,13 +62,17 @@ interface CreatePorts {
 /** How often a name that appeared after the scan is numbered again before giving up. */
 const ATTEMPTS = 3;
 const MAX_SLUG = 50;
+/** What a refused link calls an issue that has no ID yet. */
+const NEW_ISSUE = "The new issue";
 
 /**
  * Creates an issue (SHIP-23): every value is checked first. Under the project lock, core reads the project and every
  * issue file again, takes the next readable number (ADR 0001 Identity), names the file `<id>-<slug>.md` and asks the
  * writer to create it, never over an existing file, recorded in the write journal (`journaledWrite`). Each document
- * it links must be a document of the project then, as `issue edit --add-doc` checks it (SHIP-305.1). The new issue
- * is read back as `issue show` reads it. With an idempotency key, a repeated call returns the first one's result.
+ * it links must be a document of the project then, as `issue edit --add-doc` checks it (SHIP-305.1), and each issue it
+ * waits on, is related to or duplicates is resolved as an edit's (SHIP-430.2): those links are stored on this issue
+ * alone, so the one file holds them, and other projects are only read. The new issue is read back as `issue show` reads
+ * it. With an idempotency key, a repeated call returns the first one's result.
  */
 export async function createIssue(
 	ports: CreatePorts,
@@ -134,9 +145,21 @@ async function create(
 	const { states } = workflow.value;
 	const status =
 		values.status === undefined
-			? success(states[0]?.slug ?? "")
+			? startOf(states, values.duplicate !== undefined)
 			: statusWord(values.status, states);
 	if (!status.ok) return status;
+	let described = values.body;
+	if (values.description !== undefined) {
+		// As an edit writes one into an empty body (SHIP-427), so what is typed as the description reads back as it.
+		const plan = planDescription("", values.description, {
+			shown: NEW_ISSUE,
+			file: ISSUES_FOLDER,
+			bodyLine: 1,
+		});
+		if (!plan.ok) return plan;
+		// After a blank line, as every section ShipFR writes and the format's own examples.
+		described = plan.value.body === "" ? "" : `\n${plan.value.body}`;
+	}
 	// Each linked path must be a document of the project now (ADR 0010), as an edit links one; the file gets its
 	// listed spelling. A refusal writes nothing.
 	let documents: string[] | undefined;
@@ -144,12 +167,15 @@ async function create(
 		documents = [];
 		for (const path of values.documents) {
 			const found = await findDocument(ports.content, current, path);
-			if (found.kind === "refused") return refusedDocument(current, path, found);
+			if (found.kind === "refused") {
+				return inField(refusedDocument(current, path, found), "documents");
+			}
 			if (!documents.includes(found.document.path)) documents.push(found.document.path);
 		}
 	}
 	const decided = {
 		...values,
+		body: described,
 		status: status.value,
 		...(documents === undefined ? {} : { documents }),
 	};
@@ -174,31 +200,78 @@ async function create(
 			},
 		);
 	}
-	// Creating an issue in a state runs that state's gates against it (ADR 0012): it has no claim, and its items are
-	// unchecked.
-	const reasons = moveReasons(
-		workflow.value,
-		null,
-		decided.status,
-		{ blockedBy: [], body },
-		{ holdsClaim: false, files: [] },
-	);
-	if (reasons.length > 0) {
-		return refusedMove(workflow.value, { shown: null, file: null }, null, decided.status, reasons);
-	}
+	// Other projects are read only for a link that names one, each once (ADR 0013).
+	const cross = crossReader(ports, current);
+	const holder: LinkHolder = { detail: { uid, file: ISSUES_FOLDER, blocked_by: [] } };
 
 	let name = "";
 	let epicWarnings: Diagnostic[] = [];
 	for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
 		const loaded = await loadIssues(ports.content, current);
 		if (!loaded.ok) return loaded;
+		// What it waits on, is related to and duplicates. Nothing names its UID yet, so none can lead back to it.
+		let blockedBy: readonly LinkEntry[] = [];
+		if (values.blockedBy !== undefined) {
+			const edit = { kind: "add" as const, refs: values.blockedBy };
+			const next = await nextBlockedBy(loaded.value, holder, current, edit, NEW_ISSUE, cross);
+			if (!next.ok) return inField(next, "blocked_by");
+			blockedBy = next.value.list;
+		}
+		let related: readonly LinkEntry[] = [];
+		if (values.related !== undefined) {
+			const edit = { kind: "add" as const, refs: values.related };
+			const next = await nextRelated(loaded.value, holder, current, edit, NEW_ISSUE, cross);
+			if (!next.ok) return inField(next, "related");
+			related = next.value.list;
+		}
+		let duplicateOf: LinkEntry | null = null;
+		if (values.duplicate !== undefined) {
+			const next = await nextDuplicate(
+				loaded.value,
+				holder,
+				current,
+				values.duplicate,
+				NEW_ISSUE,
+				cross,
+			);
+			if (!next.ok) return inField(next, "duplicate_of");
+			duplicateOf = next.value.entry;
+		}
+		// Creating an issue in a state runs that state's gates against it (ADR 0012): it has no claim, and its items are
+		// unchecked.
+		const waits = splitLinks(blockedBy, current.uid);
+		const reasons = moveReasons(
+			workflow.value,
+			null,
+			decided.status,
+			{ blockedBy: waits.same, crossBlockedBy: waits.cross, body },
+			{ holdsClaim: false, files: loaded.value, linked: cross.loaded },
+		);
+		if (reasons.length > 0) {
+			return refusedMove(
+				workflow.value,
+				{ shown: null, file: null },
+				null,
+				decided.status,
+				reasons,
+			);
+		}
 		// A child (ADR 0017) takes the parent's ID, `.` and the next number under it; a top-level issue the next
 		// first number.
 		let parent: { readonly uid: string; readonly id: string } | null = null;
 		if (values.parent !== undefined) {
 			const found = resolveParent(loaded.value, values.parent, current);
-			if (!found.ok) return found;
+			if (!found.ok) return inField(found, "parent");
 			parent = found.value;
+		}
+		// Its milestone (ADR 0017): one of the project's, open or done, as an edit files an issue.
+		let milestoneUid: string | null = null;
+		if (values.milestone !== undefined) {
+			const milestones = await loadMilestones(ports.content, current);
+			if (!milestones.ok) return milestones;
+			const found = resolveMilestone(milestones.value, values.milestone, current);
+			if (!found.ok) return inField(found, "milestone");
+			milestoneUid = found.value.uid;
 		}
 		// Its epic (ADR 0031): the one asked for (a valid file), none for null, and else a child's parent's, copied
 		// as a stored key (call 3), as written in the parent's file; one that names no epic is copied with the
@@ -209,7 +282,7 @@ async function create(
 			const epics = await loadEpics(ports.content, current);
 			if (!epics.ok) return epics;
 			const found = resolveLinkTarget(EPIC, epics.value, values.epic, current);
-			if (!found.ok) return found;
+			if (!found.ok) return inField(found, "epic");
 			epicUid = found.value.uid;
 		} else if (values.epic === undefined && parent !== null) {
 			const uid = parent.uid;
@@ -226,7 +299,7 @@ async function create(
 			const cycles = await loadCycles(ports.content, current);
 			if (!cycles.ok) return cycles;
 			const found = resolveCycleAsk(cycles.value, values.cycle, localToday(ports.clock), current);
-			if (!found.ok) return found;
+			if (!found.ok) return inField(found, "cycle");
 			cycleUid = found.value.uid;
 		}
 		// Its release (ADR 0031): only the planned one asked for; a child never copies its parent's.
@@ -235,7 +308,7 @@ async function create(
 			const releases = await loadReleases(ports.content, current);
 			if (!releases.ok) return releases;
 			const found = resolveReleaseTarget(releases.value, values.release, current);
-			if (!found.ok) return found;
+			if (!found.ok) return inField(found, "release");
 			releaseUid = found.value.uid;
 		}
 		const id =
@@ -249,9 +322,13 @@ async function create(
 			projectUid: current.uid,
 			createdAt,
 			parentUid: parent?.uid ?? null,
+			milestoneUid,
 			epicUid,
 			cycleUid,
 			releaseUid,
+			blockedBy,
+			related,
+			duplicateOf,
 		});
 		if (dryRun) {
 			// The issue as the file would read: the bytes the writer would make, read as `issue show` reads a file.
@@ -307,6 +384,24 @@ async function create(
 		{
 			hint: "Another program is writing issue files here. Try again when it has finished.",
 			details: { file: `${ISSUES_FOLDER}/${name}` },
+		},
+	);
+}
+
+/**
+ * The state an issue is created in when none is asked for: the workflow's first, or for a duplicate its first `canceled`
+ * one, which is where an edit that marks one moves it (ADR 0031).
+ */
+function startOf(states: readonly WorkflowState[], duplicate: boolean): Outcome<string> {
+	if (!duplicate) return success(states[0]?.slug ?? "");
+	const canceled = states.find((state) => state.category === "canceled");
+	if (canceled !== undefined) return success(canceled.slug);
+	return failure(
+		"invalid_input",
+		`${NEW_ISSUE} can't be closed as a duplicate: this project's workflow has no canceled state. Nothing was written.`,
+		{
+			hint: "Give the status it should have.",
+			details: { field: "duplicate_of", reason: "no_canceled_state" },
 		},
 	);
 }
@@ -396,9 +491,13 @@ function newIssueFields(
 		readonly projectUid: string;
 		readonly createdAt: string;
 		readonly parentUid: string | null;
+		readonly milestoneUid: string | null;
 		readonly epicUid: string | null;
 		readonly cycleUid: string | null;
 		readonly releaseUid: string | null;
+		readonly blockedBy: readonly LinkEntry[];
+		readonly related: readonly LinkEntry[];
+		readonly duplicateOf: LinkEntry | null;
 	},
 ): NewIssueField[] {
 	const fields: NewIssueField[] = [
@@ -410,10 +509,20 @@ function newIssueFields(
 		{ key: "status", value: values.status },
 		{ key: "created_at", value: identity.createdAt, quote: true },
 	];
-	// ADR 0017's order: `type` and `parent_uid` after `created_at`; then the epic's and the cycle's UIDs (ADR 0031).
+	// ADR 0012's order: the block after `created_at`, its free text quoted.
+	if (values.blocked !== undefined) {
+		fields.push({ key: "blocked", value: true });
+		for (const [key, value] of values.blocked) {
+			fields.push({ key, value, quote: key !== "blocked_type" });
+		}
+	}
+	// ADR 0017's order: `type`, `parent_uid` and `milestone_uid`; then the epic's and the cycle's UIDs (ADR 0031).
 	if (values.type !== undefined) fields.push({ key: "type", value: values.type });
 	if (identity.parentUid !== null) {
 		fields.push({ key: "parent_uid", value: identity.parentUid, quote: true });
+	}
+	if (identity.milestoneUid !== null) {
+		fields.push({ key: "milestone_uid", value: identity.milestoneUid, quote: true });
 	}
 	if (identity.epicUid !== null) {
 		fields.push({ key: "epic_uid", value: identity.epicUid, quote: true });
@@ -437,7 +546,23 @@ function newIssueFields(
 		fields.push({ key: "estimate", value: { value, unit } });
 	}
 	if (values.due !== undefined) fields.push({ key: "due", value: values.due, quote: true });
-	// After `due`: where an edit inserts `documents` on an issue that has none (ADR 0010).
+	if (identity.blockedBy.length > 0) {
+		fields.push({ key: "blocked_by", value: identity.blockedBy.map(linkValue), quote: true });
+	}
+	if (identity.related.length > 0) {
+		fields.push({ key: "related", value: identity.related.map(linkValue), quote: true });
+	}
+	if (identity.duplicateOf !== null) {
+		fields.push({ key: "duplicate_of", value: linkValue(identity.duplicateOf), quote: true });
+	}
+	// Last: where an edit inserts `documents` on an issue that has none (ADR 0010).
 	if (values.documents !== undefined) fields.push({ key: "documents", value: values.documents });
 	return fields;
+}
+
+/** A link entry as the file holds it: a UID, or a mapping of exactly the two UIDs (ADR 0013). */
+function linkValue(entry: LinkEntry): string | Readonly<Record<string, string>> {
+	return typeof entry === "string"
+		? entry
+		: { project_uid: entry.project_uid, issue_uid: entry.issue_uid };
 }

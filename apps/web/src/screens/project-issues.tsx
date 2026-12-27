@@ -155,7 +155,7 @@ import {
 	selectRange,
 	toggle,
 } from "../selection.ts";
-import { paletteRequest, useShortcuts } from "../shortcuts.ts";
+import { newIssue, paletteRequest, useShortcuts } from "../shortcuts.ts";
 import {
 	isArchived,
 	isHiddenPath,
@@ -1088,6 +1088,18 @@ export function ProjectIssues({
 			setCreating((now) => now ?? createIn);
 			return true;
 		},
+		"create.issue-full": () => {
+			if (overPage() || !creatable) return false;
+			newIssue.set({
+				project,
+				title: "",
+				status: createIn,
+				creation: null,
+				from: document.activeElement,
+				onCreated: setCreated,
+			});
+			return true;
+		},
 		"board.left": columnStep,
 		"board.right": columnStep,
 		"issue.status": pickKey("status"),
@@ -1382,6 +1394,11 @@ export function ProjectIssues({
 										setCreated(key);
 									}}
 									onClose={() => setCreating(null)}
+									onAllFields={(row) => {
+										setCreating(null);
+										newIssue.set({ project, ...row, onCreated: setCreated });
+									}}
+									project={ref}
 								/>
 							)}
 							<p aria-live="polite" className="sr-only" data-order-announce="">

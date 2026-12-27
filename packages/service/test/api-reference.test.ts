@@ -127,6 +127,7 @@ describe("the API reference (ADR 0035)", () => {
 			"v1.2.json: missing",
 			"v1.3.json: missing",
 			"v1.5.json: missing",
+			"v1.6.json: missing",
 		]);
 		const first = versions.filter((entry) => entry.version === "1.0");
 		expect(fixtureProblems(first, new Map([["1.0", Buffer.from("{}\n")]]))).toStrictEqual([

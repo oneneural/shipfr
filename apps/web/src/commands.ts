@@ -123,6 +123,13 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
 	// The comma, as settings goes in most apps: S is search's (ADR 0034).
 	{ id: "settings.open", title: "Settings", group: "go", keys: [[["G"], [","]]] },
 	{ id: "create.issue", title: "New issue", group: "issue", keys: [[["C"]]] },
+	// From the row C opens, Shift+Enter goes on to it with what is typed (SHIP-430.2).
+	{
+		id: "create.issue-full",
+		title: "New issue with all fields",
+		group: "issue",
+		keys: [[["Shift", "C"]]],
+	},
 	{ id: "issue.status", title: "Change status", group: "issue", keys: [[["S"]]] },
 	{ id: "issue.priority", title: "Change priority", group: "issue", keys: [[["P"]]] },
 	{ id: "issue.assignee", title: "Change assignee", group: "issue", keys: [[["A"]]] },
@@ -518,6 +525,8 @@ export interface CommandActions {
 	readonly search: (project: ProjectSummary | null) => void;
 	/** Opens the project's quick create row (ADR 0020), on its Issues view unless the Backlog is in view. */
 	readonly createIssue: (project: ProjectSummary) => void;
+	/** Opens the full form over the view as it is. */
+	readonly createFullIssue: (project: ProjectSummary) => void;
 	/** Edits a field of the issue in focus through its editor (`useIssueEdits`, ADR 0020). */
 	readonly edit: (issue: IssueInFocus, field: EditField, value: FieldValue) => void;
 	/** Relates the issue in focus, or marks or clears its duplicate (ADR 0031, `linking.ts`). */
@@ -1527,6 +1536,19 @@ export const COMMANDS: readonly Command[] = [
 			context.project !== null && context.project.state === "ok" && !isArchived(context.project),
 		run: (context, actions) => {
 			if (context.project !== null) actions.createIssue(context.project);
+		},
+	},
+	{
+		id: "create.issue-full",
+		title: "New issue with all fields…",
+		group: "create",
+		keywords: ["create", "add", "issue", "full", "form", "description", "criteria"],
+		icon: symbol("new"),
+		shortcut: shortcutOf("create.issue-full"),
+		when: (context) =>
+			context.project !== null && context.project.state === "ok" && !isArchived(context.project),
+		run: (context, actions) => {
+			if (context.project !== null) actions.createFullIssue(context.project);
 		},
 	},
 	{

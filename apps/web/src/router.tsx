@@ -43,7 +43,7 @@ import {
 } from "./recent-views.ts";
 import { Unavailable } from "./screens/unavailable.tsx";
 import { plainSearch, searchParams } from "./search.ts";
-import { focusMain, openIn } from "./shortcuts.ts";
+import { focusMain, newIssue, openIn } from "./shortcuts.ts";
 import { accessOf, findProject, isArchived, offeredProjects } from "./state.ts";
 import { type IssueScope, viewParams } from "./view.ts";
 import { readable } from "./workspace-reads.ts";
@@ -82,6 +82,9 @@ const ProjectMilestones = lazyScreen(() =>
 );
 const ProjectOverview = lazyScreen(() =>
 	import("./screens/project-overview.tsx").then((m) => m.ProjectOverview),
+);
+const NewIssueDialog = lazyScreen(() =>
+	import("./components/new-issue.tsx").then((m) => m.NewIssueDialog),
 );
 const OpenIn = lazyScreen(() => import("./components/open-in.tsx").then((m) => m.OpenIn));
 const Projects = lazyScreen(() => import("./screens/projects.tsx").then((m) => m.Projects));
@@ -123,6 +126,10 @@ function Shell(): ReactElement {
 	const opening = openIn.use();
 	const [opened, setOpened] = useState(false);
 	if (opening !== null && !opened) setOpened(true);
+	// So does the full form of a new issue (SHIP-430.2).
+	const filling = newIssue.use();
+	const [filled, setFilled] = useState(false);
+	if (filling !== null && !filled) setFilled(true);
 	const list = projects.data?.projects;
 	if (list === undefined) {
 		const access = projects.isError ? accessOf(projects.error) : null;
@@ -161,6 +168,11 @@ function Shell(): ReactElement {
 			<NewProjectDialog />
 			<AddFolderDialog />
 			<MountDocsDialog />
+			{filling === null && !filled ? null : (
+				<Suspense fallback={null}>
+					<NewIssueDialog />
+				</Suspense>
+			)}
 			<SecretConfirmDialog />
 			<LeaveQuestion />
 			{opening === null && !opened ? null : (

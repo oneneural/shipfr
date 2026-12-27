@@ -40,6 +40,7 @@ They cover:
 - the Backlog and Blocked views with their counts, filters on top and live changes (`web-views`);
 - ticking checklist boxes;
 - creating and editing issues, with a refused move and conflicts (`web-edits`);
+- the full create form: how it opens and what goes along (`web-new-issue`); every field by keyboard against the one file written, and its fields compared with those the issue page offers (`web-new-issue-fields`); each refusal at its field with nothing written (`web-new-issue-refused`); two presses, a lost answer and a stopped write (`web-new-issue-once`); leaving it, with axe in light and dark (`web-new-issue-leave`);
 - Done's completion gates: a drag to Done and the status picker refused with every reason in both themes, then let through by a person's approval and observation from the page (`web-done-gates`);
 - the command palette: opening, finding each kind, its issue edits, New issue, settings and focus (`web-palette`);
 - every empty screen: one sentence and its step through `EmptyState`, in light and dark with axe; adding a folder from the browser, with a copy forked from the question; mounting and unmounting docs at the revision read, a descriptor changed meanwhile refused; and a page on the network shown the commands instead (`web-empty-states`);

@@ -500,8 +500,8 @@ export type IssueWrite =
 export interface NewIssueField {
 	readonly key: string;
 	/**
-	 * A scalar, null, the labels (at least one), the estimate as its value and unit, a nested mapping, or a list of
-	 * mappings of plain keys to strings (an evidence record's criteria).
+	 * A scalar, null, the labels (at least one), the estimate as its value and unit, a nested mapping, or a list with
+	 * mappings of plain keys to strings (an evidence record's criteria, an issue's link entries).
 	 */
 	readonly value:
 		| string
@@ -512,7 +512,7 @@ export interface NewIssueField {
 		| Readonly<Record<string, string | number>>
 		/** A mapping that may hold lists, such as an execution's `runner` (ADR 0030). */
 		| NestedMapping
-		| readonly Readonly<Record<string, string>>[];
+		| readonly (string | Readonly<Record<string, string>>)[];
 	/** Double-quote a string value (UIDs, IDs, text, timestamps and dates, as in ADR 0001's example). */
 	readonly quote?: boolean;
 	/** Inside a mapping, write each list on one line, as a saved view's `query` (ADR 0031). */

@@ -130,7 +130,12 @@ describe("linking documents when creating an issue", () => {
 			add_documents: ["docs/drafts/wip.md"],
 		})) as Mcp<unknown>;
 		if (refused.structuredContent.ok || edited.structuredContent.ok) throw new Error("not refused");
-		expect(refused.structuredContent.error).toStrictEqual(edited.structuredContent.error);
+		// A create says which of its fields was refused too.
+		const { error } = edited.structuredContent;
+		expect(refused.structuredContent.error).toStrictEqual({
+			...error,
+			details: { ...error.details, field: "documents" },
+		});
 		expect(refused.structuredContent.error).toMatchObject({
 			code: "not_found.document",
 			details: { reason: "excluded" },

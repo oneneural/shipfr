@@ -38,6 +38,7 @@ const TEXT: ReadonlySet<string> = new Set([
 	"author.agent",
 	"author.session",
 	"author.via",
+	"blocked_by[]",
 	"blocked_next_action",
 	"blocked_owner",
 	"blocked_reason",
@@ -146,6 +147,7 @@ const TEXT: ReadonlySet<string> = new Set([
 	// Compared with the links the issue has; no document is looked for.
 	"remove_documents[]",
 	"remove_labels[]",
+	"related[]",
 	"remove_related[]",
 	"reopen.reason",
 	"reopen.via",
