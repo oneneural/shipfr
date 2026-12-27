@@ -511,6 +511,50 @@
 	background: var(--background);
 	padding: 0 4px;
 }
+/* Issues, records and documents to name (suggest.ts). */
+.lv.cm-editor .lv-suggest {
+	width: min(440px, calc(100vw - 16px));
+}
+.lv .lv-suggest [role="option"]:hover {
+	background: var(--muted);
+}
+.lv .lv-suggest-id {
+	flex: none;
+	color: var(--muted-foreground);
+	font-family: var(--font-mono);
+	font-size: 12px;
+}
+.lv .lv-suggest-detail {
+	flex: 0 1 auto;
+	min-width: 0;
+	max-width: 45%;
+	overflow: hidden;
+	color: var(--muted-foreground);
+	font-size: 12px;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.lv .lv-suggest-foot {
+	display: flex;
+	gap: 8px;
+	padding: 4px 8px;
+	color: var(--muted-foreground);
+	font-size: 12px;
+}
+.lv .lv-suggest [hidden] {
+	display: none;
+}
+.lv .lv-suggest-hint {
+	margin-left: auto;
+}
+@media (pointer: coarse) {
+	.lv .lv-suggest [role="option"] {
+		height: 40px;
+	}
+	.lv .lv-suggest-hint {
+		display: none;
+	}
+}
 .lv .lv-note {
 	position: absolute;
 	right: 32px;

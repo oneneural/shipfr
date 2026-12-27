@@ -47,6 +47,7 @@ import { type Lookups, lookups } from "./lookups.ts";
 import { byPlace, editorShortcut } from "./shortcuts.ts";
 import { slashMenu } from "./slash-menu.ts";
 import { keepLineEndings, lineTextAt, planned } from "./source.ts";
+import { suggestMenu } from "./suggest.ts";
 import {
 	breakCell,
 	enterCell,
@@ -269,6 +270,7 @@ export function mountMarkdownEditor(
 				place,
 				note,
 				slashMenu,
+				suggestMenu,
 				linkField,
 				toolbar,
 				placedKeys,

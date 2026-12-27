@@ -106,6 +106,8 @@ It lists every broken or ambiguous link to a document in the project, by file an
 - Click in a table to edit it where it stands. Only the cell you type in changes in the file: a table is never lined up again, and a `|` you type is written as `\|`.
 - In a table, Tab and Shift+Tab go to the next and previous cell, and Enter goes to the cell below, or adds a row after the last one. ⌘↵ leaves the table. The `…` button beside a row, or ⌥F10, adds and deletes rows and columns, each with one undo.
 - Type `/` for a menu of blocks: headings, lists, a checklist, a quote, a code block, a divider, a table and a diagram. Type part of a name to find one, and Enter adds it. Esc leaves your `/` as text.
+- Name an issue or a document without leaving the text. Type `@` and part of a title, `[[` for documents only, or the start of an ID such as `ATL-4`, and choose from the list. ShipFR writes the plain reference: `ATL-42`, `decision-42` or `[[guide]]`.
+  Enter and Tab take the marked row. When none is marked, as for an ID you typed out, press ↓ first; otherwise Enter is a new line, as always. Esc closes the list. The document you are writing in comes last.
 - A Mermaid block shows its diagram until your cursor is in it. One that can't be drawn says why.
 - Every command changes only the marks it writes, and one ⌘Z takes it back. One that can't work where your cursor is, such as bold in a code block, says so and changes nothing.
 - ⌘F finds text anywhere in the document, hidden marks included. Type `:12` to go to line 12, as a broken link names it.
@@ -126,6 +128,7 @@ On Windows and Linux, ⌘ is Ctrl, ⇧ is Shift and ⌥ is Alt. `?` lists them i
 | ⌘⇧7, ⌘⇧8, ⌘⇧9 | Checklist, bulleted list, numbered list |
 | ⌘⇧\\ | Code block |
 | `/` | The menu of blocks |
+| `@` or `[[` | Name an issue, a record or a document |
 | ⌥F10 | To the toolbar of selected text, or a table's rows and columns |
 | ⌘↵ | Check a checklist item, or leave a code block or a table |
 | ⌘⇧↵ | Check a checklist item and those in it |

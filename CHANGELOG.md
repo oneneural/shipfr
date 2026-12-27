@@ -12,6 +12,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - On a phone, the issue list's toolbar is one line: Filter, New issue, and everything else in a "..." menu.
 - Skip to content is the first link of every page in the web app.
 - Edit an issue's description in the web app, on its page and in the pane beside the list: press E, choose Edit, or click in the text. It has the editor documents have, and changes no other line of the file. If an agent changed the description meanwhile, you see both texts and keep one; a note, a status or a ticked box it wrote is no conflict.
+- Name an issue or a document while you write, in a document or a description: type `@` and part of a title, `[[`, or the start of an ID such as `ATL-4`, and choose from the list with the arrow keys and Enter. ShipFR writes the plain `ATL-42`, `decision-42` or `[[guide]]`, and always a link that leads to the document you chose. An ID you type out in full, an e-mail address and code stay as you type them.
 - `shipfr activity` and the web app's Activity say when an issue was edited in the browser ("via web"). The first write by this version upgrades the activity log: an older ShipFR started afterwards works as before but shows no activity.
 - A document saved again while its first save was still under way keeps the later text too: the second save is no longer dropped.
 - A document with Windows line endings that you empty, save and undo in the web app keeps its line endings.

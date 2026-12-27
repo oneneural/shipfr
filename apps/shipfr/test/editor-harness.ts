@@ -1,5 +1,5 @@
 import { mkdirSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import type { Envelope, WebOpen } from "@shipfr/contracts";
 import type { Browser, BrowserContext, Page } from "playwright-core";
 import { expect } from "vitest";
@@ -40,6 +40,8 @@ export interface EditedProject {
 	readonly context: BrowserContext;
 	readonly folder: string;
 	readonly url: (path: string) => string;
+	/** Stops the service under the page. */
+	readonly stop: () => void;
 }
 
 /** A project with these files under `docs/`, served, and a signed-in page. */
@@ -48,7 +50,10 @@ export async function projectWith(files: Record<string, string | Buffer>): Promi
 	const atlas = m.project("atlas");
 	const folder = join(atlas, "docs");
 	mkdirSync(folder, { recursive: true });
-	for (const [name, bytes] of Object.entries(files)) writeFileSync(join(folder, name), bytes);
+	for (const [name, bytes] of Object.entries(files)) {
+		mkdirSync(dirname(join(folder, name)), { recursive: true });
+		writeFileSync(join(folder, name), bytes);
+	}
 	expect(shipfr(["project", "add"], atlas, m).code).toBe(0);
 	expect(shipfr(["doc", "mount", "docs"], atlas, m).code).toBe(0);
 	await startService(m);
@@ -62,7 +67,13 @@ export async function projectWith(files: Record<string, string | Buffer>): Promi
 	await page.goto(open.data.url);
 	await page.waitForSelector('[data-issue="ATL-42"]');
 	const { origin } = new URL(page.url());
-	return { page, context, folder, url: (path) => `${origin}/projects/ATL/docs/docs/${path}` };
+	return {
+		page,
+		context,
+		folder,
+		url: (path) => `${origin}/projects/ATL/docs/docs/${path}`,
+		stop: () => expect(shipfr(["service", "stop"], atlas, m).code).toBe(0),
+	};
 }
 
 /** Opens a document in the editor, from the keyboard. */
