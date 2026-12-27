@@ -126,7 +126,7 @@ export function questionsLine(
 	return line(
 		[answered > 0 ? `${answered} answered` : null, withdrawn > 0 ? `${withdrawn} withdrawn` : null],
 		[
-			changed > 0 ? `${changed} changed after the answer` : null,
+			changed > 0 ? `${changed} changed since` : null,
 			unreadable === undefined ? null : "can't be read",
 		],
 	);

@@ -135,7 +135,15 @@ describe("the other records' lines", () => {
 		] as unknown as RequestView[];
 		expect(questionsLine(resolved, undefined)).toStrictEqual({
 			text: "2 answered, 1 withdrawn",
-			warnings: ["1 changed after the answer"],
+			warnings: ["1 changed since"],
+		});
+		// One withdrawn had no answer, and its file may change all the same.
+		const withdrawn = [
+			{ state: "withdrawn", resolution: { request_changed: true } },
+		] as unknown as RequestView[];
+		expect(questionsLine(withdrawn, undefined)).toStrictEqual({
+			text: "1 withdrawn",
+			warnings: ["1 changed since"],
 		});
 		expect(questionsLine([], "EACCES").warnings).toStrictEqual(["can't be read"]);
 	});
