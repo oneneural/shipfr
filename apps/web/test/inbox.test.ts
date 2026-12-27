@@ -14,6 +14,7 @@ import {
 	answeredBy,
 	askedBy,
 	askerExecution,
+	changedSince,
 	inboxGaps,
 	inboxParams,
 	liveStates,
@@ -266,6 +267,8 @@ describe("how a row says it", () => {
 		expect(by("dana", { outcome: "withdrawn" })).toBe("dana");
 		expect(by("dana", { counts: false })).toBe("dana");
 		expect(by("dana", { actor: null })).toBe("Someone");
+		expect(changedSince({ state: "answered" })).toContain("since it was answered: ");
+		expect(changedSince({ state: "withdrawn" })).toContain("since it was withdrawn: ");
 		expect(viaLabel("web")).toBe("in the web");
 		expect(viaLabel("terminal")).toBe("in a terminal");
 		expect(viaLabel("mcp claude-code")).toBe("through MCP");

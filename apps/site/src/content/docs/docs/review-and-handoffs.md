@@ -121,4 +121,6 @@ Answer it where you are:
 - **In a terminal:** `shipfr inbox` lists the same across projects (`--for` and `--resolved` narrow it), and `shipfr request answer` answers one after you type yes, without `--json`.
 - **In the agent's client,** when it supports MCP elicitation: it shows you a form with the options or a text box.
 
+If the request's file changes after you answered, your answer stays, and everywhere it shows says that the request changed since.
+
 The first answer wins. The agent reads it with `request_show`; how it waits: [Connect an agent](/docs/connect-an-agent/#waiting-for-an-answer).

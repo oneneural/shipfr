@@ -1,6 +1,6 @@
 # ADR 0029: Requests to people, their answers, and the agent delegate
 
-- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-333's plan (calls 1-A to 9-A, as recommended). Requests and resolutions built 2026-12-07 by SHIP-333.1; asking over MCP, waiting and the events built 2026-12-07 by SHIP-333.2 ([as built](#2026-12-07-asking-over-mcp-and-learning-the-answer-as-built-ship-3332)); the agent delegate built 2026-12-07 by SHIP-333.5; the inbox built 2026-12-07 by SHIP-333.3 ([as built](#2026-12-07-the-inbox-as-built-ship-3333)); MCP elicitation built 2026-12-07 by SHIP-333.4 ([as built](#2026-12-07-mcp-elicitation-as-built-ship-3334)), with one change to the counting rule (call 4 of SHIP-333.4); a person's answer under the asker's name counts since 2026-12-26 ([what changed](#2026-12-26-a-persons-answer-under-the-askers-name-ship-560), SHIP-560).
+- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-333's plan (calls 1-A to 9-A, as recommended). Requests and resolutions built 2026-12-07 by SHIP-333.1; asking over MCP, waiting and the events built 2026-12-07 by SHIP-333.2 ([as built](#2026-12-07-asking-over-mcp-and-learning-the-answer-as-built-ship-3332)); the agent delegate built 2026-12-07 by SHIP-333.5; the inbox built 2026-12-07 by SHIP-333.3 ([as built](#2026-12-07-the-inbox-as-built-ship-3333)); MCP elicitation built 2026-12-07 by SHIP-333.4 ([as built](#2026-12-07-mcp-elicitation-as-built-ship-3334)), with one change to the counting rule (call 4 of SHIP-333.4); a person's answer under the asker's name counts since 2026-12-26 ([what changed](#2026-12-26-a-persons-answer-under-the-askers-name-ship-560), SHIP-560); a request changed since its answer says so everywhere since 2026-12-27 ([what changed](#2026-12-27-a-changed-request-says-so-everywhere-ship-620), SHIP-620).
 - **Date:** 2026-12-07
 - **Task:** SHIP-333.1, the first subtask of M4 slice 4, people in the loop (SHIP-333); the format for SHIP-333.2 to SHIP-333.5 and catalog items SHIP-171, SHIP-176, SHIP-183 and SHIP-188
 - **Deciders:** the maintainers
@@ -392,3 +392,15 @@ Found the answer in the design notes.
 - **How it reads.** Asker and answerer can have one name, so an answer by the asker's own name says that it is a person's: `dana (terminal), a person's answer` in `request show`, `issue show` and the context pack, and "Answered by dana, a person, in the web" on the page. The page says "dana through MCP" of an asker without a profile. The records don't change.
 - **Files and versions.** The format, `schema_version` and the API's shape stay. ShipFR 0.13.0-beta.5 and earlier read such an answer as `own_request`, so the request is pending for them.
 - **The alternative: an entry that names an actor.** Every entry people have would stay refused until they ran setup again, one name in a shared `.mcp.json` would stand for everyone's agents and win over their `SHIPFR_ACTOR`, and a faked terminal or a scripted page would be taken there just the same.
+
+## 2026-12-27: A changed request says so everywhere (SHIP-620)
+
+[A request changed since it was resolved](#when-a-resolution-counts) keeps its answer, flagged. The flag was in `request show` and the data of a request; now it is wherever the answer is shown:
+
+- **The context pack** says it as the request's first line, calls the options "Options today", and gives the choice as the key "as it read then". `resolution.request_changed` is in the JSON form, and `request.changed_since_answer` is a warning of the pack, naming the request.
+- **The CLI's text** says `answered, changed since` in `issue show`, `execution show`, `request show`, `request list` and `inbox --resolved`. `request show` stars no option then, since the text beside the star would be today's.
+- **The web's card** says it of an answer and of a withdrawal, each in its own words.
+- **The words cover the whole request:** a changed title or context can turn an answer's meaning as a changed option can.
+- **Line endings alone are no change (SHIP-579).** Git for Windows checks files out with CRLF by default. The request is unchanged when its bytes, with every line ending as LF or every one as CRLF, have `request_revision`. A file with both kinds when it was answered, converted since, still reads as changed.
+- **Nothing written changes:** the files, `request_revision` and the seal stay, so an answer given before this counts as it did. Answering still compares the exact bytes (`conflict.stale_revision`).
+- **Not shown: what the option said then.** The resolution holds the option's key and the request's revision, not its text. Git's history has the file as it was.

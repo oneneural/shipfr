@@ -203,6 +203,7 @@ const PARTS: Full<ContextPackParts> = {
 					outcome: "answered",
 					option: "chosen key",
 					option_label: "chosen label",
+					request_changed: false,
 					actor: "answer actor",
 					via: "answer via",
 					created_at: "answer at",
@@ -430,6 +431,48 @@ describe("a value the pack shows outside a fence", () => {
 		]) {
 			expect(line(ref)).toBe(`- ${ref}${rest}`);
 		}
+	});
+});
+
+describe("a request that changed since it was resolved", () => {
+	const row = (resolution: object): string => {
+		const [request] = PARTS.requests.rows;
+		const changed = {
+			...request,
+			options: [
+				{ key: "a", label: "Drop it with every row" },
+				{ key: "b", label: "Ask the accountant" },
+			],
+			resolution: { ...request?.resolution, option_label: null, ...resolution },
+		};
+		const parts = { ...PARTS, requests: { ...PARTS.requests, rows: [changed] } };
+		const { markdown } = rendered(parts as unknown as ContextPackParts);
+		return markdown.slice(markdown.indexOf("### request id"), markdown.indexOf("The request."));
+	};
+
+	it("says so before its options, which are today's, and never puts one by the answer", () => {
+		const text = row({ option: "a", request_changed: true });
+		expect(text.split("\n").slice(0, 3)).toStrictEqual([
+			"### request id: request title",
+			"",
+			"- Changed since it was answered: its title, options and text are what the file says today, not what the answer was given to. Ask again before you act on the answer.",
+		]);
+		expect(text).toContain(
+			"\n- Options today: `a` Drop it with every row; `b` Ask the accountant\n",
+		);
+		expect(text).toContain(
+			"\n- State: answered: `a` as it read then, by answer actor (answer via) at answer at\n",
+		);
+	});
+
+	it("says it of a withdrawal, and nothing of a request that is as it was", () => {
+		expect(row({ outcome: "withdrawn", option: null, request_changed: true })).toContain(
+			"\n- Changed since it was withdrawn: its title, options and text are what the file says today, not what was withdrawn.\n",
+		);
+		const same = row({ option: "a", option_label: "Keep it", request_changed: false });
+		expect(same).not.toContain("Changed");
+		expect(same).toContain("\n- Options: `a` ");
+		expect(same).toContain("\n- State: answered: `a` (Keep it), by answer actor ");
 	});
 });
 

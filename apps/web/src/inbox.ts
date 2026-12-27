@@ -181,6 +181,13 @@ export function viaLabel(via: string | null): string {
 	return `via ${via}`;
 }
 
+/** What a card says of a request whose file changed after its answer or withdrawal: its own words are today's. */
+export function changedSince(request: Pick<RequestView, "state">): string {
+	return request.state === "withdrawn"
+		? "The request changed since it was withdrawn: its title and text are what the file says today."
+		: "The request changed since it was answered: its title and text are what the file says today, not what the answer was given to.";
+}
+
 /** `/inbox?tab=resolved&for=me`: the tab and the scope, from the URL; the defaults (pending, every request) are left out. */
 export interface InboxParams {
 	readonly tab?: "resolved";

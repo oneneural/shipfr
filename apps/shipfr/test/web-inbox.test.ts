@@ -224,6 +224,29 @@ describe.skipIf(browser === null)("the inbox (SHIP-333.3)", () => {
 			);
 			await accessible(page, "the resolved tab");
 
+			// The files edited since (a pull does this): each card says so, and today's text of an option isn't the answer.
+			for (const [id, from, to] of [
+				["ATL-42-q1", "After 5 minutes", "After 5 hours"],
+				["ATL-31-q1", "last a week", "last a year"],
+			] as const) {
+				const file = join(atlas, ".shipfr", "requests", `${id}.md`);
+				writeFileSync(file, readFileSync(file, "utf8").replace(from, to));
+			}
+			const changed = (id: string): string =>
+				`${request$(id)}?.querySelector("[data-request-changed]")?.textContent`;
+			await shows(
+				page,
+				`${changed("ATL-42-q1")}?.startsWith("The request changed since it was answered: ")`,
+			);
+			await shows(
+				page,
+				`${changed("ATL-31-q1")}?.startsWith("The request changed since it was withdrawn: ")`,
+			);
+			const edited = await js<string>(page, `${request$("ATL-42-q1")}.textContent`);
+			expect(edited).toContain("5m, as it read then");
+			expect(edited).not.toContain("After 5");
+			await accessible(page, "a request changed since its answer");
+
 			// A request answered elsewhere since: the page refuses to answer it, and nothing is written.
 			ask(m, atlas, ["ATL-42", "Is 4660 free on CI?", "--answer-by", "anyone"]);
 			await page.click('[data-inbox-choice="tab:pending"]');
