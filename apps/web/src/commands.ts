@@ -126,6 +126,8 @@ export const SHORTCUTS: readonly ShortcutEntry[] = [
 	{ id: "issue.status", title: "Change status", group: "issue", keys: [[["S"]]] },
 	{ id: "issue.priority", title: "Change priority", group: "issue", keys: [[["P"]]] },
 	{ id: "issue.assignee", title: "Change assignee", group: "issue", keys: [[["A"]]] },
+	// M for message: C makes an issue (SHIP-428). G then M is still the Milestones.
+	{ id: "comment.write", title: "Comment on the open issue", group: "issue", keys: [[["M"]]] },
 	// Its choice is on the Settings screen; without one, or when there is something to choose first, the menu opens.
 	{ id: "issue.open-default", title: "Open in your default tool", group: "issue", keys: [[["O"]]] },
 	// A key only chooses; Send, which names the choice, sends it (SHIP-433.2).

@@ -354,3 +354,27 @@ test("says that the service couldn't check who calls, never that it is another's
 	expect(page.connectionNow()).toMatchObject({ connection: "live", away: null });
 	p.controller.abort();
 });
+
+test("a comment's own form keeps its key: the same text sent on purpose is never turned into the first one", async () => {
+	const p = open("own");
+	const answers: Outcome<unknown>[] = [gone(true), ok("one"), ok("two")];
+	const keys: unknown[] = [];
+	const client = page.whileAnswering({
+		addComment: (input: { idempotency_key: string }) => {
+			keys.push(input.idempotency_key);
+			return Promise.resolve(answers.shift());
+		},
+	} as unknown as ServiceClient);
+	const say = (key: string) => client.addComment({ body: "+1", idempotency_key: key } as never);
+	await tick();
+	p.now().options.onEvent(READY);
+	await say("k1");
+	expect(await say("k1")).toEqual(ok("one"));
+	expect(await say("k2")).toEqual(ok("two"));
+	expect(keys).toEqual(["k1", "k1", "k2"]);
+	// And after one that was lost, the form alone says which key the next has.
+	answers.push(gone(true), ok("three"));
+	await say("k3");
+	expect(await say("k4")).toEqual(ok("three"));
+	expect(keys.at(-1)).toBe("k4");
+});

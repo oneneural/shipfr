@@ -102,7 +102,7 @@ export interface ActivityEntry {
 	readonly actor: string | null;
 	/** The agent profile the change was made under (ADR 0014); null when none. */
 	readonly agent: string | null;
-	/** Where it was made, when the write said: `web` for a page's edit of an issue (SHIP-427); null when it didn't. */
+	/** Where it was made, when the write said: `web` for a page's edit of an issue or its comment (SHIP-427); null when it didn't. */
 	readonly via: string | null;
 	/** The issue it is about; null for a document or project change. */
 	readonly issue: {

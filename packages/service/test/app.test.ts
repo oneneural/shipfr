@@ -639,8 +639,9 @@ describe("the service's API routes", () => {
 		"cancelExecution",
 		"retryExecution",
 		"ackControl",
+		"addComment",
 	] as const)(
-		"refuses a token call to %s that claims to answer as the web page (ADR 0029, ADR 0030)",
+		"refuses a token call to %s that claims to be the web page (ADR 0029, ADR 0030, SHIP-428)",
 		async (method) => {
 			const { api, calls } = recordingApi();
 			const { send } = setup(api);

@@ -140,6 +140,32 @@ describe("issue comment", () => {
 		]);
 	});
 
+	it("says in its event that a page's comment was made on the web, and nothing of the others (SHIP-428)", async () => {
+		const { api, ports } = atlas();
+		value(await api.addComment({ scope, ref: "ATL-1", body: "Here.", author: CLI }));
+		value(
+			await api.addComment({
+				scope,
+				ref: "ATL-1",
+				body: "There.",
+				author: { actor: "dana", via: "web" },
+			}),
+		);
+		const [cli, web] = ports.events.changes;
+		expect(cli).not.toHaveProperty("via");
+		expect(web).toMatchObject({ kind: "comment.added", actor: "dana", via: "web" });
+	});
+
+	it("needs an author from every caller the service doesn't name one for (SHIP-428)", async () => {
+		const { api, content } = atlas();
+		const refused = await api.addComment({ scope, ref: "ATL-1", body: "Whose?" });
+		expect(refused).toMatchObject({
+			ok: false,
+			error: { code: "invalid_input", details: { field: "author" } },
+		});
+		expect(content.commentWrites).toStrictEqual([]);
+	});
+
 	it("numbers past the highest of the issue's names and ids, and ignores other issues' comments", async () => {
 		const { api, content } = atlas({
 			"ATL-1-one.md": issueText(1),

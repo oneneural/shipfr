@@ -393,6 +393,12 @@ const UNSENT: Outcome<never> = {
 /** The methods that find out what answers, and say nothing private, so they are always sent. */
 const ALWAYS: ReadonlySet<string | symbol> = new Set(["status", "webKey", "subscribe"]);
 
+/**
+ * The writes whose form knows better than their input which are the same one, so they go under the key it gives. A
+ * comment (SHIP-428): "+1" said twice on purpose is two, and only its draft can tell that from a lost one sent again.
+ */
+const OWN_KEY: ReadonlySet<string | symbol> = new Set(["addComment"]);
+
 interface LostWrite {
 	readonly key: string;
 	/** What it answered: it may have been saved. */
@@ -405,7 +411,8 @@ interface LostWrite {
  *
  * A write whose answer was lost may have been saved. The same write made again, now or once the service answers, goes
  * under the same idempotency key, so it is never done twice, and until then its answer stays "it may have been".
- * That holds too when the service refuses the next try because it couldn't check who called.
+ * That holds too when the service refuses the next try because it couldn't check who called. A form that keeps its own
+ * key for all this (`OWN_KEY`) is left to it.
  */
 export function whileAnswering(client: ServiceClient): ServiceClient {
 	const lost = new Map<string, LostWrite>();
@@ -414,7 +421,7 @@ export function whileAnswering(client: ServiceClient): ServiceClient {
 			const value: unknown = Reflect.get(target, property, receiver);
 			if (typeof value !== "function" || ALWAYS.has(property)) return value;
 			return async (input?: unknown, ...rest: unknown[]): Promise<unknown> => {
-				const write = keyed(property, input);
+				const write = OWN_KEY.has(property) ? null : keyed(property, input);
 				const before = write === null ? undefined : lost.get(write.same);
 				if (!(await mayAsk())) return before?.outcome ?? UNSENT;
 				const sent =

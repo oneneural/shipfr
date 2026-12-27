@@ -154,6 +154,8 @@ export async function addComment(
 						actor: author.value.actor,
 						...(author.value.agent === undefined ? {} : { agent: author.value.agent }),
 						...(author.value.session === undefined ? {} : { session: author.value.session }),
+						// Activity says a page's comment was made on the web, as it says of a page's edit (SHIP-428).
+						...(author.value.via === "web" ? { via: "web" } : {}),
 						comment: { uid, id, file: result.comment.file },
 					});
 					return success(result);

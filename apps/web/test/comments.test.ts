@@ -1,7 +1,7 @@
 import type { CommentView } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import {
-	addCommentCommand,
+	addedTo,
 	commentAnchor,
 	commentAuthor,
 	commentNotice,
@@ -70,8 +70,22 @@ describe("an issue's comments in the browser (SHIP-300.5)", () => {
 		);
 	});
 
-	it("gives the command that adds one, and each comment an anchor", () => {
-		expect(addCommentCommand("ATL-1")).toBe('shipfr issue comment ATL-1 "…"');
+	it("puts a comment that was just written at the end, once, and counts it", () => {
+		const comments = { total: 1, latest: [comment(1)] };
+		const added = addedTo(comments, comment(2));
+		expect(added.total).toBe(2);
+		expect(added.latest.map(({ id }) => id)).toStrictEqual([comment(1).id, comment(2).id]);
+		// The read may have it already: the service said so before the answer came.
+		expect(addedTo(added, comment(2))).toBe(added);
+		// The latest stay as many as a read gives, so the earlier ones are still counted right.
+		const latest = Array.from({ length: 20 }, (_, at) => comment(at + 3));
+		const full = addedTo({ total: 22, latest }, comment(23));
+		expect(full.latest).toHaveLength(20);
+		expect(full.latest.at(-1)?.id).toBe(comment(23).id);
+		expect(earlierCount(full, undefined)).toBe(3);
+	});
+
+	it("gives each comment an anchor", () => {
 		expect(commentAnchor("ATL-1.2-c3")).toBe("comment-ATL-1.2-c3");
 	});
 });

@@ -69,7 +69,7 @@ describe.skipIf(browser === null)(
 		it("a click in the text opens it at that word; a link, an ID, a box, a button, a double click and a drag don't", async () => {
 			const { atlas, address, page, as } = await openAtlas({ full: false });
 			as("agent-1", ["issue", "ask", "ATL-42", "How long should a link last?"]);
-			const answer = "[data-issue-body] textarea";
+			const answer = "[data-issue-body] textarea[data-request-answer]";
 			const file = issueFile(atlas);
 			const before = file.body(BODY);
 			await openIssue(page, address);

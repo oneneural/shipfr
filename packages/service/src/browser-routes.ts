@@ -12,7 +12,7 @@ type Method = keyof ShipfrApi;
 
 /**
  * The methods a browser may call without the token (ADR 0020, ADR 0023): the reads the web app uses (an issue's comments among them,
- * SHIP-300.5; adding one needs the token; a project's ready work and its executions for Home, SHIP-299.4; the images
+ * SHIP-300.5; a project's ready work and its executions for Home, SHIP-299.4; the images
  * documents and issue bodies show, SHIP-305.3, with `GET /v1/image`; one execution and its entries for the agents
  * view, the issue's agent work and the execution page, SHIP-314.1; the activity log for the Activity pages,
  * SHIP-314.3; a project's broken and ambiguous document links, SHIP-330.3; an issue's context pack to share,
@@ -22,7 +22,7 @@ type Method = keyof ShipfrApi;
  * creating a project in the home (SHIP-299.3), saving a document in a writable mount (SHIP-305.5), archiving or
  * unarchiving a project (SHIP-301), a person's review of an issue's plan with its reviews (ADR 0026: a token call
  * needs the CLI's terminal mark for that), a person's observation recorded as evidence, with an issue's evidence
- * (ADR 0026), an issue's Git links with their history, adding one as told (ADR 0028), the requests to people
+ * (ADR 0026), a person's comment on an issue (ADR 0021, SHIP-428), an issue's Git links with their history, adding one as told (ADR 0028), the requests to people
  * with a person's answer or withdrawal from the inbox and the issue page (ADR 0029; asking one needs the token), and
  * the live claims across the projects for the status bar, the epics and cycles, created and edited as the local user,
  * with a cycle's unfinished issues moved on, the releases, created, edited, shipped and rolled back as the local user
@@ -106,6 +106,8 @@ const BROWSER_METHODS: readonly Method[] = [
 	"addEvidence",
 	"listGitLinks",
 	"addGitLink",
+	// ADR 0020: a person comments on an issue, as the local user (SHIP-428).
+	"addComment",
 	"showRequest",
 	"listRequests",
 	"answerRequest",

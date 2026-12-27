@@ -185,13 +185,22 @@ export const SAVED_MS = 2_000;
 
 /** The status bar's save state, one at a time. */
 export type SaveShown =
-	| { readonly kind: "idle" | "saving" | "saved" }
+	/** `unsaved`: every write was answered, and a text a person typed is still only on the page. */
+	| { readonly kind: "idle" | "unsaved" | "saving" | "saved" }
 	/** Writes on their way while the page isn't connected to the service. */
 	| { readonly kind: "waiting"; readonly count: number }
 	| { readonly kind: "failed" | "lost"; readonly message: string };
 
-/** What the status bar's save slot shows for `saves`, with the live connection, at `now`. */
-export function saveShown(saves: Saves, connection: Connection, now: number): SaveShown {
+/**
+ * What the status bar's save slot shows for `saves`, with the live connection, at `now`; `unsaved` when the page holds a
+ * text that isn't saved (`unsaved.ts`).
+ */
+export function saveShown(
+	saves: Saves,
+	connection: Connection,
+	now: number,
+	unsaved = false,
+): SaveShown {
 	if (saves.pending > 0) {
 		return connection === "live" ? { kind: "saving" } : { kind: "waiting", count: saves.pending };
 	}
@@ -199,7 +208,7 @@ export function saveShown(saves: Saves, connection: Connection, now: number): Sa
 		return { kind: saves.failure.lost ? "lost" : "failed", message: saves.failure.message };
 	}
 	if (saves.savedAt !== null && now - saves.savedAt < SAVED_MS) return { kind: "saved" };
-	return { kind: "idle" };
+	return { kind: unsaved ? "unsaved" : "idle" };
 }
 
 /** The slot's words. */
@@ -207,6 +216,8 @@ export function saveLabel(shown: SaveShown): string {
 	switch (shown.kind) {
 		case "idle":
 			return "All saved";
+		case "unsaved":
+			return "Unsaved text";
 		case "saving":
 			return "Saving…";
 		case "saved":
@@ -222,10 +233,11 @@ export function saveLabel(shown: SaveShown): string {
 
 /**
  * What a screen reader hears, politely: "Saved" stays "Saved" as the check fades, so the rest is not announced again.
- * Empty until the first write.
+ * Empty until the first write. Typing announces nothing.
  */
 export function saveAnnouncement(shown: SaveShown, saves: Saves): string {
-	if (shown.kind === "idle") return saves.savedAt === null ? "" : "Saved";
+	if (shown.kind === "idle" || shown.kind === "unsaved")
+		return saves.savedAt === null ? "" : "Saved";
 	if (shown.kind === "failed" || shown.kind === "lost") {
 		return `${saveLabel(shown)}: ${stepText(shown.message)}`;
 	}

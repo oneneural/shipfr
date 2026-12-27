@@ -203,6 +203,25 @@ describe.skipIf(here === undefined)(
 					/edited ATL-42 \(body\).*via web/,
 				);
 
+				// And a comment (SHIP-428), whose author a page there can't name either.
+				const comment = (author?: unknown) =>
+					send(port, "/v1/addComment", {
+						method: "POST",
+						headers: fromPage,
+						body: JSON.stringify({
+							scope: { cwd: "/", project: "ATL" },
+							ref: "ATL-42",
+							body: "Said on the laptop.",
+							...(author === undefined ? {} : { author }),
+						}),
+					});
+				expect((await comment({ actor: "mallory", via: "web" })).status).toBe(400);
+				const said = await comment();
+				expect(said.status, said.body).toBe(200);
+				const comments = shipfr(["issue", "comments", "ATL-42"], atlas, m).stdout;
+				expect(comments).toContain("Said on the laptop.");
+				expect(comments).not.toContain("mallory");
+
 				// A foreign page, a cross-site request, a foreign host and a token-only route are still refused.
 				const reason = (answer: Answer) =>
 					(JSON.parse(answer.body) as { error: { details: { reason: string } } }).error.details

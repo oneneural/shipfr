@@ -48,6 +48,7 @@ const MAP: Readonly<Record<string, readonly string[]>> = {
 		"issue.status",
 		"issue.priority",
 		"issue.assignee",
+		"comment.write",
 		"issue.open-default",
 		"question.choose",
 	],
