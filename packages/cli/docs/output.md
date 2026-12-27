@@ -2079,6 +2079,8 @@ Not an error: `issue ask --wait` or `request show --wait` ran out of time with t
 
 ## Changes by version
 
+**New in v0.13.0-beta.9, what a client's entry really starts** ([ADR 0015](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#2026-12-27-an-entry-is-shipfrs-when-it-leads-to-shipfr-ship-678-ship-681)): `other_program` and `code_variables` in the `details` of the doctors' `mcp.client_entry_differs`, and the same warning from `mcp setup`. `mcp doctor` ends with `Not ready:` for both, and shows a variable in an entry as `${NAME}`. `API_VERSION` stays `1.4`.
+
 **New in v0.13.0-beta.8, a request that changed since its answer** ([ADR 0029](../../../docs/adr/0029-requests-to-people-and-the-agent-delegate.md#2026-12-27-a-changed-request-says-so-everywhere-ship-620), [above](#requests)): `request_changed` in the `resolution` of a context pack's request, and the pack's warning `request.changed_since_answer`. `API_VERSION` stays `1.4`.
 
 **New in v0.13.0-beta.7, a Backlog.md import's finished tasks** ([ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#2026-12-26-the-finished-tasks-an-earlier-import-left-out-ship-582), [above](#finished-tasks-an-earlier-import-left-out)): `--completed` on `import backlog-md` (`completed` of `importBacklog`), and `API_VERSION` is `1.4`.
