@@ -1,4 +1,10 @@
-import { readLinks, readWikiLinks, resolveWikiTarget, type WikiIndex } from "@shipfr/markdown";
+import {
+	readLinks,
+	readWikiLinks,
+	resolveWikiTarget,
+	type WikiIndex,
+	withoutEnding,
+} from "@shipfr/markdown";
 import { resolveAddress } from "./relative-address.ts";
 
 // The text side of a rename (ADR 0027): where a body's links to a renamed document are, and what each becomes. Pure:
@@ -277,7 +283,7 @@ function leadsTo(address: string, base: string): string | null {
 	if (resolved.ok) return `path:${resolved.path}`;
 	if (resolved.reason === "outside_root") return aboveRoot(address, base);
 	if (resolved.reason !== "path_form" || address.trim() === "") return null;
-	const below = resolveAddress(`${address.replace(/\/+$/, "")}/x`, base);
+	const below = resolveAddress(`${withoutEnding(address, "/")}/x`, base);
 	return below.ok && below.path === "x" ? "root" : null;
 }
 

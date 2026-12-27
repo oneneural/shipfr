@@ -1,5 +1,6 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
 import { type BodyLineEdit, bodyLines } from "./body-lines.ts";
+import { withoutClosingHashes } from "./text-ends.ts";
 
 /** One `##` section of a body (ADR 0017): its heading's line and the line after its last, counted from 0. */
 export interface BodySection {
@@ -82,7 +83,7 @@ export function sectionKey(name: string): string {
 }
 
 function titleOf(text: string): string {
-	return text.replace(/(?:^|[ \t]+)#+[ \t]*$/, "").trim();
+	return withoutClosingHashes(text).trim();
 }
 
 /**

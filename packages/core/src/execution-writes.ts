@@ -1497,7 +1497,8 @@ function mayName(text: string, key: string): boolean {
 	if (lines.length > 1 || raw === undefined) return true;
 	const quoted = /^"([^"\\]*)"\s*(?:#.*)?$/.exec(raw) ?? /^'([^']*)'\s*(?:#.*)?$/.exec(raw);
 	if (quoted !== null) return quoted[1] === key;
-	const plain = raw.replace(/\s+#.*$/, "").trim();
+	const comment = raw.search(/\s#/);
+	const plain = (comment === -1 ? raw : raw.slice(0, comment)).trim();
 	if (plain === "" || plain.includes("\\") || /^["'|>&*!%@`[{]/.test(plain)) return true;
 	return plain === key;
 }

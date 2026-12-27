@@ -2,6 +2,7 @@ import { isAlias, isMap, isScalar, isSeq, type Scalar, type YAMLMap, type YAMLSe
 import { type KeyPlan, type Planned, type Splice, UNCHANGED } from "./plan.ts";
 import { planScalar, scalarProblem } from "./plan-scalar.ts";
 import { renderBlockItem, renderFlowMapping, renderScalar } from "./scalar.ts";
+import { withoutEnding } from "./text-ends.ts";
 
 /** A list or a mapping, block or flow, at the top level of the frontmatter. */
 type Collection = YAMLSeq | YAMLMap;
@@ -122,7 +123,7 @@ export function planList(plan: KeyPlan, node: YAMLSeq, next: readonly NextItem[]
 	const { text } = plan.source;
 	const sourceOf = (item: Item): string => {
 		const [from, to] = item.range ?? [0, 0];
-		return text.slice(plan.at(from), plan.at(to)).replace(/[\r\n]+$/, "");
+		return withoutEnding(text.slice(plan.at(from), plan.at(to)), "\r\n");
 	};
 	const old = (value: NextItem): Item | undefined => {
 		const key = keyOf(value);

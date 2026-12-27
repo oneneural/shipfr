@@ -1,3 +1,5 @@
+import { atxHeading } from "./text-ends.ts";
+
 /** A heading of a body's plain text: where its text is (`[at, end)` in UTF-16 code units), its level and its text. */
 export interface PlainHeading {
 	readonly at: number;
@@ -15,13 +17,12 @@ export interface PlainText {
 }
 
 const FENCE = /^\s*(`{3,}|~{3,})/;
-const ATX = /^ {0,3}(#{1,6})(?:[ \t]+(.*?))?(?:[ \t]+#+)?[ \t]*$/;
 const SETEXT = /^ {0,3}(=+|-+)[ \t]*$/;
 const BREAK = /^ {0,3}([-*_])(?:[ \t]*\1){2,}[ \t]*$/;
 const DEFINITION = /^ {0,3}\[[^\]^]+\]:\s*\S/;
 const QUOTE = /^\s*(?:>\s?)+/;
 const LIST = /^\s*(?:[-+*]|\d{1,9}[.)])(?:[ \t]+\[[ xX]\])?(?:[ \t]+|$)/;
-const DELIMITER_ROW = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)+\|?\s*$|^\s*\|\s*:?-+:?\s*\|?\s*$/;
+const DELIMITER_CELL = /^:?-+:?$/;
 const ESCAPABLE = /\\([!-/:-@[-`{-~])/g;
 /** Escaped punctuation waits as a private-use character, so no rule below takes it for syntax. */
 const HELD = 0xf000;
@@ -112,12 +113,12 @@ export function plainText(markdown: string): PlainText {
 			quotedFence = quoted;
 			continue;
 		}
-		const atx = ATX.exec(line);
+		const atx = atxHeading(line);
 		if (atx !== null) {
-			heading(atx[2] ?? "", atx[1]?.length ?? 1);
+			heading(atx.text, atx.level);
 			continue;
 		}
-		if (DELIMITER_ROW.test(line) && line.includes("|")) {
+		if (isDelimiterRow(line)) {
 			table = true;
 			continue;
 		}
@@ -129,7 +130,7 @@ export function plainText(markdown: string): PlainText {
 			i += 1;
 			continue;
 		}
-		if (table || (line.includes("|") && DELIMITER_ROW.test(next) && next.includes("|"))) {
+		if (table || (line.includes("|") && isDelimiterRow(next))) {
 			const cells = cellsOf(line).map((cell) => collapse(inline(cell)));
 			if (cells.some((cell) => cell !== "")) emit(cells.join("\t"));
 			continue;
@@ -138,6 +139,17 @@ export function plainText(markdown: string): PlainText {
 		if (text !== "") emit(text);
 	}
 	return { text: lines.join("\n"), headings };
+}
+
+/** Whether a line is a table's delimiter row: cells of dashes with at least one pipe, the outer pipes optional. */
+function isDelimiterRow(line: string): boolean {
+	if (!line.includes("|") || !line.includes("-")) return false;
+	const cells = line.trim().split("|");
+	if (cells[0] === "") cells.shift();
+	if (cells.at(-1) === "") cells.pop();
+	// `-|` alone is text: with one cell, a pipe must open the row.
+	if (cells.length === 1 && !line.trimStart().startsWith("|")) return false;
+	return cells.length > 0 && cells.every((cell) => DELIMITER_CELL.test(cell.trim()));
 }
 
 /** A table row's cells: split on unescaped pipes, the outer ones dropped. */
@@ -152,16 +164,13 @@ function cellsOf(row: string): string[] {
 function inline(line: string): string {
 	// Code spans wait as private-use characters while the rest is read, so emphasis around one still pairs up.
 	const codes: string[] = [];
-	const held = line.replace(
-		/(`+)([^`]|[^`][\s\S]*?[^`])\1(?!`)/g,
-		(whole, _ticks, code: string) => {
-			if (codes.length >= CODE_SLOTS) return whole;
-			codes.push(
-				code.startsWith(" ") && code.endsWith(" ") && code.trim() !== "" ? code.slice(1, -1) : code,
-			);
-			return String.fromCharCode(CODE_HELD + codes.length - 1);
-		},
-	);
+	const held = withoutCode(line, (code) => {
+		if (codes.length >= CODE_SLOTS) return null;
+		codes.push(
+			code.startsWith(" ") && code.endsWith(" ") && code.trim() !== "" ? code.slice(1, -1) : code,
+		);
+		return String.fromCharCode(CODE_HELD + codes.length - 1);
+	});
 	return prose(held).replace(
 		CODE_HELD_CHARS,
 		(char) => codes[char.charCodeAt(0) - CODE_HELD] ?? char,
@@ -172,15 +181,13 @@ function prose(text: string): string {
 	const held = text.replace(ESCAPABLE, (_, char: string) =>
 		String.fromCharCode(HELD + char.charCodeAt(0)),
 	);
-	return held
-		.replace(/<!--[\s\S]*?-->/g, "")
-		.replace(/!\[([^\]]*)\]\([^)]*\)/g, "$1")
-		.replace(/!\[([^\]]*)\]\[[^\]]*\]/g, "$1")
-		.replace(/\[\^[^\]]+\]/g, "")
-		.replace(/\[([^\]]*)\]\([^)]*\)/g, "$1")
-		.replace(/\[([^\]]+)\]\[[^\]]*\]/g, "$1")
-		.replace(/<((?:https?|mailto|ftp):[^\s>]+|[^\s>@]+@[^\s>@]+)>/gi, "$1")
-		.replace(/<\/?[A-Za-z][A-Za-z0-9-]*(?:\s[^>]*)?\/?>/g, "")
+	let read = withoutComments(held);
+	read = unlinked(read, "![", "(", 0);
+	read = unlinked(read, "![", "[", 0);
+	read = withoutFootnoteMarks(read);
+	read = unlinked(read, "[", "(", 0);
+	read = unlinked(read, "[", "[", 1);
+	return withoutTags(autolinked(read))
 		.replace(/(^|[^\p{L}\p{N}*_~])(?:\*{1,3}|_{1,3}|~{1,2})(?=[^\s*_~])/gu, "$1")
 		.replace(/(?<=[^\s*_~])(?:\*{1,3}|_{1,3}|~{1,2})(?=$|[^\p{L}\p{N}*_~])/gu, "")
 		.replace(/\\$/, "")
@@ -188,6 +195,155 @@ function prose(text: string): string {
 			entity(whole, name),
 		)
 		.replace(/[-]/g, (char) => String.fromCharCode(char.charCodeAt(0) - HELD));
+}
+
+/**
+ * Rewrites a text at each place that starts with `opener`: `read` gives what stands there instead and where to go on,
+ * or null to keep it and go on after its first character.
+ */
+function rewrite(
+	text: string,
+	opener: string,
+	read: (at: number) => { readonly text: string; readonly end: number } | null,
+): string {
+	let at = text.indexOf(opener);
+	if (at === -1) return text;
+	let out = "";
+	let kept = 0;
+	while (at !== -1) {
+		const found = read(at);
+		if (found !== null) {
+			out += text.slice(kept, at) + found.text;
+			kept = found.end;
+		}
+		at = text.indexOf(opener, found?.end ?? at + 1);
+	}
+	return out + text.slice(kept);
+}
+
+/**
+ * Finds the next `wanted` at or after a place, remembering the last answer: asked for places in order, it reads the
+ * text once, where a search from each opener would read the rest of a long line again each time.
+ */
+function finder(text: string, wanted: string): (from: number) => number {
+	let asked = 0;
+	let found = text.indexOf(wanted);
+	return (from) => {
+		if (from < asked || (found !== -1 && found < from)) found = text.indexOf(wanted, from);
+		asked = from;
+		return found;
+	};
+}
+
+/** The line with each code span replaced by what `hold` gives for its code; null keeps the span as written. */
+function withoutCode(line: string, hold: (code: string) => string | null): string {
+	if (!line.includes("`")) return line;
+	// A span is closed by the next run of exactly as many backticks: the runs of each length, in order.
+	const runs = new Map<number, { readonly starts: number[]; next: number }>();
+	for (const { index, 0: ticks } of line.matchAll(/`+/g)) {
+		const same = runs.get(ticks.length);
+		if (same === undefined) runs.set(ticks.length, { starts: [index], next: 0 });
+		else same.starts.push(index);
+	}
+	let start = 0;
+	return rewrite(line, "`", (at) => {
+		// Unclosed, a run is tried again from its next backtick, as a shorter one: its end stays.
+		if (at >= start) start = at;
+		while (line[start] === "`") start += 1;
+		const length = start - at;
+		const same = runs.get(length);
+		if (same === undefined) return null;
+		while ((same.starts[same.next] ?? line.length) < start) same.next += 1;
+		const close = same.starts[same.next];
+		if (close === undefined) return null;
+		const end = close + length;
+		return { text: hold(line.slice(start, close)) ?? line.slice(at, end), end };
+	});
+}
+
+function withoutComments(text: string): string {
+	const close = finder(text, "-->");
+	return rewrite(text, "<!--", (at) => {
+		const end = close(at + 4);
+		return end === -1 ? null : { text: "", end: end + 3 };
+	});
+}
+
+/** The text with each `[text](…)` or `[text][…]` (after `!` for an image) as its text, of at least `least` characters. */
+function unlinked(text: string, opener: "[" | "![", after: "(" | "[", least: number): string {
+	const label = finder(text, "]");
+	const target = finder(text, after === "(" ? ")" : "]");
+	return rewrite(text, opener, (at) => {
+		const start = at + opener.length;
+		const end = label(start);
+		if (end === -1 || end < start + least || text[end + 1] !== after) return null;
+		const close = target(end + 2);
+		return close === -1 ? null : { text: text.slice(start, end), end: close + 1 };
+	});
+}
+
+function withoutFootnoteMarks(text: string): string {
+	const close = finder(text, "]");
+	return rewrite(text, "[^", (at) => {
+		const end = close(at + 2);
+		return end <= at + 2 ? null : { text: "", end: end + 1 };
+	});
+}
+
+const SCHEME = /(?:https?|mailto|ftp):/iy;
+
+/** The text with each `<address>` or `<name@host>` as the address in it. */
+function autolinked(text: string): string {
+	if (!text.includes("<")) return text;
+	const spaces = spaceFinder(text);
+	const closes = finder(text, ">");
+	const ats = finder(text, "@");
+	const seconds = finder(text, "@");
+	return rewrite(text, "<", (at) => {
+		const start = at + 1;
+		const end = closes(start);
+		if (end === -1 || spaces(start) < end) return null;
+		SCHEME.lastIndex = start;
+		const scheme = SCHEME.exec(text)?.[0].length;
+		if (scheme === undefined || start + scheme >= end) {
+			const sign = ats(start);
+			if (sign <= start || sign + 1 >= end) return null;
+			const second = seconds(sign + 1);
+			if (second !== -1 && second < end) return null;
+		}
+		return { text: text.slice(start, end), end: end + 1 };
+	});
+}
+
+/** Like `finder`, for the next white space; the text's length when there is none. */
+function spaceFinder(text: string): (from: number) => number {
+	const space = /\s/g;
+	let asked = 0;
+	let found = -1;
+	return (from) => {
+		if (from < asked || found < from) {
+			space.lastIndex = from;
+			found = space.exec(text)?.index ?? text.length;
+		}
+		asked = from;
+		return found;
+	};
+}
+
+const TAG = /<\/?[A-Za-z][A-Za-z0-9-]*/y;
+
+function withoutTags(text: string): string {
+	const close = finder(text, ">");
+	return rewrite(text, "<", (at) => {
+		TAG.lastIndex = at;
+		const name = TAG.exec(text)?.[0].length;
+		if (name === undefined) return null;
+		const after = at + name;
+		const end = /\s/.test(text.charAt(after))
+			? close(after)
+			: after + (text[after] === "/" ? 1 : 0);
+		return end === -1 || text[end] !== ">" ? null : { text: "", end: end + 1 };
+	});
 }
 
 function entity(whole: string, name: string): string {

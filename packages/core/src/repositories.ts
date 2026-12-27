@@ -1,4 +1,5 @@
 import type { Diagnostic, ProjectDetail, ProjectRepository } from "@shipfr/contracts";
+import { withoutEnding } from "@shipfr/markdown";
 import { checkPathForm } from "./doc-paths.ts";
 import type { ContentReader, RegistryBinding } from "./ports.ts";
 
@@ -138,10 +139,7 @@ export function normalizeRemote(url: string): string | null {
 	host = host.slice(host.lastIndexOf("@") + 1);
 	host = host.replace(/:\d*$/, "").toLowerCase();
 	if (!/^[a-z0-9][a-z0-9.-]*$/.test(host)) return null;
-	path = path
-		.replace(/^\/+/, "")
-		.replace(/\/+$/, "")
-		.replace(/\.git$/i, "");
+	path = withoutEnding(path.replace(/^\/+/, ""), "/").replace(/\.git$/i, "");
 	const segments = path.split("/");
 	if (path === "" || segments.some((s) => s === "" || s === "." || s === "..")) return null;
 	return `${host}/${path}`;
