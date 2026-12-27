@@ -5,7 +5,13 @@ import { bodyDocumentLinks, bodyWikiTargets, folderOf } from "./doc-links.ts";
 import { type DocumentWalk, documentWalk, type NotedLinks } from "./docs.ts";
 import { compareIssueIds, fileNameId } from "./issue-ids.ts";
 import { ISSUES_FOLDER, viewIssue } from "./issue-view.ts";
-import type { ContentReader, IndexedDocument, IndexedIssue, SearchIndex } from "./ports.ts";
+import type {
+	ContentReader,
+	IndexedDocument,
+	IndexedIssue,
+	LinkOut,
+	SearchIndex,
+} from "./ports.ts";
 import { PortFailure } from "./ports.ts";
 import { isStateSlug } from "./values.ts";
 
@@ -82,9 +88,11 @@ export async function linkedIssues(
 	project: ProjectDetail,
 	path: string,
 	wiki: WikiMatch,
-): Promise<{ readonly issues: readonly LinkedIssue[] }> {
+): Promise<{ readonly issues: readonly LinkedIssue[]; readonly link?: LinkOut }> {
 	const stamped = await ports.content.stampIssueFiles(project.path);
-	if (stamped.kind !== "read") return { issues: [] };
+	if (stamped.kind !== "read") {
+		return { issues: [], ...(stamped.link === undefined ? {} : { link: stamped.link }) };
+	}
 	let indexed: ReadonlyMap<string, IndexedIssue> | null = null;
 	try {
 		indexed = await ports.index.issueLinks(project.uid);

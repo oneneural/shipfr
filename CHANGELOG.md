@@ -19,6 +19,8 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - Saving a document in the web app no longer shows a conflict when its text on disk is still the one you opened.
 - An agent or a runner is told to stop, start or go on only by a cancel, a retry or an answer given on this machine. One that comes with a `git pull` shows as unverified, names nobody as its author, and can't take back or close your own cancel. If you asked for it on another machine, ask again here.
 - At the upgrade, a cancel or retry that still waits for its agent turns unverified, and the agent tells you: ask again. This works once the newer service runs, so run `shipfr service stop`, then `shipfr service start`, after you install it.
+- **Changed:** ShipFR no longer reads through a `.shipfr` folder, or a folder in it, that is a symbolic link out of the project: before, it only refused to write there. The message names the link and where it leads. Put the real folder in the link's place, or work in the folder it leads to.
+- Fixed: a symbolic link that leads out of a project is told by its own text, for documents and images too, so ShipFR never looks at what it leads to. Links to a folder inside the project, a `~/ShipFR` that is a link and Git worktrees work as before.
 
 ## 0.13.0-beta.9 (2026-12-27)
 

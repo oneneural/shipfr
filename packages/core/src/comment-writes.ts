@@ -15,6 +15,7 @@ import { publish } from "./events.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
 import { findIssue, loadIssues, parseIssueRef, refOf } from "./issues.ts";
 import { journaledWrite } from "./journal.ts";
+import { folderFailure } from "./link-out.ts";
 import { failure, success } from "./outcome.ts";
 import type {
 	Clock,
@@ -108,11 +109,7 @@ export async function addComment(
 				for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
 					const listed = await ports.content.listCommentFiles(current.path);
 					if (listed.kind === "unreadable") {
-						return failure(
-							"io.failure",
-							`${COMMENTS_FOLDER} at ${current.path} can't be read: ${listed.message}.`,
-							{ details: { path: current.path } },
-						);
+						return folderFailure(COMMENTS_FOLDER, current.path, listed);
 					}
 					const id = nextCommentId(
 						issueId,

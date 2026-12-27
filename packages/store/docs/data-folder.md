@@ -153,7 +153,7 @@ The user's agent profiles ([ADR 0014](../../../docs/adr/0014-agent-profiles-exec
 A repository can carry `.shipfr`, a folder in it or a documents folder as a symbolic link, and Git checks it out as one.
 So every call that changes a project's files goes through `createProjectFiles(root, ops)` (`src/project-files.ts`): opening a file to write, a rename, a hard link, an unlink, making or removing a folder, and setting a file's times.
 
-- **The check:** right before each call, the real path of the folder it changes must be inside the project's real path and not in a Git folder (`.git`, or a folder that holds `HEAD`, `objects` and `refs`).
+- **The check:** right before each call, each link on the way is judged by its text ([below](#links-out-of-the-project)). Then the real path of the folder it changes must be inside the project's real path and not in a Git folder (`.git`, or a folder that holds `HEAD`, `objects` and `refs`).
   Both sides are real paths, so a project opened through a link works, and so does a folder link that stays inside the project.
 - **The refusal** is `io.failure`. It names the link (`.shipfr`, or `.shipfr/issues`), not the file, and says how to fix it. A link that leads nowhere is refused the same way.
 - **When:** a write also checks before it reads the file and before its journal entry, so a refused one leaves nothing to settle. On Windows the check runs again before each try of a held file.
@@ -162,6 +162,21 @@ So every call that changes a project's files goes through `createProjectFiles(ro
 - **What remains:** Node has no call relative to an open folder, so another program of the same user that swaps a folder for a link in the moment between a check and its call isn't seen.
 
 `content-store.ts` imports no call that changes a file. `test/linked-folders.test.ts` runs every method of the store that writes through such links, and fails for one it doesn't know.
+
+## Links out of the project
+
+Every read, listing, stat, watch and write in a project first asks `linkOut(root, path)` (`src/project-links.ts`) for the first link on the way whose text leads out of the project. There is one such function, for record folders, mounts, documents and images.
+
+- **By its text:** it walks from the root one name at a time with `lstat`, reads a link with `readlink`, and never resolves a link or looks at a target before its text is judged. Looking is already too much: on Windows a look at `\\computer\share` signs in to that computer.
+- **Out:** a relative text that climbs above the root (unless it comes back by the root's own names), an absolute path not under the root, another drive or computer, a device, a file's second stream, and a chain of more than 40 links.
+- **Under the root:** compared as text with the root as given and its real path, without case on Windows. macOS's `/tmp`, `/var` and `/etc` are also `/private/...`.
+  A text under one of the person's own `places` (the home folder, `~/ShipFR`, `SHIPFR_PROJECTS_HOME`) is read as under that folder's real path, since a home can itself be a link and a project's path is recorded as its real one.
+- **After it:** the system's own real path is still checked for documents and writes, as before.
+- **The answer:** a record folder or the descriptor is `unreadable`, with `link` (its path and its text as written). A mount is `outside_root` and a document `outside_mount`. For the watcher the folder isn't there.
+- **The index:** the rows of a folder linked out go at the next search. The rows of one that can't be listed for another reason (a permission, a network disk) stay.
+- **What remains:** the same moment between a check and its call as [above](#writing-only-inside-the-project).
+
+`test/linked-reads.test.ts` runs every method of the store that reads through such links, counts the calls that reach a target, and fails for a method it doesn't know.
 
 ## Project locks
 
@@ -758,8 +773,8 @@ None of these ever runs `log` or `fetch`, or reaches a remote.
   Kept parses are frozen, and bounded by the bytes of their files (16 MiB, `parse-cache.ts`), least recently used going first: the 19.7 fixture's 10,000 issues are about 11.6 MB.
   Each is a copy with its own strings, so it doesn't keep its file's whole text in memory.
   An execution file's parse is kept by the same rule, in a cache of its own, so neither pushes the other out. An execution is many small entries, which take 3 to 5 times their file in memory with core's view of them, so this cache counts about that (`executionMemory`) up to 32 MiB: some 1,800 executions of 5 kB.
-- **Documents**: a mount's path is resolved to its real path and must stay inside the project root's.
-  A walk lists folders in name order (names in NFC), enters each real folder once (so a link cycle ends), and follows a symbolic link only while its target stays inside the mount; a link to a file outside is reported, never read.
+- **Documents**: a mount's path must hold no [link out of the project](#links-out-of-the-project), and its real path must stay inside the project root's.
+  A walk lists folders in name order (names in NFC), enters each real folder once (so a link cycle ends), and follows a symbolic link only while its target stays inside the mount. A link out of the project with a wanted name is reported by that name alone; one to a file elsewhere in the project is reported, never read.
   What lies below a link is matched against the exclusions by its listed path and by its real path in the mount; finding one document (`locateDocument`) matches each step of its path the same way.
   Only regular files count; a pipe is never opened.
   A given path is matched segment by segment against each folder's listing: exactly in NFC, else as the entry with the same device and inode the volume opens for it.
@@ -789,7 +804,7 @@ None of these ever runs `log` or `fetch`, or reaches a remote.
 
 `shipfr export archive` ([ADR 0025](../../../docs/adr/0025-a-project-exports-as-a-zip-of-its-files-with-a-manifest.md)) reads `.shipfr/` with `createShipfrFilesReader()` and writes the zip with `createZipWriter()` (`archive.ts`); the mounts' documents and images are read with the document reads above.
 
-- **`listShipfrFiles(root)`** walks `.shipfr/` in name order with `readdirSync` and one `lstat` per entry, entering folders and never a symbolic link, which it lists as `symlink`; a pipe or another special file is `other`, an entry it can't stat `unreadable`.
+- **`listShipfrFiles(root)`** answers `unreadable` for a `.shipfr` linked [out of the project](#links-out-of-the-project), else walks `.shipfr/` in name order with `readdirSync` and one `lstat` per entry, entering folders and never a symbolic link, which it lists as `symlink`; a pipe or another special file is `other`, an entry it can't stat `unreadable`.
   Names starting with `.` are left out, folders included. A missing `.shipfr/` lists as empty. Nothing is opened.
 - **`readShipfrFile(root, path, limit)`** takes only a `.shipfr/...` path without empty, `.`-led or backslashed segments, and reads a regular file of at most `limit` bytes, checked on the open file and again on the bytes.
   Each folder on the way and the file are looked at with `lstat` first: a link is `symlink` and is never opened, a file that isn't regular `not_regular`. The file is then opened with `O_NOFOLLOW` and `O_NONBLOCK` where the platform has them (Windows has neither).

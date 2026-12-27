@@ -3,17 +3,19 @@ import { lutimes, mkdir, rmdir } from "node:fs/promises";
 import { dirname, join, relative, sep } from "node:path";
 import { PortFailure } from "@shipfr/core";
 import { checkedOps, type FileOps, withRetryOf } from "./file-ops.ts";
+import { type LinkRules, linkOut, type ProjectLinks } from "./project-links.ts";
 
 // The calls that change a project's files (SHIP-490). A repository can carry `.shipfr`, a record folder or a documents
-// folder as a symbolic link, and Git checks it out as one. So each call here first takes the real path of the folder it
-// changes, and is refused unless that is in the project and not in a Git folder. Every write, move and removal of the
+// folder as a symbolic link, and Git checks it out as one. So each call here first has the links on the way judged by
+// their text (`linkOut`), then takes the real path of the folder it changes, and is refused unless that is in the
+// project and not in a Git folder. Every write, move and removal of the
 // content store goes through one of these objects; it imports no call that changes a file itself.
 //
 // The check is synchronous and runs right before the call. Node has no call relative to an open folder (`openat`,
 // `renameat`), so another program of this user that swaps a folder for a link in the microseconds between isn't seen.
 
 /** The calls that change files under one project's root, each refused where its folder leads out of the project. */
-export interface ProjectFiles extends FileOps {
+export interface ProjectFiles extends FileOps, ProjectLinks {
 	/**
 	 * Throws `io.failure`, naming the link, when a write in `folder` (under the root) would land outside the project or
 	 * in a Git folder, or when a link on the way leads nowhere. A folder that isn't there yet passes: making it is checked.
@@ -26,12 +28,22 @@ export interface ProjectFiles extends FileOps {
 	lutimes(path: string, accessed: Date, modified: Date): Promise<void>;
 }
 
-export function createProjectFiles(root: string, ops: FileOps): ProjectFiles {
-	const check = (folder: string): void => checkFolder(root, folder);
+export function createProjectFiles(
+	root: string,
+	ops: FileOps,
+	rules: LinkRules = {},
+): ProjectFiles {
+	const check = (folder: string): void => checkFolder(root, folder, rules);
 	const checked = checkedOps(ops, (path) => check(dirname(path)));
 	const files: ProjectFiles = {
 		...checked,
+		linkOut: (path) => linkOut(root, path, rules),
 		check,
+		async open(path, flags, mode) {
+			// The one thing a write opens to read is a folder, to sync it.
+			if (flags === "r") check(path);
+			return checked.open(path, flags, mode);
+		},
 		async mkdir(folder) {
 			check(dirname(folder));
 			await mkdir(folder);
@@ -48,7 +60,9 @@ export function createProjectFiles(root: string, ops: FileOps): ProjectFiles {
 	return withRetryOf(files, checked);
 }
 
-function checkFolder(root: string, folder: string): void {
+function checkFolder(root: string, folder: string, rules: LinkRules): void {
+	const link = linkOut(root, folder, rules);
+	if (link !== null) throw refused(join(root, link.path), "leads out of the project");
 	const top = realOrNull(root);
 	// The project's own folder is gone: the call says so.
 	if (top === null) return;

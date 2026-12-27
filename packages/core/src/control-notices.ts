@@ -12,6 +12,7 @@ import {
 	namesAttemptControl,
 	shownControlId,
 } from "./controls.ts";
+import { linkOutWarning } from "./link-out.ts";
 import type { ClaimReader, ContentReader, ReviewSeals } from "./ports.ts";
 
 // How an agent session that is its own runner hears of a control (ADR 0030): a warning on its next call on the issue,
@@ -45,7 +46,11 @@ export async function controlNotices(
 	const live = read.executions.find((row) => row.endedAt === null && row.generation === generation);
 	if (live === undefined) return [];
 	const folder = await ports.content.listControlFiles(project.path);
-	if (folder.kind === "unreadable") return [];
+	if (folder.kind === "unreadable") {
+		return folder.link === undefined
+			? []
+			: [linkOutWarning(project.key ?? project.path, folder.link)];
+	}
 	const names = new Set(folder.names);
 	const mine = folder.names.filter(
 		(name) => isControlName(name) && namesAttemptControl(live.id)(name),

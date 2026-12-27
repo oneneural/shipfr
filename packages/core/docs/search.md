@@ -25,7 +25,8 @@ An issue's and a document's body links to document paths (`bodyDocumentLinks`, [
 Every body is indexed as plain text (`plainText` from `@shipfr/markdown`, in NFC): no Markdown syntax, each line of text a line, with its headings as a column of their own and their places in the body (schema 6).
 A file that can't be read or is too large is kept with its stamp and no text, so it isn't read again until it changes.
 
-A comment file ([comments](comments.md)) is an entry of kind `comment`, listed and stamped with the issue files (`stampCommentFiles`; a comments folder that can't be listed leaves comments out, not the project).
+A comment file ([comments](comments.md)) is an entry of kind `comment`, listed and stamped with the issue files (`stampCommentFiles`; while a comments folder can't be listed, the index's comments stay as they are).
+A folder that is a link out of the project holds nothing: its rows go, and the search warns with the link's name (`file.unreadable`).
 It contributes its body, with its ID as the reference, and keeps its issue's UID as `parentUid`, its `actor` and `created_at`.
 It is never an exact hit.
 Its row comes back with its issue's ID and title, and `hitOf` makes it a `CommentHit` whose title is the issue's.
@@ -80,7 +81,7 @@ If the commit fails with `store.locked` on the file, the search runs again on `o
 
 ## Status and rebuild
 
-`indexStatus` calls `SearchIndex.inspect` (read-only) and compares stamps without reading files: each project is `fresh`, `stale` (with `out_of_date`, the files that differ), `empty` (never indexed) or `unavailable` (its issue folder can't be listed).
+`indexStatus` calls `SearchIndex.inspect` (read-only) and compares stamps without reading files: each project is `fresh`, `stale` (with `out_of_date`, the files that differ), `empty` (never indexed) or `unavailable` (its folder or its issue folder can't be listed).
 `rebuildIndex` opens the index with `rebuild`, reads every file of the chosen projects (`--project`, else all) and replaces their rows, or all rows.
 
 ## Finding issues by UID

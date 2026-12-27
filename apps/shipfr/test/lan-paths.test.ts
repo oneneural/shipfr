@@ -1,5 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { cpSync, mkdirSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { cpSync, mkdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import {
 	API_ACCESS,
@@ -319,6 +319,35 @@ async function framesUntil(response: Response, done: (text: string) => boolean):
 	await reader.cancel();
 	return text;
 }
+
+describe("a project folder that is a link out of the project (SHIP-709)", () => {
+	it.each([".shipfr", ".shipfr/issues", ".shipfr/comments", ".shipfr/milestones", "docs"])(
+		"names a linked %s off this machine, and never where it leads",
+		async (linked) => {
+			for (const absolute of [false, true]) {
+				const m = machine();
+				await workspace(m);
+				const at = join(m.home, "dev", "atlas", linked);
+				const behind = m.folder("dev/hidden place/it");
+				rmSync(at, { recursive: true });
+				const text = linked.includes("/") ? "../../hidden place/it" : "../hidden place/it";
+				symlinkSync(absolute ? behind : text, at, "dir");
+				const { page } = service(m);
+				const said = { lan: "", loopback: "" };
+				for (const [name, input] of Object.entries(INPUTS)) {
+					const route = API_ROUTES[name as keyof typeof API_ROUTES];
+					for (const from of ["lan", "loopback"] as const) {
+						said[from] += `${await (await page(from, route, input)).text()}\n`;
+					}
+				}
+				expect(said.lan).not.toContain("hidden place");
+				if (linked === "docs") continue;
+				expect(said.loopback).toContain("hidden place/it");
+				expect(said.lan).toContain(`${linked} is a symbolic link that leads out of the project`);
+			}
+		},
+	);
+});
 
 describe("a page's context pack (ADR 0020, SHIP-419)", () => {
 	it("has AGENTS.md on this machine only, names it as left out on the network, and has no path in the pack's text on either", async () => {

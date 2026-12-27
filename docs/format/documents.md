@@ -22,7 +22,7 @@ A mount that breaks a rule is `documentation.invalid_mount`, a warning on the de
 - **A document** is a file in a mount whose name ends in `.md` or `.markdown`, in any case, and that the mount's exclusions leave in.
 - **Default exclusions,** for every mount: `.shipfr/`, any segment starting with `.` (`.git/` among them), and any `node_modules` segment.
 - **A file under two mounts** belongs to the first.
-- **A symbolic link** is followed only while it stays inside its mount, and never to a path the mount's exclusions leave out.
+- **A symbolic link** is followed only while it stays inside its mount, and never to a path the mount's exclusions leave out. One that leads out of the project is told by its text ([files](files.md#reading-a-file)), and what it leads to is never looked at.
 - **Paths** are compared exactly, after Unicode NFC normalization; the path of a document is from the project root.
 
 ### What a reader skips

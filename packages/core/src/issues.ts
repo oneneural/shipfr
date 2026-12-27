@@ -76,6 +76,7 @@ import {
 	viewIssue,
 	withDiagnostics,
 } from "./issue-view.ts";
+import { folderFailure } from "./link-out.ts";
 import { bodyLinkWarnings } from "./link-problems.ts";
 import { resolveLinks } from "./links.ts";
 import {
@@ -1219,13 +1220,7 @@ export async function loadProjectIssues(
 	if (project.state === "missing") return { ok: false, error: unavailableError(project) };
 	const folder = await content.listIssueFiles(project.path);
 	if (folder.kind === "unreadable") {
-		return failure(
-			"io.failure",
-			`${ISSUES_FOLDER} at ${project.path} can't be read: ${folder.message}.`,
-			{
-				details: { path: project.path },
-			},
-		);
+		return folderFailure(ISSUES_FOLDER, project.path, folder);
 	}
 	const workflow = known ?? (await readWorkflow(content, project));
 	const slugs = workflow.definition === null ? null : statesOf(workflow).map((state) => state.slug);

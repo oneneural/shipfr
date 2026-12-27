@@ -18,6 +18,7 @@ import {
 	settleForks,
 } from "./copies.ts";
 import { publish } from "./events.ts";
+import { descriptorLinkedOut, folderFailure } from "./link-out.ts";
 import { failure, success } from "./outcome.ts";
 import { baseName, pathsOf } from "./paths.ts";
 import { checkOldPath, folderProject, movedError } from "./placement.ts";
@@ -62,6 +63,12 @@ export async function addProject(
 
 	const root = await content.findProjectRoot(folder);
 	if (root === null) {
+		const linked = await descriptorLinkedOut<AddProjectResult>(
+			content,
+			folder,
+			"project.not_initialized",
+		);
+		if (linked !== null) return linked;
 		return failure("project.not_initialized", `No ${DESCRIPTOR_FILE} at or above ${folder}.`, {
 			hint: "To start a new project here, run `shipfr project add --init --key KEY`.",
 			details: { path: folder },
@@ -136,6 +143,9 @@ async function initialize(
 	}
 
 	const existing = await ports.content.readDescriptor(folder);
+	if (existing.kind === "unreadable" && existing.link !== undefined) {
+		return folderFailure(DESCRIPTOR_FILE, folder, existing);
+	}
 	if (existing.kind !== "missing") {
 		return alreadyInitialized(folder);
 	}
@@ -345,6 +355,9 @@ export async function registrableDescriptor(
 ): Promise<Outcome<string>> {
 	const read = await content.readDescriptor(root);
 	if (read.kind !== "read") {
+		if (read.kind === "unreadable" && read.link !== undefined) {
+			return folderFailure(DESCRIPTOR_FILE, root, read);
+		}
 		return failure("io.failure", `${DESCRIPTOR_FILE} at ${root} can't be read.`, {
 			details: { path: root, ...(read.kind === "unreadable" ? { reason: read.message } : {}) },
 		});

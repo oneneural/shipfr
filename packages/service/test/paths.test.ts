@@ -285,3 +285,21 @@ describe("saysAnotherPath", () => {
 		expect(wrong).toStrictEqual([]);
 	});
 });
+
+describe("where a link out of a project leads", () => {
+	it.each([
+		"../../hidden place/x",
+		"/hidden place/x",
+		"\\\\computer\\hidden",
+		'a "hidden" one',
+		"C:\\hidden",
+	])("is never told: %s", (target) => {
+		const message = `.shipfr/issues is a symbolic link that leads out of the project, to ${JSON.stringify(target)}, so ShipFR reads nothing through it.`;
+		const told = forOffLoopback({ message, hint: message, warnings: [{ message }] });
+		expect(JSON.stringify(told)).not.toContain("hidden");
+		expect(told.message).toMatch(
+			/^\.shipfr\/issues is a symbolic link .+, so ShipFR reads nothing/,
+		);
+		expect(saysAnotherPath({ message })).toBe(false);
+	});
+});

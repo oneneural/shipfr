@@ -23,10 +23,11 @@ import type {
 	MountRead,
 } from "@shipfr/core";
 import { errorCode, ioFailure } from "./io-failure.ts";
+import { type LinkRules, linkOut } from "./project-links.ts";
 
 // Reading a project's documents (ADR 0010): mechanics only. Which paths are allowed is core's rule; this resolves
 // them on disk, follows symbolic links only while they stay inside their mount, and never writes, creates or touches
-// anything (SHIP-45).
+// anything (SHIP-45). `linkOut` judges a link by its text first, so nothing outside the project is even looked at.
 
 /**
  * Opens a file for reading and returns its descriptor; tests pass a recording one to prove a refused file is never
@@ -56,7 +57,10 @@ const NOT_THERE = new Set(["ENOENT", "ENOTDIR"]);
 const NO_FOLLOW = constants.O_NOFOLLOW ?? 0;
 const NON_BLOCK = constants.O_NONBLOCK ?? 0;
 
-export function createDocumentReader(openForRead: OpenForRead = openSync): {
+export function createDocumentReader(
+	openForRead: OpenForRead = openSync,
+	rules: LinkRules = {},
+): {
 	inspectMount(root: string, path: string): Promise<MountRead>;
 	listMount(root: string, mount: string, filter: MountFilter): Promise<MountListing>;
 	locateDocument(
@@ -74,16 +78,16 @@ export function createDocumentReader(openForRead: OpenForRead = openSync): {
 } {
 	return {
 		async inspectMount(root, path) {
-			return { kind: resolveMount(root, path).kind };
+			return { kind: resolveMount(root, path, rules).kind };
 		},
 
 		async listMount(root, mount, filter) {
-			const scan = scanMount(root, mount, filter);
+			const scan = scanMount(root, mount, filter, rules);
 			return scan.kind === "listed" ? { kind: "listed", entries: scan.entries } : scan;
 		},
 
 		async locateDocument(root, mount, path, excluded) {
-			const resolved = resolveMount(root, mount);
+			const resolved = resolveMount(root, mount, rules);
 			if (resolved.kind === "outside_root") return { kind: "refused", reason: "outside_root" };
 			if (resolved.kind === "missing") return { kind: "refused", reason: "missing" };
 			if (resolved.kind === "file") {
@@ -117,6 +121,9 @@ export function createDocumentReader(openForRead: OpenForRead = openSync): {
 				}
 				listed.push(name);
 				location = join(location, found.name);
+				if (linkOut(root, location, rules) !== null) {
+					return { kind: "refused", reason: "outside_mount" };
+				}
 			}
 			const real = await realOrNull(location);
 			if (real === null) return { kind: "refused", reason: "missing" };
@@ -132,8 +139,10 @@ export function createDocumentReader(openForRead: OpenForRead = openSync): {
 		// Synchronous, like `scanMount`: a document is small and local, and `doc list` reads every one of them, where
 		// the promise API's six calls a file cost about 16 times the CPU on Linux and 3 times on macOS (SHIP-279).
 		async readDocument(root, mount, file, limit) {
-			const mountReal = mountRealOf(root, mount);
+			const mountReal = mountRealOf(root, mount, rules);
 			if (mountReal === null) return { kind: "refused", reason: "missing" };
+			const leadsOut = (): boolean => linkOut(root, file.location, rules) !== null;
+			if (leadsOut()) return { kind: "refused", reason: "outside_mount" };
 			const real = realOrNullSync(file.location);
 			if (real === null) return { kind: "refused", reason: "missing" };
 			if (!inside(mountReal, real)) return { kind: "refused", reason: "outside_mount" };
@@ -154,7 +163,7 @@ export function createDocumentReader(openForRead: OpenForRead = openSync): {
 				const bytes = new Uint8Array(readFileSync(fd));
 				if (bytes.length > limit) return { kind: "refused", reason: "too_large" };
 				// A link along the way swapped while the file was opened: the bytes may not be this document's.
-				if (realOrNullSync(file.location) !== real)
+				if (leadsOut() || realOrNullSync(file.location) !== real)
 					return { kind: "refused", reason: "outside_mount" };
 				return { kind: "read", bytes, size: bytes.length, modifiedAt: info.mtime.toISOString() };
 			} catch (error) {
@@ -167,8 +176,9 @@ export function createDocumentReader(openForRead: OpenForRead = openSync): {
 }
 
 /** A mount's path on disk, resolved without blocking on anything but the stats themselves. */
-function resolveMount(root: string, mount: string): ResolvedMount {
+function resolveMount(root: string, mount: string, rules: LinkRules): ResolvedMount {
 	const location = locate(root, mount);
+	if (linkOut(root, location, rules) !== null) return { kind: "outside_root" };
 	const rootReal = realOrNullSync(root);
 	const real = realOrNullSync(location);
 	if (rootReal === null || real === null) return { kind: "missing" };
@@ -183,9 +193,11 @@ function resolveMount(root: string, mount: string): ResolvedMount {
  * A mount's real path when it is a folder or file inside the root, else null: what `resolveMount` checks, for reading
  * one document, without the stats `resolveMount` takes, which `doc list` paid once per document (SHIP-279).
  */
-function mountRealOf(root: string, mount: string): string | null {
+function mountRealOf(root: string, mount: string, rules: LinkRules): string | null {
+	const location = locate(root, mount);
+	if (linkOut(root, location, rules) !== null) return null;
 	const rootReal = realOrNullSync(root);
-	const real = realOrNullSync(locate(root, mount));
+	const real = realOrNullSync(location);
 	if (rootReal === null || real === null || !inside(rootReal, real)) return null;
 	const info = statOrNullSync(real);
 	return info?.isDirectory() || info?.isFile() ? real : null;
@@ -221,8 +233,13 @@ export type MountScan =
  * and no file opened. Synchronous: the service runs it every few seconds to compare stats, where the promise API costs
  * three times the CPU for the same wall time (SHIP-13.11).
  */
-export function scanMount(root: string, mount: string, filter: MountFilter): MountScan {
-	const resolved = resolveMount(root, mount);
+export function scanMount(
+	root: string,
+	mount: string,
+	filter: MountFilter,
+	rules: LinkRules = {},
+): MountScan {
+	const resolved = resolveMount(root, mount, rules);
 	if (resolved.kind === "missing" || resolved.kind === "outside_root")
 		return { kind: resolved.kind };
 	if (resolved.kind === "file") {
@@ -257,6 +274,8 @@ export function scanMount(root: string, mount: string, filter: MountFilter): Mou
 			if (linked && filter.excluded(joinIn(place, listed))) continue;
 			const location = join(folder, dirent.name);
 			if (dirent.isDirectory()) {
+				// A link in its place since the listing.
+				if (linkOut(root, location, rules) !== null) continue;
 				const target = realOrNullSync(location);
 				if (target === null || visited.has(target)) continue;
 				visited.add(target);
@@ -267,6 +286,13 @@ export function scanMount(root: string, mount: string, filter: MountFilter): Mou
 				if (info?.isFile())
 					entries.push({ kind: "file", file: fileOf(joinRel(mount, path), location, info) });
 			} else if (dirent.isSymbolicLink()) {
+				// Out of the project: told by its name alone, since what it leads to is never looked at.
+				if (linkOut(root, location, rules) !== null) {
+					if (filter.wanted(listed)) {
+						entries.push({ kind: "outside_mount", path: joinRel(mount, path) });
+					}
+					continue;
+				}
 				const target = realOrNullSync(location);
 				if (target === null) continue;
 				const info = statOrNullSync(target);

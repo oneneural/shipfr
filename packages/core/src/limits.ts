@@ -24,7 +24,9 @@ import {
 	type ShipfrError,
 } from "@shipfr/contracts";
 import { publish } from "./events.ts";
+import { LINK_OUT_WAYS_ON } from "./link-out.ts";
 import { failure, success } from "./outcome.ts";
+import type { LinkOut } from "./ports.ts";
 import { type ContentReader, PortFailure, type Ports, type RetentionValue } from "./ports.ts";
 import { retentionValue } from "./retention.ts";
 
@@ -127,12 +129,16 @@ export function overLimitDetails(
 /** A `file.unreadable` diagnostic for a read, with the limit's details when the file is over one. */
 export function unreadableDiagnostic(
 	file: string,
-	read: { readonly message: string; readonly limit?: LimitExceededDetails },
+	read: {
+		readonly message: string;
+		readonly limit?: LimitExceededDetails;
+		readonly link?: LinkOut;
+	},
 ): Diagnostic {
 	return {
 		code: "file.unreadable",
 		severity: "error",
-		message: `${file} can't be read: ${read.message}.`,
+		message: `${file} can't be read: ${read.message}.${read.link === undefined ? "" : ` ${LINK_OUT_WAYS_ON}`}`,
 		...(read.limit === undefined ? {} : { details: read.limit }),
 	};
 }

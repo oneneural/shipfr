@@ -23,6 +23,7 @@ import {
 } from "./frontmatter-rules.ts";
 import { type IssueFile, withDiagnostics } from "./issue-view.ts";
 import { unreadableDiagnostic } from "./limits.ts";
+import { folderFailure } from "./link-out.ts";
 import { failure, success } from "./outcome.ts";
 import type { ContentReader, SourceRead } from "./ports.ts";
 import { isRank, nullLast, numberKey } from "./rank.ts";
@@ -238,11 +239,7 @@ export async function loadMilestones(
 ): Promise<Outcome<MilestoneFile[]>> {
 	const folder = await content.listMilestoneFiles(project.path);
 	if (folder.kind === "unreadable") {
-		return failure(
-			"io.failure",
-			`${MILESTONES_FOLDER} at ${project.path} can't be read: ${folder.message}.`,
-			{ details: { path: project.path } },
-		);
+		return folderFailure(MILESTONES_FOLDER, project.path, folder);
 	}
 	const reads = await Promise.all(
 		folder.names.map(

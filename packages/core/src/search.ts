@@ -23,6 +23,7 @@ import { liveClaims } from "./claims.ts";
 import { currentFiles, type IndexPorts, idKeyOf, updateOf } from "./index-files.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
 import { refOf } from "./issues.ts";
+import { linkOutWarning } from "./link-out.ts";
 import { failure, success } from "./outcome.ts";
 import type {
 	ClaimReader,
@@ -270,7 +271,13 @@ export async function search(
 		unavailable,
 		archived_left_out: scope.archivedLeftOut ?? 0,
 	};
-	if (searched.length === 0) return success(empty, unread);
+	// A project whose own `.shipfr` is a link out of it isn't searched, and what the index has of it goes (SHIP-709).
+	const linked: ProjectDetail[] = [];
+	for (const project of scope.projects) {
+		if (project.state !== "missing") continue;
+		if ((await currentFiles(ports.content, project)).kind === "listed") linked.push(project);
+	}
+	if (searched.length === 0 && linked.length === 0) return success(empty, unread);
 
 	// Each project's states as its workflow names them, read once; null while the workflow is invalid.
 	const workflows = new Map<string, readonly WorkflowState[] | null>();
@@ -370,14 +377,21 @@ export async function search(
 		filter,
 		list: listing,
 	};
+	/** By their words: `.shipfr/issues` and `.shipfr/comments` can lie behind one link. */
+	const linkWarnings = new Map<string, Diagnostic>();
 	const run = async (session: IndexSession): Promise<IndexAnswer> => {
 		const updates: IndexUpdate[] = [];
 		const indexedAt = ports.clock.now().toISOString();
-		for (const project of searched) {
+		linkWarnings.clear();
+		for (const project of [...searched, ...linked]) {
 			const files = await currentFiles(ports.content, project);
 			if (files.kind !== "listed") continue;
+			for (const link of files.links) {
+				const warning = linkOutWarning(project.key ?? project.path, link);
+				linkWarnings.set(warning.message, warning);
+			}
 			updates.push(
-				await updateOf(project.uid, files.files, await session.stamps(project.uid), indexedAt),
+				await updateOf(project.uid, files, await session.stamps(project.uid), indexedAt),
 			);
 		}
 		const answer = await session.commit({
@@ -487,7 +501,7 @@ export async function search(
 			total: answer.exact.length + answer.total,
 			index: session.mode,
 		},
-		[...unread, ...claimWarnings, ...notes.map(noteWarning)],
+		[...unread, ...linkWarnings.values(), ...claimWarnings, ...notes.map(noteWarning)],
 	);
 }
 

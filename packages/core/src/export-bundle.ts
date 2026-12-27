@@ -27,6 +27,7 @@ import { checkIssueSet } from "./issue-set.ts";
 import type { IssueFile } from "./issue-view.ts";
 import { viewIssue } from "./issue-view.ts";
 import { sortByNumber } from "./issues.ts";
+import { folderFailure } from "./link-out.ts";
 import { loadMilestones, type MilestoneFile } from "./milestones.ts";
 import { failure, success } from "./outcome.ts";
 import type { ContentReader, SourceRead } from "./ports.ts";
@@ -471,13 +472,7 @@ async function readIssues(
 ): Promise<Outcome<Read<IssueFile>[]>> {
 	const folder = await content.listIssueFiles(project.path);
 	if (folder.kind === "unreadable") {
-		return failure(
-			"io.failure",
-			`.shipfr/issues at ${project.path} can't be read: ${folder.message}.`,
-			{
-				details: { path: project.path },
-			},
-		);
+		return folderFailure(".shipfr/issues", project.path, folder);
 	}
 	const data = new Map<string, Readonly<Record<string, unknown>> | null>();
 	const files: IssueFile[] = [];
@@ -525,13 +520,7 @@ async function readComments(
 ): Promise<Outcome<Read<CommentFile>[]>> {
 	const folder = await content.listCommentFiles(project.path);
 	if (folder.kind === "unreadable") {
-		return failure(
-			"io.failure",
-			`.shipfr/comments at ${project.path} can't be read: ${folder.message}.`,
-			{
-				details: { path: project.path },
-			},
-		);
+		return folderFailure(".shipfr/comments", project.path, folder);
 	}
 	const out: Read<CommentFile>[] = [];
 	const reads = await Promise.all(

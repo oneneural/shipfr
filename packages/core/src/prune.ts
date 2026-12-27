@@ -19,6 +19,7 @@ import { loadEvidenceOf } from "./evidence.ts";
 import { derivedEnd, type ExecutionFile, livenessOf, loadExecutions } from "./executions.ts";
 import { loadProjectIssues, refOf } from "./issues.ts";
 import { isRemoval, journaledWrite, keptAsideWarning } from "./journal.ts";
+import { folderFailure } from "./link-out.ts";
 import { caught, failure, success } from "./outcome.ts";
 import type { Ports, RecordRemove } from "./ports.ts";
 import { retentionOf } from "./retention.ts";
@@ -258,13 +259,7 @@ async function evidenceCandidates(
 ): Promise<Outcome<Candidate[]>> {
 	const folder = await ports.content.listEvidenceFiles(project.path);
 	if (folder.kind === "unreadable") {
-		return failure(
-			"io.failure",
-			`${EVIDENCE_FOLDER} at ${project.path} can't be read: ${folder.message}.`,
-			{
-				details: { path: project.path },
-			},
-		);
+		return folderFailure(EVIDENCE_FOLDER, project.path, folder);
 	}
 	if (folder.names.length === 0) return success([]);
 	const candidates: Candidate[] = [];

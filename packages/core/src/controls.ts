@@ -34,6 +34,7 @@ import {
 import { ISSUE_ID_SOURCE, normalizeIssueId } from "./issue-ids.ts";
 import type { IssueFile } from "./issue-view.ts";
 import { unreadableDiagnostic } from "./limits.ts";
+import { folderFailure } from "./link-out.ts";
 import { failure, success } from "./outcome.ts";
 import type {
 	ClaimReader,
@@ -973,12 +974,6 @@ export function controlViewOf(record: ControlRecord, context: ControlContext): C
 	};
 }
 
-function folderFailure(root: string, message: string): Outcome<never> {
-	return failure("io.failure", `${CONTROLS_FOLDER} at ${root} can't be read: ${message}.`, {
-		details: { path: root },
-	});
-}
-
 /** What reading controls needs: the files, and the key that checks their seals. */
 export interface ControlReadPorts {
 	readonly content: ContentReader;
@@ -995,7 +990,7 @@ export async function loadControls(
 	owner: ProjectOwner,
 ): Promise<Outcome<ControlRecord[]>> {
 	const folder = await ports.content.listControlFiles(root);
-	if (folder.kind === "unreadable") return folderFailure(root, folder.message);
+	if (folder.kind === "unreadable") return folderFailure(CONTROLS_FOLDER, root, folder);
 	const names = new Set(folder.names);
 	const records = await Promise.all(
 		folder.names.filter(isControlName).map((name) => loadRecord(ports, root, owner, name, names)),
@@ -1054,7 +1049,7 @@ export async function findControl(
 ): Promise<Outcome<ControlRecord | null>> {
 	const { content } = ports;
 	const folder = await content.listControlFiles(root);
-	if (folder.kind === "unreadable") return folderFailure(root, folder.message);
+	if (folder.kind === "unreadable") return folderFailure(CONTROLS_FOLDER, root, folder);
 	const names = new Set(folder.names);
 	if (ref.kind === "id") {
 		const exact = `${ref.id}.md`;

@@ -40,6 +40,15 @@ import type { FixShell } from "./shell-words.ts";
  * clock and IDs); tests use in-memory versions. A port signals an expected failure by throwing `PortFailure`.
  */
 
+/**
+ * A symbolic link on the way to a project's file or folder whose text leads out of the project (SHIP-709): the link,
+ * relative to the project root with `/`, and its text as written. Nothing is read through it.
+ */
+export interface LinkOut {
+	readonly path: string;
+	readonly target: string;
+}
+
 /** What a project file holds: nothing, bytes that can't be read (with the reason), or the parse result. */
 export type SourceRead =
 	| { readonly kind: "missing" }
@@ -48,6 +57,8 @@ export type SourceRead =
 			readonly message: string;
 			/** When it is larger than `limits.document_bytes` (ADR 0033): the limit, its value and the file's size. */
 			readonly limit?: LimitExceededDetails;
+			/** When it is reached through a link out of the project: that link. */
+			readonly link?: LinkOut;
 	  }
 	| {
 			readonly kind: "read";
@@ -58,10 +69,17 @@ export type SourceRead =
 			readonly bytes?: Uint8Array;
 	  };
 
+/** Why a record folder can't be listed; `link` when it is reached through a link out of the project. */
+export interface FolderUnreadable {
+	readonly kind: "unreadable";
+	readonly message: string;
+	readonly link?: LinkOut;
+}
+
 /** The entries of `.shipfr/issues/` that v1 reads, or why the folder can't be listed. A missing folder is empty. */
 export type IssueFolderRead =
 	| { readonly kind: "read"; readonly names: readonly string[] }
-	| { readonly kind: "unreadable"; readonly message: string };
+	| FolderUnreadable;
 
 /** The unparsed texts of a project's execution files (ADR 0030), or why its folder can't be listed. */
 export type ExecutionTextsRead =
@@ -69,7 +87,7 @@ export type ExecutionTextsRead =
 			readonly kind: "read";
 			readonly files: readonly { readonly name: string; readonly text: string | null }[];
 	  }
-	| { readonly kind: "unreadable"; readonly message: string };
+	| FolderUnreadable;
 
 /** What a mount's path holds on disk now (ADR 0010): a folder or a file inside the project root, or neither. */
 export type MountRead =
@@ -168,7 +186,7 @@ export type IssueStampsRead =
 			readonly kind: "read";
 			readonly files: readonly { readonly name: string; readonly stamp: string }[];
 	  }
-	| { readonly kind: "unreadable"; readonly message: string };
+	| FolderUnreadable;
 
 /**
  * The rules machine paths follow on this system (ADR 0036, call 7): the registry's project paths, checkouts, bindings,
@@ -2914,7 +2932,7 @@ export interface ShipfrEntry {
 
 export type ShipfrListing =
 	| { readonly kind: "listed"; readonly entries: readonly ShipfrEntry[] }
-	| { readonly kind: "unreadable"; readonly message: string };
+	| FolderUnreadable;
 
 /** One file's bytes under `.shipfr/`, read without following a link; or why not. */
 export type ShipfrFileRead =

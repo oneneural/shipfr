@@ -36,7 +36,9 @@ import {
 	type IssueStampsRead,
 	type IssueWrite,
 	type LimitsSource,
+	type LinkOut,
 	limitFailure,
+	linkOutReason,
 	type ModifiedTime,
 	type NewDocument,
 	type NewIssueFile,
@@ -80,6 +82,7 @@ import { errorCode, ioFailure } from "./io-failure.ts";
 import { createMachinePaths } from "./machine-paths.ts";
 import { createParseCache, EXECUTION_CACHE_BYTES, executionMemory } from "./parse-cache.ts";
 import { createProjectFiles, type ProjectFiles } from "./project-files.ts";
+import { linkOut, type ProjectLinks } from "./project-links.ts";
 
 /**
  * The most a recovery reads of a file it compares (a temporary file, one placed by an interrupted write): the highest
@@ -103,15 +106,21 @@ export interface ContentStoreOptions {
 	readonly limits?: LimitsSource;
 	/** The platform whose machine path rules core compares by (ADR 0036, call 7); none: core compares paths as text. */
 	readonly platform?: NodeJS.Platform;
+	/** The person's own folders an absolute link may be spelled through (`LinkRules.places`); none by default. */
+	readonly places?: readonly string[];
 }
 
-/** Project files on disk. Reading never writes, creates or touches anything (SHIP-45). */
+/**
+ * Project files on disk. Reading never writes, creates or touches anything (SHIP-45), and goes through no link that
+ * leads out of the project: every look at a project's folder or file asks `linkOut` right before it (SHIP-709).
+ */
 export function createFileContentStore({
 	fileOps = nodeFileOps,
 	openDocument,
 	parseCacheBytes,
 	limits,
 	platform,
+	places = [],
 }: ContentStoreOptions = {}): ContentStore {
 	/** `limits.document_bytes` now: a file larger is not read, and no write leaves one larger (ADR 0033). */
 	const max = (): number => (limits?.current() ?? DEFAULT_LIMITS).document_bytes;
@@ -122,21 +131,22 @@ export function createFileContentStore({
 			throw limitFailure("document_bytes", limit, size, shipfrPath(path), shipfrPath(path));
 		}
 	};
-	const readSource = (path: string, flags: number, parse?: Parse): Promise<SourceRead> =>
-		readSourceUpTo(path, flags, max(), parse);
-	const readRegular = (path: string, parse?: Parse): Promise<SourceRead> =>
-		readRegularUpTo(path, max(), parse);
+	const linksOf = (root: string): ProjectLinks => ({
+		linkOut: (path) => linkOut(root, path, { places }),
+	});
+	const readRegular = (root: string, path: string, parse?: Parse): Promise<SourceRead> =>
+		readRegularUpTo(linksOf(root), path, max(), parse);
 	/** The calls that change the files of the project at `root`: the only ones a write here makes (SHIP-490). */
-	const diskOf = (root: string): ProjectFiles => createProjectFiles(root, fileOps);
+	const diskOf = (root: string): ProjectFiles => createProjectFiles(root, fileOps, { places });
 	const readForWrite = (
 		disk: ProjectFiles,
 		path: string,
 	): Promise<{ bytes: Uint8Array; mode: number } | null> => readForWriteUpTo(disk, path, max());
-	const regularFileNow = (path: string): Buffer | null => regularFileNowUpTo(path, max());
-	const regularFile = (path: string): Promise<FileNow | null> => regularFileUpTo(path, max());
+	const regularFile = (root: string, path: string): Promise<FileNow | null> =>
+		regularFileUpTo(linksOf(root), path, max());
 	/** A file a recovery compares, read up to the highest limit. */
-	const recoveryFile = (path: string): Promise<FileNow | null> =>
-		regularFileUpTo(path, RECOVERY_MAX_BYTES);
+	const recoveryFile = (links: ProjectLinks, path: string): Promise<FileNow | null> =>
+		regularFileUpTo(links, path, RECOVERY_MAX_BYTES);
 	// Each read of an issue file reads its bytes; their parse is reused while they are the same (SHIP-148.1).
 	const issueParses = createParseCache(parseCacheBytes);
 	// An execution file's the same (SHIP-410.2), with room of its own, so a list of either never pushes out the other's.
@@ -181,7 +191,7 @@ export function createFileContentStore({
 				temp,
 				ops: disk,
 				beforeRename: async () => {
-					latest = await revisionNow(path);
+					latest = await revisionNow(disk, path);
 					return latest === replace.expectedRevision;
 				},
 			});
@@ -325,7 +335,7 @@ export function createFileContentStore({
 				ops: disk,
 				// The lock keeps ShipFR writers out, but not an editor: look once more just before the rename.
 				beforeRename: async () => {
-					latest = await revisionNow(path);
+					latest = await revisionNow(disk, path);
 					return latest === edit.expectedRevision;
 				},
 			});
@@ -408,16 +418,16 @@ export function createFileContentStore({
 		// Best effort throughout: the decision was made on the file's revision, and a temporary file left behind
 		// is never listed.
 		if (direction === "forward") {
-			const placed = await recoveryFile(target);
+			const placed = await recoveryFile(disk, target);
 			for (const temp of own) {
-				const candidate = await recoveryFile(temp);
+				const candidate = await recoveryFile(disk, temp);
 				if (placed === null || candidate === null || candidate.id === placed.id) continue;
 				if (!sameBytes(candidate.bytes, placed.bytes)) continue;
 				// A create stopped between its link and its last rename: the copy, never linked, takes the name.
 				try {
 					await changeIf(
 						disk,
-						() => stillHolds(target, placed),
+						() => stillHolds(disk, target, placed),
 						(each) => each.rename(temp, target),
 					);
 					await syncFolder(folder, disk);
@@ -428,12 +438,12 @@ export function createFileContentStore({
 			}
 		}
 		for (const temp of own) {
-			if ((await recoveryFile(temp)) !== null) await disk.unlink(temp).catch(() => undefined);
+			if ((await recoveryFile(disk, temp)) !== null) await disk.unlink(temp).catch(() => undefined);
 		}
 	}
 
 	return {
-		...createDocumentReader(openDocument),
+		...createDocumentReader(openDocument, { places }),
 		...(limits === undefined ? {} : { limits }),
 		...(platform === undefined ? {} : { paths: createMachinePaths(platform) }),
 
@@ -452,6 +462,7 @@ export function createFileContentStore({
 
 		async folderExists(root, path) {
 			const absolute = join(root, ...path.split("/"));
+			if (linkOut(root, absolute, { places }) !== null) return false;
 			try {
 				return (await stat(absolute)).isDirectory();
 			} catch (error) {
@@ -462,53 +473,47 @@ export function createFileContentStore({
 
 		async findProjectRoot(start) {
 			for (let folder = start; ; folder = dirname(folder)) {
-				if (await isFile(descriptorPath(folder))) return folder;
+				// One reached through a link out of the folder is no project's here; `readDescriptor` says which link.
+				const descriptor = descriptorPath(folder);
+				if (linkOut(folder, descriptor, { places }) === null && (await isFile(descriptor))) {
+					return folder;
+				}
 				if (dirname(folder) === folder) return null;
 			}
 		},
 
 		async readDescriptorBytes(root): Promise<Uint8Array | null> {
-			return (await regularFile(descriptorPath(root)))?.bytes ?? null;
+			return (await regularFile(root, descriptorPath(root)))?.bytes ?? null;
 		},
 
-		readDescriptor(root): Promise<SourceRead> {
-			return readSource(descriptorPath(root), constants.O_RDONLY);
+		async readDescriptor(root): Promise<SourceRead> {
+			const path = descriptorPath(root);
+			const link = linkOut(root, path, { places });
+			if (link !== null) return throughLink(link);
+			return readSourceNow(path, constants.O_RDONLY, parseSource, max());
 		},
 
 		listIssueFiles(root): Promise<IssueFolderRead> {
-			return listMarkdown(issuesPath(root));
+			return listMarkdown(linksOf(root), issuesPath(root));
 		},
 
 		listExecutionFiles(root): Promise<IssueFolderRead> {
-			return listMarkdown(executionsPath(root));
+			return listMarkdown(linksOf(root), executionsPath(root));
 		},
 
-		async stampIssueFiles(root): Promise<IssueStampsRead> {
-			const listed = await this.listIssueFiles(root);
-			if (listed.kind !== "read") return listed;
-			// One synchronous lstat each, on a path joined once: 2,500 awaited one after another take about five times as
-			// long, and all at once still wait on the thread pool (SHIP-300.3).
-			const folder = issuesPath(root);
-			const stamped = listed.names.map((name): { name: string; stamp: string } | null => {
-				try {
-					return { name, stamp: stampOf(lstatSync(`${folder}${sep}${name}`)) };
-				} catch (error) {
-					// Gone since the listing: it is no longer an issue file.
-					if (NOT_THERE.has(errorCode(error) ?? "")) return null;
-					return { name, stamp: `unreadable:${reason(error)}` };
-				}
-			});
-			return { kind: "read", files: stamped.filter((file) => file !== null) };
+		stampIssueFiles(root): Promise<IssueStampsRead> {
+			return stampMarkdown(linksOf(root), issuesPath(root));
 		},
 
 		async findIssueFiles(root, needle): Promise<IssueFolderRead> {
 			const folder = issuesPath(root);
-			const listed = await listMarkdown(folder);
+			const links = linksOf(root);
+			const listed = await listMarkdown(links, folder);
 			if (listed.kind !== "read") return listed;
 			const wanted = Buffer.from(needle, "utf8");
 			// Synchronous reads, as for issue lists (ADR 0006): nothing is parsed, so a scan of thousands of files stays cheap.
 			const names = listed.names.filter((name) => {
-				const bytes = regularFileNow(join(folder, name));
+				const bytes = regularFileNowUpTo(links, join(folder, name), max());
 				return bytes !== null && bytes.indexOf(wanted) !== -1;
 			});
 			return { kind: "read", names };
@@ -519,45 +524,45 @@ export function createFileContentStore({
 				return Promise.resolve({ kind: "unreadable", message: "it is not an issue file name" });
 			}
 			const path = join(issuesPath(root), name);
-			return readRegular(path, (bytes) => issueParses.parse(path, bytes));
+			return readRegular(root, path, (bytes) => issueParses.parse(path, bytes));
 		},
 
 		listCommentFiles(root): Promise<IssueFolderRead> {
-			return listMarkdown(commentsPath(root));
+			return listMarkdown(linksOf(root), commentsPath(root));
 		},
 
 		readCommentFile(root, name): Promise<SourceRead> {
 			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
 				return Promise.resolve({ kind: "unreadable", message: "it is not a comment file name" });
 			}
-			return readRegular(join(commentsPath(root), name));
+			return readRegular(root, join(commentsPath(root), name));
 		},
 
 		stampCommentFiles(root): Promise<IssueStampsRead> {
-			return stampMarkdown(commentsPath(root));
+			return stampMarkdown(linksOf(root), commentsPath(root));
 		},
 
 		stampReviewFiles(root): Promise<IssueStampsRead> {
-			return stampMarkdown(reviewsPath(root));
+			return stampMarkdown(linksOf(root), reviewsPath(root));
 		},
 
 		stampEvidenceFiles(root): Promise<IssueStampsRead> {
-			return stampMarkdown(evidencePath(root));
+			return stampMarkdown(linksOf(root), evidencePath(root));
 		},
 
 		listGitLinkFiles(root): Promise<IssueFolderRead> {
-			return listMarkdown(gitLinksPath(root));
+			return listMarkdown(linksOf(root), gitLinksPath(root));
 		},
 
 		stampGitLinkFiles(root): Promise<IssueStampsRead> {
-			return stampMarkdown(gitLinksPath(root));
+			return stampMarkdown(linksOf(root), gitLinksPath(root));
 		},
 
 		readGitLinkFile(root, name): Promise<SourceRead> {
 			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
 				return Promise.resolve({ kind: "unreadable", message: "it is not a Git link file name" });
 			}
-			return readRegular(join(gitLinksPath(root), name));
+			return readRegular(root, join(gitLinksPath(root), name));
 		},
 
 		createGitLinkFile(
@@ -587,14 +592,14 @@ export function createFileContentStore({
 		},
 
 		listReviewFiles(root): Promise<IssueFolderRead> {
-			return listMarkdown(reviewsPath(root));
+			return listMarkdown(linksOf(root), reviewsPath(root));
 		},
 
 		readReviewFile(root, name): Promise<SourceRead> {
 			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
 				return Promise.resolve({ kind: "unreadable", message: "it is not a review file name" });
 			}
-			return readRegular(join(reviewsPath(root), name));
+			return readRegular(root, join(reviewsPath(root), name));
 		},
 
 		createReviewFile(
@@ -611,14 +616,14 @@ export function createFileContentStore({
 		},
 
 		listEvidenceFiles(root): Promise<IssueFolderRead> {
-			return listMarkdown(evidencePath(root));
+			return listMarkdown(linksOf(root), evidencePath(root));
 		},
 
 		readEvidenceFile(root, name): Promise<SourceRead> {
 			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
 				return Promise.resolve({ kind: "unreadable", message: "it is not an evidence file name" });
 			}
-			return readRegular(join(evidencePath(root), name));
+			return readRegular(root, join(evidencePath(root), name));
 		},
 
 		createEvidenceFile(
@@ -635,18 +640,18 @@ export function createFileContentStore({
 		},
 
 		listRequestFiles(root): Promise<IssueFolderRead> {
-			return listMarkdown(requestsPath(root));
+			return listMarkdown(linksOf(root), requestsPath(root));
 		},
 
 		stampRequestFiles(root): Promise<IssueStampsRead> {
-			return stampMarkdown(requestsPath(root));
+			return stampMarkdown(linksOf(root), requestsPath(root));
 		},
 
 		readRequestFile(root, name): Promise<SourceRead> {
 			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
 				return Promise.resolve({ kind: "unreadable", message: "it is not a request file name" });
 			}
-			return readRegular(join(requestsPath(root), name));
+			return readRegular(root, join(requestsPath(root), name));
 		},
 
 		createRequestFile(
@@ -663,18 +668,18 @@ export function createFileContentStore({
 		},
 
 		listControlFiles(root): Promise<IssueFolderRead> {
-			return listMarkdown(controlsPath(root));
+			return listMarkdown(linksOf(root), controlsPath(root));
 		},
 
 		stampControlFiles(root): Promise<IssueStampsRead> {
-			return stampMarkdown(controlsPath(root));
+			return stampMarkdown(linksOf(root), controlsPath(root));
 		},
 
 		readControlFile(root, name): Promise<SourceRead> {
 			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
 				return Promise.resolve({ kind: "unreadable", message: "it is not a control file name" });
 			}
-			return readRegular(join(controlsPath(root), name));
+			return readRegular(root, join(controlsPath(root), name));
 		},
 
 		createControlFile(
@@ -698,15 +703,15 @@ export function createFileContentStore({
 			const target = join(folder, file);
 			const own = write.temps.filter((temp) => isTempOf(file, temp)).map((t) => join(folder, t));
 			// Best effort, as settling is: the name is ShipFR's file only if a temporary file of the write holds its bytes.
-			const placed = await recoveryFile(target);
+			const placed = await recoveryFile(disk, target);
 			if (placed !== null) {
 				for (const temp of own) {
-					const candidate = await recoveryFile(temp);
+					const candidate = await recoveryFile(disk, temp);
 					if (candidate === null) continue;
 					if (candidate.id !== placed.id && !sameBytes(candidate.bytes, placed.bytes)) continue;
 					await changeIf(
 						disk,
-						() => stillHolds(target, placed),
+						() => stillHolds(disk, target, placed),
 						(each) => each.unlink(target),
 					).catch(() => undefined);
 					await syncFolder(folder, disk);
@@ -714,63 +719,64 @@ export function createFileContentStore({
 				}
 			}
 			for (const temp of own) {
-				if ((await recoveryFile(temp)) !== null) await disk.unlink(temp).catch(() => undefined);
+				if ((await recoveryFile(disk, temp)) !== null)
+					await disk.unlink(temp).catch(() => undefined);
 			}
 		},
 
 		listMilestoneFiles(root): Promise<IssueFolderRead> {
-			return listMarkdown(milestonesPath(root));
+			return listMarkdown(linksOf(root), milestonesPath(root));
 		},
 
 		readMilestoneFile(root, name): Promise<SourceRead> {
 			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
 				return Promise.resolve({ kind: "unreadable", message: "it is not a milestone file name" });
 			}
-			return readRegular(join(milestonesPath(root), name));
+			return readRegular(root, join(milestonesPath(root), name));
 		},
 
 		listEpicFiles(root): Promise<IssueFolderRead> {
-			return listMarkdown(epicsPath(root));
+			return listMarkdown(linksOf(root), epicsPath(root));
 		},
 
 		readEpicFile(root, name): Promise<SourceRead> {
 			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
 				return Promise.resolve({ kind: "unreadable", message: "it is not an epic file name" });
 			}
-			return readRegular(join(epicsPath(root), name));
+			return readRegular(root, join(epicsPath(root), name));
 		},
 
 		listCycleFiles(root): Promise<IssueFolderRead> {
-			return listMarkdown(cyclesPath(root));
+			return listMarkdown(linksOf(root), cyclesPath(root));
 		},
 
 		readCycleFile(root, name): Promise<SourceRead> {
 			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
 				return Promise.resolve({ kind: "unreadable", message: "it is not a cycle file name" });
 			}
-			return readRegular(join(cyclesPath(root), name));
+			return readRegular(root, join(cyclesPath(root), name));
 		},
 
 		listReleaseFiles(root): Promise<IssueFolderRead> {
-			return listMarkdown(releasesPath(root));
+			return listMarkdown(linksOf(root), releasesPath(root));
 		},
 
 		listViewFiles(root): Promise<IssueFolderRead> {
-			return listMarkdown(viewsPath(root));
+			return listMarkdown(linksOf(root), viewsPath(root));
 		},
 
 		readViewFile(root, name): Promise<SourceRead> {
 			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
 				return Promise.resolve({ kind: "unreadable", message: "it is not a view file name" });
 			}
-			return readRegular(join(viewsPath(root), name));
+			return readRegular(root, join(viewsPath(root), name));
 		},
 
 		readReleaseFile(root, name): Promise<SourceRead> {
 			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) {
 				return Promise.resolve({ kind: "unreadable", message: "it is not a release file name" });
 			}
-			return readRegular(join(releasesPath(root), name));
+			return readRegular(root, join(releasesPath(root), name));
 		},
 
 		readExecutionFile(root, name): Promise<SourceRead> {
@@ -778,7 +784,7 @@ export function createFileContentStore({
 				return Promise.resolve({ kind: "unreadable", message: "it is not an execution file name" });
 			}
 			const path = join(executionsPath(root), name);
-			return readRegular(path, (bytes) => executionParses.parse(path, bytes));
+			return readRegular(root, path, (bytes) => executionParses.parse(path, bytes));
 		},
 
 		async readExecutionTexts(root): Promise<ExecutionTextsRead> {
@@ -789,7 +795,7 @@ export function createFileContentStore({
 			// Reading 2,000 files takes a few milliseconds; parsing them takes about 150 ms (SHIP-335.3).
 			const files = await Promise.all(
 				listed.names.map(async (name) => {
-					const file = await regularFile(join(folder, name));
+					const file = await regularFile(root, join(folder, name));
 					return { name, text: file === null ? null : decoder.decode(file.bytes) };
 				}),
 			);
@@ -801,12 +807,12 @@ export function createFileContentStore({
 				return { kind: "unreadable", message: "it is not an import config file name" };
 			}
 			// Read as data, like a workflow file; links are not followed (SHIP-293.5).
-			return readRegular(join(importsPath(root), name));
+			return readRegular(root, join(importsPath(root), name));
 		},
 
 		async readImportConfigBytes(root, name): Promise<Uint8Array | null> {
 			if (basename(name) !== name || name.startsWith(".") || !name.endsWith(".md")) return null;
-			return (await regularFile(join(importsPath(root), name)))?.bytes ?? null;
+			return (await regularFile(root, join(importsPath(root), name)))?.bytes ?? null;
 		},
 
 		async readWorkflowFile(root, name): Promise<SourceRead> {
@@ -814,7 +820,7 @@ export function createFileContentStore({
 				return { kind: "unreadable", message: "it is not a workflow file name" };
 			}
 			// Read as data and never run, opened or fetched (ADR 0012, SHIP-106); links are not followed, as for issues.
-			return readRegular(join(root, ".shipfr", "workflows", name));
+			return readRegular(root, join(root, ".shipfr", "workflows", name));
 		},
 
 		editIssueFields(root, name, edit: FieldsEdit, journal?: WriteJournal): Promise<IssueWrite> {
@@ -889,7 +895,7 @@ export function createFileContentStore({
 					ops: disk,
 					// The lock keeps ShipFR writers out, but not an editor: look once more just before the rename.
 					beforeRename: async () => {
-						latest = await revisionNow(path);
+						latest = await revisionNow(disk, path);
 						return latest === append.expectedRevision;
 					},
 				});
@@ -1007,7 +1013,7 @@ export function createFileContentStore({
 				const removed = await changeIf(
 					disk,
 					async () => {
-						latest = await revisionNow(path);
+						latest = await revisionNow(disk, path);
 						return latest === expectedRevision;
 					},
 					(each) => each.unlink(path),
@@ -1052,7 +1058,7 @@ export function createFileContentStore({
 			// nothing throws: a step that fails puts the file back under its name, or says where it is kept.
 			let moved: string;
 			try {
-				moved = await revisionNow(temp);
+				moved = await revisionNow(disk, temp);
 			} catch (error) {
 				return {
 					kind: "kept",
@@ -1085,12 +1091,13 @@ export function createFileContentStore({
 		},
 
 		async readRemoval(root, write: WriteEntry): Promise<RemovalState> {
+			const links = linksOf(root);
 			const at = prunablePath(root, write.file);
 			const temp = removalTemp(at, write);
-			const file = await revisionNow(at);
+			const file = await revisionAt(links, at);
 			return {
 				file: file === "" ? null : file,
-				temp: temp === null ? null : (await revisionNow(temp)) || null,
+				temp: temp === null ? null : (await revisionAt(links, temp)) || null,
 			};
 		},
 
@@ -1101,7 +1108,7 @@ export function createFileContentStore({
 			if (temp === null || write.expectedRevision === null) return null;
 			// Only the bytes that were listed: a temporary file of another revision was never shown to anyone, so it stays,
 			// and its name is answered for the person to rename back.
-			const now = await revisionNow(temp);
+			const now = await revisionNow(disk, temp);
 			if (now === "") return null;
 			if (now !== write.expectedRevision) return basename(temp);
 			try {
@@ -1115,9 +1122,11 @@ export function createFileContentStore({
 		async listRemovalTemps(root): Promise<readonly string[]> {
 			const found: string[] = [];
 			for (const folder of PRUNABLE_FOLDERS) {
+				const location = join(root, ...folder.split("/"));
+				if (linkOut(root, location, { places }) !== null) continue;
 				let names: string[];
 				try {
-					names = await readdir(join(root, ...folder.split("/")));
+					names = await readdir(location);
 				} catch {
 					continue;
 				}
@@ -1150,6 +1159,8 @@ export function createFileContentStore({
 			// A file mount holds only its own path: the folder it sits in is the one to stay inside.
 			const fileMount = target.mount === target.path;
 			const within = fileMount ? dirname(mountLocation) : mountLocation;
+			if (disk.linkOut(within) !== null) return { kind: "refused", reason: "outside_root" };
+			if (disk.linkOut(folder) !== null) return { kind: "refused", reason: "outside_mount" };
 			const rootReal = await realpath(root);
 			const mountReal = await projectedReal(within);
 			if (mountReal === "not_folder") return { kind: "refused", reason: "not_folder" };
@@ -1181,8 +1192,8 @@ export function createFileContentStore({
 						if (errorCode(error) !== "EEXIST") throw error;
 					}
 				}
-				const now = await realpath(folder);
-				if (!inside(mountReal, now) || !inside(rootReal, now)) {
+				const now = disk.linkOut(folder) === null ? await realpath(folder) : null;
+				if (now === null || !inside(mountReal, now) || !inside(rootReal, now)) {
 					throw refusal(
 						folder,
 						"leads out of its mount through a symbolic link that appeared meanwhile",
@@ -1205,22 +1216,8 @@ export function createFileContentStore({
 			journal?: WriteJournal,
 		): Promise<DocumentWrite> {
 			const disk = diskOf(root);
-			const segments = documentSegments(target.path);
-			const mountSegments = target.mount === "." ? [] : documentSegments(target.mount);
-			const path = join(root, ...segments);
-			const mountLocation = join(root, ...mountSegments);
-			const within = target.mount === target.path ? dirname(mountLocation) : mountLocation;
-			const rootReal = await realpath(root);
-			const mountReal = await realOrNull(within);
-			const folderReal = await realOrNull(dirname(path));
-			if (
-				mountReal === null ||
-				folderReal === null ||
-				!inside(rootReal, mountReal) ||
-				!inside(mountReal, folderReal)
-			) {
-				return { kind: "missing" };
-			}
+			const path = await inItsMount(disk, root, target);
+			if (path === null) return { kind: "missing" };
 			const current = await readForWrite(disk, path);
 			if (current === null) return { kind: "missing" };
 			const result = editDocument(current.bytes, {
@@ -1261,7 +1258,7 @@ export function createFileContentStore({
 					ops: disk,
 					// The lock keeps ShipFR writers out, but not an editor: look once more just before the rename.
 					beforeRename: async () => {
-						latest = await revisionNow(path);
+						latest = await revisionNow(disk, path);
 						return latest === edit.expectedRevision;
 					},
 				});
@@ -1280,7 +1277,7 @@ export function createFileContentStore({
 			expectedRevision: string,
 		): Promise<DocumentRemove> {
 			const disk = diskOf(root);
-			const path = await inItsMount(root, target);
+			const path = await inItsMount(disk, root, target);
 			if (path === null) return { kind: "missing" };
 			const current = await readForWrite(disk, path);
 			if (current === null) return { kind: "missing" };
@@ -1292,7 +1289,7 @@ export function createFileContentStore({
 				const removed = await changeIf(
 					disk,
 					async () => {
-						latest = await revisionNow(path);
+						latest = await revisionNow(disk, path);
 						return latest === expectedRevision;
 					},
 					(each) => each.unlink(path),
@@ -1309,6 +1306,7 @@ export function createFileContentStore({
 
 		async documentIdentity(root, path): Promise<DocumentIdentity | null> {
 			const at = join(root, ...documentSegments(path));
+			if (linkOut(root, dirname(at), { places }) !== null) return null;
 			const id = await identityOf(at);
 			if (id === null) return null;
 			const name = basename(at);
@@ -1335,7 +1333,7 @@ export function createFileContentStore({
 			expectedRevision: string,
 		): Promise<DocumentMove> {
 			const disk = diskOf(root);
-			const from = await inItsMount(root, target);
+			const from = await inItsMount(disk, root, target);
 			if (from === null) return { kind: "missing" };
 			const toSegments = documentSegments(to);
 			const destination = join(root, ...toSegments);
@@ -1357,7 +1355,7 @@ export function createFileContentStore({
 					async () => {
 						taken = (await identityOf(destination)) !== null;
 						if (taken) return false;
-						latest = await revisionNow(from);
+						latest = await revisionNow(disk, from);
 						return latest === expectedRevision;
 					},
 					(each) => each.rename(from, destination),
@@ -1381,6 +1379,7 @@ export function createFileContentStore({
 			} catch {
 				return { kind: "unreadable" };
 			}
+			if (linkOut(root, dirname(at), { places }) !== null) return { kind: "unreadable" };
 			try {
 				const info = await lstat(at);
 				// A settle reads it: up to the highest limit, so lowering the limit while a write is open never turns
@@ -1458,7 +1457,7 @@ export function createFileContentStore({
 					temp,
 					ops: disk,
 					beforeRename: async () => {
-						latest = await revisionNow(path);
+						latest = await revisionNow(disk, path);
 						return latest === edit.expectedRevision;
 					},
 				});
@@ -1563,7 +1562,9 @@ export function createFileContentStore({
 
 		async shipfrFileRevision(root, file): Promise<DocumentRevisionRead> {
 			const where = shipfrFileOf(root, file);
-			if (where === null) return { kind: "unreadable" };
+			if (where === null || linkOut(root, dirname(where.path), { places }) !== null) {
+				return { kind: "unreadable" };
+			}
 			try {
 				const info = await lstat(where.path);
 				// A settle reads it: up to the highest limit, so lowering the limit never blocks recovery (ADR 0033).
@@ -1613,7 +1614,7 @@ export function createFileContentStore({
 			const kept: string[] = [];
 			for (const { path, revision } of [...files].reverse()) {
 				const location = join(root, ...documentSegments(path));
-				const now = await recoveryFile(location);
+				const now = await recoveryFile(disk, location);
 				if (now === null) continue;
 				if (revisionOf(now.bytes) !== revision) {
 					kept.push(path);
@@ -1623,7 +1624,7 @@ export function createFileContentStore({
 					// Its revision again before every try: one saved while another program held it is the person's now.
 					const removed = await changeIf(
 						disk,
-						async () => (await revisionNow(location)) === revision,
+						async () => (await revisionNow(disk, location)) === revision,
 						(each) => each.unlink(location),
 					);
 					if (!removed && (await identityOf(location)) !== null) kept.push(path);
@@ -1685,7 +1686,7 @@ export function createFileContentStore({
 					temp,
 					ops: disk,
 					beforeRename: async () => {
-						latest = await revisionNow(path);
+						latest = await revisionNow(disk, path);
 						return latest === edit.expectedRevision;
 					},
 				});
@@ -1704,7 +1705,8 @@ export function createFileContentStore({
 			for (const temp of temps) {
 				if (!isTempOf(DESCRIPTOR_NAME, temp)) continue;
 				const path = join(folder, temp);
-				if ((await recoveryFile(path)) !== null) await disk.unlink(path).catch(() => undefined);
+				if ((await recoveryFile(disk, path)) !== null)
+					await disk.unlink(path).catch(() => undefined);
 			}
 		},
 
@@ -1736,19 +1738,11 @@ const NON_BLOCK = constants.O_NONBLOCK ?? 0;
 type Parse = (bytes: Uint8Array) => ParsedSource;
 
 /**
- * Reads and parses one regular file of at most `max` bytes (`limits.document_bytes`), never writing or creating anything, and never waiting
- * on a pipe. The calls are synchronous, as a document's are: a project's issue files are read on every list, and five
+ * Reads and parses one regular file of at most `max` bytes (`limits.document_bytes`), never writing or creating
+ * anything, and never waiting on a pipe. The caller has asked `linkOut` right before. The calls are synchronous, as a
+ * document's are: a project's issue files are read on every list, and five
  * promise calls a file cost about three times the time of the reads themselves (ADR 0006).
  */
-async function readSourceUpTo(
-	path: string,
-	flags: number,
-	max: number,
-	parse: Parse = parseSource,
-): Promise<SourceRead> {
-	return readSourceNow(path, flags, parse, max);
-}
-
 function readSourceNow(path: string, flags: number, parse: Parse, max: number): SourceRead {
 	let fd: number;
 	try {
@@ -1783,15 +1777,29 @@ function readSourceNow(path: string, flags: number, parse: Parse, max: number): 
 	}
 }
 
-/** The Markdown files of one of `.shipfr/`'s folders, sorted; none when it doesn't exist. */
-/** The `*.md` entries of a record folder (comments, reviews), each with its stamp; nothing is opened. */
-async function stampMarkdown(folder: string): Promise<IssueStampsRead> {
-	const listed = await listMarkdown(folder);
+/** The answer for what lies behind a link out of the project: which link, and nothing of what it leads to. */
+function throughLink(link: LinkOut): {
+	readonly kind: "unreadable";
+	readonly message: string;
+	readonly link: LinkOut;
+} {
+	return { kind: "unreadable", message: linkOutReason(link), link };
+}
+
+/** The `*.md` entries of a record folder, each with its stamp; nothing is opened. */
+async function stampMarkdown(links: ProjectLinks, folder: string): Promise<IssueStampsRead> {
+	const listed = await listMarkdown(links, folder);
 	if (listed.kind !== "read") return listed;
+	// The folder again: it was listed a moment ago.
+	const link = links.linkOut(folder);
+	if (link !== null) return throughLink(link);
+	// One synchronous lstat each, on a path joined once: 2,500 awaited one after another take about five times as
+	// long, and all at once still wait on the thread pool (SHIP-300.3).
 	const stamped = listed.names.map((name): { name: string; stamp: string } | null => {
 		try {
 			return { name, stamp: stampOf(lstatSync(`${folder}${sep}${name}`)) };
 		} catch (error) {
+			// Gone since the listing.
 			if (NOT_THERE.has(errorCode(error) ?? "")) return null;
 			return { name, stamp: `unreadable:${reason(error)}` };
 		}
@@ -1799,7 +1807,10 @@ async function stampMarkdown(folder: string): Promise<IssueStampsRead> {
 	return { kind: "read", files: stamped.filter((file) => file !== null) };
 }
 
-async function listMarkdown(folder: string): Promise<IssueFolderRead> {
+/** The Markdown files of one of `.shipfr/`'s folders, sorted; none when it doesn't exist. */
+async function listMarkdown(links: ProjectLinks, folder: string): Promise<IssueFolderRead> {
+	const link = links.linkOut(folder);
+	if (link !== null) return throughLink(link);
 	let entries: Dirent[];
 	try {
 		entries = await readdir(folder, { withFileTypes: true });
@@ -1822,10 +1833,13 @@ async function listMarkdown(folder: string): Promise<IssueFolderRead> {
 
 /** Reads a regular file that is not a symbolic link, never following one or blocking on a pipe. */
 async function readRegularUpTo(
+	links: ProjectLinks,
 	path: string,
 	max: number,
 	parse: Parse = parseSource,
 ): Promise<SourceRead> {
+	const link = links.linkOut(dirname(path));
+	if (link !== null) return throughLink(link);
 	try {
 		const info = lstatSync(path);
 		if (info.isSymbolicLink()) {
@@ -1978,8 +1992,15 @@ function removalTemp(at: string, write: Pick<WriteEntry, "temps">): string | nul
 	return join(dirname(at), temp);
 }
 
+/** `revisionAt` for a write: one whose folder leads out of the project by now is refused, as its rename would be. */
+async function revisionNow(disk: ProjectFiles, path: string): Promise<string> {
+	disk.check(dirname(path));
+	return revisionAt(disk, path);
+}
+
 /** The revision of the bytes at `path` now, or an empty string when there is no regular file there. */
-async function revisionNow(path: string): Promise<string> {
+async function revisionAt(links: ProjectLinks, path: string): Promise<string> {
+	if (links.linkOut(dirname(path)) !== null) return "";
 	let handle: Awaited<ReturnType<typeof open>>;
 	try {
 		handle = await open(path, constants.O_RDONLY | NO_FOLLOW | NON_BLOCK);
@@ -2003,7 +2024,8 @@ function isTempOf(file: string, temp: string): boolean {
 }
 
 /** A regular file's bytes (at most `max`), read synchronously without following a link; null when it can't be. */
-function regularFileNowUpTo(path: string, max: number): Buffer | null {
+function regularFileNowUpTo(links: ProjectLinks, path: string, max: number): Buffer | null {
+	if (links.linkOut(dirname(path)) !== null) return null;
 	let fd: number;
 	try {
 		// Without O_NOFOLLOW (Windows), a link is refused by its lstat first, as `readRegularUpTo` does.
@@ -2034,9 +2056,9 @@ interface FileNow {
  * Whether a name still holds the file `then`, unchanged. A file that can't be read now says nothing, so that error is
  * thrown: held by a program that lets nobody read it, the look is tried again (`changeIf`).
  */
-async function stillHolds(path: string, then: FileNow): Promise<boolean> {
+async function stillHolds(links: ProjectLinks, path: string, then: FileNow): Promise<boolean> {
 	try {
-		const now = await fileNow(path, then.bytes.length);
+		const now = await fileNow(links, path, then.bytes.length);
 		return now !== null && now.id === then.id && sameBytes(now.bytes, then.bytes);
 	} catch (error) {
 		if (NOT_THERE.has(errorCode(error) ?? "")) return false;
@@ -2045,16 +2067,21 @@ async function stillHolds(path: string, then: FileNow): Promise<boolean> {
 }
 
 /** A regular file's identity and bytes, or null when it is another kind or larger than `max`. */
-async function fileNow(path: string, max: number): Promise<FileNow | null> {
+async function fileNow(links: ProjectLinks, path: string, max: number): Promise<FileNow | null> {
+	if (links.linkOut(dirname(path)) !== null) return null;
 	const info = await lstat(path, { bigint: true });
 	if (!info.isFile() || info.size > max) return null;
 	return { id: `${info.dev}:${info.ino}`, bytes: new Uint8Array(await readFile(path)) };
 }
 
 /** A regular file's identity and bytes (at most `max`), or null when there is none or it can't be read. */
-async function regularFileUpTo(path: string, max: number): Promise<FileNow | null> {
+async function regularFileUpTo(
+	links: ProjectLinks,
+	path: string,
+	max: number,
+): Promise<FileNow | null> {
 	try {
-		return await fileNow(path, max);
+		return await fileNow(links, path, max);
 	} catch {
 		return null;
 	}
@@ -2122,12 +2149,17 @@ async function identityOf(path: string): Promise<string | null> {
  * The absolute path of the document `target` names, when its mount's real path is inside the root and its folder's
  * real path inside the mount's; null otherwise (gone, or a link out of it).
  */
-async function inItsMount(root: string, target: DocumentTarget): Promise<string | null> {
+async function inItsMount(
+	links: ProjectLinks,
+	root: string,
+	target: DocumentTarget,
+): Promise<string | null> {
 	const segments = documentSegments(target.path);
 	const mountSegments = target.mount === "." ? [] : documentSegments(target.mount);
 	const path = join(root, ...segments);
 	const mountLocation = join(root, ...mountSegments);
 	const within = target.mount === target.path ? dirname(mountLocation) : mountLocation;
+	if (links.linkOut(within) !== null || links.linkOut(dirname(path)) !== null) return null;
 	const rootReal = await realpath(root);
 	const mountReal = await realOrNull(within);
 	const folderReal = await realOrNull(dirname(path));

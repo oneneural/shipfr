@@ -1,4 +1,5 @@
 import type { Outcome, ProjectDetail, ProjectSummary, ShipfrError } from "@shipfr/contracts";
+import { saysLinkOut } from "./link-out.ts";
 import { failure, success } from "./outcome.ts";
 import { DESCRIPTOR_FILE } from "./project-view.ts";
 
@@ -48,12 +49,14 @@ export function checkProjectReadable(project: ProjectDetail): Outcome<null> {
 export function unavailableError(
 	project: Pick<ProjectSummary, "uid" | "path" | "diagnostics">,
 ): ShipfrError {
+	const why = project.diagnostics[0]?.message ?? "Its folder can't be read.";
 	return {
 		code: "project.unavailable",
-		message: `The project at ${project.path} is unavailable. ${
-			project.diagnostics[0]?.message ?? "Its folder can't be read."
-		}`,
-		hint: `Mount or restore the folder, run \`shipfr project relocate\` in its new folder, or forget it with \`shipfr project unregister ${project.uid}\` (its files are never deleted).`,
+		message: `The project at ${project.path} is unavailable. ${why}`,
+		// A link out of the project says what to do itself, and its folder is where it was.
+		hint: saysLinkOut(why)
+			? `To forget the project here, run \`shipfr project unregister ${project.uid}\` (its files are never deleted).`
+			: `Mount or restore the folder, run \`shipfr project relocate\` in its new folder, or forget it with \`shipfr project unregister ${project.uid}\` (its files are never deleted).`,
 		details: { uid: project.uid, path: project.path },
 	};
 }

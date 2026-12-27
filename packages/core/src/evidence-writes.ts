@@ -33,6 +33,7 @@ import {
 import { parseIdempotencyKey } from "./idempotency.ts";
 import { findIssue, loadIssues, parseIssueRef, refOf } from "./issues.ts";
 import { journaledWrite } from "./journal.ts";
+import { folderFailure } from "./link-out.ts";
 import { failure, success } from "./outcome.ts";
 import type {
 	Clock,
@@ -186,11 +187,7 @@ export async function addEvidence(
 				for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
 					const listed = await ports.content.listEvidenceFiles(current.path);
 					if (listed.kind === "unreadable") {
-						return failure(
-							"io.failure",
-							`${EVIDENCE_FOLDER} at ${current.path} can't be read: ${listed.message}.`,
-							{ details: { path: current.path } },
-						);
+						return folderFailure(EVIDENCE_FOLDER, current.path, listed);
 					}
 					const id = nextEvidenceId(
 						issueId,

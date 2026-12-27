@@ -24,7 +24,8 @@ import {
 import { ISSUE_ID_SOURCE } from "./issue-ids.ts";
 import { unreadableDiagnostic } from "./limits.ts";
 import { diffLines } from "./line-diff.ts";
-import { failure, success } from "./outcome.ts";
+import { folderFailure } from "./link-out.ts";
+import { success } from "./outcome.ts";
 import type { ContentReader, ReviewSeals, SourceRead } from "./ports.ts";
 import { recordNameCheck } from "./record-names.ts";
 import { suspectedInSource } from "./secret-writes.ts";
@@ -384,9 +385,7 @@ export async function loadIssueReviews(
 	if (issue.id === null) return success([]);
 	const folder = await ports.content.listReviewFiles(root);
 	if (folder.kind === "unreadable") {
-		return failure("io.failure", `${REVIEWS_FOLDER} at ${root} can't be read: ${folder.message}.`, {
-			details: { path: root },
-		});
+		return folderFailure(REVIEWS_FOLDER, root, folder);
 	}
 	const keep = namesIssueReview(issue.id);
 	const files = await Promise.all(

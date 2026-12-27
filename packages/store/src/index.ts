@@ -1,3 +1,5 @@
+// What another computer is told of a link (ADR 0034): the service knows the store, not core.
+export { withoutTargets } from "@shipfr/core";
 export {
 	ACTIVITY_FILE,
 	ACTIVITY_RETENTION_MS,
