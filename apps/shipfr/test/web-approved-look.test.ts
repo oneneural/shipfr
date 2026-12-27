@@ -93,10 +93,12 @@ describe.skipIf(browser === null)("the approved look (SHIP-433.1)", () => {
 			await page.setViewportSize({ width: 1440, height: 900 });
 			await page.goto(origin + path);
 			await page.waitForSelector(selector);
+			// The issue list's rows start 24 px in, so the checkbox stands clear of the status (SHIP-433.3).
+			const sides = [path === "/projects/ATL" ? "24px" : "16px", "16px"];
 			const wide = await js<Row>(page, row(selector));
 			expect({ path, ...wide }).toMatchObject({
 				path,
-				sides: ["16px", "16px"],
+				sides,
 				id: 80,
 				under: false,
 				lines: 1,
@@ -110,7 +112,7 @@ describe.skipIf(browser === null)("the approved look (SHIP-433.1)", () => {
 			const narrow = await js<Row>(page, row(selector));
 			expect({ path, ...narrow }).toMatchObject({
 				path,
-				sides: ["16px", "16px"],
+				sides,
 				under: true,
 				lines: 2,
 				wide: false,
@@ -160,11 +162,14 @@ describe.skipIf(browser === null)("the approved look (SHIP-433.1)", () => {
 			const marked = await js<string[]>(page, bars("aside a, nav a"));
 			expect({ path, marked }).toEqual({ path, marked: [expect.stringMatching(entry)] });
 		}
-		// The collapsed sidebar has no room for a project's views, so the project has the bar.
+		// Collapsed, the page's icon has it still, and the project's own row doesn't (SHIP-433.3).
 		await page.setViewportSize({ width: 390, height: 800 });
 		await page.goto(`${origin}/projects/ATL/cycles`);
 		await page.waitForSelector("main header");
-		await shows(page, `${bars("aside a, nav a")}.some((text) => text.includes("Atlas"))`);
+		await shows(page, `${bars("aside a, nav a")}.length > 0`);
+		expect(await js<string[]>(page, bars("aside a, nav a"))).toEqual([
+			expect.stringMatching(/^Cycles/),
+		]);
 	});
 
 	it("gives every page one header line, a project's page starting with the project's name", async () => {

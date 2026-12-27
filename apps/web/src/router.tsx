@@ -43,7 +43,7 @@ import {
 } from "./recent-views.ts";
 import { Unavailable } from "./screens/unavailable.tsx";
 import { plainSearch, searchParams } from "./search.ts";
-import { openIn } from "./shortcuts.ts";
+import { focusMain, openIn } from "./shortcuts.ts";
 import { accessOf, findProject, isArchived, offeredProjects } from "./state.ts";
 import { type IssueScope, viewParams } from "./view.ts";
 import { readable } from "./workspace-reads.ts";
@@ -137,11 +137,12 @@ function Shell(): ReactElement {
 	const archived = list?.filter(isArchived).length ?? 0;
 	return (
 		<div className="flex h-dvh flex-col">
+			<SkipLink />
 			<ServiceNotice live={live} />
 			<div className="flex min-h-0 flex-1">
 				<Sidebar projects={offered} current={current} archived={archived} />
 				{/* Focus that a shortcut's view change dropped lands here for a moment (`keepFocus`), never in the void. */}
-				<main className="flex min-w-0 flex-1 flex-col outline-none">
+				<main id={MAIN_ID} className="flex min-w-0 flex-1 flex-col outline-none">
 					{current === undefined ? null : <PausedNotice key={current.uid} project={current} />}
 					{current === undefined ? null : <ArchivedNotice project={current} />}
 					{projects.isError && live.away === null ? (
@@ -168,6 +169,26 @@ function Shell(): ReactElement {
 				</Suspense>
 			)}
 		</div>
+	);
+}
+
+const MAIN_ID = "content";
+
+/** The first link of every page: past the sidebar to the main view. It shows only while it has focus. */
+function SkipLink(): ReactElement {
+	return (
+		<a
+			href={`#${MAIN_ID}`}
+			data-skip-link=""
+			onClick={(event) => {
+				// The page's address says what is open, so it stays as it is.
+				event.preventDefault();
+				focusMain();
+			}}
+			className="sr-only rounded-sm border bg-popover px-3 py-1.5 font-medium text-sm shadow-popover outline-none focus:not-sr-only focus:fixed focus:top-2 focus:left-2 focus:z-50 focus:px-3 focus:py-1.5 focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid"
+		>
+			Skip to content
+		</a>
 	);
 }
 
