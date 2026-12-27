@@ -16,7 +16,7 @@ import { type LineText, lineText, lineTextAt, newlineAt, planned } from "./sourc
  * style.
  */
 
-type Dispatch = (tr: Transaction) => void;
+export type Dispatch = (tr: Transaction) => void;
 
 interface Edit {
 	readonly changes: ChangeSpec;
@@ -55,7 +55,7 @@ function moveTo(state: EditorState, dispatch: Dispatch, at: number): true {
 }
 
 /** Blocks whose text is not Markdown, or is shown as source: a new line there is only a new line. */
-const LITERAL = [
+export const LITERAL: readonly string[] = [
 	"FencedCode",
 	"CodeBlock",
 	"Frontmatter",
@@ -68,10 +68,36 @@ const LITERAL = [
 /** Blocks a paragraph can't be joined to without breaking them. */
 const APART = [...LITERAL, "HorizontalRule"];
 
-const blank = (line: LineText): boolean => line.text.trim() === "";
+const DELIMITERS = /^[ \t>]*\|?[ \t]*:?-+:?[ \t]*(?:\|[ \t]*:?-+:?[ \t]*)*\|?[ \t]*\r?$/;
+const NOTE = /^\[\^[^\]\s]+\]:[ \t]*/;
+
+/**
+ * What a paragraph is to the reading view where this parser sees only text: a table right under other text, or a
+ * footnote. `text` to `end` are its own words: a footnote's after its label, a table's paragraph up to its header.
+ */
+export function hiddenIn(
+	state: EditorState,
+	node: SyntaxNode,
+): { readonly name: "Table" | "Footnote"; readonly text: number; readonly end: number } | null {
+	if (node.name !== "Paragraph") return null;
+	const source = state.sliceDoc(node.from, node.to);
+	const note = NOTE.exec(source);
+	if (note !== null) return { name: "Footnote", text: node.from + note[0].length, end: node.to };
+	const lines = source.split("\n");
+	const rule = lines.findIndex(
+		(line, at) => at > 0 && line.includes("|") && line.includes("-") && DELIMITERS.test(line),
+	);
+	if (rule < 0) return null;
+	const header = node.from + lines.slice(0, rule - 1).join("\n").length;
+	// An element that goes on into the table is no element to the reading view.
+	const over = childrenOf(node).some(({ from, to }) => from < header && to > header);
+	return { name: "Table", text: node.from, end: rule < 2 || over ? node.from : header };
+}
+
+export const blank = (line: LineText): boolean => line.text.trim() === "";
 /** Whether a line has text, quote marks left aside. */
-const holds = (line: LineText): boolean => /[^\s>]/.test(line.text);
-const indentOf = (text: string): string => /^[\s>]*/.exec(text)?.[0] ?? "";
+export const holds = (line: LineText): boolean => /[^\s>]/.test(line.text);
+export const indentOf = (text: string): string => /^[\s>]*/.exec(text)?.[0] ?? "";
 /** The quote marks a line starts with (`> > `), as written. */
 const quoteOf = (text: string): string => /^(?: {0,3}>[ \t]?)+/.exec(text)?.[0] ?? "";
 
@@ -79,7 +105,7 @@ const quoteOf = (text: string): string => /^(?: {0,3}>[ \t]?)+/.exec(text)?.[0] 
 
 const LIST_MARK = /^(?:([-*+])|(\d{1,9})([.)]))([ \t]+|$)(\[[ xX]\](?:[ \t]|$))?/;
 
-interface Item {
+export interface Item {
 	readonly node: SyntaxNode;
 	readonly line: LineText;
 	/** Where its list mark starts, and its text after the mark and a checkbox. */
@@ -94,7 +120,7 @@ interface Item {
 	readonly parent: SyntaxNode | null;
 }
 
-function itemOf(state: EditorState, node: SyntaxNode): Item | null {
+export function itemOf(state: EditorState, node: SyntaxNode): Item | null {
 	const mark = childrenOf(node, "ListMark")[0];
 	if (mark === undefined) return null;
 	const line = lineTextAt(state, mark.from);
@@ -117,7 +143,7 @@ function itemOf(state: EditorState, node: SyntaxNode): Item | null {
 }
 
 /** The innermost list item at a place. An empty one's node may stop before the cursor, so its mark is asked too. */
-function itemAt(state: EditorState, pos: number): Item | null {
+export function itemAt(state: EditorState, pos: number): Item | null {
 	const line = lineTextAt(state, pos);
 	for (const at of [pos, line.to, line.from + indentOf(line.text).length]) {
 		const node = nodeAt(state, at, ["ListItem"]);
@@ -256,17 +282,37 @@ export const outdentItem: StateCommand = ({ state, dispatch }) => {
 export function toggleTaskAt(state: EditorState, dispatch: Dispatch, pos: number): boolean {
 	const line = lineTextAt(state, pos);
 	const item = itemAt(state, line.to);
-	if (item?.box == null) return false;
-	const from = item.box.from + 1;
-	dispatch(
-		state.update({
-			changes: { from, to: from + 1, insert: item.box.checked ? " " : "x" },
-			annotations: planned.of(true),
-			userEvent: "input.check",
-		}),
+	return item?.box == null ? false : check(state, dispatch, [item], !item.box.checked);
+}
+
+function check(
+	state: EditorState,
+	dispatch: Dispatch,
+	items: readonly Item[],
+	checked: boolean,
+): true {
+	const changes = items.flatMap(({ box }) =>
+		box === null || box.checked === checked
+			? []
+			: { from: box.from + 1, to: box.from + 2, insert: checked ? "x" : " " },
 	);
+	dispatch(state.update({ changes, annotations: planned.of(true), userEvent: "input.check" }));
 	return true;
 }
+
+/** Checks or unchecks the item the cursor is on, and gives every checklist item under it the same state. */
+export const toggleTaskTree: StateCommand = ({ state, dispatch }) => {
+	const item = itemAt(state, lineTextAt(state, state.selection.main.head).to);
+	if (item?.box == null) return false;
+	const items: Item[] = [];
+	const visit = (node: SyntaxNode): void => {
+		const own = node.name === "ListItem" ? itemOf(state, node) : null;
+		if (own !== null) items.push(own);
+		for (const child of childrenOf(node)) visit(child);
+	};
+	visit(item.node);
+	return check(state, dispatch, items, !item.box.checked);
+};
 
 /** Tab and Shift+Tab: a list item's level. Anywhere else they leave the editor, so the keyboard is never caught. */
 export const tab =

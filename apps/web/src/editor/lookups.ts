@@ -23,6 +23,9 @@ export type ImageAnswer =
 	| { readonly refused: string }
 	| null;
 
+/** A diagram drawn from its text, or why it couldn't be. Null while the host is drawing it. */
+export type DiagramAnswer = { readonly svg: SVGElement } | { readonly failed: string } | null;
+
 /** A coloured piece of a code block, as places in its text. In order, and none overlaps another. */
 export interface CodeSpan {
 	readonly from: number;
@@ -35,6 +38,7 @@ export interface Lookups {
 	readonly wiki: (target: string) => WikiAnswer;
 	readonly image: (address: string) => ImageAnswer;
 	readonly highlight: (language: string, code: string) => readonly CodeSpan[];
+	readonly diagram: (text: string) => DiagramAnswer;
 }
 
 export const NO_LOOKUPS: Lookups = {
@@ -42,6 +46,7 @@ export const NO_LOOKUPS: Lookups = {
 	wiki: () => null,
 	image: () => null,
 	highlight: () => [],
+	diagram: () => null,
 };
 
 export const lookups = Facet.define<Lookups, Lookups>({

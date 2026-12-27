@@ -21,6 +21,7 @@ import type { ImageSource } from "../images.ts";
 import { useIssueRefs } from "../issue-refs.ts";
 import { cn } from "../lib/cn.ts";
 import { beginProjectSave } from "../saves.ts";
+import { useShortcuts } from "../shortcuts.ts";
 import { useUnsaved } from "../unsaved.ts";
 import { useEditorLookups, useSettled } from "./editor-lookups.ts";
 import { type DocLinks, Markdown } from "./markdown.tsx";
@@ -267,6 +268,9 @@ export function DocEditor({
 		window.addEventListener("keydown", onKey);
 		return () => window.removeEventListener("keydown", onKey);
 	}, []);
+
+	// Mod+K is a link's while text is selected or the cursor is in one, and the palette's everywhere else.
+	useShortcuts({ palette: () => editor.current?.link() ?? false });
 
 	// Leaving the page (a link, Back, the palette, closing the tab) with unsaved text asks first (`LeaveQuestion`).
 	useUnsaved(dirty ? { what: path, text: draft.text } : null);

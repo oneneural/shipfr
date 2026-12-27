@@ -1,8 +1,14 @@
 import { useQueryClient } from "@tanstack/react-query";
-import { useEffect, useMemo, useRef, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { imageQuery } from "../api.ts";
-import { mayAskNow, useConnection } from "../connection.ts";
-import type { ImageAnswer, Lookups, Reference, WikiAnswer } from "../editor/lookups.ts";
+import { mayAskNow, useConnection, whenKnown } from "../connection.ts";
+import type {
+	DiagramAnswer,
+	ImageAnswer,
+	Lookups,
+	Reference,
+	WikiAnswer,
+} from "../editor/lookups.ts";
 import {
 	IMAGE_CHIP_TEXT,
 	type ImageChipReason,
@@ -12,6 +18,7 @@ import {
 } from "../images.ts";
 import { ApiError } from "../state.ts";
 import { statusLabel } from "../statuses.ts";
+import { useDarkTheme } from "./diagram.tsx";
 import { codeSpans } from "./highlight.ts";
 import type { IssueRefs } from "./markdown.tsx";
 import { splitIssueRefs } from "./markdown-extras.ts";
@@ -63,6 +70,12 @@ export function wikiAnswer(target: string, refs: IssueRefs): WikiAnswer {
 	};
 }
 
+/** One diagram in both themes: not asked for yet, being drawn, or its answer. */
+interface Drawings {
+	light: DiagramAnswer | "drawing";
+	dark: DiagramAnswer | "drawing";
+}
+
 /**
  * What the Markdown editor looks up on a page of a project: the issue IDs, record IDs, wiki links and images a rendered
  * body shows, by the same rules, and the code colours. New ones each time the page learns more.
@@ -85,6 +98,38 @@ export function useEditorLookups(refs: IssueRefs, images: ImageSource): Lookups 
 		asked.current = new Map();
 		return asked.current;
 	}, [images]);
+	const dark = useDarkTheme();
+	const drawings = useRef(new Map<string, Drawings>());
+	const diagram = useCallback(
+		(text: string): DiagramAnswer => {
+			const known = drawings.current.get(text) ?? { light: null, dark: null };
+			drawings.current.set(text, known);
+			const theme = dark ? "dark" : "light";
+			if (known[theme] === null) {
+				known[theme] = "drawing";
+				void whenKnown()
+					.then(() => import("../diagram-render.ts"))
+					.then(
+						async (renderer): Promise<DiagramAnswer> => {
+							const drawn = await renderer.drawDiagram(text, dark);
+							return drawn.kind === "drawn" ? { svg: drawn.svg } : { failed: drawn.message };
+						},
+						(): DiagramAnswer => ({
+							failed: "The diagram renderer couldn't be loaded. Reload the page to try again.",
+						}),
+					)
+					.then((answer) => {
+						known[theme] = answer;
+						if (mounted.current) setLearnt((count) => count + 1);
+					});
+			}
+			// The other theme's drawing stays until this one's is ready, as in the reading view.
+			const own = known[theme];
+			const other = known[dark ? "light" : "dark"];
+			return own !== "drawing" ? own : other !== "drawing" ? other : null;
+		},
+		[dark],
+	);
 	// biome-ignore lint/correctness/useExhaustiveDependencies: new lookups say there is more to draw.
 	return useMemo(
 		(): Lookups => ({
@@ -114,8 +159,9 @@ export function useEditorLookups(refs: IssueRefs, images: ImageSource): Lookups 
 				return null;
 			},
 			highlight: codeSpans,
+			diagram,
 		}),
-		[refs, images, answers, queryClient, learnt, away],
+		[refs, images, answers, queryClient, diagram, learnt, away],
 	);
 }
 

@@ -17,11 +17,13 @@ import {
 } from "@codemirror/view";
 import { wikiParts } from "@shipfr/markdown/wiki-links";
 import { childrenOf, type SyntaxNode, treeOf } from "./language.ts";
-import { type CodeSpan, lookups } from "./lookups.ts";
+import { type CodeSpan, type Lookups, lookups, NO_LOOKUPS } from "./lookups.ts";
 import { type LineText, lineText, lineTextAt, planned } from "./source.ts";
 import {
 	BulletWidget,
 	CheckboxWidget,
+	DiagramFailedWidget,
+	DiagramWidget,
 	FenceWidget,
 	ImageWidget,
 	NumberWidget,
@@ -139,10 +141,19 @@ export const finding = Facet.define<boolean, boolean>({
 	combine: (values) => values.some((each) => each),
 });
 
-/** Draws the lines from `from` to `to`. */
-export function draw(state: EditorState, { from, to }: Span, reveal: Reveal): Drawing {
+/** Whether the person is in a part of the editor beside the text (its toolbar, a field): the marks stay as they were. */
+export const beside = Facet.define<boolean, boolean>({
+	combine: (values) => values.some((each) => each),
+});
+
+/** Draws the lines from `from` to `to`. Without the host's lookups (`NO_LOOKUPS`) it says only what is hidden. */
+export function draw(
+	state: EditorState,
+	{ from, to }: Span,
+	reveal: Reveal,
+	look: Lookups = state.facet(lookups),
+): Drawing {
 	const focused = reveal !== "none";
-	const look = state.facet(lookups);
 	const toggle = state.facet(toggler);
 	const { doc, selection } = state;
 	const firstLine = doc.lineAt(from).number;
@@ -373,6 +384,49 @@ export function draw(state: EditorState, { from, to }: Span, reveal: Reveal): Dr
 		}
 	};
 
+	/** The text of a code block between its fences, a line at a time, and where each line of it is. */
+	const codeText = (
+		first: number,
+		until: number,
+		indent: number,
+	): { text: string; rows: { at: number; from: number; length: number }[] } => {
+		const rows: { at: number; from: number; length: number }[] = [];
+		let text = "";
+		for (let number = first; number <= until; number++) {
+			const line = { ...lineAt(number) };
+			readIndent(line, indent);
+			const own = rest(line);
+			rows.push({ at: text.length, from: line.pos, length: own.length });
+			text += `${own}\n`;
+		}
+		return { text, rows };
+	};
+
+	/** Draws a Mermaid block as its diagram while no end of the selection is in it. False when its source shows. */
+	const diagram = (first: Line, last: Line, indent: number): boolean => {
+		const { main } = selection;
+		const within = (pos: number): boolean => pos >= first.from && pos <= last.to;
+		if (focused && (within(main.anchor) || within(main.head))) return false;
+		const answer = look.diagram(codeText(first.number + 1, last.number - 1, indent).text);
+		if (answer === null) return false;
+		if ("failed" in answer) {
+			if (last.number <= lastLine)
+				out.push(
+					Decoration.widget({ widget: new DiagramFailedWidget(answer), side: 1 }).range(last.to),
+				);
+			return false;
+		}
+		for (let n = Math.max(firstLine, first.number); n <= Math.min(lastLine, last.number); n++) {
+			const line = lineAt(n);
+			line.classes.clear();
+			line.classes.add(line === first ? "lv-drawn" : "lv-collapsed");
+			if (line === first)
+				hide(line.pos, line.to, Decoration.replace({ widget: new DiagramWidget(answer.svg) }));
+			else hide(line.pos, line.to);
+		}
+		return true;
+	};
+
 	const code = (node: SyntaxNode): void => {
 		const [open, ...others] = childrenOf(node, "CodeMark");
 		if (open === undefined) return;
@@ -385,6 +439,9 @@ export function draw(state: EditorState, { from, to }: Span, reveal: Reveal): Dr
 		readTo(first, open.from);
 		const indent = first.column;
 		for (const line of linesOf(node)) if (line !== first) readIndent(line, indent);
+		const until = last === null ? doc.lineAt(node.to).number : last.number - 1;
+		const drawn = /^mermaid(?:\s|$)/i.test(language) && last !== null && until > first.number;
+		if (drawn && diagram(first, last, indent)) return;
 		if (first.number >= firstLine) {
 			if (active(first)) add(first.pos, first.to, MARK);
 			else hide(first.pos, first.to, Decoration.replace({ widget: new FenceWidget(language) }));
@@ -398,16 +455,7 @@ export function draw(state: EditorState, { from, to }: Span, reveal: Reveal): Dr
 		}
 		if (language === "" || node.to - node.from > COLOURED) return;
 		// The whole block is coloured, since a comment or a string may start above the lines drawn.
-		const starts: { readonly at: number; readonly from: number; readonly length: number }[] = [];
-		let text = "";
-		const until = last === null ? doc.lineAt(node.to).number : last.number - 1;
-		for (let number = first.number + 1; number <= until; number++) {
-			const line = { ...lineAt(number) };
-			readIndent(line, indent);
-			const own = rest(line);
-			starts.push({ at: text.length, from: line.pos, length: own.length });
-			text += `${own}\n`;
-		}
+		const { text, rows: starts } = codeText(first.number + 1, until, indent);
 		let row = 0;
 		for (const span of coloured(look.highlight, language, text)) {
 			for (let at = span.from; at < span.to; ) {
@@ -644,13 +692,15 @@ export const liveView = ViewPlugin.fromClass(
 				update.focusChanged ||
 				state.facet(lookups) !== startState.facet(lookups) ||
 				state.facet(finding) !== startState.facet(finding) ||
+				state.facet(beside) !== startState.facet(beside) ||
 				syntaxTree(state) !== syntaxTree(startState)
 			)
 				this.read(update.view);
 		}
 
 		read(view: EditorView): void {
-			const reveal = view.state.facet(finding) ? "found" : view.hasFocus ? "touched" : "none";
+			const writing = view.hasFocus || view.state.facet(beside);
+			const reveal = view.state.facet(finding) ? "found" : writing ? "touched" : "none";
 			const drawn = draw(view.state, view.viewport, reveal);
 			this.decorations = Decoration.set([...drawn.decorations], true);
 			this.atomic = RangeSet.of([...drawn.atomic], true);
@@ -667,7 +717,7 @@ export const liveView = ViewPlugin.fromClass(
 );
 
 const lineAlone = (state: EditorState, pos: number): Drawing =>
-	draw(state, { from: pos, to: pos }, "none");
+	draw(state, { from: pos, to: pos }, "none", NO_LOOKUPS);
 
 /** Where a line's own text starts: after its hidden marks. */
 export function textStart(state: EditorState, pos: number): number {

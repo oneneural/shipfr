@@ -15,7 +15,9 @@ import {
 	type Extension,
 	type StateCommand,
 } from "@codemirror/state";
-import { type Command, drawSelection, EditorView, keymap } from "@codemirror/view";
+import { type Command, drawSelection, EditorView, keymap, tooltips } from "@codemirror/view";
+import { note, place } from "./beside.ts";
+import { leaveCode, typedBlocks } from "./blocks.ts";
 import {
 	backspace,
 	deleteForward,
@@ -24,9 +26,12 @@ import {
 	lineBreak,
 	tab,
 	toggleTaskAt,
+	toggleTaskTree,
 } from "./editing.ts";
 import "./editor.css";
 import { find, openFind } from "./find.ts";
+import { isMac, KEYED } from "./formats.ts";
+import { pendingMarks, writeComposed } from "./inline.ts";
 import { markdown } from "./language.ts";
 import {
 	blankLine,
@@ -36,9 +41,13 @@ import {
 	moveLinesDown,
 	moveLinesUp,
 } from "./lines.ts";
+import { linkField, openLink } from "./link-field.ts";
 import { isGap, keepOutOfHidden, liveView, textStart, toggler } from "./live-view.ts";
 import { type Lookups, lookups } from "./lookups.ts";
+import { byPlace, editorShortcut } from "./shortcuts.ts";
+import { slashMenu } from "./slash-menu.ts";
 import { keepLineEndings, lineTextAt, planned } from "./source.ts";
+import { runFormat, toolbar } from "./toolbar.ts";
 
 /**
  * The Markdown editor (SHIP-224.1, ADR 0038): the text is the file's own, and its marks are hidden until the cursor
@@ -65,6 +74,11 @@ export interface MarkdownEditor {
 	setLookups(lookups: Lookups): void;
 	/** Opens the find bar. */
 	find(): void;
+	/**
+	 * Mod+K: opens the field for a link's address. False when no text is selected and the cursor is in no link, or the
+	 * person isn't in the editor: the key is the host's then.
+	 */
+	link(): boolean;
 	focus(): void;
 	destroy(): void;
 }
@@ -75,6 +89,8 @@ export const writing: readonly Extension[] = [
 	EditorState.lineSeparator.of("\n"),
 	history(),
 	markdown,
+	pendingMarks,
+	typedBlocks,
 	// Filters run from the last to the first: line endings, then hidden marks.
 	keepOutOfHidden,
 	guardPrefixes,
@@ -109,15 +125,18 @@ const pastGap =
 	};
 
 /** Checks the item the cursor is on, and says so: its box is drawn beside the text, not in it. */
-const toggleTask: Command = (view) => {
-	const { head } = view.state.selection.main;
-	if (!toggleTaskAt(view.state, view.dispatch, head)) return false;
-	const { text } = lineTextAt(view.state, head);
-	view.dispatch({
-		effects: EditorView.announce.of(/\[[xX]\]/.test(text) ? "Checked" : "Unchecked"),
-	});
-	return true;
-};
+const toggleTask =
+	(tree: boolean): Command =>
+	(view) => {
+		const { head } = view.state.selection.main;
+		const taken = tree ? toggleTaskTree(view) : toggleTaskAt(view.state, view.dispatch, head);
+		if (!taken) return false;
+		const { text } = lineTextAt(view.state, head);
+		view.dispatch({
+			effects: EditorView.announce.of(/\[[xX]\]/.test(text) ? "Checked" : "Unchecked"),
+		});
+		return true;
+	};
 
 const homeKeys = { run: home(false), shift: home(true) };
 const indent: StateCommand = tab(false);
@@ -127,7 +146,25 @@ const keys = keymap.of([
 	{ key: "Tab", run: indent, shift: tab(true) },
 	{ key: "Mod-]", run: indent },
 	{ key: "Mod-[", run: tab(true) },
-	{ key: "Mod-Enter", run: toggleTask },
+	{ key: "Mod-Enter", run: leaveCode },
+	{ key: "Mod-Enter", run: toggleTask(false) },
+	{ key: "Mod-Shift-Enter", run: toggleTask(true) },
+	...[...KEYED.values()].flatMap((format) => {
+		const {
+			code,
+			keys: [shortcut],
+		} = editorShortcut(format.shortcut ?? "bold");
+		const key = shortcut?.[0]?.map((each) => (each.length === 1 ? each.toLowerCase() : each));
+		return code !== undefined || key === undefined
+			? []
+			: [
+					{
+						key: key.join("-"),
+						run: (view: EditorView) => runFormat(view, format),
+						preventDefault: true,
+					},
+				];
+	}),
 	{ key: "Backspace", run: backspace },
 	{ key: "Mod-Backspace", mac: "Alt-Backspace", run: backspace },
 	{ mac: "Mod-Backspace", run: backspace },
@@ -146,6 +183,33 @@ const keys = keymap.of([
 	...defaultKeymap,
 	...historyKeymap,
 ]);
+
+/** What floats over the text keeps 8 px from the window's edges. */
+const insideWindow = (
+	view: EditorView,
+): { top: number; left: number; bottom: number; right: number } => {
+	const { clientWidth, clientHeight } = view.dom.ownerDocument.documentElement;
+	return { top: 8, left: 8, bottom: clientHeight - 8, right: clientWidth - 8 };
+};
+
+/** The keys matched by their place, before a layout's own character for them. */
+const placedKeys = EditorView.domEventHandlers({
+	keydown(event, view) {
+		if (event.isComposing) return false;
+		const format = KEYED.get(byPlace(event, isMac()) ?? "find");
+		return format !== undefined && runFormat(view, format);
+	},
+	// The words an input method wrote get the marks that waited for them once its last change is in the text.
+	compositionend(_event, view) {
+		const settle = (tries: number): void => {
+			if (!view.dom.isConnected || writeWhenDone(view) || tries === 0) return;
+			window.setTimeout(() => settle(tries - 1), 30);
+		};
+		window.setTimeout(() => settle(5), 30);
+		return false;
+	},
+});
+const writeWhenDone = (view: EditorView): boolean => !view.composing && writeComposed(view);
 
 export function mountMarkdownEditor(
 	parent: HTMLElement,
@@ -167,6 +231,12 @@ export function mountMarkdownEditor(
 			extensions: [
 				// Before the host's keys: Escape closes an open find bar first.
 				find,
+				place,
+				note,
+				slashMenu,
+				linkField,
+				toolbar,
+				placedKeys,
 				keymap.of(hostKeys),
 				keys,
 				writing,
@@ -176,6 +246,7 @@ export function mountMarkdownEditor(
 					toggleTaskAt(view.state, view.dispatch, pos);
 				}),
 				drawSelection(),
+				tooltips({ tooltipSpace: insideWindow }),
 				EditorView.lineWrapping,
 				EditorView.editorAttributes.of({ class: "lv" }),
 				EditorView.contentAttributes.of({
@@ -200,11 +271,19 @@ export function mountMarkdownEditor(
 			});
 		},
 		setLookups(next) {
+			// What is drawn now may be taller than what was there: the line the person is on stays where it is.
+			const line = (): number | null =>
+				view.coordsAtPos(view.state.selection.main.head)?.top ?? null;
+			const before = view.hasFocus ? line() : null;
 			view.dispatch({ effects: looks.reconfigure(lookups.of(next)) });
+			const after = before === null ? null : line();
+			if (before !== null && after !== null && after !== before)
+				view.scrollDOM.scrollTop += after - before;
 		},
 		find() {
 			openFind(view);
 		},
+		link: () => view.state.field(place) !== "none" && openLink(view),
 		focus() {
 			view.focus();
 		},

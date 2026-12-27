@@ -102,10 +102,35 @@ It lists every broken or ambiguous link to a document in the project, by file an
 - A long document has a table of contents beside it, and a link to `other.md#section` or `#section` lands on that heading.
 - Edit (or E) opens a document to write in, looking as it reads. The Markdown marks are hidden, and the one your cursor touches shows. Tables, frontmatter and raw HTML show as they are in the file.
 - Enter starts a new paragraph and Shift+Enter a new line. In a list, Enter adds an item, Tab and Shift+Tab move it in and out, and ⌘↵ checks a checklist item.
+- Select text for a toolbar: bold, italic, strikethrough, code, a link, headings, lists and a quote. Tab goes to it, the arrow keys move in it and Esc closes it.
+- Type `/` for a menu of blocks: headings, lists, a checklist, a quote, a code block, a divider, a table and a diagram. Type part of a name to find one, and Enter adds it. Esc leaves your `/` as text.
+- A Mermaid block shows its diagram until your cursor is in it. One that can't be drawn says why.
+- Every command changes only the marks it writes, and one ⌘Z takes it back. One that can't work where your cursor is, such as bold in a code block, says so and changes nothing.
 - ⌘F finds text anywhere in the document, hidden marks included. Type `:12` to go to line 12, as a broken link names it.
 - ⌘S saves exactly what you typed, keeping the rest of the file and its line endings as they were.
 - If the file changes on disk while you edit, your text is kept and the editor offers theirs.
 - A mount with `editable: false` stays read-only and says so.
+
+### Shortcuts while you edit
+
+On Windows and Linux, ⌘ is Ctrl, ⇧ is Shift and ⌥ is Alt. `?` lists them in the app too, when you aren't typing.
+
+| Keys | What they do |
+| --- | --- |
+| ⌘B, ⌘I | Bold, italic |
+| ⌘⇧X | Strikethrough |
+| ⌘E | Code |
+| ⌘K | A link, with text selected or your cursor in a link. Elsewhere, the command palette |
+| ⌘⇧7, ⌘⇧8, ⌘⇧9 | Checklist, bulleted list, numbered list |
+| ⌘⇧\\ | Code block |
+| `/` | The menu of blocks |
+| ⌥F10 | To the toolbar of selected text |
+| ⌘↵ | Check a checklist item, or leave a code block |
+| ⌘⇧↵ | Check a checklist item and those in it |
+| ⌥↑, ⌥↓ | Move the line up or down |
+| ⌘⇧K | Delete the line |
+
+You can also type the Markdown: `## ` starts a heading, `- ` a list, `[] ` a checklist item and `> ` a quote. Paste an address over selected text to link it.
 
 ## Images in docs and issues
 

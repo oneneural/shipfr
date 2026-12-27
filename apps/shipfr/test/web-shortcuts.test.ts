@@ -60,6 +60,31 @@ const MAP: Readonly<Record<string, readonly string[]>> = {
 		"move.redo",
 	],
 	document: ["doc.edit"],
+	// The document editor's own keys (SHIP-224.2), loaded as the reference opens.
+	editor: [
+		"bold",
+		"italic",
+		"strike",
+		"code",
+		"link",
+		"task",
+		"bullet",
+		"number",
+		"block",
+		"menu",
+		"toolbar",
+		"check",
+		"check.tree",
+		"indent",
+		"outdent",
+		"line.up",
+		"line.down",
+		"line.delete",
+		"find",
+		"save",
+		"undo",
+		"redo",
+	],
 };
 
 /** Atlas on the software workflow, and Studio with one issue. */
@@ -140,12 +165,15 @@ describe.skipIf(browser === null)("the shortcut map in a browser (SHIP-299.2)", 
 		const { page, errors } = await openBoard();
 		await page.focus('[data-issue="ATL-42"]');
 		await page.keyboard.press("?");
-		await page.waitForSelector(REFERENCE);
+		await page.waitForSelector(`${REFERENCE} [data-shortcut-entry="bold"]`);
 		const groups = await js<Record<string, string[]>>(
 			page,
 			`Object.fromEntries([...document.querySelectorAll("[data-shortcut-group]")].map((g) => [g.dataset.shortcutGroup, [...g.querySelectorAll("[data-shortcut-entry]")].map((e) => e.dataset.shortcutEntry)]))`,
 		);
 		expect(groups).toStrictEqual(MAP);
+		expect(
+			await js(page, `document.querySelector('[data-shortcut-group="editor"]').innerText`),
+		).toContain("is a link's while text is selected or the cursor is in a link");
 		// S, P, A and O are said to act on the open issue, else the selected one.
 		expect(
 			await js(page, `document.querySelector(${JSON.stringify(REFERENCE)}).innerText`),

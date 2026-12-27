@@ -298,3 +298,222 @@
 .lv .lv-found-current {
 	outline: 2px solid var(--highlight);
 }
+
+/* What floats over the text: the toolbar, a link's field and the menu of blocks. */
+.lv.cm-editor .lv-float {
+	z-index: 40;
+	box-sizing: border-box;
+	max-width: calc(100vw - 16px);
+	border: 1px solid var(--border);
+	border-radius: 8px;
+	background: var(--popover);
+	box-shadow: var(--shadow-popover);
+	padding: 4px;
+	color: var(--popover-foreground);
+	font-size: 13px;
+	line-height: 20px;
+}
+.lv .lv-float svg {
+	flex: none;
+	width: 16px;
+	height: 16px;
+	fill: none;
+	stroke: currentColor;
+	stroke-width: 1.5;
+	stroke-linecap: round;
+	stroke-linejoin: round;
+}
+.lv.cm-editor .lv-float button {
+	display: inline-flex;
+	flex: none;
+	align-items: center;
+	justify-content: center;
+	width: 28px;
+	height: 28px;
+	border-radius: 6px;
+	color: var(--muted-foreground);
+	cursor: pointer;
+}
+.lv .lv-float button:hover {
+	background: var(--muted);
+	color: var(--foreground);
+}
+.lv .lv-float button:focus-visible {
+	outline: 2px solid var(--ring);
+	outline-offset: -2px;
+}
+.lv.cm-editor .lv-bar {
+	display: flex;
+	flex-wrap: wrap;
+	gap: 4px 9px;
+}
+.lv .lv-bar-group {
+	position: relative;
+	display: flex;
+	gap: 2px;
+}
+.lv .lv-bar-group + .lv-bar-group::before {
+	position: absolute;
+	top: 6px;
+	bottom: 6px;
+	left: -5px;
+	width: 1px;
+	background: var(--border);
+	content: "";
+}
+.lv .lv-bar button[aria-pressed="true"] {
+	background: var(--muted);
+	color: var(--foreground);
+}
+.lv .lv-bar button[aria-disabled="true"] {
+	background: none;
+	color: var(--muted-foreground);
+	cursor: default;
+	opacity: 0.45;
+}
+.lv.cm-editor .lv-link-field {
+	display: flex;
+	gap: 2px;
+	width: 340px;
+}
+.lv .lv-link-field input {
+	flex: 1;
+	min-width: 0;
+	height: 28px;
+	margin-right: 2px;
+	border: 1px solid var(--field);
+	border-radius: 6px;
+	background: var(--background);
+	padding: 0 8px;
+	color: var(--foreground);
+}
+.lv .lv-link-field input::placeholder {
+	color: var(--muted-foreground);
+}
+.lv.cm-editor .lv-menu {
+	width: 264px;
+	max-height: min(364px, calc(100vh - 16px));
+	overflow-y: auto;
+	overscroll-behavior: contain;
+}
+.lv .lv-menu [role="option"] {
+	position: relative;
+	display: flex;
+	gap: 10px;
+	align-items: center;
+	height: 32px;
+	border-radius: 6px;
+	padding: 0 8px;
+	cursor: pointer;
+}
+.lv .lv-menu [role="option"] svg {
+	color: var(--muted-foreground);
+}
+.lv .lv-menu [role="option"][aria-selected="true"] {
+	background: var(--muted);
+}
+.lv .lv-menu [role="option"][aria-selected="true"]::before {
+	position: absolute;
+	top: 6px;
+	bottom: 6px;
+	left: 0;
+	width: 2px;
+	border-radius: 1px;
+	background: var(--primary);
+	content: "";
+}
+.lv .lv-menu [role="option"][aria-disabled="true"] {
+	color: var(--muted-foreground);
+	cursor: default;
+}
+.lv .lv-menu-label {
+	flex: 1;
+	min-width: 0;
+	overflow: hidden;
+	text-overflow: ellipsis;
+	white-space: nowrap;
+}
+.lv .lv-menu kbd,
+.lv .lv-menu-typed {
+	color: var(--muted-foreground);
+	font-family: var(--font-mono);
+	font-size: 11px;
+	line-height: 16px;
+}
+.lv .lv-menu kbd {
+	border: 1px solid var(--border);
+	border-radius: 4px;
+	background: var(--background);
+	padding: 0 4px;
+}
+.lv .lv-note {
+	position: absolute;
+	right: 32px;
+	bottom: 12px;
+	left: 32px;
+	z-index: 30;
+	width: fit-content;
+	max-width: calc(100% - 64px);
+	margin: 0 auto;
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	background: var(--popover);
+	padding: 3px 10px;
+	color: var(--muted-foreground);
+	font-size: 12px;
+	line-height: 20px;
+	pointer-events: none;
+}
+.lv .lv-note:empty {
+	position: static;
+	border: 0;
+	padding: 0;
+}
+
+/* A diagram in place of its source (../components/diagram.tsx draws the same in a rendered body). */
+.lv .lv-diagram {
+	display: block;
+	box-sizing: border-box;
+	overflow-x: auto;
+	border: 1px solid var(--border);
+	border-radius: 6px;
+	background: var(--background);
+	padding: 12px;
+	line-height: normal;
+	cursor: text;
+}
+.lv.cm-editor .lv-diagram svg {
+	display: block;
+	margin: 0 auto;
+}
+.lv.cm-editor .lv-drawn {
+	line-height: 0;
+}
+.lv.cm-editor .lv-collapsed {
+	height: 0;
+	overflow: hidden;
+	line-height: 0;
+}
+.lv .lv-diagram-failed {
+	display: block;
+	padding-top: 6px;
+	font-size: 12px;
+	line-height: 20px;
+	white-space: pre-wrap;
+}
+.lv .lv-diagram-failed-title {
+	display: block;
+	color: var(--callout-warning);
+	font-family: var(--font-sans);
+	font-weight: 500;
+}
+.lv .lv-diagram-failed-why {
+	color: var(--muted-foreground);
+	overflow-wrap: anywhere;
+}
+
+/* The space under the frontmatter, inside its last line, so the line's height counts it. */
+.lv.cm-editor .lv-front.lv-last {
+	padding-bottom: 20px;
+	clip-path: inset(0 0 12px 0 round 0 0 6px 6px);
+}
