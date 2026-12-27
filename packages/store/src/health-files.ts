@@ -2,7 +2,17 @@ import type { Stats } from "node:fs";
 import { constants } from "node:fs";
 import { access, copyFile, lstat, mkdtemp, readFile, realpath, rm, stat } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { delimiter, dirname, join, resolve, win32 } from "node:path";
+import {
+	basename,
+	delimiter,
+	dirname,
+	isAbsolute,
+	join,
+	relative,
+	resolve,
+	sep,
+	win32,
+} from "node:path";
 import { pathToFileURL } from "node:url";
 import type {
 	HealthFolder,
@@ -189,6 +199,102 @@ export async function findShipfr(input: {
 	return { version: input.version, self, onPath: found, same };
 }
 
+/** What `leadsToShipfr` and `ownPathLeadsAlike` compare with: the person's PATH and this ShipFR. */
+interface PersonsShipfr {
+	readonly path: string;
+	readonly entry: string | undefined;
+	readonly platform?: NodeJS.Platform;
+	readonly pathext?: string;
+}
+
+/**
+ * Whether a client that starts `command`, a path, in `cwd` starts the first `shipfr` on `path` (the person's PATH) or
+ * this one (`entry`): the same file, links followed, whatever the path's last word is. It runs nothing, and a script
+ * that only names ShipFR's file is no proof, as it is to `findShipfr` for what the person put on their PATH: the command
+ * may come from a repository, which can hold such a script too. A null `cwd` isn't known: a relative path leads nowhere.
+ */
+export async function leadsToShipfr(
+	command: string,
+	cwd: string | null,
+	ours: PersonsShipfr,
+): Promise<boolean> {
+	if (cwd === null && !isAbsolute(command)) return false;
+	const found = await firstProgram(namesOf(resolve(cwd ?? "", command), ours));
+	return found !== null && (await isPersonsShipfr(found, ours));
+}
+
+/**
+ * Whether a client that is given `ownPath` in place of the person's PATH finds the same `programs` on it: `node`, which
+ * ShipFR's file is run by, and `shipfr` when the command is that name. Nor may it add a relative folder, or one in
+ * `project`, the repository the entry came with: ShipFR and a version manager's shim start other programs by name too.
+ */
+export async function ownPathLeadsAlike(
+	ownPath: string,
+	project: string | null,
+	programs: readonly ("node" | "shipfr")[],
+	ours: PersonsShipfr,
+): Promise<boolean> {
+	const windows = onWindows(ours);
+	const plain = (folder: string): string => (windows ? folder.toLowerCase() : folder);
+	const persons = new Set(ours.path.split(delimiter).map(plain));
+	for (const folder of ownPath.split(delimiter)) {
+		// Windows passes over an empty folder; elsewhere it is the one the program starts in.
+		if (persons.has(plain(folder)) || (windows && folder === "")) continue;
+		if (!isAbsolute(folder)) return false;
+		if (project !== null && (await isInside(folder, project))) return false;
+	}
+	for (const program of programs) {
+		const names = namesOf(program, ours);
+		const found = await onPath(names, ownPath);
+		const theirs = await onPath(names, ours.path);
+		if (program === "shipfr") {
+			if (found === null || !(await isPersonsShipfr(found, ours))) return false;
+		} else if (found !== theirs) {
+			if (found === null || theirs === null || !(await sameFile(found, theirs))) return false;
+		}
+	}
+	return true;
+}
+
+/** Whether `path` is `folder` or in it, links followed for as much of `path` as there is. */
+export async function isInside(path: string, folder: string): Promise<boolean> {
+	const real = async (at: string): Promise<string> =>
+		await realpath(at).catch(async () =>
+			dirname(at) === at ? at : join(await real(dirname(at)), basename(at)),
+		);
+	const from = relative(await real(resolve(folder)), await real(resolve(path)));
+	return !(from === ".." || from.startsWith(`..${sep}`) || isAbsolute(from));
+}
+
+function onWindows({ platform = process.platform }: PersonsShipfr): boolean {
+	return platform === "win32";
+}
+
+/** The files `name` can stand for: on Windows, with each extension of PATHEXT when it has none. */
+function namesOf(name: string, ours: PersonsShipfr): string[] {
+	return onWindows(ours) && !/\.[a-z0-9]+$/i.test(name) ? windowsNames(name, ours.pathext) : [name];
+}
+
+async function isPersonsShipfr(found: string, ours: PersonsShipfr): Promise<boolean> {
+	const onShell = await onPath(namesOf("shipfr", ours), ours.path);
+	for (const path of [onShell, ours.entry]) {
+		if (path != null && path !== "" && (await sameFile(found, path))) return true;
+	}
+	return false;
+}
+
+/** Whether two paths lead to one file, links followed: the file system compares the letters' case. */
+async function sameFile(a: string, b: string): Promise<boolean> {
+	try {
+		const [one, other] = await Promise.all([a, b].map((path) => stat(path, { bigint: true })));
+		// A file system that numbers no files says 0 for each.
+		if (one?.ino !== 0n) return one?.ino === other?.ino && one?.dev === other?.dev;
+		return (await realpath(a)) === (await realpath(b));
+	} catch {
+		return false;
+	}
+}
+
 /** cmd's PATHEXT when the environment has none. */
 const PATHEXT_DEFAULT = ".COM;.EXE;.BAT;.CMD";
 
@@ -260,15 +366,21 @@ function cmdShimPaths(text: string, folder: string): string[] {
 async function onPath(names: readonly string[], path: string): Promise<string | null> {
 	for (const folder of path.split(delimiter)) {
 		if (folder === "") continue;
-		for (const name of names) {
-			const candidate = join(folder, name);
-			try {
-				if (!(await stat(candidate)).isFile()) continue;
-				await access(candidate, constants.X_OK);
-				return candidate;
-			} catch {
-				// Not here.
-			}
+		const found = await firstProgram(names.map((name) => join(folder, name)));
+		if (found !== null) return found;
+	}
+	return null;
+}
+
+/** The first of these files that can be run; null when none can. */
+async function firstProgram(candidates: readonly string[]): Promise<string | null> {
+	for (const candidate of candidates) {
+		try {
+			if (!(await stat(candidate)).isFile()) continue;
+			await access(candidate, constants.X_OK);
+			return candidate;
+		} catch {
+			// Not here.
 		}
 	}
 	return null;

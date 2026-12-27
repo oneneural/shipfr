@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import type {
@@ -19,8 +19,9 @@ import { program } from "../../../test/program.ts";
 import { skipped } from "../../../test/skips.ts";
 import { tempRoot } from "../../../test/temp.ts";
 import { spawns } from "../../../test/timeouts.ts";
-import { claudeCodeFolders, readMcpClient, sameWindowsFolder } from "../src/mcp-clients.ts";
+import { claudeCodeFolders, readMcpClient } from "../src/mcp-clients.ts";
 import { doctorCommand, mcpDoctor } from "../src/mcp-doctor.ts";
+import { sameWindowsFolder } from "../src/mcp-entry.ts";
 import { mcpSetup } from "../src/mcp-setup.ts";
 import { CLAUDE_ADD, CLAUDE_LOCAL, CMD, ONLY_PATH, throughCmd } from "./windows-entry.ts";
 
@@ -198,9 +199,9 @@ function claudeFiles(
 	}
 }
 
-function readClaude(platform: NodeJS.Platform, at: ReturnType<typeof folders>) {
+function readClaude(platform: NodeJS.Platform, at: ReturnType<typeof folders>, PATH = "") {
 	return readMcpClient(
-		{ home: at.home, env: { CODEX_HOME: at.codex }, platform },
+		{ home: at.home, env: { CODEX_HOME: at.codex, PATH }, platform, cwd: at.project },
 		"claude-code",
 		claudeCodeFolders(at.project, {
 			root: at.project,
@@ -213,7 +214,8 @@ function readClaude(platform: NodeJS.Platform, at: ReturnType<typeof folders>) {
 function readCodex(platform: NodeJS.Platform, at: ReturnType<typeof folders>, toml: string) {
 	mkdirSync(at.codex, { recursive: true });
 	writeFileSync(join(at.codex, "config.toml"), toml);
-	return readMcpClient({ home: at.home, env: { CODEX_HOME: at.codex }, platform }, "codex", null);
+	const env = { CODEX_HOME: at.codex };
+	return readMcpClient({ home: at.home, env, platform, cwd: at.project }, "codex", null);
 }
 
 const PLAIN: McpEntry = { command: "shipfr", args: START };
@@ -291,7 +293,12 @@ describe("mcp doctor's client check on Windows", () => {
 		});
 		expect(
 			await readMcpClient(
-				{ home: at.home, env: { CODEX_HOME: at.codex }, platform: "win32" },
+				{
+					home: at.home,
+					env: { CODEX_HOME: at.codex },
+					platform: "win32",
+					cwd: at.project,
+				},
 				"codex",
 				null,
 			),
@@ -368,11 +375,15 @@ describe("mcp doctor's client check on Windows", () => {
 
 	it("takes npm's shipfr.cmd, by name or path, for ShipFR's on Windows", async () => {
 		const at = folders();
-		const npm = "C:\\Users\\ana\\AppData\\Roaming\\npm\\shipfr.cmd";
+		const prefix = join(at.home, "npm");
+		const npm = join(prefix, "shipfr.cmd");
+		mkdirSync(prefix);
+		writeFileSync(npm, "@echo off\r\n");
+		chmodSync(npm, 0o755);
 		for (const command of ["shipfr.cmd", "SHIPFR.CMD", npm]) {
 			// Through cmd it starts.
 			claudeFiles(at, { local: { ...THROUGH_CMD, args: ["/c", command, ...START] } });
-			const through = await readClaude("win32", at);
+			const through = await readClaude("win32", at, prefix);
 			if (through.status !== "ok") expect({ command, through }).toBeNull();
 			// Without cmd, Node can't start a .cmd: the doctor names it, under any name the entry has.
 			rmSync(join(at.home, ".claude.json"));
@@ -380,7 +391,7 @@ describe("mcp doctor's client check on Windows", () => {
 				join(at.project, ".mcp.json"),
 				JSON.stringify({ mcpServers: { atlas: { command, args: START } } }),
 			);
-			const plain = await readClaude("win32", at);
+			const plain = await readClaude("win32", at, prefix);
 			expect(plain).toMatchObject({
 				code: "mcp.client_entry_differs",
 				message: expect.stringContaining(

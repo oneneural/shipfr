@@ -3897,6 +3897,48 @@ describe("mcp setup and mcp doctor", () => {
 		);
 	});
 
+	it("doctor never says ready when the client would start another program (SHIP-678)", async () => {
+		const client: McpCheck = {
+			name: "client",
+			status: "warn",
+			message: "claude-code's entry shipfr runs `./tools/shipfr mcp start`.",
+			hint: "Don't let claude-code start it.",
+			details: { client: "claude-code", other_program: true },
+		};
+		const doctor = {
+			ok: true as const,
+			value: {
+				checks: [...checks, client],
+				project: null,
+				protocol_version: "2025-11-25",
+				protocol_versions: ["2025-11-25"],
+				tools: { count: 22, names: [] },
+			},
+			warnings: [],
+		};
+		const result = await run(["mcp", "doctor", "--client", "claude-code"], fakeApi(ok(null)), {
+			mcp: control({ doctor }),
+		});
+		expect(result.code).toBe(0);
+		expect(result.stdout).toContain("./tools/shipfr mcp start");
+		expect(result.stdout).not.toContain("Ready:");
+		expect(result.stdout).toMatch(
+			/\nNot ready: ShipFR's MCP server works here, but Claude Code would start another program in its place\.\n$/,
+		);
+		const details = { client: "codex", code_variables: ["NODE_OPTIONS"] };
+		const variables: Outcome<McpDoctor> = {
+			...doctor,
+			value: { ...doctor.value, checks: [...checks, { ...client, details }] },
+		};
+		const code = await run(["mcp", "doctor", "--client", "codex"], fakeApi(ok(null)), {
+			mcp: control({ doctor: variables }),
+		});
+		expect(code.stdout).not.toContain("Ready:");
+		expect(code.stdout).toMatch(
+			/\nNot ready: ShipFR's MCP server works here, but Codex's entry can make it run other code\.\n$/,
+		);
+	});
+
 	it("doctor shows every check above the first failure, and exits with its category's code", async () => {
 		const failed: McpCheck[] = [
 			checks[0] as McpCheck,

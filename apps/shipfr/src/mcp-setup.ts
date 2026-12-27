@@ -17,20 +17,23 @@ import {
 	entrySnippet,
 	entryState,
 	readClientConfig,
+	serversAt,
 	shownEntry,
 	writeClientEntry,
 } from "@shipfr/store";
-import { claudeCodeFolders, readMcpClient } from "./mcp-clients.ts";
+import { claudeCodeFolders, ownVariablesOf, readMcpClient } from "./mcp-clients.ts";
 import {
 	type ClaudeOwnScope,
 	claudeLocalCommand,
 	claudeRemoveCommand,
 	codexConfigPath,
 	envOptions,
+	isSystemCmd,
 	mcpEntry,
 	startsThroughCmd,
 	windowsEntry,
 } from "./mcp-entry.ts";
+import { asStarted, notShipfr } from "./mcp-entry-program.ts";
 
 export interface McpSetupDeps {
 	readonly api: ShipfrApi;
@@ -38,12 +41,20 @@ export interface McpSetupDeps {
 	readonly home: string;
 	/** The system the client runs on: Windows gets a machine-local entry through `cmd /c` (ADR 0036). */
 	readonly platform: NodeJS.Platform;
+	/** This `shipfr`'s script, to compare an entry's program with; unknown in-process. */
+	readonly entry?: string;
 }
 
 /** Where each client keeps its servers, and in which format (ADR 0015). */
 const FORMAT: Readonly<Record<McpClientName, ClientConfigFormat>> = {
 	"claude-code": "json",
 	codex: "toml",
+};
+
+/** The key of each client's file that holds its servers. */
+const SERVERS: Readonly<Record<McpClientName, string>> = {
+	"claude-code": "mcpServers",
+	codex: "mcp_servers",
 };
 
 /** The client's own command that adds the entry, for a person to run. */
@@ -105,7 +116,7 @@ export async function mcpSetup(
 	const entry = windows && client === "codex" ? windowsEntry(shared, deps.env) : shared;
 	// An entry an older ShipFR wrote for Windows is ShipFR's own, so `--write` renews it without `--replace`.
 	const isOlder = (current: McpEntry): boolean =>
-		entry !== shared && startsThroughCmd(current, shared);
+		entry !== shared && isSystemCmd(current.command, deps.env) && startsThroughCmd(current, shared);
 	const warnings: Diagnostic[] = [];
 	let path: string;
 	let worktree: string | undefined;
@@ -129,7 +140,8 @@ export async function mcpSetup(
 				written: dirname(path),
 				checkout: binding === undefined ? "registered" : "bound",
 			});
-			const read = await readMcpClient(deps, client, folders);
+			const cwd = input.scope.cwd ?? root;
+			const read = await readMcpClient({ ...deps, cwd }, client, folders);
 			if (read.older !== undefined && read.details.name === name) older = read.older;
 		}
 		if (input.agent !== undefined) {
@@ -155,6 +167,7 @@ export async function mcpSetup(
 	const read = await readClientConfig(path, format);
 	if (!read.ok) return read;
 	const { state, current } = entryState(read.value, name, entry, isOlder);
+	const held = serversAt(read.value.value, [SERVERS[client]])?.[name];
 	let write: McpSetup["write"] = null;
 	if (input.write === true) {
 		const written = await writeClientEntry({
@@ -167,6 +180,22 @@ export async function mcpSetup(
 		});
 		if (!written.ok) return written;
 		write = written.value;
+	}
+	// ShipFR's own command and args, in an entry whose `env` can have the client start other code (SHIP-678).
+	if (state === "same" || state === "outdated" || write?.change === "replaced") {
+		const env = typeof held === "object" && held !== null && "env" in held ? held.env : undefined;
+		const cwd = input.scope.cwd ?? dirname(path);
+		const project = client === "claude-code" ? { project: dirname(path) } : {};
+		const started = asStarted(client, { ...entry, env }, deps.env);
+		const why = await notShipfr({ ...deps, cwd, ...project }, started);
+		if (why !== null && why.kind !== "program") {
+			const own = ownVariablesOf(why);
+			warnings.push({
+				code: "mcp.client_entry_differs",
+				severity: "warning",
+				message: `The entry ${name} in ${path} runs ShipFR ${own.does}. Unless you set that yourself, take ${own.names} out of its env.`,
+			});
+		}
 	}
 	return {
 		ok: true,

@@ -1,8 +1,8 @@
-import { chmodSync, mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { tempRoot } from "../../../test/temp.ts";
-import { findShipfr } from "../src/index.ts";
+import { findShipfr, leadsToShipfr, ownPathLeadsAlike } from "../src/index.ts";
 
 // `install/path` (ADR 0034) finds `shipfr` as a client starting it does. On Windows a client starts it through
 // `cmd /c` (ADR 0036, call 11), which tries each PATHEXT extension and never runs the extensionless sh shim npm writes
@@ -129,5 +129,85 @@ describe("findShipfr on Windows", () => {
 				pathext: ".CMD;.EXE",
 			}),
 		).toMatchObject({ onPath: join(second.bin, "shipfr.cmd"), same: true });
+	});
+});
+
+describe("what an entry's command or own PATH leads to", () => {
+	it("is the same file as the PATH's shipfr or this one, whatever the path is called", async () => {
+		const { root, bin } = folder({ shipfr: SH_SHIM, other: "#!/bin/sh\n" });
+		const entry = entryIn(bin);
+		symlinkSync(bin, join(root, "link"), "junction");
+		mkdirSync(join(root, "shipfr"));
+		const repository = join(root, "repository");
+		mkdirSync(repository);
+		// The same words as the one on the PATH: a script that names this ShipFR is no proof.
+		writeFileSync(join(repository, "shipfr"), SH_SHIM.replaceAll("$basedir", bin));
+		chmodSync(join(repository, "shipfr"), 0o755);
+		const leads = (command: string, cwd: string | null = root) =>
+			leadsToShipfr(command, cwd, { path: bin, entry, platform: "linux" });
+		const yes = [
+			await leads(join(bin, "shipfr")),
+			await leads(join(root, "link", "shipfr")),
+			await leads("./bin/shipfr"),
+			await leads("bin/../bin/shipfr"),
+			await leads(join(bin, "shipfr"), null),
+		];
+		const no = [
+			await leads("./shipfr"),
+			await leads("./other"),
+			await leads("./gone/shipfr"),
+			await leads(join(repository, "shipfr")),
+			await leads("./shipfr", repository),
+			await leads("./bin/shipfr", null),
+			await leadsToShipfr("./gone", root, { path: "", entry: undefined }),
+		];
+		expect({ yes, no }).toStrictEqual({ yes: yes.map(() => true), no: no.map(() => false) });
+	});
+
+	it("is the person's shipfr and node, with no relative folder and none of the project's", async () => {
+		const { root, bin } = folder({ shipfr: SH_SHIM, node: "#!/bin/sh\n" });
+		symlinkSync(bin, join(root, "link"), "junction");
+		const only = (name: string, file: string): string => {
+			mkdirSync(join(root, name), { recursive: true });
+			writeFileSync(join(root, name, file), "#!/bin/sh\n");
+			chmodSync(join(root, name, file), 0o755);
+			return join(root, name);
+		};
+		const otherNode = only("other-node", "node");
+		const otherShipfr = only("other-shipfr", "shipfr");
+		const tools = only("project/tools", "git");
+		const ours = { path: bin, entry: undefined, platform: "linux" } as const;
+		const alike = (folders: string[], programs: ("node" | "shipfr")[] = ["shipfr", "node"]) =>
+			ownPathLeadsAlike(folders.join(delimiter), join(root, "project"), programs, ours);
+		const yes = [
+			await alike([bin]),
+			await alike([join(root, "link")]),
+			await alike([root, bin]),
+			await alike([bin, otherNode, otherShipfr]),
+			await alike([otherShipfr, bin], ["node"]),
+		];
+		const no = [
+			await alike([otherNode, bin]),
+			await alike([otherShipfr, bin]),
+			await alike([otherNode, bin], ["node"]),
+			await alike([root]),
+			await alike([tools, bin]),
+			await alike([bin, tools]),
+			await alike([bin, "bin"]),
+			await alike([bin, ""]),
+		];
+		expect({ yes, no }).toStrictEqual({ yes: yes.map(() => true), no: no.map(() => false) });
+	});
+
+	it("adds an extension on Windows as cmd does, and compares names as the file system does", async () => {
+		const { root, bin } = folder({ shipfr: SH_SHIM, "shipfr.cmd": NPM_CMD, "shipfr.ps1": "" });
+		const leads = (command: string) =>
+			leadsToShipfr(command, root, { path: bin, entry: undefined, platform: "win32" });
+		expect(await leads(join(bin, "shipfr"))).toBe(true);
+		expect(await leads(join(bin, "shipfr.cmd"))).toBe(true);
+		expect(await leads(join(bin, "shipfr.ps1"))).toBe(false);
+		// Another case is the same file only where the file system says so (Windows, macOS).
+		const upper = join(bin, "SHIPFR.CMD");
+		expect(await leads(upper)).toBe(existsSync(upper));
 	});
 });

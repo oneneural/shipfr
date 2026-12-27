@@ -931,3 +931,26 @@ The pack has two kinds of text: ShipFR's own lines, and texts from files, each i
 | **Escape in the renderer** | An odd value reads as an escape | **Chosen**: every value there is covered, and the file and the JSON are unchanged |
 | Refuse such a value when the file is read | Changes the file format, and an existing file could stop being valid | Rejected |
 | Replace a line break with a space | Reads better, but hides what the file holds | Rejected |
+
+## 2026-12-27: An entry is ShipFR's when it leads to ShipFR (SHIP-678, SHIP-681)
+
+A `.mcp.json` comes with the repository, so its text is another person's. This changes which entry the doctors take for ShipFR's, and what they show of it.
+
+- **ShipFR's program** is the first `shipfr` on the `PATH`, or the one that runs the doctor. A command that is a path has to lead to the same file, links followed; its last word proves nothing. `shipfr` alone is the `PATH`'s. Relative paths are read from the folder the client starts in.
+- **A `PATH` in the entry's `env`** has to lead to the same `shipfr` and `node` as the person's, since ShipFR's file is run by the first `node`. It may add no relative folder and none of the project's: ShipFR and a shim start other programs by name too.
+- **Variables that load code** warn too, named without their value: the entry starts ShipFR, and the variable can make it run other code.
+  - `NODE_OPTIONS`, unless each option is `--max-old-space-size`, `--max-semi-space-size`, `--enable-source-maps`, `--no-warnings` or `--disable-warning`.
+  - `NODE_PATH`, `NODE_COMPILE_CACHE`, `OPENSSL_CONF`, `OPENSSL_MODULES`, `OPENSSL_ENGINES`, `LD_PRELOAD`, `LD_AUDIT`, `LD_LIBRARY_PATH`, `DYLD_INSERT_LIBRARIES` and every `DYLD_..._PATH`, and, for a shim that is a shell script, `BASH_ENV`, `ENV`, `SHELLOPTS` and `BASH_FUNC_...`.
+  - `HOME`, `USERPROFILE`, `LOCALAPPDATA` and `XDG_CACHE_HOME` when they put ShipFR's compile cache in the project's folder, and on Windows a `SystemRoot` or `windir` that isn't this system's.
+  - An empty value, or the one the shell has anyway, changes nothing. The rest of Node's variables hold data, a setting or a place to write.
+- **Nothing is run to find out.** A script that only names ShipFR's file isn't taken for it, as the `shipfr` check takes a version manager's shim on the `PATH`: that one the person put there.
+- **Any other program** under ShipFR's name, or that runs as `shipfr ... mcp start`, warns `mcp.client_entry_differs` with its command as the file has it, and `mcp doctor` doesn't end with "Ready". It is told before a right entry elsewhere, unless an earlier entry of its name keeps the client from starting it. A developer's own build is one of these, so the warning says that such an entry can stay.
+- **`mcp setup`** warns the same when ShipFR's own command and args stand beside such a `PATH` or variable, since `--replace` keeps the entry's `env`.
+- **Shown as the file has it:** Claude Code's `${VAR}` is expanded to look a profile or a program up, and never in an answer: not in a message, a hint, `details` or an error. The path an entry was compared by isn't shown either. A `SHIPFR_AGENT` that the entry inherits from the shell is still named: it is ShipFR's own variable, and no file chooses it.
+
+| Option | Trade-off | Outcome |
+| --- | --- | --- |
+| **Compare the file it leads to** | A ShipFR that is neither on the `PATH` nor running the doctor warns, though it may be the person's own | **Chosen** |
+| List the options of `NODE_OPTIONS` that load code | A new option of Node's that loads code would pass | Rejected: the list is of the harmless ones |
+| Take any path outside the project | Keeps those quiet, but a path in another checkout, or a link, passes | Rejected |
+| Run the program and ask its version | Runs what the doctor should warn about | Rejected |

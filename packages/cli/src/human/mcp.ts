@@ -143,5 +143,16 @@ export function mcpDoctor(doctor: McpDoctor, ctx: HumanContext): string {
 	const readOnly = doctor.checks.some((c) => c.name === "access" && c.status === "ok")
 		? ", read-only"
 		: "";
-	return `${mcpChecks(doctor.checks, ctx)}${ctx.style.ok("Ready:")} a client started here gets ShipFR's ${doctor.tools.count} tools${project} over MCP ${doctor.protocol_version ?? ""}${readOnly}.\n`;
+	const checks = mcpChecks(doctor.checks, ctx);
+	// The client's entry starts another program than the one that answered here, or other code in it (SHIP-678).
+	const client = doctor.checks.find((c) => c.name === "client")?.details ?? {};
+	if (client.other_program === true || client.code_variables !== undefined) {
+		const label = CLIENT_LABEL[client.client as McpClientName];
+		const but =
+			client.other_program === true
+				? `${label} would start another program in its place`
+				: `${label}'s entry can make it run other code`;
+		return `${checks}${ctx.style.warning("Not ready:")} ShipFR's MCP server works here, but ${but}.\n`;
+	}
+	return `${checks}${ctx.style.ok("Ready:")} a client started here gets ShipFR's ${doctor.tools.count} tools${project} over MCP ${doctor.protocol_version ?? ""}${readOnly}.\n`;
 }

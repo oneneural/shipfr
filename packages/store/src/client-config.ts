@@ -147,11 +147,14 @@ const OWN_WORDS: ReadonlySet<string> = new Set([
 /**
  * An entry a file holds, as an answer may show it (SHIP-499): another tool's can carry a key in its `args`, or in a
  * whole command line put as its `command`. So `args` shows ShipFR's own words and the name after `--agent` or
- * `--actor`, `command` a single word or ShipFR's or cmd's path, and `...` stands for anything else.
+ * `--actor`, `command` a single word or a path that ends as ShipFR's or cmd's, and `...` stands for anything else. It
+ * is the file's text: a variable stays `${NAME}`, never its value (SHIP-681).
  */
 export function shownEntry(entry: McpEntry): McpEntry {
 	const ours = (word: string): boolean =>
-		/^(?:(?:[A-Za-z]:)?[\\/][^=]*[\\/])?(?:shipfr(?:\.cmd)?|cmd(?:\.exe)?)$/i.test(word);
+		/^(?:(?:(?:[A-Za-z]:)?|\.{1,2})[\\/](?:[^=]*[\\/])?)?(?:shipfr(?:\.cmd)?|cmd(?:\.exe)?)$/i.test(
+			word,
+		);
 	return {
 		command: ours(entry.command) || /^[^\s=]*$/.test(entry.command) ? entry.command : HIDDEN,
 		args: entry.args.map((arg, i) => {

@@ -100,7 +100,7 @@ describe.each(CLIENTS)("mcp setup %s", (client, layouts) => {
 		for (const platform of ["linux", "win32"] as const) {
 			const folders = { reads: [atlas], written: atlas, checkout: "registered" } as const;
 			const read = await readMcpClient(
-				{ home: m.home, env: {}, platform },
+				{ home: m.home, env: {}, platform, cwd: atlas },
 				client,
 				client === "codex" ? null : folders,
 			);

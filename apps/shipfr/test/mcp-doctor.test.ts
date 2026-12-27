@@ -401,11 +401,12 @@ describe("mcp doctor --client", () => {
 	});
 
 	it("finds Codex's entry in CODEX_HOME, and one that runs another command", async () => {
-		const { m, deps } = withShim("ok");
+		const { m, bin, deps } = withShim("ok");
 		const codexHome = m.folder("codex");
 		const base = deps();
 		const env = { ...base.env, CODEX_HOME: codexHome };
-		writeFileSync(join(codexHome, "config.toml"), codexToml("sf", starts("/opt/other/shipfr")));
+		const installed = join(bin, WINDOWS ? "shipfr.cmd" : "shipfr");
+		writeFileSync(join(codexHome, "config.toml"), codexToml("sf", starts(installed)));
 		expect(await mcpDoctor({ ...base, env }, { client: "codex" })).toMatchObject({
 			ok: true,
 			warnings: [],
@@ -418,7 +419,7 @@ describe("mcp doctor --client", () => {
 		const differs = await mcpDoctor({ ...base, env }, { client: "codex" });
 		expect(differs).toMatchObject({ ok: true, warnings: [{ code: "mcp.client_entry_differs" }] });
 		expect(differs.ok && differs.value.checks.at(-1)?.hint).toBe(
-			"Run `shipfr mcp setup codex --write --replace --name shipfr` to point it at shipfr.",
+			"Don't let codex start it unless it is a ShipFR of your own, such as a checkout's build. Run `shipfr mcp setup codex --write --replace --name shipfr` to point it at shipfr.",
 		);
 		writeFileSync(
 			join(codexHome, "config.toml"),
