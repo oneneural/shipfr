@@ -43,7 +43,7 @@ body:
     attributes:
       label: ShipFR version
       description: The output of `shipfr --version`.
-      placeholder: 0.13.0-beta.9
+      placeholder: 0.13.0-beta.10
   - type: input
     id: os
     attributes:

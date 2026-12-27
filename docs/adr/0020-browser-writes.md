@@ -380,5 +380,5 @@ The same day the browser's document save changed in one way: a save over a file 
 - **One comment is written once.** The page sends one at a time. A send whose answer was lost goes again under the same idempotency key, and so does the same text sent later while it is still in the field. Every other send has a new key: "+1" said twice is two comments. So the page's client, which gives any other write made again its first key, leaves this one to its form.
 - **No revision,** since nothing is replaced. The page names the issue by its UID, so a comment lands on an issue renamed meanwhile, and one on a deleted issue is refused with the text kept.
 - **What the page shows as sent is what the service answered,** never the text it holds.
-- **API 1.5,** not released yet: `author` of `addComment` became optional, since a page leaves it out. Core still refuses any other call without one.
+- **API 1.5:** `author` of `addComment` became optional, since a page leaves it out. Core still refuses any other call without one.
 - **Not on the list:** changing or removing a comment. No client can.

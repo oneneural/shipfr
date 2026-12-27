@@ -4,6 +4,29 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## Unreleased
 
+## 0.13.0-beta.10 (2026-12-27)
+
+**Update soon** if you pull or clone projects that other people write to. A file or a symbolic link that came with a `git pull` could hold up ShipFR in all your projects, show an agent files from outside the project, or tell your agent to stop.
+
+**At this upgrade, restart the service.** Most of the fixes work in the service, and an older one goes on without them until it is replaced:
+
+1. Run `npm install -g @oneneural/shipfr`.
+2. Run `shipfr service stop`, then `shipfr service start`. If a program such as systemd runs your service, restart it there instead.
+3. If you had asked an agent to stop, or to try again, and it hadn't answered yet, ask again. ShipFR can't tell who wrote a request from before the upgrade, so it shows as unverified, no agent acts on it, and the agent tells you so.
+
+If you have 0.13.0-beta.5 or later, the rest goes on:
+
+- An agent session that is open keeps its claim through the stop and the start. You don't restart your agents.
+- An open page of the web app keeps what you typed and can save it once the newer service runs at the same address. After a stop and a start the address is another one, unless you set a port: the page then shows the command that starts ShipFR at its own address. Reload the page once it says that ShipFR was updated: until then it may not open the document editor or draw a diagram.
+- The first write by this version upgrades the activity log. If you go back to an older ShipFR, it works as before but shows and records no activity.
+
+If you have 0.13.0-beta.4 or earlier, stop the service and restart your agents once, as [the upgrade steps](https://shipfr.dev/docs/install/#upgrade-or-remove-it) say. A restarted agent can claim its issue again when the old claim's lease ends, or at once after you run `shipfr issue revoke <issue>`.
+
+**Editing a description, comments, tables and the list of names were tried in Chrome on Linux only.** Nobody has tried them yet on a Mac, in Safari, in Firefox or with a screen reader. If something is wrong there, or anywhere else, tell us with `shipfr feedback`, which opens the report form in your browser.
+
+- Edit an issue's description in the web app, on its page and in the pane beside the list: press E, choose Edit, or click in the text. It has the editor documents have, and changes no other line of the file. If an agent changed the description meanwhile, you see both texts and keep one; a note, a status or a ticked box it wrote is no conflict.
+- Comment on an issue in the web app, on its page and in the pane beside the list: press M, or write in the field under the comments, and send with ⌘Enter (Ctrl+Enter). It has the editor documents have. What you type stays while you look at other issues or ShipFR is stopped, and a comment is never added twice.
+- Name an issue or a document while you write, in a document or a description: type `@` and part of a title, `[[`, or the start of an ID such as `ATL-4`, and choose from the list with the arrow keys and Enter. ShipFR writes the plain `ATL-42`, `decision-42` or `[[guide]]`, and always a link that leads to the document you chose. An ID you type out in full, an e-mail address and code stay as you type them.
 - Edit a table where it stands: click in a cell and type. Tab, Enter and the arrow keys move between cells, a button beside each row (or ⌥F10, Alt+F10) adds and deletes rows and columns, and bold, code and links work in a cell. Only the cell you change is changed in the file: ShipFR never lines a table up again.
 - A selection that ends in a table can't break it: what you delete or paste over leaves whole rows, or takes the table away, and one undo brings everything back.
 - J, K and Enter work in every list of the web app: the inbox, agents, activity, milestones, epics, cycles, releases, docs and the overview too. When a change elsewhere takes the selected row away, the next one is selected. In the inbox, Enter opens the issue and never answers for you.
@@ -11,23 +34,19 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - The sidebar shows where you are: the current page is scrolled into view, a project's pages come before its saved views, and collapsed it keeps the project's pages as icons with tooltips.
 - On a phone, the issue list's toolbar is one line: Filter, New issue, and everything else in a "..." menu.
 - Skip to content is the first link of every page in the web app.
-- Edit an issue's description in the web app, on its page and in the pane beside the list: press E, choose Edit, or click in the text. It has the editor documents have, and changes no other line of the file. If an agent changed the description meanwhile, you see both texts and keep one; a note, a status or a ticked box it wrote is no conflict.
-- Name an issue or a document while you write, in a document or a description: type `@` and part of a title, `[[`, or the start of an ID such as `ATL-4`, and choose from the list with the arrow keys and Enter. ShipFR writes the plain `ATL-42`, `decision-42` or `[[guide]]`, and always a link that leads to the document you chose. An ID you type out in full, an e-mail address and code stay as you type them.
-- Comment on an issue in the web app, on its page and in the pane beside the list: press M, or write in the field under the comments, and send with ⌘Enter (Ctrl+Enter). It has the editor documents have. What you type stays while you look at other issues or ShipFR is stopped, and a comment is never added twice.
 - The status bar says "Unsaved text" instead of "All saved" while the page holds something you typed and haven't saved.
-- `shipfr activity` and the web app's Activity say when an issue was edited or commented on in the browser ("via web"). The first write by this version upgrades the activity log: an older ShipFR started afterwards works as before but shows no activity.
-- A document saved again while its first save was still under way keeps the later text too: the second save is no longer dropped.
-- A document with Windows line endings that you empty, save and undo in the web app keeps its line endings.
-- Saving a document in the web app no longer shows a conflict when its text on disk is still the one you opened.
+- `shipfr activity` and the web app's Activity say when an issue was edited or commented on in the browser ("via web").
+- When one file keeps the service busy, its log and a command that gets no answer from it name the file and its project.
 - An agent or a runner is told to stop, start or go on only by a cancel, a retry or an answer given on this machine. One that comes with a `git pull` shows as unverified, names nobody as its author, and can't take back or close your own cancel. If you asked for it on another machine, ask again here.
-- At the upgrade, a cancel or retry that still waits for its agent turns unverified, and the agent tells you: ask again. This works once the newer service runs, so run `shipfr service stop`, then `shipfr service start`, after you install it.
 - **Changed:** ShipFR no longer reads through a `.shipfr` folder, or a folder in it, that is a symbolic link out of the project: before, it only refused to write there. The message names the link and where it leads. Put the real folder in the link's place, or work in the folder it leads to.
+- Renaming a document reads each text it would change again before it writes: if the links would not be the meant ones, as with a new name that holds `#` or `]`, the rename names the file and the line and writes nothing.
 - Fixed: a symbolic link that leads out of a project is told by its own text, for documents and images too, so ShipFR never looks at what it leads to. Links to a folder inside the project, a `~/ShipFR` that is a link and Git worktrees work as before.
 - Fixed: a file with very many keys, mounts or empty lines, or with a very long line, no longer holds up your other projects, and a long document no longer slows every list of documents. Such a file is read in time in proportion to its size.
 - Fixed: a document with very many brackets, or with lists or quotes nested very deep, no longer holds up your other projects, and the links of a long changelog are read in a small part of the time.
-- Renaming a document reads each text it would change again before it writes: if the links would not be the meant ones, as with a new name that holds `#` or `]`, the rename names the file and the line and writes nothing.
-- When one file keeps the service busy, its log and a command that gets no answer from it name the file and its project.
 - Fixed: on a slow machine, Windows most of all, ShipFR no longer says it belongs to another user when it only couldn't check in time who is calling. It says that, and that nothing was read or changed; the command line and your agents try once more by themselves, and the web app offers Try again. Another user is refused as before.
+- A document saved again while its first save was still under way keeps the later text too: the second save is no longer dropped.
+- A document with Windows line endings that you empty, save and undo in the web app keeps its line endings.
+- Saving a document in the web app no longer shows a conflict when its text on disk is still the one you opened.
 
 ## 0.13.0-beta.9 (2026-12-27)
 
