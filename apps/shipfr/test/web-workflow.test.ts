@@ -189,7 +189,9 @@ describe.skipIf(browser === null)("workflows, blocks and criteria in the web (SH
 		expect(await js<boolean>(page, `${criterion("AC-1")}.querySelector("input").checked`)).toBe(
 			true,
 		);
-		expect(await js<string>(page, `${criterion("AC-1")}.textContent`)).toBe("AC-1Code arrives");
+		expect(await js<string>(page, `${criterion("AC-1")}.textContent`)).toBe(
+			"AC-1Code arrivesNo evidence",
+		);
 		const railText = await js<string>(page, rail);
 		expect(railText).toContain("BlockedExternalWaiting for the mail vendor");
 		expect(railText).toContain("Next actionVendor enables the account");
@@ -200,24 +202,18 @@ describe.skipIf(browser === null)("workflows, blocks and criteria in the web (SH
 		expect(
 			await js<string>(
 				page,
-				`${page$}.querySelector('[data-progress="acceptance_criteria"]').title`,
-			),
-		).toBe("");
-		expect(
-			await js<string>(
-				page,
-				`${page$}.querySelector('[data-progress="acceptance_criteria"] [title]').title`,
+				`${page$}.querySelector('[data-criteria="acceptance_criteria"] h2 ~ [title]').title`,
 			),
 		).toBe("1 of 4 checked");
 		expect(
 			await js<string>(
 				page,
-				`${page$}.querySelector('[data-progress="definition_of_done"] [title]').title`,
+				`${page$}.querySelector('[data-criteria="definition_of_done"] h2 ~ [title]').title`,
 			),
 		).toBe("0 of 1 checked");
 		expect(
 			await js<string>(page, plain(`${page$}.querySelector('[data-issue-links="blocked-by"]')`)),
-		).toBe("ATL-31In Progress");
+		).toBe("ATL-31");
 
 		// The CLI checks AC-2 and MCP removes DOD-1: the page shows each within 2 s.
 		expect(shipfr(["issue", "ac", "check", "ATL-42", "AC-2"], atlas, m).code).toBe(0);
@@ -232,14 +228,14 @@ describe.skipIf(browser === null)("workflows, blocks and criteria in the web (SH
 		expect(result.isError).toBeUndefined();
 		await showsLive(page, `${criterion("DOD-1")}?.dataset.removed === "true"`);
 		expect(await js<string>(page, `${criterion("DOD-1")}.textContent`)).toContain("Removed");
-		// Nothing left to check in the Definition of Done, so the rail drops it.
-		await showsLive(page, `!${rail}.includes("Definition of Done")`);
+		// Nothing left to check in the Definition of Done, so nothing counts it.
+		await showsLive(page, `!${rail}.includes("Definition of Done0/")`);
 
 		// ATL-31 blocks ATL-42.
 		await page.click('[data-issue-links="blocked-by"] a');
 		await shows(
 			page,
-			`${plain(`${page$}?.querySelector('[data-issue-links="blocks"]')`)} === "ATL-42Ready"`,
+			`${plain(`${page$}?.querySelector('[data-issue-links="blocks"]')`)} === "ATL-42"`,
 		);
 	});
 });

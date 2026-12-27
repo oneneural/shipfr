@@ -4,6 +4,7 @@ import type { Envelope, IssueDetail, IssueShow, WebOpen } from "@shipfr/contract
 import type { Browser, ConsoleMessage, Page, Route } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { machine } from "./harness.ts";
+import { backToList } from "./issue-harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows } from "./web-harness.ts";
 
@@ -192,7 +193,7 @@ describe.skipIf(browser === null)("the status bar (SHIP-289.7)", () => {
 		expect(show("ATL-43").priority).toBe("urgent");
 
 		// Closed, the issue's conflict still waits in the bar, and leads back to it with both values.
-		await page.click('button:has-text("Back to issues")');
+		await backToList(page);
 		await shows(page, `${inPage("[data-conflict]")} === null`);
 		expect(await js<string>(page, `${conflicts}.textContent`)).toBe("Conflict · ATL-43");
 		await page.click("footer [data-conflicts]");
@@ -222,7 +223,7 @@ describe.skipIf(browser === null)("the status bar (SHIP-289.7)", () => {
 		expect(show("ATL-43").body).toContain("- [ ] AC-2");
 
 		// Opened from the bar on the list, it leads to the issue and goes: there is nothing left to settle.
-		await page.click('button:has-text("Back to issues")');
+		await backToList(page);
 		await page.click("footer [data-conflicts]");
 		await page.click("[data-conflict-list] [data-conflict-open]");
 		await page.waitForSelector('[data-issue-page] [data-criterion="AC-2"]');

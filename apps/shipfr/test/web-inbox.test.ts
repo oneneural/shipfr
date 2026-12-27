@@ -7,6 +7,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { PROCESS_TIMEOUT } from "../../../test/timeouts.ts";
 import { machine } from "./harness.ts";
+import { openRecord } from "./issue-harness.ts";
 import { revisionNow, shipfr, startService } from "./service-harness.ts";
 import { browser, forgetPlaces, js, PANE_COOKIE, shows, showsLive } from "./web-harness.ts";
 
@@ -294,7 +295,7 @@ describe.skipIf(browser === null)("the inbox (SHIP-333.3)", () => {
 		2 * PROCESS_TIMEOUT,
 	);
 
-	it("answers from the issue page's Requests panel, opens from the palette, and is accessible at 820 px", async () => {
+	it("answers from the issue page, opens from the palette, and is accessible at 820 px", async () => {
 		const { m, atlas, address, page } = await setup("light", 820);
 
 		// The palette's command.
@@ -332,8 +333,11 @@ describe.skipIf(browser === null)("the inbox (SHIP-333.3)", () => {
 		await page.click("[data-issue-requests] [data-request-send]");
 		await shows(
 			page,
-			`${request$("ATL-42-q1")}?.dataset.requestState === "answered" && !document.querySelector("[data-issue-requests-pending]")`,
+			`${request$("ATL-42-q1")} === null && !document.querySelector("[data-issue-requests-pending]")`,
 		);
+		// Answered, it is one of the issue's records.
+		await openRecord(page, "questions");
+		await shows(page, `${request$("ATL-42-q1")}?.dataset.requestState === "answered"`);
 		expect(shown(m, atlas, "ATL-42-q1").request.resolution).toMatchObject({
 			option: "1m",
 			via: "web",
@@ -409,7 +413,7 @@ describe.skipIf(browser === null)("the inbox (SHIP-333.3)", () => {
 
 		// Read again, the same answer goes through.
 		await page.click(`${q2} [data-request-send]`);
-		await shows(page, `document.querySelector('${q2}')?.dataset.requestState === "answered"`);
+		await shows(page, `document.querySelector('${q2}') === null`);
 		expect(shown(m, atlas, asked.request.id).request.resolution).toMatchObject({
 			body: "A week, as now.",
 			via: "web",

@@ -28,6 +28,7 @@ import {
 	MenuTrigger,
 } from "../components/ui/menu.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
+import { walkState } from "../issue-walk.ts";
 import { moveSelection } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useDelayed } from "../lib/hooks.ts";
@@ -42,6 +43,7 @@ import {
 	type SearchHit,
 	type SearchParams,
 	snippetParts,
+	walkOfHits,
 } from "../search.ts";
 import { findProject, isHiddenPath, projectName, projectRef } from "../state.ts";
 
@@ -163,7 +165,11 @@ function Search({
 	});
 
 	const open = (hit: SearchHit): void => {
-		void router.navigate({ href: hitHref(hit) });
+		// An issue's page goes on through the issues found (SHIP-433.2).
+		void router.navigate({
+			href: hitHref(hit),
+			...(hit.kind === "issue" ? { state: walkState(walkOfHits(flat)) } : {}),
+		});
 	};
 
 	// Enter before the results for the text just typed: search now, and open the first result when it arrives.

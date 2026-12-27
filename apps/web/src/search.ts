@@ -10,6 +10,7 @@ import {
 } from "@shipfr/contracts";
 import { commentAnchor } from "./comments.ts";
 import { docHref } from "./docs.ts";
+import { walkText } from "./issue-walk.ts";
 import { fileName } from "./issues.ts";
 import { isHiddenPath, projectRef } from "./state.ts";
 
@@ -206,6 +207,17 @@ export function hitHref(hit: SearchHit): string {
 			: `${project}/issues/${encodeURIComponent(ref)}#${commentAnchor(hit.id)}`;
 	}
 	return docHref(projectRef(hit.project), hit.path);
+}
+
+/** The issues found, in the order shown, as their pages walk them (`issue-walk.ts`). */
+export function walkOfHits(hits: readonly SearchHit[]): string | undefined {
+	return walkText(
+		hits.flatMap((hit) =>
+			hit.kind === "issue"
+				? [{ project: projectRef(hit.project), issue: hit.id ?? hit.uid ?? "" }]
+				: [],
+		),
+	);
 }
 
 /** A piece of a snippet, marked when it is a matched word. */

@@ -343,6 +343,13 @@ function ControlDialog({
 		if (kind !== null) setShown(kind);
 	}, [kind]);
 	const which = kind ?? shown;
+	// The attempt it was opened for, whatever attempt the page shows since (SHIP-566): the one named is the one asked.
+	const [attempt, setAttempt] = useState(show.execution);
+	const [wasOpen, setWasOpen] = useState(false);
+	if ((kind !== null) !== wasOpen) {
+		setWasOpen(kind !== null);
+		if (kind !== null) setAttempt(show.execution);
+	}
 	const unsaved = useAnyUnsaved();
 	return (
 		<Dialog.Root
@@ -364,7 +371,7 @@ function ControlDialog({
 				>
 					<div className="flex h-12 shrink-0 items-center gap-3 border-b px-5">
 						<Dialog.Title className="flex-1 font-medium text-sm">
-							{which === "cancel" ? "Cancel" : "Retry"} {show.execution.id}
+							{which === "cancel" ? "Cancel" : "Retry"} {attempt.id}
 						</Dialog.Title>
 						<Dialog.Close
 							aria-label="Close (Escape)"
@@ -375,7 +382,13 @@ function ControlDialog({
 					</div>
 					<div className="px-5 py-4">
 						{kind === null ? null : (
-							<ControlForm projectUid={projectUid} show={show} kind={kind} onDone={onClose} />
+							<ControlForm
+								projectUid={projectUid}
+								execution={attempt}
+								now={show.execution.id}
+								kind={kind}
+								onDone={onClose}
+							/>
 						)}
 					</div>
 				</Dialog.Popup>
@@ -389,12 +402,16 @@ const FIELD =
 
 function ControlForm({
 	projectUid,
-	show,
+	execution,
+	now,
 	kind,
 	onDone,
 }: {
 	projectUid: string;
-	show: ExecutionShow;
+	/** The attempt the form was opened for. */
+	execution: ExecutionShow["execution"];
+	/** The attempt the page shows now: another one means nothing is asked of the first any more. */
+	now: string;
 	kind: ControlKind;
 	onDone: () => void;
 }): ReactElement {
@@ -403,14 +420,14 @@ function ControlForm({
 	const [reason, setReason] = useState("");
 	const [problem, setProblem] = useState<string | null>(null);
 	const [sending, setSending] = useState(false);
-	const { execution } = show;
+	const moved = now !== execution.id && !sending;
 	const runner = execution.runner?.name ?? "its runner";
 	const issue = execution.issue.id ?? "the issue";
 	useUnsaved(typedIn(`Reason to ${kind} ${execution.id}`, reason));
 
 	const submit = async (event: FormEvent): Promise<void> => {
 		event.preventDefault();
-		if (sending) return;
+		if (sending || moved) return;
 		setSending(true);
 		setProblem(null);
 		const why = reason.trim();
@@ -476,7 +493,12 @@ function ControlForm({
 				</p>
 			</div>
 			<div id={`${id}-problem`}>
-				{problem === null ? null : (
+				{moved ? (
+					<p role="alert" data-control-form-problem="moved" className="text-destructive text-sm">
+						{now} started since you opened this, so nothing was asked of {execution.id}. Close this
+						and look at {now} first.
+					</p>
+				) : problem === null ? null : (
 					<p role="alert" data-control-form-problem="" className="text-destructive text-sm">
 						{problem}
 					</p>
@@ -486,7 +508,7 @@ function ControlForm({
 				<Button variant="ghost" onClick={onDone}>
 					Close
 				</Button>
-				<Button type="submit" disabled={sending} data-control-submit="">
+				<Button type="submit" disabled={sending || moved} data-control-submit="">
 					{sending ? "Asking…" : kind === "cancel" ? "Ask to cancel" : "Ask to retry"}
 				</Button>
 			</div>

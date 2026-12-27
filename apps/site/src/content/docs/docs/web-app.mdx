@@ -37,7 +37,12 @@ The web app works the same on macOS, Linux and, from version `0.13.0-beta.2`, Wi
   - If someone else moved the issue since, it stays where they put it and the page says who or what moved it.
   - Undoing a move out of Done leaves the reopen on record, and evidence from before it stale.
   - The page remembers its last 50 moves in one project, until you reload it.
-- **An issue** opens as a full page or in a pane beside the list: its body rendered as Markdown (safely: no HTML, remote images or unsafe links; local images show, see [Images in docs and issues](/docs/docs-and-decisions/#images-in-docs-and-issues)), criteria you can tick, sub-issues, milestone, links, claims and comments.
+- **An issue** opens as a full page or in a pane beside the list. A question your agent asks is first, under the title, then the description, the criteria you can tick with the evidence for each, the sub-issues and the agent's work. The text is Markdown, drawn safely: no HTML, remote images or unsafe links; local images show, see [Images in docs and issues](/docs/docs-and-decisions/#images-in-docs-and-issues).
+  - **Plan, notes, questions, Git links and evidence** are one line each and open in place. The line says what needs you, such as a plan to review or a check that failed.
+  - **`J` and `K`,** or the two arrows at the top, go to the next and previous issue of the list you came from: with its filter and order, or your search, Home or an epic.
+  - **`1`, `2`, `3`…** choose an answer to the question on screen. Nothing goes out until you press Send, which names your choice.
+  - **Add property** holds what the issue doesn't have yet, such as an epic or a related issue.
+  - **The browser's find** reaches a folded line once you have opened it.
 - **Edit in place:** title, status, priority, assignee, delegate, epic, cycle, release and labels. A field someone else changed since you opened it shows both values; nothing is overwritten silently ([ADR 0020](https://github.com/oneneural/shipfr/blob/main/docs/adr/0020-browser-writes.md)).
 - **Backlog, Blocked, Milestones, Epics, Cycles and Releases (each once a project has one), Changelog, Docs, Overview and Projects** views, and search across issues, documents and comments (`/`). The Projects view creates a project or adds a folder you have, and archives or unarchives one from its row's actions menu; a project's Overview and Docs mount and unmount doc folders.
 - **Agents:** each agent holding a claim, what it works on, when it was last heard from (`12 s ago`), whether it waits for you and its question, its phase and latest progress report; then recent handoffs and submits, each with its full record. An issue shows its agent's work the same way. Every project's agents, or one project's (G then A).

@@ -231,7 +231,7 @@ describe.skipIf(browser === null)("the issue list and detail in a browser (SHIP-
 		await showsLive(page, `${groupOf("ATL-31")}?.startsWith("Review")`);
 		await showsLive(
 			page,
-			`[...document.querySelectorAll("aside dd")][0]?.textContent.includes("Review")`,
+			`document.querySelector('aside [data-edit="status"]')?.textContent.includes("Review")`,
 		);
 
 		// CLI create: a new row.

@@ -4,6 +4,7 @@ import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { PROCESS_TIMEOUT } from "../../../test/timeouts.ts";
 import { machine } from "./harness.ts";
+import { openProperty } from "./issue-harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows } from "./web-harness.ts";
 
@@ -205,14 +206,7 @@ describe.skipIf(browser === null)("cycles in the browser (ADR 0031)", () => {
 
 			// An issue's Cycle property puts it in cycle-3.
 			await page.goto(`${address}/projects/ATL/issues/ATL-43`);
-			await page.waitForSelector('[data-issue-page] [data-edit="cycle"]');
-			expect(
-				await js(
-					page,
-					`document.querySelector('[data-issue-page] [data-edit="cycle"]').dataset.value`,
-				),
-			).toBe("");
-			await page.click('[data-issue-page] [data-edit="cycle"]');
+			await openProperty(page, "cycle");
 			await page.click('[data-cycle-option="cycle-3"]');
 			await shows(
 				page,

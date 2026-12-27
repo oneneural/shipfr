@@ -1,7 +1,8 @@
 import type { IssueListItem, Priority, ProjectListItem, ReadyIssue } from "@shipfr/contracts";
 import { Link, useRouter } from "@tanstack/react-router";
 import { AlertTriangle } from "lucide-react";
-import { type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
+import { type ReactElement, type ReactNode, useEffect, useMemo, useRef, useState } from "react";
+import { walkState, walkText } from "../issue-walk.ts";
 import { relativeTime } from "../issues.ts";
 import { keepFocus, useShortcuts } from "../shortcuts.ts";
 import { isHiddenPath, projectRef } from "../state.ts";
@@ -41,9 +42,22 @@ export function useRowSelection(
 		readonly selected: boolean;
 		readonly rowRef: (element: HTMLAnchorElement | null) => void;
 		readonly onFocus: () => void;
+		/** The page's issues in order (`issue-walk.ts`): an issue's page goes on through them. */
+		readonly walk: string | undefined;
 	};
 } {
 	const router = useRouter();
+	const walk = useMemo(
+		() =>
+			walkText(
+				targets.flatMap((target) =>
+					target.kind === "issue"
+						? [{ project: projectRef(target.project), issue: target.ref }]
+						: [],
+				),
+			),
+		[targets],
+	);
 	const [selected, setSelectedState] = useState<string | null>(() => remembered.get(page) ?? null);
 	// The selection as the last key left it: keys pressed faster than React renders each move from the one before.
 	const at = useRef(selected);
@@ -89,7 +103,7 @@ export function useRowSelection(
 			const i = index();
 			const target = i === -1 ? undefined : latest.current.targets[i];
 			if (target === undefined) return false;
-			void router.navigate(targetLink(target)).then(keepFocus);
+			void router.navigate({ ...targetLink(target), state: walkState(walk) }).then(keepFocus);
 			return true;
 		},
 	});
@@ -104,6 +118,7 @@ export function useRowSelection(
 				else rows.current.set(key, element);
 			},
 			onFocus: () => setSelected(key),
+			walk,
 		}),
 	};
 }
@@ -124,6 +139,7 @@ export function WorkRow({
 	tabbable,
 	rowRef,
 	onFocus,
+	walk,
 	icon,
 	id,
 	title,
@@ -141,6 +157,7 @@ export function WorkRow({
 	tabbable: boolean;
 	rowRef: (element: HTMLAnchorElement | null) => void;
 	onFocus: () => void;
+	walk: string | undefined;
 	icon: ReactNode;
 	id: string | null;
 	title: string;
@@ -162,6 +179,7 @@ export function WorkRow({
 				link={
 					<Link
 						{...targetLink(target)}
+						state={walkState(walk)}
 						ref={rowRef}
 						tabIndex={tabbable ? 0 : -1}
 						data-selected={selected ? "" : undefined}

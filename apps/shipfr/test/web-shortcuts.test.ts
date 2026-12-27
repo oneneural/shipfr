@@ -35,7 +35,14 @@ const MAP: Readonly<Record<string, readonly string[]>> = {
 		"go.activity",
 		"settings.open",
 	],
-	issue: ["create.issue", "issue.status", "issue.priority", "issue.assignee", "issue.open-default"],
+	issue: [
+		"create.issue",
+		"issue.status",
+		"issue.priority",
+		"issue.assignee",
+		"issue.open-default",
+		"question.choose",
+	],
 	list: [
 		"list.down",
 		"list.up",

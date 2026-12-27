@@ -31,6 +31,7 @@ import { ViewHeader } from "./components/view-header.tsx";
 import { docPageScrolls } from "./docs.ts";
 import { inboxParams } from "./inbox.ts";
 import { type FromList, keepsListMounted, useIssueView } from "./issue-view.ts";
+import type { Walked } from "./issue-walk.ts";
 import { lazyScreen, preloadAll, preloadScreens } from "./lazy.ts";
 import { useLive } from "./live.ts";
 import { preloadOpenIssue } from "./open-issue.ts";
@@ -717,7 +718,7 @@ declare module "@tanstack/react-router" {
 	}
 	/**
 	 * A history entry that a project's list opened says so (`opensFromList`), and one that recovered where you were
-	 * says which list (`recent-views.ts`).
+	 * says which list (`recent-views.ts`). One opened from another list keeps that list's issues (`issue-walk.ts`).
 	 */
-	interface HistoryState extends FromList, Recovered {}
+	interface HistoryState extends FromList, Recovered, Walked {}
 }

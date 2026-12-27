@@ -62,6 +62,7 @@ import {
 	type MilestoneChoice,
 } from "../components/issue-filter.tsx";
 import { IssueList, IssueListSkeleton } from "../components/issue-list.tsx";
+import type { IssueSteps } from "../components/issue-steps.tsx";
 import { type HintSpec, KeyHints } from "../components/key-hints.tsx";
 import { openInDefault } from "../components/open-in-button.tsx";
 import { OrderNotice } from "../components/order-notice.tsx";
@@ -84,6 +85,7 @@ import {
 	useSelectRequest,
 } from "../issue-focus.ts";
 import { type IssueView, isListPath, opensAnIssue, opensFromList } from "../issue-view.ts";
+import { keptOrder, type WalkStep, walkSteps } from "../issue-walk.ts";
 import {
 	CURRENT_CYCLE,
 	currentCycle,
@@ -180,6 +182,17 @@ import {
 const WIDTH_COOKIE = "shipfr_detail_width";
 /** The full page puts its properties beside the body from this main-view width (the pane's sheet width too). */
 const PAGE_RAIL_BESIDE = MIN_LIST_WIDTH + MIN_PANEL_WIDTH;
+
+/** One value for every render before the list is read. */
+const NO_ORDER: readonly string[] = [];
+
+const WALK_END = {
+	1: "This is the last issue of the list",
+	[-1]: "This is the first issue of the list",
+} as const;
+
+/** Whether two refs from URLs name one project or issue: their case may differ. */
+const sameRef = (a: string, b: string): boolean => a.toLowerCase() === b.toLowerCase();
 /** How far ← and → move the panel's edge. */
 const KEY_STEP = 16;
 /** A layer over the list (the palette, a menu, a dialog), which gives focus back where it came from when it closes. */
@@ -411,6 +424,11 @@ export function ProjectIssues({
 			: null,
 	);
 	const [selected, setSelected] = useState<string | null>(open ?? recovered?.selected ?? null);
+	/** Said when J or K is pressed at an end of the list a page walks. */
+	const [walkSaid, setWalkSaid] = useState("");
+	useEffect(() => {
+		if (openRef !== undefined) setWalkSaid("");
+	}, [openRef]);
 	const pageOpen = view === "page" && openRef !== undefined;
 	/**
 	 * The issues picked for a bulk edit (ADR 0031, SHIP-337.10): X, Shift-click, Shift and an arrow, Mod+A; Esc clears.
@@ -557,6 +575,61 @@ export function ProjectIssues({
 			}),
 		[navigate, ref, scope, savedView],
 	);
+	const searchText = useLocation({ select: (location) => location.searchStr.replace(/^\?/, "") });
+	/** The list the page walks (SHIP-433.2): the one its history entry kept, else this one as it was when it opened. */
+	const walked = useMemo(() => walkSteps(historyState?.walk), [historyState?.walk]);
+	const walkedList = `${listKey(ref, scope, savedView)}?${searchText}`;
+	const opened = useRef<{ readonly list: string; readonly order: readonly string[] } | null>(null);
+	if (!pageOpen) opened.current = null;
+	else if (issues !== undefined) {
+		const before = opened.current;
+		opened.current =
+			before === null || before.list !== walkedList
+				? { list: walkedList, order }
+				: {
+						list: walkedList,
+						order: keptOrder(before.order, order, (key) => findIssue(issues, key) !== undefined),
+					};
+	}
+	const walkOrder = pageOpen ? (opened.current?.order ?? NO_ORDER) : order;
+	const steps = useMemo((): IssueSteps => {
+		const here = (step: WalkStep): boolean =>
+			sameRef(step.project, ref) && open !== null && sameRef(step.issue, open);
+		const fromEntry = pageOpen && walked.some(here);
+		const list: readonly WalkStep[] = fromEntry
+			? walked
+			: walkOrder.map((issue) => ({ project: ref, issue }));
+		const index = list.findIndex(here);
+		return {
+			place: index === -1 ? null : { index, total: list.length },
+			step: (by) => {
+				const next = index === -1 ? undefined : list[index + by];
+				if (next === undefined) return false;
+				if (!pageOpen) {
+					setSelected(next.issue);
+					void openIssueAt(next.issue, true);
+					return true;
+				}
+				// In place of this one, with what the entry keeps: Back and Esc still go where they did.
+				if (sameRef(next.project, ref)) {
+					void navigate({
+						...issueTarget(ref, scope, next.issue, savedView),
+						search: true,
+						replace: true,
+						state: true,
+					});
+				} else {
+					void navigate({
+						to: "/projects/$ref/issues/$issue",
+						params: { ref: next.project, issue: next.issue },
+						replace: true,
+						state: true,
+					});
+				}
+				return true;
+			},
+		};
+	}, [walked, ref, open, pageOpen, walkOrder, navigate, scope, savedView, openIssueAt]);
 	const close = useCallback(() => {
 		// The full page goes back when this list opened it, so Back and Forward stay as they were.
 		if (pageOpen && opensFromList(historyState, listKey(ref, scope, savedView))) {
@@ -846,7 +919,13 @@ export function ProjectIssues({
 	};
 	/** ↑ ↓ (J K), Home and End, and on the board ← → (H L): the selection moves, and focus with it. */
 	const moveKey = (event: KeyboardEvent): boolean => {
-		if (overPage()) return false;
+		if (overPage()) {
+			// Over the page J and K go to the next and the previous issue; the arrows scroll. A held key is one step.
+			const by = /^j$/i.test(event.key) ? 1 : /^k$/i.test(event.key) ? -1 : null;
+			if (by === null || !pageOpen) return false;
+			if (!event.repeat && !steps.step(by)) setWalkSaid(steps.place === null ? "" : WALK_END[by]);
+			return true;
+		}
 		const key = board
 			? (boardStep(
 					columns.map((column) => column.issues.map(issueRef)),
@@ -1012,7 +1091,6 @@ export function ProjectIssues({
 
 	// Where you were (SHIP-337.12): the list's URL, selected row and scroll are kept in this browser as they change, so
 	// going back to the project or the list puts them back. Clear filters and Esc are kept the same way.
-	const searchText = useLocation({ select: (location) => location.searchStr.replace(/^\?/, "") });
 	// The router moves its location before the page's routes: a list on its way out sees the next page's search for a
 	// moment, which is never its own.
 	const onThisList = useLocation({
@@ -1427,6 +1505,7 @@ export function ProjectIssues({
 											issueRef={openRef}
 											row={openIssue}
 											listLoaded={issues !== undefined}
+											steps={steps}
 											onClose={close}
 										/>
 									</Suspense>
@@ -1435,6 +1514,9 @@ export function ProjectIssues({
 						)}
 					</div>
 				</div>
+				<p role="status" data-walk-said="" className="sr-only">
+					{walkSaid}
+				</p>
 				{pageOpen ? (
 					<Suspense fallback={null}>
 						<IssuePage
@@ -1448,6 +1530,7 @@ export function ProjectIssues({
 							row={openIssue}
 							listLoaded={issues !== undefined}
 							wide={areaWidth >= PAGE_RAIL_BESIDE}
+							steps={steps}
 							onBack={close}
 						/>
 					</Suspense>

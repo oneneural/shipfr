@@ -5,6 +5,7 @@ import type { Browser, BrowserContext, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { witness } from "../../../test/file-events.ts";
 import { machine } from "./harness.ts";
+import { backToList, tabTo } from "./issue-harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
 import { browser, js, mcpCall, shows, showsFileChange, showsLive } from "./web-harness.ts";
 
@@ -145,7 +146,6 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 		// A click on a row far down the list opens the issue as a full page at its URL, over the list.
 		await openByClick(page, address, "ATL-41");
 		expect(await js(page, pageTitle)).toBe("Plan the trip page");
-		expect(await js(page, `${page$}.querySelector("[data-issue-id]").textContent`)).toBe("ATL-41");
 		const rail = await js<string>(
 			page,
 			`${page$}.querySelector('[aria-label="Properties"]').textContent`,
@@ -175,9 +175,9 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 		await page.keyboard.press("Escape");
 		await backOnList(page, address, "ATL-41", top);
 
-		// The button.
+		// The menu.
 		await openByClick(page, address, "ATL-41");
-		await page.click('button:has-text("Back to issues")');
+		await backToList(page);
 		await backOnList(page, address, "ATL-41", top);
 
 		// The browser's Back; then Forward opens the page again.
@@ -318,12 +318,12 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 		await js(page, frame);
 		expect(await js(page, `${list$}.scrollTop`)).toBe(900);
 
-		// Esc, and the button.
+		// Esc, and the menu.
 		await fromPalette();
 		await page.keyboard.press("Escape");
 		await backOnList(page, address, "ATL-42", 900);
 		await fromPalette();
-		await page.click('button:has-text("Back to issues")');
+		await backToList(page);
 		await backOnList(page, address, "ATL-42", 900);
 
 		// A page loaded at its URL has no place in the list to keep: Esc shows its row.
@@ -339,7 +339,7 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 		await context.close();
 	}, 90_000);
 
-	it("works by keyboard: Enter opens, the keys scroll the page and leave the list, and Tab reaches Back to issues", async () => {
+	it("works by keyboard: Enter opens, the keys scroll the page and leave the list, and Tab reaches the way back", async () => {
 		const { address, context, page, requests, problems } = await openBoard();
 
 		await page.keyboard.press("ArrowDown");
@@ -352,7 +352,7 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 		await page.waitForSelector("[data-issue-page] article");
 		await shows(page, `${page$}.textContent.includes("Paragraph 60")`);
 
-		// The keys scroll the page's body, and the list's keys are off: the selection stays.
+		// The keys scroll the page's body, and the arrows leave the list: the selection stays.
 		const body = `${page$}.querySelector("[data-issue-page-body]")`;
 		expect(await js(page, `${body}.scrollHeight > ${body}.clientHeight`)).toBe(true);
 		expect(await js(page, `document.activeElement === ${body}`)).toBe(true);
@@ -361,21 +361,23 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 		await page.keyboard.press("End");
 		await shows(page, `${body}.scrollTop + ${body}.clientHeight >= ${body}.scrollHeight - 2`);
 		await page.keyboard.press("ArrowDown");
-		await page.keyboard.press("j");
 		expect(await js(page, "location.pathname")).toBe("/projects/ATL/issues/ATL-100");
 		expect(await js(page, `document.querySelector("[data-selected]")?.dataset.issue ?? null`)).toBe(
 			"ATL-100",
 		);
 
-		// Shift+Tab from the body reaches Back to issues, with a visible focus ring; Enter on it returns.
+		// Shift+Tab from the body reaches the page's menu, with a visible focus ring; Back to issues in it returns.
 		await page.keyboard.press("Shift+Tab");
-		expect(await js(page, "document.activeElement.textContent")).toContain("Back to issues");
+		expect(await js(page, `document.activeElement.hasAttribute("data-issue-menu")`)).toBe(true);
 		expect(
 			await js(
 				page,
 				`(() => { const s = getComputedStyle(document.activeElement); return s.outlineStyle + " " + s.outlineWidth; })()`,
 			),
 		).toBe("solid 2px");
+		await page.keyboard.press("Enter");
+		await page.waitForSelector('[role="menuitem"][data-issue-back]');
+		await tabTo(page, '[role="menuitem"][data-issue-back]', "ArrowDown");
 		await page.keyboard.press("Enter");
 		await page.waitForURL(`${address}/projects/ATL`);
 		await shows(page, `document.activeElement?.dataset.issue === "ATL-100"`);
@@ -406,8 +408,7 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 			).toBe(0);
 			await showsLive(page, `${pageTitle} === ${JSON.stringify(title)}`);
 			// The keys that move the list's selection (and, in the pane, the open issue) do nothing to the page.
-			for (const key of ["ArrowUp", "k", "ArrowDown", "j", "Home", "End"])
-				await page.keyboard.press(key);
+			for (const key of ["ArrowUp", "ArrowDown", "Home", "End"]) await page.keyboard.press(key);
 			await new Promise((resolve) => setTimeout(resolve, 300));
 			expect(await js(page, "location.pathname")).toBe("/projects/ATL/issues/ATL-9");
 			expect(await js(page, "history.length")).toBe(length);
@@ -482,7 +483,7 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 			`${page$}.querySelector("article").textContent.includes("a magic link.")`,
 		);
 
-		// A delete: the page says the issue is gone, and Back to issues still works.
+		// A delete: the page says the issue is gone, and the way back still works.
 		wroteAt = Date.now();
 		rmSync(file);
 		await showsFileChange(
@@ -492,7 +493,7 @@ describe.skipIf(browser === null)("an issue as a full page (SHIP-11.8)", () => {
 			`${page$}?.textContent.includes("ATL-42 is no longer in Atlas")`,
 		);
 		expect(await js(page, "window.__notReloaded === true")).toBe(true);
-		await page.click('button:has-text("Back to issues")');
+		await backToList(page);
 		await page.waitForURL(`${address}/projects/ATL`);
 		await showsLive(page, `!document.querySelector('[data-issue="ATL-42"]')`);
 

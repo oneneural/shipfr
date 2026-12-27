@@ -5,6 +5,7 @@ import type { Browser, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { machine } from "./harness.ts";
+import { openRecord } from "./issue-harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows } from "./web-harness.ts";
 
@@ -144,6 +145,7 @@ describe.skipIf(browser === null)("reopening from the browser (SHIP-329.6)", () 
 			await shot(page, `reopen-status-${colorScheme}`);
 
 			// The page lists both reopens among the reviews, verified, and the evidence as stale.
+			for (const record of ["plan", "evidence"]) await openRecord(page, record);
 			await shows(page, `document.querySelector('[data-review="${ref}-r2"]') !== null`);
 			expect(
 				await js<string[]>(

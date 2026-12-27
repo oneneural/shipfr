@@ -5,6 +5,7 @@ import type { Browser, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { machine } from "./harness.ts";
+import { openProperty } from "./issue-harness.ts";
 import { type Machine, shipfr, startService, until } from "./service-harness.ts";
 import { browser, forgetPlaces, js, shows } from "./web-harness.ts";
 
@@ -20,8 +21,8 @@ function run<T>(m: Machine, cwd: string, args: readonly string[]): T {
 	return envelope.data;
 }
 
-async function accessible(page: Page, where: string): Promise<void> {
-	const found = await axeViolations(page);
+async function accessible(page: Page, where: string, except?: string): Promise<void> {
+	const found = await axeViolations(page, except);
 	const lines = found.map((v) => `${v.impact} ${v.rule} (${v.help}):\n  ${v.targets.join("\n  ")}`);
 	expect(lines, where).toStrictEqual([]);
 }
@@ -66,13 +67,14 @@ describe.skipIf(browser === null)("the delegate in the browser (ADR 0029)", () =
 			await page.goto(open.data.url);
 			await page.waitForSelector(`[data-issue="${REF}"]`);
 			await page.goto(`${address}/projects/ATL/issues/${REF}`);
-			await page.waitForSelector('[data-issue-page] [data-edit="delegate"]');
-			expect(await js<string>(page, `${property}.textContent`)).toContain("No delegate");
+			await page.waitForSelector("[data-issue-page] [data-add-property]");
+			expect(await js(page, `${property} === null`)).toBe(true);
 
 			// Picked from the agent profiles: the file gets the key, quoted.
-			await page.click('[data-issue-page] [data-edit="delegate"]');
+			await openProperty(page, "delegate");
 			await page.waitForSelector('[data-delegate-option="codex"]');
-			await accessible(page, "the delegate picker");
+			// The open picker lies over part of the button under it, until it closes.
+			await accessible(page, "the delegate picker", "[data-add-property]");
 			await shot(page, `delegate-picker-${colorScheme}`);
 
 			// A name the server would refuse is never offered, and Enter writes nothing.
@@ -94,12 +96,12 @@ describe.skipIf(browser === null)("the delegate in the browser (ADR 0029)", () =
 			expect(delegated).toMatch(/^delegate: "codex"$/m);
 
 			// No delegate clears it to null; codex again gives the same bytes.
-			await page.click('[data-issue-page] [data-edit="delegate"]');
+			await openProperty(page, "delegate");
 			await page.waitForSelector('[data-delegate-option=""]');
 			await page.click('[data-delegate-option=""]');
 			await until(() => shown().delegate === null);
 			expect(readFileSync(file, "utf8")).toBe(delegated.replace('"codex"', "null"));
-			await page.click('[data-issue-page] [data-edit="delegate"]');
+			await openProperty(page, "delegate");
 			await page.waitForSelector('[data-delegate-option="codex"]');
 			await page.click('[data-delegate-option="codex"]');
 			await until(() => shown().delegate === "codex");

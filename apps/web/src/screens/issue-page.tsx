@@ -1,22 +1,19 @@
 import type { IssueSummary } from "@shipfr/contracts";
 import { Link } from "@tanstack/react-router";
-import { type ReactElement, useEffect, useRef } from "react";
+import { ArrowLeft } from "lucide-react";
+import { type ReactElement, useEffect, useRef, useState } from "react";
 import { EditableTitle } from "../components/edit-fields.tsx";
+import { IssueBody } from "../components/issue-body.tsx";
+import { IssueMenu } from "../components/issue-menu.tsx";
+import { IssueProperties, PropertyChips } from "../components/issue-properties.tsx";
+import { IssueStepButtons, type IssueSteps, steppedByButton } from "../components/issue-steps.tsx";
+import { IssueToc } from "../components/issue-toc.tsx";
 import { OpenInButton } from "../components/open-in-button.tsx";
 import { Button } from "../components/ui/button.tsx";
-import { Kbd } from "../components/ui/kbd.tsx";
 import { fileName } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { type IssueScope, SCOPE_LABEL, SCOPE_LIST, VIEW_LIST } from "../view.ts";
-import {
-	FieldExtras,
-	goneText,
-	IssueBody,
-	IssueStates,
-	Properties,
-	useEditing,
-	useShownIssue,
-} from "./issue-detail.tsx";
+import { FieldExtras, goneText, IssueStates, useEditing, useShownIssue } from "./issue-detail.tsx";
 
 /** The page's title in the browser while an issue is open, and once it closes. */
 const APP_TITLE = "ShipFR";
@@ -38,6 +35,7 @@ export function IssuePage({
 	row,
 	listLoaded,
 	wide,
+	steps,
 	onBack,
 }: {
 	projectUid: string;
@@ -55,6 +53,8 @@ export function IssuePage({
 	listLoaded: boolean;
 	/** Whether the body and the properties rail fit side by side (840 px of main view and up). */
 	wide: boolean;
+	/** The next and the previous issue of the list the person came from. */
+	steps: IssueSteps;
 	/** Back to the list (Esc does the same). */
 	onBack: () => void;
 }): ReactElement {
@@ -71,9 +71,11 @@ export function IssuePage({
 
 	// The keys scroll the page from the start: focus goes to its body, not left on the row that opened it.
 	const body = useRef<HTMLDivElement>(null);
+	// Asked before the buttons take focus, which ends it.
+	const [byButton] = useState(steppedByButton);
 	useEffect(() => {
-		body.current?.focus({ preventScroll: true });
-	}, []);
+		if (!byButton) body.current?.focus({ preventScroll: true });
+	}, [byButton]);
 
 	useEffect(() => {
 		document.title = `${title === null ? heading : `${heading} ${title}`} · ${APP_TITLE}`;
@@ -85,22 +87,8 @@ export function IssuePage({
 		[],
 	);
 
-	// Beside the body when both fit; otherwise under the title, as a compact grid, scrolling with the body.
-	const rail =
-		gone || error !== null || shown === null ? null : (
-			<section
-				aria-label="Properties"
-				className={wide ? "min-h-0 overflow-y-auto border-l" : "border-b pb-2"}
-			>
-				<h2 className={cn("font-semibold text-sm", wide && "px-4 pt-5")}>Properties</h2>
-				<Properties
-					shown={shown}
-					project={project}
-					editing={editing}
-					className={wide ? "flex flex-col px-4 pt-1 pb-5" : "grid grid-cols-2 gap-x-6 pt-1"}
-				/>
-			</section>
-		);
+	const known = !gone && error === null;
+	const backText = savedView === undefined ? BACK_TEXT[scope] : "Back to view";
 
 	return (
 		<IssueStates states={states}>
@@ -110,9 +98,20 @@ export function IssuePage({
 				data-open-issue=""
 				className="absolute inset-0 z-20 flex flex-col bg-background animate-in fade-in [animation-duration:150ms]"
 			>
-				<div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b px-6">
-					{/* On a phone only the issue is named: Back goes to its list. */}
-					<nav aria-label="Breadcrumb" className="min-w-0">
+				<div className="flex h-12 shrink-0 items-center justify-between gap-3 border-b px-6 max-sm:px-3">
+					{/* On a phone only the issue is named, after the way back to its list. */}
+					<Button
+						size="icon"
+						variant="ghost"
+						data-issue-back=""
+						aria-label={backText}
+						title={backText}
+						onClick={onBack}
+						className="-mr-2 size-7 sm:hidden"
+					>
+						<ArrowLeft strokeWidth={1.5} aria-hidden="true" />
+					</Button>
+					<nav aria-label="Breadcrumb" className="min-w-0 flex-1">
 						<ol className="flex min-w-0 items-center gap-1.5 text-muted-foreground text-sm">
 							<li className="flex items-center gap-1.5 max-sm:hidden">
 								<ListLink project={project} scope="all">
@@ -165,13 +164,17 @@ export function IssuePage({
 						</ol>
 					</nav>
 					<div className="flex shrink-0 items-center gap-2">
+						<IssueStepButtons steps={steps} />
 						{shown?.issue.id == null || gone ? null : (
 							<OpenInButton project={project} issue={issueRef} name={heading} />
 						)}
-						<Button variant="outline" size="sm" onClick={onBack} aria-keyshortcuts="Escape">
-							{savedView === undefined ? BACK_TEXT[scope] : "Back to view"}
-							<Kbd className="max-sm:hidden">Esc</Kbd>
-						</Button>
+						<IssueMenu
+							name={heading}
+							id={shown?.issue.id ?? null}
+							file={shown?.issue.file ?? null}
+							backText={backText}
+							onBack={onBack}
+						/>
 					</div>
 				</div>
 				<div
@@ -186,13 +189,10 @@ export function IssuePage({
 						ref={body}
 						tabIndex={-1}
 						data-issue-page-body=""
-						className="min-h-0 min-w-0 flex-1 overflow-y-auto outline-none"
+						className="relative min-h-0 min-w-0 flex-1 overflow-y-auto outline-none"
 					>
-						<article className="mx-auto flex max-w-[760px] flex-col gap-4 px-8 pt-6 pb-12">
-							<header className="flex flex-col gap-1 border-b pb-5">
-								<span data-issue-id="" className="font-mono text-muted-foreground text-xs">
-									{heading}
-								</span>
+						<article className="mx-auto flex max-w-[760px] flex-col gap-7 px-8 pt-6 pb-8 max-sm:px-6">
+							<header className="flex flex-col gap-3">
 								{editing !== null && title !== null ? (
 									<EditableTitle
 										as="h1"
@@ -213,8 +213,10 @@ export function IssuePage({
 								{shown === null ? null : (
 									<FieldExtras editing={editing} field="title" issue={shown.issue} />
 								)}
+								{wide || !known ? null : (
+									<PropertyChips shown={shown} project={project} final={final} editing={editing} />
+								)}
 							</header>
-							{wide || rail === null ? null : rail}
 							{gone ? (
 								<p className="text-muted-foreground">{goneText(heading, projectName)}</p>
 							) : error !== null ? (
@@ -233,7 +235,16 @@ export function IssuePage({
 							)}
 						</article>
 					</div>
-					{wide && rail !== null ? rail : null}
+					{wide && known ? (
+						<section
+							aria-label="Properties"
+							className="relative min-h-0 overflow-y-auto border-l px-4 py-2.5"
+						>
+							<IssueProperties shown={shown} project={project} final={final} editing={editing}>
+								<IssueToc scroller={body} />
+							</IssueProperties>
+						</section>
+					) : null}
 				</div>
 			</section>
 		</IssueStates>

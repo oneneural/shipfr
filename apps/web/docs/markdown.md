@@ -67,6 +67,15 @@ A fenced block whose info string is `mermaid` (any case) draws as a diagram wher
   - in its `<style>`: only rules scoped to the diagram's id (`#md-diagram-<n> …`, an ID no app element uses) and its keyframes.
 - **Never the network.** No fonts, icons or loaders: icon packs aren't registered (`fa:` icons stay text), and elkjs and KaTeX aren't in the build (stubs that throw). Chrome logs one CSP line, "Executing inline event handler", when a label carries an `on…` attribute: mermaid's sanitiser parses it in an inert document, where nothing runs or loads, and the CSP refuses it anyway.
 
+## An issue's body in parts
+
+An issue draws its body as a description, its criteria sections and its records, from one parse:
+
+- **`src/issue-sections.ts`** splits the body by the lines core reads: `issueParts` gives each section core knows (criteria, plan, notes, summary) its lines, and the description everything else, in the file's order. A test checks it against core's own reading over every fixture.
+- **`Markdown` takes `part`** and draws only the blocks that start on that part's lines (`drawPart`). The tree is parsed once for all of them, so headings keep their IDs and boxes their lines.
+- **A link or footnote defined in another part still works:** every definition goes with each part.
+- **`mark`** draws something at the end of a criterion's row: the evidence that stands for it.
+
 ## Ticking a box
 
 On an issue (the full page and the pane), every task-list box ticks, as in Linear: a click or Space on the focused box. `Markdown` takes `ticking` (`BoxTicking`: the body's first file line and a `tick(line, checked, id)` callback); without it the boxes stay read-only, as in documents. A criterion's box gives its `Criterion.line`; any other task item's `li` gets `data-task-line` (its file line) and `data-checked`. The components read the criteria and ticking from a context, so their identity holds as the issue changes and a box ticked from the keyboard keeps its focus.

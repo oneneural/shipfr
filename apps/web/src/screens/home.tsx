@@ -161,6 +161,7 @@ type RowProps = {
 	tabbable: boolean;
 	rowRef: (element: HTMLAnchorElement | null) => void;
 	onFocus: () => void;
+	walk: string | undefined;
 	now: number;
 };
 

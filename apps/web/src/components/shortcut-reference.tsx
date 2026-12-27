@@ -5,6 +5,7 @@ import {
 	SHORTCUT_GROUP_LABEL,
 	SHORTCUTS,
 	type Shortcut,
+	type ShortcutEntry,
 	type ShortcutGroup,
 	shortcutEntry,
 	shortcutSteps,
@@ -132,9 +133,9 @@ export function ShortcutReference(): ReactElement {
 						</Group>
 					</div>
 					<p className="shrink-0 border-t px-5 py-2.5 text-muted-foreground text-xs">
-						S, P, A and O act on the open issue (page or pane), else the selected one. Single keys
-						never act while you type in a field, a menu or a dialog. G chords take the second key
-						within a second.
+						J and K also go on from an open issue, through the list you came from. S, P, A and O act
+						on the open issue (page or pane), else the selected one. Single keys never act while you
+						type in a field, a menu or a dialog. G chords take the second key within a second.
 					</p>
 				</Dialog.Popup>
 			</Dialog.Portal>
@@ -154,7 +155,8 @@ function Group({
 }: {
 	id: string;
 	label: string;
-	entries: readonly Pick<EditorShortcut, "id" | "title" | "keys">[];
+	entries: readonly (Pick<EditorShortcut, "id" | "title" | "keys"> &
+		Pick<ShortcutEntry, "listed">)[];
 	mac: boolean;
 	className?: string;
 	/** Its entries in the dialog's two columns. */
@@ -179,13 +181,14 @@ function Group({
 					>
 						<dt className="min-w-0 flex-1 truncate">{entry.title}</dt>
 						<dd className="flex shrink-0 items-center gap-1.5 text-muted-foreground text-xs">
-							{entry.keys.map((shortcut, index) => (
+							{entry.keys.slice(0, entry.listed).map((shortcut, index) => (
 								// biome-ignore lint/suspicious/noArrayIndexKey: an entry's keys never move.
 								<span key={index} className="flex items-center gap-1.5">
 									{index === 0 ? null : <span>or</span>}
 									<Keys shortcut={shortcut} mac={onMac} />
 								</span>
 							))}
+							{entry.listed === undefined ? null : <span>…</span>}
 						</dd>
 					</div>
 				))}

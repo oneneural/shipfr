@@ -12,6 +12,7 @@ import { AlertTriangle } from "lucide-react";
 import { type ReactElement, useId, useState } from "react";
 import { issueQuery, NO_FOLDER, reviewsQuery, service } from "../api.ts";
 import { newKey } from "../edits.ts";
+import { useHeldSubject } from "../form-revision.ts";
 import { fullTime, shortTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { statusLabel, useStates } from "../statuses.ts";
@@ -19,7 +20,7 @@ import { typedIn, useUnsaved } from "../unsaved.ts";
 import { Button } from "./ui/button.tsx";
 
 /** The plan's state as the page says it (ADR 0026). */
-export const PLAN_STATE_LABEL: Readonly<Record<PlanState, string>> = {
+const PLAN_STATE_LABEL: Readonly<Record<PlanState, string>> = {
 	no_plan: "No plan",
 	unreviewed: "Unreviewed",
 	approved: "Approved",
@@ -40,6 +41,10 @@ const UNVERIFIED_LABEL = {
 	bad_seal: "its seal doesn't match: edited or forged",
 	no_key: "no key on this machine to check it",
 } as const;
+
+/** Said when the plan changed between reading it and sending the review: nothing was sent. */
+const PLAN_CHANGED =
+	"The plan changed since this page showed it, so nothing was written. Read the plan as it is now, then review it.";
 
 /** The first 12 hex digits of a revision, as the page shows revisions. */
 const short = (revision: string): string => revision.replace(/^sha256:/, "").slice(0, 12);
@@ -75,7 +80,24 @@ export function IssuePlanReview({
 	const [problem, setProblem] = useState<string | null>(null);
 	const [showDiff, setShowDiff] = useState(false);
 	const reasonId = useId();
-	useUnsaved(asking === "changes_requested" ? typedIn("What to change in the plan", reason) : null);
+	// Held too once the plan changed under the form: what was typed is there when it opens again.
+	useUnsaved(
+		asking === "changes_requested" || problem === PLAN_CHANGED
+			? typedIn("What to change in the plan", reason)
+			: null,
+	);
+	const subject = useHeldSubject(plan?.revision ?? null);
+	if (subject.moved && !sending) {
+		// The plan changed under the open form: what was read isn't what would be sent.
+		subject.release();
+		setAsking(null);
+		setProblem(PLAN_CHANGED);
+	}
+	const ask = (decision: PlanDecision): void => {
+		subject.hold();
+		setProblem(null);
+		setAsking(decision);
+	};
 	const hasApproval = reviews.reviews.some(
 		(review) =>
 			review.decision === "approved" &&
@@ -85,14 +107,15 @@ export function IssuePlanReview({
 	const diff = useQuery({ ...reviewsQuery(projectUid, issueRef), enabled: showDiff });
 
 	const send = async (decision: PlanDecision): Promise<void> => {
-		if (plan === null) return;
+		const revision = subject.held;
+		if (plan === null || revision === null || revision !== plan.revision) return;
 		setSending(true);
 		setProblem(null);
 		const input: ReviewPlanInput = {
 			scope: { cwd: NO_FOLDER, project: projectUid },
 			ref: issueRef,
 			decision,
-			plan_revision: plan.revision,
+			plan_revision: revision,
 			...(decision === "changes_requested" ? { reason: reason.trim() } : {}),
 			idempotency_key: newKey(),
 		};
@@ -101,14 +124,16 @@ export function IssuePlanReview({
 		if (answerLost(outcome)) outcome = await service.reviewPlan(input);
 		setSending(false);
 		if (!outcome.ok) {
-			setProblem(
-				outcome.error.code === "conflict.stale_revision"
-					? "The plan changed since this page showed it, so nothing was written. Read the plan as it is now, then review it."
-					: outcome.error.message,
-			);
+			const stale = outcome.error.code === "conflict.stale_revision";
+			setProblem(stale ? PLAN_CHANGED : outcome.error.message);
+			if (stale) {
+				subject.release();
+				setAsking(null);
+			}
 			void queryClient.invalidateQueries({ queryKey: issueQuery(projectUid, issueRef).queryKey });
 			return;
 		}
+		subject.release();
 		setAsking(null);
 		setReason("");
 		void queryClient.invalidateQueries({ queryKey: issueQuery(projectUid, issueRef).queryKey });
@@ -119,9 +144,13 @@ export function IssuePlanReview({
 			aria-labelledby="plan-review"
 			data-plan-review=""
 			data-plan-state={reviews.state}
-			className="mt-4 flex flex-col gap-2"
+			className="flex flex-col gap-2"
 		>
-			<h2 id="plan-review" className="flex h-8 items-center gap-2 border-b font-medium text-sm">
+			<h3
+				id="plan-review"
+				tabIndex={-1}
+				className="flex h-8 scroll-mt-4 items-center gap-2 border-b font-medium text-sm outline-none"
+			>
 				Plan review
 				<span data-plan-state-label="" className={cn("font-normal", STATE_CLASS[reviews.state])}>
 					{PLAN_STATE_LABEL[reviews.state]}
@@ -129,12 +158,13 @@ export function IssuePlanReview({
 				{plan === null ? null : (
 					<span
 						className="font-mono font-normal text-[12px] text-muted-foreground"
+						data-plan-revision={plan.revision}
 						title={plan.revision}
 					>
 						{short(plan.revision)}
 					</span>
 				)}
-			</h2>
+			</h3>
 			{unreadable === undefined ? null : <Notice>The reviews can't be read: {unreadable}</Notice>}
 			{reviews.state === "stale" ? (
 				<p className="text-sm text-status-progress">
@@ -150,14 +180,14 @@ export function IssuePlanReview({
 				<div className="flex flex-col gap-2">
 					{asking === null ? (
 						<div className="flex flex-wrap items-center gap-2">
-							<Button size="sm" data-plan-approve="" onClick={() => setAsking("approved")}>
+							<Button size="sm" data-plan-approve="" onClick={() => ask("approved")}>
 								Approve
 							</Button>
 							<Button
 								size="sm"
 								variant="outline"
 								data-plan-request-changes=""
-								onClick={() => setAsking("changes_requested")}
+								onClick={() => ask("changes_requested")}
 							>
 								Request changes
 							</Button>
@@ -217,6 +247,7 @@ export function IssuePlanReview({
 									variant="ghost"
 									type="button"
 									onClick={() => {
+										subject.release();
 										setAsking(null);
 										setProblem(null);
 									}}

@@ -1,7 +1,7 @@
 import type { Blocker } from "@shipfr/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle, Info, X } from "lucide-react";
-import { type ReactElement, useCallback, useEffect, useState } from "react";
+import { type ReactElement, useCallback, useEffect, useRef, useState } from "react";
 import { isAway } from "../connection.ts";
 import { cn } from "../lib/cn.ts";
 import { type LinkChange, type LinkNotice, sendLink } from "../linking.ts";
@@ -48,18 +48,30 @@ export function AddLink({
 	label,
 	placeholder,
 	onAdd,
+	onLeave,
 }: {
 	/** Its accessible name: "Relate to an issue". */
 	label: string;
 	placeholder: string;
 	onAdd: (ref: string) => void;
+	/** Shown by "Add property": it takes focus, and tells when it is left empty (`escaped` by Escape). */
+	onLeave?: (escaped: boolean) => void;
 }): ReactElement {
+	const field = useRef<HTMLInputElement>(null);
+	const arrives = onLeave !== undefined;
+	useEffect(() => {
+		if (arrives) field.current?.focus();
+	}, [arrives]);
 	const [text, setText] = useState("");
 	useUnsaved(typedIn(label, text));
 	return (
 		<input
+			ref={field}
 			type="text"
 			aria-label={label}
+			onBlur={() => {
+				if (text.trim() === "") onLeave?.(false);
+			}}
 			data-link-add={label}
 			value={text}
 			placeholder={placeholder}
@@ -77,6 +89,9 @@ export function AddLink({
 				if (event.key === "Escape" && text !== "") {
 					event.stopPropagation();
 					setText("");
+				} else if (event.key === "Escape" && onLeave !== undefined) {
+					event.stopPropagation();
+					onLeave(true);
 				}
 			}}
 			className="mt-1 h-7 w-full min-w-0 rounded-sm border border-transparent bg-transparent px-1.5 font-mono text-[12px] placeholder:font-sans placeholder:text-muted-foreground hover:border-border focus:border-ring focus:outline-none"

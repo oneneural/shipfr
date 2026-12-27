@@ -6,14 +6,27 @@ import {
 	type Priority,
 	type WorkflowState,
 } from "@shipfr/contracts";
-import { AlertTriangle, CalendarRange, Check, Info, Layers, Plus, Rocket, X } from "lucide-react";
+import {
+	AlertTriangle,
+	CalendarRange,
+	Check,
+	ChevronsUpDown,
+	Info,
+	Layers,
+	Plus,
+	Rocket,
+	X,
+} from "lucide-react";
 import {
 	type ElementType,
 	Fragment,
 	type ReactElement,
 	type ReactNode,
+	type RefObject,
+	useCallback,
 	useEffect,
 	useId,
+	useLayoutEffect,
 	useRef,
 	useState,
 } from "react";
@@ -160,6 +173,24 @@ function useSeenAtOpen<T>(value: T): {
 	};
 }
 
+/**
+ * Gives a picker's button focus in the event that closes it, for Esc and a choice. Base UI waits until the picker has
+ * faded out, and a Tab pressed before that was lost, or left the Properties popover (SHIP-433.2). A click elsewhere and
+ * Tab past the last choice take focus where they go.
+ */
+function useFocusBack(): {
+	readonly trigger: RefObject<HTMLButtonElement | null>;
+	readonly onOpenChange: (open: boolean, details: { readonly reason: string }) => void;
+} {
+	const trigger = useRef<HTMLButtonElement>(null);
+	const onOpenChange = useCallback((open: boolean, { reason }: { readonly reason: string }) => {
+		if (!open && (reason === "escape-key" || reason === "item-press")) {
+			trigger.current?.focus({ preventScroll: true });
+		}
+	}, []);
+	return { trigger, onOpenChange };
+}
+
 /** The status, as a menu of the moves the workflow allows from it (ADR 0020); the gates are checked by the write. */
 export function StatusPicker({
 	status,
@@ -173,9 +204,16 @@ export function StatusPicker({
 }): ReactElement {
 	const moves = allowedMoves(states, status);
 	const opened = useSeenAtOpen(status);
+	const back = useFocusBack();
 	return (
-		<Menu onOpenChange={opened.onOpenChange}>
+		<Menu
+			onOpenChange={(open, details) => {
+				opened.onOpenChange(open);
+				back.onOpenChange(open, details);
+			}}
+		>
 			<MenuTrigger
+				ref={back.trigger}
 				data-edit="status"
 				data-value={status ?? ""}
 				aria-label={`Status: ${status === null ? "None" : statusLabel(status, states)}`}
@@ -218,9 +256,16 @@ export function PriorityPicker({
 	onPick: (priority: Priority | null, seen: Priority | null) => void;
 }): ReactElement {
 	const opened = useSeenAtOpen(priority);
+	const back = useFocusBack();
 	return (
-		<Menu onOpenChange={opened.onOpenChange}>
+		<Menu
+			onOpenChange={(open, details) => {
+				opened.onOpenChange(open);
+				back.onOpenChange(open, details);
+			}}
+		>
 			<MenuTrigger
+				ref={back.trigger}
 				data-edit="priority"
 				data-value={priority ?? ""}
 				aria-label={`Priority: ${priority === null ? "None" : PRIORITY_LABEL[priority]}`}
@@ -253,6 +298,25 @@ export function PriorityPicker({
 	);
 }
 
+/** A picker shown by "Add property": it opens at once, and tells when it closed. */
+export interface Arriving {
+	readonly onClosed: () => void;
+}
+
+const menuArriving = (arriving: Arriving | undefined) =>
+	arriving === undefined
+		? {}
+		: {
+				defaultOpen: true,
+				onOpenChangeComplete: (open: boolean): void => {
+					if (!open) arriving.onClosed();
+				},
+			};
+
+/** A picker beside the link that is its value. */
+const SMALL_TRIGGER =
+	"flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid";
+
 /** An epic in words: its ID and title. */
 const epicText = (epic: EpicChoice): string =>
 	epic.title === null ? epic.id : `${epic.id} ${epic.title}`;
@@ -265,41 +329,62 @@ export function EpicPicker({
 	epicUid,
 	epics,
 	onPick,
+	arriving,
+	beside,
 }: {
 	epicUid: string | null;
 	epics: readonly EpicChoice[];
 	/** The epic's UID picked (null for none), and the one the person saw when the menu opened. */
 	onPick: (epicUid: string | null, seen: string | null) => void;
+	/** Added from "Add property": it opens at once, and says when it closed. */
+	arriving?: Arriving | undefined;
+	/** What it is, when the page shows it as a link: the picker is then a small button beside it. */
+	beside?: string | undefined;
 }): ReactElement {
 	const opened = useSeenAtOpen(epicUid);
+	const back = useFocusBack();
 	const current = epicUid === null ? undefined : epics.find((epic) => epic.uid === epicUid);
 	const shown =
-		epicUid === null
+		beside ??
+		(epicUid === null
 			? "No epic"
 			: current === undefined
 				? "Not an epic of this project"
-				: epicText(current);
+				: epicText(current));
 	return (
-		<Menu onOpenChange={opened.onOpenChange}>
+		<Menu
+			onOpenChange={(open, details) => {
+				opened.onOpenChange(open);
+				back.onOpenChange(open, details);
+			}}
+			{...menuArriving(arriving)}
+		>
 			<MenuTrigger
+				ref={back.trigger}
 				data-edit="epic"
 				data-value={current?.id ?? epicUid ?? ""}
 				aria-label={`Epic: ${shown}`}
-				className={TRIGGER}
+				className={beside === undefined ? TRIGGER : SMALL_TRIGGER}
 			>
-				<Layers
-					className="size-4 shrink-0 text-muted-foreground"
-					strokeWidth={1.5}
-					aria-hidden="true"
-				/>
-				<span
-					className={cn(
-						"truncate",
-						(epicUid === null || current === undefined) && "text-muted-foreground",
-					)}
-				>
-					{shown}
-				</span>
+				{beside !== undefined ? (
+					<ChevronsUpDown className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+				) : (
+					<>
+						<Layers
+							className="size-4 shrink-0 text-muted-foreground"
+							strokeWidth={1.5}
+							aria-hidden="true"
+						/>
+						<span
+							className={cn(
+								"truncate",
+								(epicUid === null || current === undefined) && "text-muted-foreground",
+							)}
+						>
+							{shown}
+						</span>
+					</>
+				)}
 			</MenuTrigger>
 			<MenuContent className="max-h-80 min-w-56 overflow-y-auto">
 				<MenuRadioGroup
@@ -341,41 +426,62 @@ export function CyclePicker({
 	cycleUid,
 	cycles,
 	onPick,
+	arriving,
+	beside,
 }: {
 	cycleUid: string | null;
 	cycles: readonly CycleChoice[];
 	/** The cycle's UID picked (null for none), and the one the person saw when the menu opened. */
 	onPick: (cycleUid: string | null, seen: string | null) => void;
+	/** Added from "Add property": it opens at once, and says when it closed. */
+	arriving?: Arriving | undefined;
+	/** What it is, when the page shows it as a link: the picker is then a small button beside it. */
+	beside?: string | undefined;
 }): ReactElement {
 	const opened = useSeenAtOpen(cycleUid);
+	const back = useFocusBack();
 	const current = cycleUid === null ? undefined : cycles.find((cycle) => cycle.uid === cycleUid);
 	const shown =
-		cycleUid === null
+		beside ??
+		(cycleUid === null
 			? "No cycle"
 			: current === undefined
 				? "Not a cycle of this project"
-				: cycleText(current);
+				: cycleText(current));
 	return (
-		<Menu onOpenChange={opened.onOpenChange}>
+		<Menu
+			onOpenChange={(open, details) => {
+				opened.onOpenChange(open);
+				back.onOpenChange(open, details);
+			}}
+			{...menuArriving(arriving)}
+		>
 			<MenuTrigger
+				ref={back.trigger}
 				data-edit="cycle"
 				data-value={current?.id ?? cycleUid ?? ""}
 				aria-label={`Cycle: ${shown}`}
-				className={TRIGGER}
+				className={beside === undefined ? TRIGGER : SMALL_TRIGGER}
 			>
-				<CalendarRange
-					className="size-4 shrink-0 text-muted-foreground"
-					strokeWidth={1.5}
-					aria-hidden="true"
-				/>
-				<span
-					className={cn(
-						"truncate",
-						(cycleUid === null || current === undefined) && "text-muted-foreground",
-					)}
-				>
-					{shown}
-				</span>
+				{beside !== undefined ? (
+					<ChevronsUpDown className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+				) : (
+					<>
+						<CalendarRange
+							className="size-4 shrink-0 text-muted-foreground"
+							strokeWidth={1.5}
+							aria-hidden="true"
+						/>
+						<span
+							className={cn(
+								"truncate",
+								(cycleUid === null || current === undefined) && "text-muted-foreground",
+							)}
+						>
+							{shown}
+						</span>
+					</>
+				)}
 			</MenuTrigger>
 			<MenuContent className="max-h-80 min-w-56 overflow-y-auto">
 				<MenuRadioGroup
@@ -429,42 +535,63 @@ export function ReleasePicker({
 	releaseUid,
 	releases,
 	onPick,
+	arriving,
+	beside,
 }: {
 	releaseUid: string | null;
 	releases: readonly ReleaseChoice[];
 	/** The release's UID picked (null for none), and the one the person saw when the menu opened. */
 	onPick: (releaseUid: string | null, seen: string | null) => void;
+	/** Added from "Add property": it opens at once, and says when it closed. */
+	arriving?: Arriving | undefined;
+	/** What it is, when the page shows it as a link: the picker is then a small button beside it. */
+	beside?: string | undefined;
 }): ReactElement {
 	const opened = useSeenAtOpen(releaseUid);
+	const back = useFocusBack();
 	const current =
 		releaseUid === null ? undefined : releases.find((release) => release.uid === releaseUid);
 	const shown =
-		releaseUid === null
+		beside ??
+		(releaseUid === null
 			? "No release"
 			: current === undefined
 				? "Not a release of this project"
-				: releaseText(current);
+				: releaseText(current));
 	return (
-		<Menu onOpenChange={opened.onOpenChange}>
+		<Menu
+			onOpenChange={(open, details) => {
+				opened.onOpenChange(open);
+				back.onOpenChange(open, details);
+			}}
+			{...menuArriving(arriving)}
+		>
 			<MenuTrigger
+				ref={back.trigger}
 				data-edit="release"
 				data-value={current?.id ?? releaseUid ?? ""}
 				aria-label={`Release: ${shown}`}
-				className={TRIGGER}
+				className={beside === undefined ? TRIGGER : SMALL_TRIGGER}
 			>
-				<Rocket
-					className="size-4 shrink-0 text-muted-foreground"
-					strokeWidth={1.5}
-					aria-hidden="true"
-				/>
-				<span
-					className={cn(
-						"truncate",
-						(releaseUid === null || current === undefined) && "text-muted-foreground",
-					)}
-				>
-					{shown}
-				</span>
+				{beside !== undefined ? (
+					<ChevronsUpDown className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
+				) : (
+					<>
+						<Rocket
+							className="size-4 shrink-0 text-muted-foreground"
+							strokeWidth={1.5}
+							aria-hidden="true"
+						/>
+						<span
+							className={cn(
+								"truncate",
+								(releaseUid === null || current === undefined) && "text-muted-foreground",
+							)}
+						>
+							{shown}
+						</span>
+					</>
+				)}
 			</MenuTrigger>
 			<MenuContent className="max-h-80 min-w-56 overflow-y-auto">
 				<MenuRadioGroup
@@ -512,6 +639,7 @@ function PickerPopover({
 	query,
 	onQuery,
 	onOpenChange,
+	arriving,
 }: {
 	/** What it edits, as `data-edit` and `data-picker` name it. */
 	field: string;
@@ -529,17 +657,46 @@ function PickerPopover({
 	onQuery: (query: string) => void;
 	/** Opening or closing, to record what the person sees as it opens. */
 	onOpenChange: (open: boolean) => void;
+	arriving?: Arriving | undefined;
 }): ReactElement {
-	const [open, setOpen] = useState(false);
+	const [open, setOpen] = useState(arriving !== undefined);
 	const id = useId();
+	const back = useFocusBack();
+	// The field takes focus in the event that opens the picker, as the command palette's does (SHIP-304), so a name typed
+	// straight after Enter keeps its first letters: Base UI waits for the next frame. After a touch it is left to Base UI,
+	// which keeps the screen's keyboard down.
+	const input = useRef<HTMLInputElement | null>(null);
+	const touched = useRef(false);
+	const inputRef = useCallback((element: HTMLInputElement | null): void => {
+		input.current = element;
+		if (!touched.current) element?.focus({ preventScroll: true });
+	}, []);
+	useLayoutEffect(() => {
+		// Opened again before it had gone, the field is there already.
+		if (open && !touched.current) input.current?.focus({ preventScroll: true });
+	}, [open]);
 	const change = (next: boolean): void => {
 		if (next !== open) onOpenChange(next);
 		setOpen(next);
 		if (!next) onQuery("");
 	};
+	const pick = (): void => {
+		change(false);
+		back.onOpenChange(false, { reason: "item-press" });
+	};
 	return (
-		<Popover.Root open={open} onOpenChange={change}>
-			<Popover.Trigger data-edit={field} aria-label={name} className={TRIGGER}>
+		<Popover.Root
+			open={open}
+			onOpenChange={(next, details) => {
+				touched.current = "pointerType" in details.event && details.event.pointerType === "touch";
+				change(next);
+				back.onOpenChange(next, details);
+			}}
+			onOpenChangeComplete={(now) => {
+				if (!now) arriving?.onClosed();
+			}}
+		>
+			<Popover.Trigger ref={back.trigger} data-edit={field} aria-label={name} className={TRIGGER}>
 				{trigger}
 			</Popover.Trigger>
 			<Popover.Portal>
@@ -551,9 +708,11 @@ function PickerPopover({
 				>
 					<Popover.Popup
 						data-picker={field}
+						inert={!open}
 						className="w-60 origin-(--transform-origin) rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-popover outline-none transition-[opacity,scale] duration-150 ease-out-expo data-ending-style:scale-[0.98] data-ending-style:opacity-0 data-starting-style:scale-[0.98] data-starting-style:opacity-0"
 					>
 						<input
+							ref={inputRef}
 							id={id}
 							aria-label={label}
 							placeholder={placeholder}
@@ -563,13 +722,11 @@ function PickerPopover({
 								if (event.key !== "Enter") return;
 								event.preventDefault();
 								// What was typed waits here while no service would get it.
-								if (!isAway() && onEnter()) change(false);
+								if (!isAway() && onEnter()) pick();
 							}}
 							className="mb-1 h-8 w-full rounded-sm border border-field bg-background px-2 text-sm outline-none focus-visible:border-ring"
 						/>
-						<div className="flex max-h-64 flex-col overflow-y-auto">
-							{children(() => change(false))}
-						</div>
+						<div className="flex max-h-64 flex-col overflow-y-auto">{children(pick)}</div>
 					</Popover.Popup>
 				</Popover.Positioner>
 			</Popover.Portal>
@@ -635,12 +792,14 @@ export function AssigneePicker({
 	assignee,
 	suggestions,
 	onPick,
+	arriving,
 }: {
 	field?: "assignee" | "delegate";
 	assignee: string | null;
 	suggestions: readonly string[];
 	/** The value picked, and the one the person saw when the picker opened. */
 	onPick: (assignee: string | null, seen: string | null) => void;
+	arriving?: Arriving | undefined;
 }): ReactElement {
 	const [query, setQuery] = useState("");
 	const opened = useSeenAtOpen(assignee);
@@ -658,6 +817,7 @@ export function AssigneePicker({
 	};
 	return (
 		<PickerPopover
+			arriving={arriving}
 			field={field}
 			onOpenChange={opened.onOpenChange}
 			name={`${words.name}: ${assignee ?? words.none}`}
@@ -740,6 +900,7 @@ export function LabelsPicker({
 	labels,
 	suggestions,
 	onChange,
+	arriving,
 }: {
 	labels: readonly string[];
 	suggestions: readonly string[];
@@ -748,6 +909,7 @@ export function LabelsPicker({
 	 * list they chose since while it stayed open.
 	 */
 	onChange: (labels: readonly string[], seen: readonly string[]) => void;
+	arriving?: Arriving | undefined;
 }): ReactElement {
 	const [query, setQuery] = useState("");
 	const opened = useSeenAtOpen(labels);
@@ -766,6 +928,7 @@ export function LabelsPicker({
 	const others = suggestions.filter((label) => matches(label, query));
 	return (
 		<PickerPopover
+			arriving={arriving}
 			field="labels"
 			onOpenChange={(open) => {
 				opened.onOpenChange(open);

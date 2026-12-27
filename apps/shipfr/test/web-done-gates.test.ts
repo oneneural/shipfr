@@ -5,6 +5,7 @@ import type { Browser, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { machine, revisionIn } from "./harness.ts";
+import { openRecord } from "./issue-harness.ts";
 import { type Machine, shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows } from "./web-harness.ts";
 
@@ -190,6 +191,7 @@ describe.skipIf(browser === null)("Done's completion gates in the browser (SHIP-
 			expect(readFileSync(file, "utf8")).toBe(before);
 
 			// A person approves the plan and records what they saw for both criteria, from the page.
+			await openRecord(page, "plan");
 			await page.click("[data-plan-approve]");
 			await page.waitForSelector('[data-plan-confirm="approved"]');
 			await page.click("[data-plan-confirm-send]");
@@ -197,6 +199,7 @@ describe.skipIf(browser === null)("Done's completion gates in the browser (SHIP-
 				page,
 				`document.querySelector('[data-plan-review]').dataset.planState === "approved"`,
 			);
+			await openRecord(page, "evidence");
 			await page.click("[data-evidence-observe]");
 			await page.waitForSelector("[data-evidence-form]");
 			await page.check('[data-evidence-pick="AC-1"]');

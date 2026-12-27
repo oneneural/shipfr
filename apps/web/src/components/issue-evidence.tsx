@@ -24,6 +24,11 @@ const REASON_LABEL: Readonly<Record<EvidenceStaleReason, string>> = {
 	reopened: "the issue was reopened",
 };
 
+/** The place of a criterion's evidence on the page. */
+export function evidenceAnchor(criterion: string): string {
+	return `evidence-${criterion}`;
+}
+
 const FIELD =
 	"rounded-sm border border-field bg-background px-2 text-sm focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 focus-visible:outline-solid";
 
@@ -37,6 +42,7 @@ export function IssueEvidencePanel({
 	projectUid,
 	issueRef,
 	evidence,
+	plan,
 	unreadable,
 	writable,
 }: {
@@ -44,6 +50,8 @@ export function IssueEvidencePanel({
 	/** The issue as the URL names it: the key its reads are cached under. */
 	issueRef: string;
 	evidence: IssueEvidence;
+	/** The plan's revision, which a record is bound to; null without a plan. */
+	plan: string | null;
 	/** Why `.shipfr/evidence/` can't be read, when it can't. */
 	unreadable: string | undefined;
 	/** Whether the page may write (a project that is paused or archived may not). */
@@ -54,15 +62,18 @@ export function IssueEvidencePanel({
 	const passed = live.filter((criterion) => criterion.current?.outcome === "passed").length;
 	const [observing, setObserving] = useState(false);
 	return (
-		<section aria-labelledby="evidence" data-evidence="" className="mt-4 flex flex-col gap-2">
-			<h2 id="evidence" className="flex h-8 items-center gap-2 border-b font-medium text-sm">
-				Evidence
-				{live.length === 0 ? null : (
-					<span data-evidence-summary="" className="font-normal text-muted-foreground">
-						{passed} of {live.length} passed
-					</span>
-				)}
-			</h2>
+		<section
+			id="evidence"
+			tabIndex={-1}
+			aria-label="Evidence"
+			data-evidence=""
+			className="flex scroll-mt-4 flex-col gap-2 outline-none"
+		>
+			{live.length === 0 ? null : (
+				<p data-evidence-summary="" className="text-muted-foreground text-xs">
+					{passed} of {live.length} passed
+				</p>
+			)}
 			{unreadable === undefined ? null : <Notice>The evidence can't be read: {unreadable}</Notice>}
 			{criteria.length === 0 ? (
 				<p className="py-1 text-muted-foreground text-sm">
@@ -86,6 +97,7 @@ export function IssueEvidencePanel({
 						projectUid={projectUid}
 						issueRef={issueRef}
 						criteria={live}
+						plan={plan}
 						onDone={() => setObserving(false)}
 					/>
 				) : (
@@ -110,9 +122,11 @@ function CriterionRow({ criterion }: { criterion: CriterionEvidence }): ReactEle
 	const { current } = criterion;
 	return (
 		<li
+			id={evidenceAnchor(criterion.id)}
+			tabIndex={-1}
 			data-evidence-criterion={criterion.id}
 			data-evidence-current={current?.id ?? ""}
-			className="flex flex-col gap-1 border-b py-2 text-sm last:border-b-0"
+			className="flex scroll-mt-4 flex-col outline-none focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid gap-1 border-b py-2 text-sm last:border-b-0"
 		>
 			<span className="flex flex-wrap items-baseline gap-x-2">
 				<span className="font-mono text-[12px] text-muted-foreground">{criterion.id}</span>
@@ -224,15 +238,19 @@ function ObservationForm({
 	projectUid,
 	issueRef,
 	criteria,
+	plan,
 	onDone,
 }: {
 	projectUid: string;
 	issueRef: string;
 	criteria: readonly CriterionEvidence[];
+	plan: string | null;
 	onDone: () => void;
 }): ReactElement {
 	const queryClient = useQueryClient();
-	const [chosen, setChosen] = useState<readonly string[]>([]);
+	/** The criteria picked, each with its words as they were read when it was picked. */
+	const [picked, setPicked] = useState<ReadonlyMap<string, string>>(new Map());
+	const [seenPlan, setSeenPlan] = useState(plan);
 	const [outcome, setOutcome] = useState<EvidenceOutcome>("passed");
 	const [source, setSource] = useState("");
 	const [notes, setNotes] = useState("");
@@ -241,9 +259,44 @@ function ObservationForm({
 	const id = useId();
 	useUnsaved(typedIn("Observation", fieldsText({ "What you looked at": source, Notes: notes })));
 
+	const chosen = [...picked.keys()];
+	/**
+	 * Drops the picks that `now` no longer says as they were read, and says so (SHIP-566); true when there were any. A
+	 * record is bound to the plan too, so another plan drops them all.
+	 */
+	const dropMoved = (now: readonly CriterionEvidence[], planNow: string | null): boolean => {
+		const words = new Map(now.map((criterion) => [criterion.id, criterion.text]));
+		const kept =
+			planNow === seenPlan ? [...picked].filter(([id, text]) => words.get(id) === text) : [];
+		const plansDiffer = planNow !== seenPlan;
+		if (plansDiffer) setSeenPlan(planNow);
+		if (kept.length === picked.size) return false;
+		const gone = chosen.filter((id) => !kept.some(([keep]) => keep === id));
+		setPicked(new Map(kept));
+		setProblem(
+			`${plansDiffer ? "The plan" : gone.join(", ")} changed since you opened this, so nothing was recorded. Read ${plansDiffer ? "it" : "what it asks"} now, then pick the criteria you checked again.`,
+		);
+		return true;
+	};
+	if (!sending) dropMoved(criteria, plan);
+
 	const send = async (): Promise<void> => {
 		setSending(true);
 		setProblem(null);
+		// The service takes no revision for a record, so the issue is read once more: only what was read is recorded.
+		const now = await queryClient
+			.fetchQuery({ ...issueQuery(projectUid, issueRef), staleTime: 0 })
+			.catch(() => null);
+		if (now === null) {
+			setSending(false);
+			setProblem("ShipFR couldn't read the issue again, so nothing was recorded. Try again.");
+			return;
+		}
+		const asked = (now.evidence?.criteria ?? []).filter((criterion) => !criterion.removed);
+		if (dropMoved(asked, now.issue.plan?.revision ?? null)) {
+			setSending(false);
+			return;
+		}
 		const input: AddEvidenceInput = {
 			scope: { cwd: NO_FOLDER, project: projectUid },
 			ref: issueRef,
@@ -285,12 +338,15 @@ function ObservationForm({
 						<input
 							type="checkbox"
 							data-evidence-pick={criterion.id}
-							checked={chosen.includes(criterion.id)}
+							checked={picked.has(criterion.id)}
 							onChange={(event) => {
 								const on = event.currentTarget.checked;
-								setChosen((now) =>
-									on ? [...now, criterion.id] : now.filter((one) => one !== criterion.id),
-								);
+								setPicked((now) => {
+									const next = new Map(now);
+									if (on) next.set(criterion.id, criterion.text ?? "");
+									else next.delete(criterion.id);
+									return next;
+								});
 							}}
 							className="translate-y-0.5 accent-status-done"
 						/>

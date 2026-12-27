@@ -24,9 +24,12 @@ import { useNow } from "../lib/hooks.ts";
 export function HeartbeatAgo({
 	iso,
 	className,
+	icon = true,
 }: {
 	iso: string | null;
 	className?: string;
+	/** The clock before it; left out in a sentence. */
+	icon?: boolean;
 }): ReactElement {
 	const now = useNow(1_000);
 	if (iso === null) return <span className={cn("text-muted-foreground", className)}>never</span>;
@@ -34,9 +37,13 @@ export function HeartbeatAgo({
 		<span
 			data-heartbeat={iso}
 			title={`Last heard from ${fullTime(iso)}`}
-			className={cn("inline-flex items-center gap-1.5 font-mono tabular-nums", className)}
+			className={cn(
+				"tabular-nums",
+				icon && "inline-flex items-center gap-1.5 font-mono",
+				className,
+			)}
 		>
-			<Clock className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" />
+			{icon ? <Clock className="size-3.5 shrink-0" strokeWidth={1.5} aria-hidden="true" /> : null}
 			{heartbeatAgo(iso, now)}
 		</span>
 	);

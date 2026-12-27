@@ -1,84 +1,188 @@
-import { byInboxTime } from "@shipfr/contracts";
+import {
+	byInboxTime,
+	type InboxExecution,
+	type ProjectListItem,
+	type RequestView,
+} from "@shipfr/contracts";
 import { useQuery } from "@tanstack/react-query";
-import type { ReactElement } from "react";
+import { type ReactElement, useEffect, useRef, useState } from "react";
 import { issueRequestsQuery, liveExecutionsQuery, projectsQuery } from "../api.ts";
-import { askerExecution, liveStates } from "../inbox.ts";
+import { answeredBy, askerExecution, liveStates } from "../inbox.ts";
 import { useNow } from "../lib/hooks.ts";
 import { RequestCard } from "./request-card.tsx";
+import { Button } from "./ui/button.tsx";
 
-/** How often the panel's relative times move on. */
+/** How often the cards' relative times move on. */
 const TICK_MS = 60_000;
 
-/**
- * The issue's requests to people (ADR 0029, SHIP-333.3), on its page under Agent work: the pending ones first, then
- * those answered or withdrawn, each with the inbox's actions. Under the issue's key, so a request asked or answered
- * anywhere reads them again. Nothing shows when the issue has none.
- */
-export function IssueRequests({
-	projectUid,
-	issueRef,
+/** A request with its project and where its asker is now. */
+interface RequestRow {
+	readonly project: ProjectListItem;
+	readonly request: RequestView;
+	readonly execution: InboxExecution | null;
+}
+
+/** An issue's requests to people (ADR 0029, SHIP-333.3): those that wait, the oldest first, and those that are over. */
+export interface IssueRequestsRead {
+	readonly pending: readonly RequestRow[];
+	readonly resolved: readonly RequestRow[];
+	/** Why they can't be read, when they can't. */
+	readonly unreadable: string | undefined;
+	/** Whether what goes under the title is known: they are read, or can't be, and so is where each asker is. */
+	readonly known: boolean;
+}
+
+/** Reads the issue's requests under the issue's key, so one asked or answered anywhere reads them again. */
+export function useIssueRequests(
+	projectUid: string,
+	issueRef: string,
+	enabled: boolean,
+): IssueRequestsRead {
+	const requests = useQuery({ ...issueRequestsQuery(projectUid, issueRef), enabled });
+	const list = requests.data?.requests ?? [];
+	// Where each pending request's asker is, as the inbox shows it; read only when one names an execution.
+	const asked = list.some((request) => request.state === "pending" && request.execution !== null);
+	const askers = useQuery({ ...liveExecutionsQuery(projectUid), enabled: asked });
+	const live = askers.data?.executions;
+	const states = live === undefined ? undefined : liveStates(live);
+	const project = useQuery(projectsQuery).data?.projects.find((each) => each.uid === projectUid);
+	const rows =
+		project === undefined || requests.isError
+			? []
+			: list
+					.map((request) => ({ project, request, execution: askerExecution(request, states) }))
+					.sort(byInboxTime);
+	return {
+		// Latest first is the inbox's order; here the one that has waited longest is answered first.
+		pending: rows.filter(({ request }) => request.state === "pending").reverse(),
+		resolved: rows.filter(({ request }) => request.state !== "pending"),
+		unreadable: requests.isError ? requests.error.message : undefined,
+		known: !requests.isPending && !(asked && askers.isPending),
+	};
+}
+
+/** What became of a request that left the list while the person was at it. */
+interface Outcome {
+	readonly text: string;
+	/** Something chosen or typed here came to nothing. */
+	readonly lost: boolean;
+}
+
+/** The requests that wait for a person, under the issue's title; nothing when none does. */
+export function PendingRequests({
+	requests,
 	writable,
 }: {
-	projectUid: string;
-	/** The issue as the URL names it: the key its reads are cached under. */
-	issueRef: string;
+	requests: IssueRequestsRead;
 	/** Whether the page may answer (an archived project's requests are read, never written). */
 	writable: boolean;
 }): ReactElement | null {
-	const requests = useQuery(issueRequestsQuery(projectUid, issueRef));
-	const list = requests.data?.requests ?? [];
-	// Where each pending request's asker is, as the inbox shows it; read only when one names an execution.
-	const live = useQuery({
-		...liveExecutionsQuery(projectUid),
-		enabled: list.some((request) => request.state === "pending" && request.execution !== null),
-	}).data?.executions;
-	const states = live === undefined ? undefined : liveStates(live);
-	const project = useQuery(projectsQuery).data?.projects.find((each) => each.uid === projectUid);
 	const now = useNow(TICK_MS);
-	if (project === undefined) return null;
-	if (requests.isError) {
-		return (
-			<section
-				aria-labelledby="requests"
-				data-issue-requests=""
-				className="mt-4 flex flex-col gap-2"
-			>
-				<h2 id="requests" className="flex h-8 items-center border-b font-medium text-sm">
-					Requests
-				</h2>
-				<p role="status" className="text-muted-foreground text-sm">
-					The requests can't be read: {requests.error.message}
-				</p>
-			</section>
-		);
-	}
-	if (list.length === 0) return null;
-	const rows = list.map((request) => ({ request }));
-	const pending = rows.filter(({ request }) => request.state === "pending").sort(byInboxTime);
-	const resolved = rows.filter(({ request }) => request.state !== "pending").sort(byInboxTime);
+	const { pending, resolved } = requests;
+	/** The requests with something chosen or typed and not sent, so one answered elsewhere meanwhile says so. */
+	const held = useRef(new Set<string>());
+	const [outcome, setOutcome] = useState<Outcome | null>(null);
+	const section = useRef<HTMLElement>(null);
+	const shown = useRef(pending.length);
+	useEffect(() => {
+		for (const { request } of resolved) {
+			if (!held.current.delete(keyOf(request))) continue;
+			const how = request.state === "answered" ? "answered" : "withdrawn";
+			setOutcome({
+				text: `${request.title ?? request.id} was ${how} by ${answeredBy(request)} first, so nothing was sent from here. It is under Questions.`,
+				lost: true,
+			});
+		}
+		const fewer = pending.length < shown.current;
+		shown.current = pending.length;
+		// The card had focus and went: the keys go on from what became of it.
+		if (fewer && document.activeElement === document.body) {
+			section.current?.focus({ preventScroll: true });
+		}
+	});
+	if (pending.length === 0 && outcome === null) return null;
+	// The keys 1 to 9 are for one question: the one that has waited longest.
+	const numbered = pending.find(({ request }) => request.kind === "decision" && request.valid);
 	return (
-		<section aria-labelledby="requests" data-issue-requests="" className="mt-4 flex flex-col">
-			<h2 id="requests" className="flex h-8 items-center gap-2 border-b font-medium text-sm">
-				Requests
-				{pending.length === 0 ? null : (
-					<span data-issue-requests-pending="" className="font-normal text-muted-foreground">
-						{pending.length} waiting
-					</span>
-				)}
-			</h2>
-			<ul>
-				{[...pending, ...resolved].map(({ request }) => (
+		<section
+			ref={section}
+			tabIndex={-1}
+			aria-label="Waits for you"
+			data-issue-requests=""
+			className="flex flex-col gap-3 outline-none"
+		>
+			{outcome === null ? null : (
+				<div
+					role="status"
+					data-request-notice={outcome.lost ? "lost" : "sent"}
+					className="flex items-start gap-2 rounded-sm border px-3 py-2 text-sm"
+				>
+					<span className="min-w-0 flex-1">{outcome.text}</span>
+					<Button size="sm" variant="ghost" onClick={() => setOutcome(null)}>
+						Dismiss
+					</Button>
+				</div>
+			)}
+			{pending.length === 0 ? null : (
+				<span data-issue-requests-pending="" className="sr-only">
+					{pending.length} waiting
+				</span>
+			)}
+			<ul className="flex flex-col gap-3">
+				{pending.map((row) => (
 					<RequestCard
-						key={request.uid ?? request.id}
-						project={project}
-						request={request}
-						execution={askerExecution(request, states)}
+						key={keyOf(row.request)}
+						{...row}
 						now={now}
 						writable={writable}
 						showIssue={false}
+						numbered={writable && row === numbered}
+						onHeld={(holds) => {
+							if (holds) held.current.add(keyOf(row.request));
+							else held.current.delete(keyOf(row.request));
+						}}
+						onSent={(said) =>
+							setOutcome({
+								text: `${said}: ${row.request.title ?? row.request.id} It is under Questions.`,
+								lost: false,
+							})
+						}
 					/>
 				))}
 			</ul>
 		</section>
+	);
+}
+
+const keyOf = (request: RequestView): string => request.uid ?? request.id;
+
+/** The requests answered or withdrawn, with who did, how and when. */
+export function ResolvedRequests({
+	rows,
+	unreadable,
+}: {
+	rows: readonly RequestRow[];
+	unreadable: string | undefined;
+}): ReactElement {
+	const now = useNow(TICK_MS);
+	return (
+		<div id="requests" data-issue-requests-resolved="">
+			{unreadable === undefined ? null : (
+				<p role="status" className="text-muted-foreground text-sm">
+					The requests can't be read: {unreadable}
+				</p>
+			)}
+			<ul>
+				{rows.map((row) => (
+					<RequestCard
+						key={row.request.uid ?? row.request.id}
+						{...row}
+						now={now}
+						writable={false}
+						showIssue={false}
+					/>
+				))}
+			</ul>
+		</div>
 	);
 }

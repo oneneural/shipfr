@@ -5,6 +5,7 @@ import type { Browser, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { machine } from "./harness.ts";
+import { openRecord } from "./issue-harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows } from "./web-harness.ts";
 
@@ -64,7 +65,7 @@ describe.skipIf(browser === null)(
 
 				// The issue page: the override among the reviews, verified, with what it did and why.
 				await page.goto(`${address}/projects/ATL/issues/ATL-42`);
-				await page.waitForSelector("[data-plan-review]");
+				await openRecord(page, "plan");
 				expect(
 					await js(page, `document.documentElement.classList.contains("dark")`),
 					"the theme",
