@@ -4,6 +4,7 @@ import { cloneElement, type ReactElement, type ReactNode } from "react";
 import { walkState } from "../issue-walk.ts";
 import { fileName, fullTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
+import type { RowProps } from "../list-keys.ts";
 import { AssigneeDelegate } from "./assignee-delegate.tsx";
 import { PriorityIcon } from "./priority-icon.tsx";
 import { StatusIcon } from "./status-icon.tsx";
@@ -20,7 +21,8 @@ import { StatusIcon } from "./status-icon.tsx";
 
 /** The columns after the title: the issues list's, Home and My work's, a plan page's, a list of changes', search's. */
 const COLUMNS = {
-	list: "grid-cols-[16px_80px_minmax(0,1fr)_16px_152px_104px_44px] @max-[800px]:grid-cols-[16px_80px_minmax(0,1fr)_16px_104px_44px] @max-[640px]:grid-cols-[16px_80px_minmax(0,1fr)_16px_44px]",
+	// 24 px at the start: the checkbox stands clear of the status there (SHIP-433.3).
+	list: "pl-6 grid-cols-[16px_80px_minmax(0,1fr)_16px_152px_104px_44px] @max-[800px]:grid-cols-[16px_80px_minmax(0,1fr)_16px_104px_44px] @max-[640px]:grid-cols-[16px_80px_minmax(0,1fr)_16px_44px]",
 	work: "grid-cols-[16px_80px_minmax(0,1fr)_16px_56px_44px]",
 	plan: "grid-cols-[16px_80px_minmax(0,1fr)_16px_104px]",
 	changes: "grid-cols-[16px_80px_minmax(0,1fr)_16px_44px]",
@@ -106,7 +108,7 @@ export function IssueRow({
 		<span
 			title={id ?? undefined}
 			className={cn(
-				"truncate font-mono text-muted-foreground text-xs tabular-nums @max-[560px]:order-2 @max-[560px]:ml-7 @max-[560px]:max-w-40 @max-[560px]:shrink-0",
+				"truncate font-mono text-muted-foreground text-xs tabular-nums @max-[560px]:order-2 @max-[560px]:self-baseline @max-[560px]:ml-7 @max-[560px]:max-w-40 @max-[560px]:shrink-0",
 				id === null && "@max-[560px]:-mr-3 @max-[560px]:w-0",
 			)}
 		>
@@ -125,7 +127,7 @@ export function IssueRow({
 				{title}
 			</span>
 			{beside === undefined ? null : (
-				<span className="contents @max-[560px]:order-3 @max-[560px]:flex @max-[560px]:min-w-0 @max-[560px]:flex-1 @max-[560px]:flex-wrap @max-[560px]:items-center @max-[560px]:gap-x-2 @max-[560px]:gap-y-1">
+				<span className="contents @max-[560px]:order-3 @max-[560px]:flex @max-[560px]:self-baseline @max-[560px]:min-w-0 @max-[560px]:flex-1 @max-[560px]:flex-wrap @max-[560px]:items-center @max-[560px]:gap-x-2 @max-[560px]:gap-y-1">
 					{beside}
 				</span>
 			)}
@@ -133,7 +135,8 @@ export function IssueRow({
 		columns === "found" ? null : priority === undefined ? (
 			<span className="@max-[560px]:hidden" />
 		) : (
-			<span className="flex w-4 shrink-0 @max-[560px]:order-2">
+			// Folded, the ID and the priority stay on the first line of marks. An icon has no baseline, so an empty text gives it.
+			<span className="flex w-4 shrink-0 items-center @max-[560px]:order-2 @max-[560px]:self-baseline @max-[560px]:before:text-xs @max-[560px]:before:leading-4 @max-[560px]:before:content-['\200b']">
 				<PriorityIcon priority={priority} />
 			</span>
 		),
@@ -176,6 +179,7 @@ export function PlanIssueRow({
 	project,
 	data,
 	walk,
+	keys,
 	note = null,
 }: {
 	issue: IssueSummary;
@@ -183,6 +187,8 @@ export function PlanIssueRow({
 	data: `data-${string}`;
 	/** The list it is in (`issue-walk.ts`): the issue's page goes on through it. */
 	walk: string | undefined;
+	/** Its part in the page's keys (`usePlanRows`). */
+	keys: RowProps;
 	note?: string | null;
 }): ReactElement {
 	const target = issue.id ?? issue.uid;
@@ -196,11 +202,13 @@ export function PlanIssueRow({
 						to="/projects/$ref/issues/$issue"
 						params={{ ref: project, issue: target }}
 						state={walkState(walk)}
+						{...keys}
 						{...{ [data]: target }}
 					/>
 				)
 			}
 			columns="plan"
+			selected={keys["data-selected"] !== undefined}
 			icon={<StatusIcon status={issue.status} blocked={issue.blocked} />}
 			id={issue.id}
 			title={issue.title ?? fileName(issue.file)}

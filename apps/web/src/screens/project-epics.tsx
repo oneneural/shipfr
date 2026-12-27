@@ -46,6 +46,7 @@ import { walkOf } from "../issue-walk.ts";
 import { fileName, fullTime, groupIssues } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useDelayed } from "../lib/hooks.ts";
+import { type RowProps, SELECTED_ROW, useListKeys, usePlanRows } from "../list-keys.ts";
 import { milestonePercent, milestoneProgressText } from "../milestones.ts";
 import { newEpic } from "../shortcuts.ts";
 import { ApiError, isArchived, projectName, projectRef } from "../state.ts";
@@ -95,6 +96,10 @@ function EpicList({ project }: { project: ProjectSummary }): ReactElement {
 	const list = useQuery(epicsQuery(project.uid));
 	const slow = useDelayed(list.isPending, 150);
 	const epics = list.data?.epics;
+	const keys = useListKeys({
+		page: `epics ${project.uid}`,
+		keys: (epics ?? []).flatMap((each) => (epicRef(each) === null ? [] : [each.file])),
+	});
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
 			<ViewHeader
@@ -166,7 +171,7 @@ function EpicList({ project }: { project: ProjectSummary }): ReactElement {
 					<ul>
 						{epics.map((epic) => (
 							<li key={epic.file}>
-								<EpicRow epic={epic} project={ref} />
+								<EpicRow epic={epic} project={ref} keys={keys.row(epic.file)} />
 							</li>
 						))}
 					</ul>
@@ -176,7 +181,15 @@ function EpicList({ project }: { project: ProjectSummary }): ReactElement {
 	);
 }
 
-function EpicRow({ epic, project }: { epic: EpicSummary; project: string }): ReactElement {
+function EpicRow({
+	epic,
+	project,
+	keys,
+}: {
+	epic: EpicSummary;
+	project: string;
+	keys: RowProps;
+}): ReactElement {
 	const target = epicRef(epic);
 	const troubled = epic.diagnostics.some((d) => d.severity !== "note");
 	const cells = (
@@ -214,10 +227,12 @@ function EpicRow({ epic, project }: { epic: EpicSummary; project: string }): Rea
 			to="/projects/$ref/epics/$epic"
 			params={{ ref: project, epic: target }}
 			data-epic-row={epic.id ?? target}
+			{...keys}
 			className={cn(
 				GRID,
 				row,
 				"outline-none hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring",
+				SELECTED_ROW,
 			)}
 		>
 			{cells}
@@ -346,6 +361,10 @@ function EpicContent({
 }): ReactElement {
 	const ref = projectRef(project);
 	const groups = useMemo(() => groupIssues(issues, viewStates(states)), [issues, states]);
+	const rowOf = usePlanRows(
+		`epic ${project.uid} ${epic.uid ?? epic.file}`,
+		groups.flatMap((group) => group.issues),
+	);
 	const walk = useMemo(
 		() =>
 			walkOf(
@@ -457,6 +476,7 @@ function EpicContent({
 												project={ref}
 												data="data-epic-issue"
 												walk={walk}
+												keys={rowOf(issue)}
 											/>
 										</li>
 									))}

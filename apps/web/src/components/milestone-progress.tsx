@@ -21,7 +21,7 @@ export function MilestoneProgressBar({
 			title={label}
 		>
 			<span
-				className="relative h-1.5 min-w-10 flex-1 overflow-hidden rounded-full bg-muted"
+				className="relative h-1.5 min-w-10 flex-1 overflow-hidden rounded-full bg-muted in-data-selected:bg-border"
 				aria-hidden="true"
 			>
 				<span

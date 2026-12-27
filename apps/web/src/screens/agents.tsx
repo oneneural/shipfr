@@ -20,6 +20,7 @@ import { ViewHeader } from "../components/view-header.tsx";
 import { agentsLabel, fullTime, holderVia, relativeTime, shortTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useDelayed, useNow } from "../lib/hooks.ts";
+import { HOLDS_SELECTED, type RowProps, useListKeys } from "../list-keys.ts";
 import { projectName, projectRef } from "../state.ts";
 import { StatesContext } from "../statuses.ts";
 import { useAcrossProjects } from "../workspace-reads.ts";
@@ -81,8 +82,17 @@ export function AgentsView({ project }: { project: ProjectListItem | null }): Re
 	// Rows wait for every read, so one never jumps into place as its execution arrives.
 	const loading = useDelayed(pending > 0, 150);
 	const [resetting, setResetting] = useState(false);
-	if (across.projects === undefined) return null;
 	const settled = pending === 0;
+	const keys = useListKeys({
+		page: `agents ${project?.uid ?? ""}`,
+		keys: [
+			...(settled ? rows.map((row) => `live ${row.key}`) : []),
+			...recent.map((row) => `recent ${row.key}`),
+		],
+		// The live rows arrive together once everything is read: that takes no row away.
+		shownBy: settled ? "all" : "recent",
+	});
+	if (across.projects === undefined) return null;
 
 	return (
 		<>
@@ -137,9 +147,19 @@ export function AgentsView({ project }: { project: ProjectListItem | null }): Re
 						</EmptyState>
 					</div>
 				) : (
-					<AgentTable rows={rows} now={Math.max(now, across.now)} showProject={project === null} />
+					<AgentTable
+						rows={rows}
+						now={Math.max(now, across.now)}
+						showProject={project === null}
+						rowOf={(row) => keys.row(`live ${row.key}`)}
+					/>
 				)}
-				<Recent rows={recent} now={Math.max(now, across.now)} showProject={project === null} />
+				<Recent
+					rows={recent}
+					now={Math.max(now, across.now)}
+					showProject={project === null}
+					rowOf={(row) => keys.row(`recent ${row.key}`)}
+				/>
 			</div>
 			{project === null ? null : (
 				<ResetClaimsDialog project={project} open={resetting} onOpenChange={setResetting} />
@@ -156,16 +176,18 @@ function AgentTable({
 	rows,
 	now,
 	showProject,
+	rowOf,
 }: {
 	rows: readonly AgentRow[];
 	now: number;
 	showProject: boolean;
+	rowOf: (row: AgentRow) => RowProps;
 }): ReactElement {
 	return (
-		<div className="mt-4 border-t text-sm">
+		<div className="-mx-2 mt-4 border-t text-sm">
 			<div
 				aria-hidden="true"
-				className={cn(GRID, "border-b py-2 font-medium text-muted-foreground text-xs")}
+				className={cn(GRID, "border-b px-2 py-2 font-medium text-muted-foreground text-xs")}
 			>
 				<span>Agent</span>
 				<span>Current work</span>
@@ -174,7 +196,13 @@ function AgentTable({
 			</div>
 			<ul aria-label="Agents at work">
 				{rows.map((row) => (
-					<AgentLine key={row.key} row={row} now={now} showProject={showProject} />
+					<AgentLine
+						key={row.key}
+						row={row}
+						now={now}
+						showProject={showProject}
+						keys={rowOf(row)}
+					/>
 				))}
 			</ul>
 		</div>
@@ -185,10 +213,12 @@ function AgentLine({
 	row,
 	now,
 	showProject,
+	keys,
 }: {
 	row: AgentRow;
 	now: number;
 	showProject: boolean;
+	keys: RowProps;
 }): ReactElement {
 	const { issue, claim, execution, project } = row;
 	const ref = projectRef(project);
@@ -204,7 +234,7 @@ function AgentLine({
 		<li
 			data-agent-row={id}
 			data-agent-state={state}
-			className={cn(GRID, "border-b py-3 align-top")}
+			className={cn(GRID, HOLDS_SELECTED, "border-b px-2 py-3 align-top")}
 		>
 			<div className="flex min-w-0 flex-col gap-0.5">
 				<span className="flex min-w-0 items-center gap-2">
@@ -227,6 +257,7 @@ function AgentLine({
 						to="/projects/$ref/issues/$issue"
 						params={{ ref, issue: id }}
 						data-agent-issue=""
+						{...keys}
 						className="flex min-w-0 items-center gap-1.5 rounded-sm font-medium outline-none hover:underline focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-offset-2 focus-visible:outline-solid"
 					>
 						<StatusIcon status={issue.status} blocked={issue.blocked} className="shrink-0" />
@@ -307,10 +338,12 @@ function Recent({
 	rows,
 	now,
 	showProject,
+	rowOf,
 }: {
 	rows: readonly RecentRow[];
 	now: number;
 	showProject: boolean;
+	rowOf: (row: RecentRow) => RowProps;
 }): ReactElement | null {
 	if (rows.length === 0) return null;
 	return (
@@ -318,9 +351,15 @@ function Recent({
 			<h2 id="agents-recent" className="font-medium text-sm">
 				Recent handoffs and submissions
 			</h2>
-			<ul className="mt-2 border-t text-sm">
+			<ul className="-mx-2 mt-2 border-t text-sm">
 				{rows.map((row) => (
-					<RecentLine key={row.key} row={row} now={now} showProject={showProject} />
+					<RecentLine
+						key={row.key}
+						row={row}
+						now={now}
+						showProject={showProject}
+						keys={rowOf(row)}
+					/>
 				))}
 			</ul>
 		</section>
@@ -331,10 +370,12 @@ function RecentLine({
 	row,
 	now,
 	showProject,
+	keys,
 }: {
 	row: RecentRow;
 	now: number;
 	showProject: boolean;
+	keys: RowProps;
 }): ReactElement {
 	const { execution, project } = row;
 	const ref = projectRef(project);
@@ -343,7 +384,7 @@ function RecentLine({
 		<li
 			data-recent={execution.id}
 			data-recent-kind={row.kind}
-			className="flex items-start gap-3 border-b py-2.5"
+			className={cn("flex items-start gap-3 border-b px-2 py-2.5", HOLDS_SELECTED)}
 		>
 			<Icon
 				className="mt-0.5 size-4 shrink-0 text-muted-foreground"
@@ -363,6 +404,7 @@ function RecentLine({
 					to="/projects/$ref/executions/$execution"
 					params={{ ref, execution: execution.id }}
 					data-recent-record=""
+					{...keys}
 					className="truncate rounded-sm font-mono text-muted-foreground text-xs underline-offset-4 outline-none hover:text-foreground hover:underline focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid"
 				>
 					{showProject ? `${projectName(project)} / ` : ""}

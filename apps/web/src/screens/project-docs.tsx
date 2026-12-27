@@ -3,6 +3,7 @@ import type {
 	DocShow,
 	DocumentBacklink,
 	DocumentRefusal,
+	DocumentSummary,
 	LinkedIssue,
 	MountView,
 	ProjectSummary,
@@ -20,11 +21,13 @@ import {
 	Pencil,
 } from "lucide-react";
 import {
+	type Dispatch,
 	type ReactElement,
 	type KeyboardEvent as ReactKeyboardEvent,
 	type MouseEvent as ReactMouseEvent,
 	type ReactNode,
 	type RefObject,
+	type SetStateAction,
 	useCallback,
 	useEffect,
 	useMemo,
@@ -73,12 +76,14 @@ import {
 	tableOfContents,
 	tocFirst,
 	tocSize,
+	treeRows,
 } from "../docs.ts";
 import type { ImageSource } from "../images.ts";
 import { useIssueRefs } from "../issue-refs.ts";
 import { fullTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useDelayed, useWidth } from "../lib/hooks.ts";
+import { type RowProps, useListKeys } from "../list-keys.ts";
 import { useLocal } from "../local.ts";
 import { useShortcuts } from "../shortcuts.ts";
 import { ApiError, projectName, projectRef } from "../state.ts";
@@ -152,22 +157,13 @@ export function ProjectDocs({
 						className="flex w-56 shrink-0 flex-col overflow-y-auto border-r px-2 py-4 max-lg:w-48"
 					>
 						<BrokenLinksEntry projectRef={ref} projectUid={project.uid} current={links} />
-						{list.data === undefined ? null : (
-							<Decisions projectRef={ref} list={list.data} open={path} />
-						)}
-						<div className="flex items-center justify-between gap-2 pb-2 pl-2">
-							<h2 className="font-medium text-muted-foreground text-xs">Mounted files</h2>
-							<MountMore project={project} />
-						</div>
 						{list.data === undefined ? (
-							slow ? (
-								<TreeSkeleton />
-							) : null
-						) : (
 							<>
-								<DocTree projectRef={ref} list={list.data} open={path} />
-								<MountProblems list={list.data} project={project} />
+								<MountedHeading project={project} />
+								{slow ? <TreeSkeleton /> : null}
 							</>
+						) : (
+							<DocLists project={project} list={list.data} open={path} />
 						)}
 					</aside>
 					<div className="flex min-h-0 min-w-0 flex-1 flex-col">
@@ -203,6 +199,109 @@ export function ProjectDocs({
 	);
 }
 
+function MountedHeading({ project }: { project: ProjectSummary }): ReactElement {
+	return (
+		<div className="flex items-center justify-between gap-2 pb-2 pl-2">
+			<h2 className="font-medium text-muted-foreground text-xs">Mounted files</h2>
+			<MountMore project={project} />
+		</div>
+	);
+}
+
+/** A row's part in the lists' keys: a decision's, a tree row's by its path, or the Archived toggle's. */
+type RowOf = (row: string) => RowProps;
+const decisionRow = (path: string): string => `decision ${path}`;
+const treeRow = (path: string): string => `tree ${path}`;
+const ARCHIVED_ROW = "archived";
+
+/**
+ * The decisions and the tree, under one set of keys (SHIP-433.3): J and K go through the rows shown, from the open
+ * document, and Enter opens a document, or opens or closes a folder. The tree keeps its arrows.
+ */
+function DocLists({
+	project,
+	list,
+	open,
+}: {
+	project: ProjectSummary;
+	list: DocList;
+	open: string | null;
+}): ReactElement {
+	const ref = projectRef(project);
+	const { tree, archived, records } = useMemo(() => {
+		const current = list.documents.filter((document) => document.archived_at === null);
+		return {
+			tree: docTree(current),
+			archived: list.documents.filter((document) => document.archived_at !== null),
+			records: decisionRecords(current),
+		};
+	}, [list.documents]);
+	const [folded, setFolded] = useState(false);
+	const openArchived = archived.some((document) => document.path === open);
+	const [showArchived, setShowArchived] = useState(openArchived);
+	useEffect(() => {
+		if (openArchived) setShowArchived(true);
+	}, [openArchived]);
+	const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
+	// Opening a document opens the folders that hold it.
+	useEffect(() => {
+		if (open === null) return;
+		const holding = foldersOf(open);
+		setClosed((was) =>
+			holding.some((folder) => was.has(folder))
+				? new Set([...was].filter((folder) => !holding.includes(folder)))
+				: was,
+		);
+	}, [open]);
+	const toggle = (folder: string, to?: boolean): void =>
+		setClosed((was) => {
+			const isOpen = !was.has(folder);
+			const next = to ?? !isOpen;
+			if (next === isOpen) return was;
+			const set = new Set(was);
+			if (next) set.delete(folder);
+			else set.add(folder);
+			return set;
+		});
+	const keys = useListKeys({
+		// Each document has its own place, so the keys start from the one that is open.
+		page: `docs ${project.uid} ${open ?? ""}`,
+		start: open === null ? null : treeRow(open),
+		keys: [
+			...(folded ? [] : records.map((record) => decisionRow(record.path))),
+			...treeRows(tree, closed).map(treeRow),
+			...(archived.length === 0 ? [] : [ARCHIVED_ROW]),
+			...(showArchived ? archived.map((document) => treeRow(document.path)) : []),
+		],
+		shownBy: JSON.stringify([folded, showArchived, [...closed]]),
+	});
+	return (
+		<>
+			<Decisions
+				projectRef={ref}
+				records={records}
+				open={open}
+				folded={folded}
+				setFolded={setFolded}
+				rowOf={keys.row}
+			/>
+			<MountedHeading project={project} />
+			<DocTree
+				projectRef={ref}
+				tree={tree}
+				archived={archived}
+				open={open}
+				closed={closed}
+				toggle={toggle}
+				showArchived={showArchived}
+				setShowArchived={setShowArchived}
+				rowOf={keys.row}
+			/>
+			<MountProblems list={list} project={project} />
+		</>
+	);
+}
+
 /**
  * The project's decision records, grouped above the tree (SHIP-282.11): each by its ID and title with its status, by
  * number, opening its page. The group folds; nothing shows when the project has none. An archived record is left out
@@ -210,18 +309,19 @@ export function ProjectDocs({
  */
 function Decisions({
 	projectRef: ref,
-	list,
+	records,
 	open,
+	folded,
+	setFolded,
+	rowOf,
 }: {
 	projectRef: string;
-	list: DocList;
+	records: ReturnType<typeof decisionRecords<DocumentSummary>>;
 	open: string | null;
+	folded: boolean;
+	setFolded: Dispatch<SetStateAction<boolean>>;
+	rowOf: RowOf;
 }): ReactElement | null {
-	const records = useMemo(
-		() => decisionRecords(list.documents.filter((document) => document.archived_at === null)),
-		[list.documents],
-	);
-	const [folded, setFolded] = useState(false);
 	if (records.length === 0) return null;
 	return (
 		<section aria-labelledby="decisions-heading" data-decisions="" className="mb-4 border-b pb-3">
@@ -254,10 +354,11 @@ function Decisions({
 									to="/projects/$ref/docs/$"
 									params={{ ref, _splat: record.path }}
 									data-decision={record.id}
+									{...rowOf(decisionRow(record.path))}
 									aria-current={current ? "page" : undefined}
 									title={`${record.title}\n${record.path}`}
 									className={cn(
-										"flex w-full min-w-0 flex-col gap-0.5 rounded-sm px-2 py-1.5 text-left transition-colors duration-100 ease-out hover:bg-muted/70",
+										"flex w-full min-w-0 flex-col gap-0.5 rounded-sm px-2 py-1.5 text-left transition-colors duration-100 ease-out hover:bg-muted/70 data-selected:bg-muted",
 										current ? "item-highlight text-foreground" : "text-foreground/85",
 									)}
 								>
@@ -376,48 +477,25 @@ function MountProblems({
  */
 function DocTree({
 	projectRef: ref,
-	list,
+	tree,
+	archived,
 	open,
+	closed,
+	toggle,
+	showArchived,
+	setShowArchived,
+	rowOf,
 }: {
 	projectRef: string;
-	list: DocList;
+	tree: readonly DocNode[];
+	archived: DocList["documents"];
 	open: string | null;
+	closed: ReadonlySet<string>;
+	toggle: (folder: string, to?: boolean) => void;
+	showArchived: boolean;
+	setShowArchived: Dispatch<SetStateAction<boolean>>;
+	rowOf: RowOf;
 }): ReactElement {
-	const tree = useMemo(
-		() => docTree(list.documents.filter((document) => document.archived_at === null)),
-		[list.documents],
-	);
-	const archived = useMemo(
-		() => list.documents.filter((document) => document.archived_at !== null),
-		[list.documents],
-	);
-	const openArchived = archived.some((document) => document.path === open);
-	const [showArchived, setShowArchived] = useState(openArchived);
-	useEffect(() => {
-		if (openArchived) setShowArchived(true);
-	}, [openArchived]);
-	const [closed, setClosed] = useState<ReadonlySet<string>>(new Set());
-	// Opening a document opens the folders that hold it.
-	useEffect(() => {
-		if (open === null) return;
-		const holding = foldersOf(open);
-		setClosed((was) =>
-			holding.some((folder) => was.has(folder))
-				? new Set([...was].filter((folder) => !holding.includes(folder)))
-				: was,
-		);
-	}, [open]);
-	const toggle = (folder: string, to?: boolean): void =>
-		setClosed((was) => {
-			const isOpen = !was.has(folder);
-			const next = to ?? !isOpen;
-			if (next === isOpen) return was;
-			const set = new Set(was);
-			if (next) set.delete(folder);
-			else set.add(folder);
-			return set;
-		});
-
 	const root = useRef<HTMLUListElement>(null);
 	const onKeyDown = (event: ReactKeyboardEvent<HTMLUListElement>): void => {
 		const rows = [...(root.current?.querySelectorAll<HTMLElement>("[data-tree-row]") ?? [])];
@@ -492,6 +570,7 @@ function DocTree({
 					open={open}
 					closed={closed}
 					toggle={toggle}
+					rowOf={rowOf}
 				/>
 			))}
 			{archived.length === 0 ? null : (
@@ -500,6 +579,7 @@ function DocTree({
 						type="button"
 						data-tree-row=""
 						data-archived-toggle=""
+						{...rowOf(ARCHIVED_ROW)}
 						aria-expanded={showArchived}
 						onClick={() => setShowArchived((was) => !was)}
 						className={cn(ROW, "text-muted-foreground")}
@@ -528,6 +608,7 @@ function DocTree({
 											data-tree-row=""
 											data-doc={document.path}
 											data-archived-doc=""
+											{...rowOf(treeRow(document.path))}
 											aria-current={current ? "page" : undefined}
 											title={`${document.title}\n${document.path}\nArchived ${document.archived_at}`}
 											className={cn(
@@ -556,7 +637,7 @@ function DocTree({
 }
 
 const ROW =
-	"flex h-7 w-full min-w-0 items-center gap-1.5 rounded-sm px-2 text-left text-[13px] transition-colors duration-100 ease-out hover:bg-muted/70";
+	"flex h-7 w-full min-w-0 items-center gap-1.5 rounded-sm px-2 text-left text-[13px] transition-colors duration-100 ease-out hover:bg-muted/70 data-selected:bg-muted";
 
 function TreeNode({
 	node,
@@ -564,12 +645,14 @@ function TreeNode({
 	open,
 	closed,
 	toggle,
+	rowOf,
 }: {
 	node: DocNode;
 	projectRef: string;
 	open: string | null;
 	closed: ReadonlySet<string>;
 	toggle: (folder: string) => void;
+	rowOf: RowOf;
 }): ReactElement {
 	if (node.kind === "document") {
 		const current = node.path === open;
@@ -580,6 +663,7 @@ function TreeNode({
 					params={{ ref, _splat: node.path }}
 					data-tree-row=""
 					data-doc={node.path}
+					{...rowOf(treeRow(node.path))}
 					aria-current={current ? "page" : undefined}
 					title={node.title === node.name ? node.path : `${node.title}\n${node.path}`}
 					className={cn(
@@ -605,6 +689,7 @@ function TreeNode({
 				type="button"
 				data-tree-row=""
 				data-folder={node.path}
+				{...rowOf(treeRow(node.path))}
 				aria-expanded={isOpen}
 				onClick={() => toggle(node.path)}
 				className={cn(ROW, "text-foreground/85")}
@@ -634,6 +719,7 @@ function TreeNode({
 							open={open}
 							closed={closed}
 							toggle={toggle}
+							rowOf={rowOf}
 						/>
 					))}
 				</ul>

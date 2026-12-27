@@ -1,6 +1,7 @@
 import type { DocLink, DocList, DocumentSummary, MountView } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import {
+	type DocNode,
 	docHref,
 	docPageScrolls,
 	docTree,
@@ -21,6 +22,7 @@ import {
 	tableOfContents,
 	tocFirst,
 	tocSize,
+	treeRows,
 	writtenLink,
 } from "../src/docs.ts";
 import { ApiError } from "../src/state.ts";
@@ -504,5 +506,41 @@ describe("broken links (SHIP-330.3)", () => {
 			"outside_mount",
 			"too_large",
 		]);
+	});
+});
+
+describe("the tree's rows as shown (SHIP-433.3)", () => {
+	it("lists folders and documents top to bottom, without what a closed folder holds", () => {
+		const nodes: readonly DocNode[] = [
+			{
+				kind: "folder",
+				name: "docs",
+				path: "docs",
+				children: [
+					{
+						kind: "folder",
+						name: "guides",
+						path: "docs/guides",
+						children: [{ kind: "document", name: "a.md", path: "docs/guides/a.md", title: "A" }],
+					},
+					{ kind: "document", name: "b.md", path: "docs/b.md", title: "B" },
+				],
+			},
+			{ kind: "document", name: "c.md", path: "c.md", title: "C" },
+		];
+		expect(treeRows(nodes, new Set())).toStrictEqual([
+			"docs",
+			"docs/guides",
+			"docs/guides/a.md",
+			"docs/b.md",
+			"c.md",
+		]);
+		expect(treeRows(nodes, new Set(["docs/guides"]))).toStrictEqual([
+			"docs",
+			"docs/guides",
+			"docs/b.md",
+			"c.md",
+		]);
+		expect(treeRows(nodes, new Set(["docs"]))).toStrictEqual(["docs", "c.md"]);
 	});
 });

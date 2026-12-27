@@ -42,6 +42,7 @@ import { walkOf } from "../issue-walk.ts";
 import { fileName, fullTime, groupIssues } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useDelayed } from "../lib/hooks.ts";
+import { type RowProps, SELECTED_ROW, useListKeys, usePlanRows } from "../list-keys.ts";
 import { milestonePercent, milestoneProgressText } from "../milestones.ts";
 import {
 	categoryOf,
@@ -106,6 +107,12 @@ function ReleaseList({ project }: { project: ProjectSummary }): ReactElement {
 	const slow = useDelayed(list.isPending, 150);
 	const releases = list.data?.releases;
 	const sections = useMemo(() => releaseSections(releases ?? []), [releases]);
+	const keys = useListKeys({
+		page: `releases ${project.uid}`,
+		keys: sections
+			.flatMap((section) => section.releases)
+			.flatMap((each) => (releaseRef(each) === null ? [] : [each.file])),
+	});
 	return (
 		<div className="flex min-h-0 flex-1 flex-col">
 			<ViewHeader
@@ -189,7 +196,7 @@ function ReleaseList({ project }: { project: ProjectSummary }): ReactElement {
 								<ul>
 									{section.releases.map((release) => (
 										<li key={release.file}>
-											<ReleaseRow release={release} project={ref} />
+											<ReleaseRow release={release} project={ref} keys={keys.row(release.file)} />
 										</li>
 									))}
 								</ul>
@@ -211,9 +218,11 @@ function rowDate(release: ReleaseSummary): string {
 function ReleaseRow({
 	release,
 	project,
+	keys,
 }: {
 	release: ReleaseSummary;
 	project: string;
+	keys: RowProps;
 }): ReactElement {
 	const target = releaseRef(release);
 	const troubled = release.diagnostics.some((d) => d.severity !== "note");
@@ -259,10 +268,12 @@ function ReleaseRow({
 			to="/projects/$ref/releases/$release"
 			params={{ ref: project, release: target }}
 			data-release-row={release.id ?? target}
+			{...keys}
 			className={cn(
 				GRID,
 				row,
 				"outline-none hover:bg-muted/60 focus-visible:outline-2 focus-visible:outline-solid focus-visible:-outline-offset-2 focus-visible:outline-ring",
+				SELECTED_ROW,
 			)}
 		>
 			{cells}
@@ -413,6 +424,13 @@ function ReleaseContent({
 }): ReactElement {
 	const ref = projectRef(project);
 	const groups = useMemo(() => groupIssues(issues, viewStates(states)), [issues, states]);
+	const planned = release.status === "planned";
+	const rowOf = usePlanRows(
+		`release ${project.uid} ${release.uid ?? release.file}`,
+		planned
+			? groups.flatMap((group) => group.issues)
+			: shipped.flatMap((entry) => (entry.issue === null ? [] : [entry.issue])),
+	);
 	const walk = useMemo(
 		() =>
 			walkOf(
@@ -426,7 +444,6 @@ function ReleaseContent({
 	const [dialog, setDialog] = useState<"ship" | "rollback" | null>(null);
 	/** What the ship from this page did, to show under the header until the page closes. */
 	const [shipResult, setShipResult] = useState<ReleaseShip | null>(null);
-	const planned = release.status === "planned";
 	const heading = useRef<HTMLHeadingElement>(null);
 	/** After a ship or a roll back its button is gone: focus goes to the heading, not the page's body. */
 	const [refocus, setRefocus] = useState(false);
@@ -612,6 +629,7 @@ function ReleaseContent({
 													project={ref}
 													data="data-release-issue"
 													walk={walk}
+													keys={rowOf(issue)}
 												/>
 											</li>
 										))}
@@ -622,7 +640,7 @@ function ReleaseContent({
 					)}
 				</section>
 			) : (
-				<ShippedList shipped={shipped} states={states} project={ref} />
+				<ShippedList shipped={shipped} states={states} project={ref} rowOf={rowOf} />
 			)}
 			{release.updated_at === null ? null : (
 				<p className="text-muted-foreground text-xs">
@@ -722,10 +740,12 @@ function ShippedList({
 	shipped,
 	states,
 	project,
+	rowOf,
 }: {
 	shipped: readonly ShippedIssue[];
 	states: readonly WorkflowState[];
 	project: string;
+	rowOf: ReturnType<typeof usePlanRows>;
 }): ReactElement {
 	const walk = walkOf(
 		project,
@@ -770,6 +790,7 @@ function ShippedList({
 									project={project}
 									data="data-shipped-issue"
 									walk={walk}
+									keys={rowOf(entry.issue)}
 									note={reopened ? "Reopened" : null}
 								/>
 							</li>

@@ -2,7 +2,7 @@ import type { IssueListItem, MilestoneSummary, ProjectListItem } from "@shipfr/c
 import { useQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, Flag, FolderGit2, House, UserRound } from "lucide-react";
-import type { ReactElement, ReactNode } from "react";
+import { type ReactElement, type ReactNode, useMemo } from "react";
 import { issuesQuery, milestonesQuery, projectQuery } from "../api.ts";
 import { CopyCommand } from "../components/copy-command.tsx";
 import { EMPTY_LINK, EmptyButtons, EmptyState } from "../components/empty-state.tsx";
@@ -20,6 +20,7 @@ import { walkOf, walkState } from "../issue-walk.ts";
 import { fileName, fullTime, relativeTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
 import { useDelayed, useNow } from "../lib/hooks.ts";
+import { type RowProps, SELECTED_ROW, useListKeys } from "../list-keys.ts";
 import { byWork, milestoneRef } from "../milestones.ts";
 import { recentProgress, type StatusCounts, statusCounts, statusLinks } from "../overview.ts";
 import { issueCountLabel, LOCATION_LABEL, projectName, projectRef, STATE_LABEL } from "../state.ts";
@@ -42,6 +43,7 @@ export function ProjectOverview({ project }: { project: ProjectListItem }): Reac
 	const query = useQuery(projectQuery(project.uid));
 	const slow = useDelayed(query.isPending, 150);
 	const detail = query.data;
+	const rowOf = useOverviewRows(project.uid);
 	const issueRefs = useIssueRefs(detail?.overview ?? "", project.uid);
 	const state = STATE_LABEL[project.state];
 	return (
@@ -64,8 +66,8 @@ export function ProjectOverview({ project }: { project: ProjectListItem }): Reac
 					{detail?.description == null ? null : (
 						<p className="text-[15px] leading-6">{detail.description}</p>
 					)}
-					<Goals project={project} />
-					<ProjectStatus project={project} />
+					<Goals project={project} rowOf={rowOf} />
+					<ProjectStatus project={project} rowOf={rowOf} />
 					<Section title="Where it lives">
 						<dl className="grid grid-cols-[140px_minmax(0,1fr)] gap-x-6 gap-y-3 text-sm">
 							<dt className="text-muted-foreground">Location</dt>
@@ -157,6 +159,29 @@ export function ProjectOverview({ project }: { project: ProjectListItem }): Reac
 	);
 }
 
+/** A row's part in the page's keys: a goal's, or an issue's in one part of Recent progress. */
+type RowOf = (part: "goal" | ProgressKind, file: string) => RowProps;
+
+/** The keys over the page's two lists, as they stand: the goals, then the issues of Recent progress. */
+function useOverviewRows(uid: string): RowOf {
+	const goals = useQuery(milestonesQuery(uid)).data?.milestones;
+	const issues = useQuery(issuesQuery(uid)).data;
+	const keys = useMemo(() => {
+		const progress = issues === undefined ? null : recentProgress(issues);
+		const part = (kind: ProgressKind, rows: readonly IssueListItem[]): string[] =>
+			rows.flatMap((row) => (row.id === null && row.uid === null ? [] : [`${kind} ${row.file}`]));
+		return [
+			...(goals === undefined ? [] : byWork(goals).open).flatMap((goal) =>
+				milestoneRef(goal) === null ? [] : [`goal ${goal.file}`],
+			),
+			...(progress === null ? [] : part("done", progress.done)),
+			...(progress === null ? [] : part("changed", progress.changed)),
+		];
+	}, [goals, issues]);
+	const list = useListKeys({ page: `overview ${uid}`, keys });
+	return (part, file) => list.row(`${part} ${file}`);
+}
+
 function Section({
 	title,
 	count,
@@ -205,7 +230,7 @@ function Failed({ what, message }: { what: string; message: string }): ReactElem
  * Goals (SHIP-299.5): the project's milestones not marked done, in order, each with its progress and due date and
  * opening its page; or, plainly, that there are none, with the command that makes one.
  */
-function Goals({ project }: { project: ProjectListItem }): ReactElement {
+function Goals({ project, rowOf }: { project: ProjectListItem; rowOf: RowOf }): ReactElement {
 	const ref = projectRef(project);
 	const list = useQuery(milestonesQuery(project.uid));
 	const milestones = list.data?.milestones;
@@ -237,7 +262,12 @@ function Goals({ project }: { project: ProjectListItem }): ReactElement {
 				<ul data-goals="" className="flex flex-col">
 					{goals.map((goal) => (
 						<li key={goal.file} className="border-b border-border/60 last:border-b-0">
-							<GoalRow goal={goal} projectRef={ref} current={goal === work?.current} />
+							<GoalRow
+								goal={goal}
+								projectRef={ref}
+								current={goal === work?.current}
+								keys={rowOf("goal", goal.file)}
+							/>
 						</li>
 					))}
 				</ul>
@@ -253,11 +283,13 @@ function GoalRow({
 	goal,
 	projectRef: ref,
 	current,
+	keys,
 }: {
 	goal: MilestoneSummary;
 	projectRef: string;
 	/** The first open one in the project's order: the one being worked. */
 	current: boolean;
+	keys: RowProps;
 }): ReactElement {
 	const target = milestoneRef(goal);
 	const troubled = goal.diagnostics.some((d) => d.severity !== "note");
@@ -307,7 +339,8 @@ function GoalRow({
 			to="/projects/$ref/milestones/$milestone"
 			params={{ ref, milestone: target }}
 			data-goal={target}
-			className={cn(GOAL_GRID, ROW_LINK, "rounded-sm")}
+			{...keys}
+			className={cn(GOAL_GRID, ROW_LINK, "rounded-sm", SELECTED_ROW)}
 		>
 			{cells}
 		</Link>
@@ -318,7 +351,13 @@ function GoalRow({
  * Status and Recent progress (SHIP-299.5), from the project's issue list: the count in each state, blocked and claimed,
  * each opening the list filtered to it; then the issues done last and the other latest changes, each opening its issue.
  */
-function ProjectStatus({ project }: { project: ProjectListItem }): ReactElement {
+function ProjectStatus({
+	project,
+	rowOf,
+}: {
+	project: ProjectListItem;
+	rowOf: RowOf;
+}): ReactElement {
 	const ref = projectRef(project);
 	const list = useQuery(issuesQuery(project.uid));
 	const now = useNow(30_000);
@@ -362,6 +401,7 @@ function ProjectStatus({ project }: { project: ProjectListItem }): ReactElement 
 							issues={progress.done}
 							more={progress.doneTotal - progress.done.length}
 							empty="Nothing is done yet."
+							rowOf={rowOf}
 							projectRef={ref}
 							now={now}
 						/>
@@ -371,6 +411,7 @@ function ProjectStatus({ project }: { project: ProjectListItem }): ReactElement 
 							issues={progress.changed}
 							more={progress.changedTotal - progress.changed.length}
 							empty="No other changes."
+							rowOf={rowOf}
 							projectRef={ref}
 							now={now}
 						/>
@@ -472,6 +513,8 @@ function StatusCountLinks({
 	);
 }
 
+type ProgressKind = "done" | "changed";
+
 /** One part of Recent progress: its issues newest first, each opening its issue, and how many more there are. */
 function ProgressList({
 	kind,
@@ -479,14 +522,16 @@ function ProgressList({
 	issues,
 	more,
 	empty,
+	rowOf,
 	projectRef: ref,
 	now,
 }: {
-	kind: "done" | "changed";
+	kind: ProgressKind;
 	title: string;
 	issues: readonly IssueListItem[];
 	more: number;
 	empty: string;
+	rowOf: RowOf;
 	projectRef: string;
 	now: number;
 }): ReactElement {
@@ -503,10 +548,12 @@ function ProgressList({
 				<ul aria-labelledby={id} className={PLAN_ROWS}>
 					{issues.map((issue) => {
 						const target = issue.id ?? issue.uid;
+						const keys = rowOf(kind, issue.file);
 						return (
 							<li key={issue.uid ?? issue.file}>
 								<IssueRow
 									columns="changes"
+									selected={keys["data-selected"] !== undefined}
 									link={
 										target === null ? (
 											<div />
@@ -516,6 +563,7 @@ function ProgressList({
 												params={{ ref, issue: target }}
 												state={walkState(walk)}
 												data-progress-row={target}
+												{...keys}
 											/>
 										)
 									}
