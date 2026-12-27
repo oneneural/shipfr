@@ -2078,6 +2078,8 @@ Not an error: `issue ask --wait` or `request show --wait` ran out of time with t
 
 ## Changes by version
 
+**New in v0.13.0-beta.8, a request that changed since its answer** ([ADR 0029](../../../docs/adr/0029-requests-to-people-and-the-agent-delegate.md#2026-12-27-a-changed-request-says-so-everywhere-ship-620), [above](#requests)): `request_changed` in the `resolution` of a context pack's request, and the pack's warning `request.changed_since_answer`. `API_VERSION` stays `1.4`.
+
 **New in v0.13.0-beta.7, a Backlog.md import's finished tasks** ([ADR 0017](../../../docs/adr/0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#2026-12-26-the-finished-tasks-an-earlier-import-left-out-ship-582), [above](#finished-tasks-an-earlier-import-left-out)): `--completed` on `import backlog-md` (`completed` of `importBacklog`), and `API_VERSION` is `1.4`.
 `completed` on `BacklogImportReport` and `BacklogImportApplied`, and `skipped` on the import's `source`: what the folder holds that the import doesn't read. A skipped file that holds Markdown is a difference of `--verify`.
 
