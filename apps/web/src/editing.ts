@@ -1,12 +1,13 @@
 import { answerLost } from "@shipfr/client";
-import type {
-	EditIssueInput,
-	IssueEdit,
-	IssueList,
-	IssueShow,
-	IssueStatus,
-	IssueSummary,
-	Outcome,
+import {
+	type EditIssueInput,
+	type IssueEdit,
+	type IssueList,
+	type IssueShow,
+	type IssueStatus,
+	type IssueSummary,
+	isRetryable,
+	type Outcome,
 } from "@shipfr/contracts";
 import { hashKey, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
@@ -36,7 +37,7 @@ import {
 import { beginMove, moveKey } from "./undo.ts";
 import { enqueueWrite } from "./write-queue.ts";
 
-/** How long a refusal's notice stays: long enough to read its reasons. */
+/** How long a refusal's notice stays: long enough to read its reasons. One that keeps a value stays until settled. */
 const NOTICE_MS = 8_000;
 /** How many times a write goes again after a stale revision with its field unchanged, before it stops. */
 const MAX_RESENDS = 3;
@@ -44,6 +45,8 @@ const MAX_RESENDS = 3;
 /** Why the last edit of a field didn't land, beside that field. */
 export interface FieldNotice extends EditRefusal {
 	readonly field: EditField;
+	/** What wasn't saved, when the same edit can land as it is (`isRetryable`), and the value the person saw. */
+	readonly kept?: { readonly value: FieldValue; readonly seen: FieldValue };
 }
 
 export interface IssueEdits {
@@ -54,12 +57,15 @@ export interface IssueEdits {
 	 */
 	readonly edit: (field: EditField, value: FieldValue, seen?: FieldValue) => void;
 	readonly conflict: FieldConflict | null;
-	readonly notice: FieldNotice | null;
+	/** The last edit that didn't land, and any other field's that still keeps a value. */
+	readonly notices: readonly FieldNotice[];
+	/** Sends the value a field's notice keeps again, under the same rules as the first time. */
+	readonly tryAgain: (field: EditField) => void;
 	/** Writes the person's value over theirs, under the revision the page now shows. */
 	readonly keepMine: () => void;
 	/** Drops the person's value. */
 	readonly takeTheirs: () => void;
-	readonly dismiss: () => void;
+	readonly dismiss: (field: EditField) => void;
 }
 
 /** An edit sent or waiting to be, until it is answered: laid over any read that lands meanwhile. */
@@ -75,7 +81,8 @@ interface Pending {
  * pending value), and only when the field there is what the person saw (`firstSend`); an edit is never sent without a
  * revision. A lost answer is sent once more with the same key. A stale revision, or a field the server changed under
  * a pending value, reads the issue again: the edit goes again when its field is as the person saw it, and otherwise
- * becomes a conflict for them to settle. A refusal puts the value back and says why. Each edit reports its end to the
+ * becomes a conflict for them to settle. A refusal puts the value back and says why; one that may pass (a service that
+ * couldn't check who calls, a locked store) keeps the value beside its words, to send again. Each edit reports its end to the
  * status bar (`saves.ts`, SHIP-289.7), and its conflict lives there too, so it waits for the person when the issue is
  * closed and opened again.
  */
@@ -83,7 +90,7 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 	const queryClient = useQueryClient();
 	const conflict = useFieldConflict(projectUid, issueRef);
 	const conflictKey = issueKey(projectUid, issueRef);
-	const [notice, setNotice] = useState<FieldNotice | null>(null);
+	const [notices, setNotices] = useState<readonly FieldNotice[]>([]);
 	const pending = useRef<Pending[]>([]);
 	/** The issue as the server last gave it: its reads and this page's answered writes, without pending values. */
 	const server = useRef<IssueSummary | null>(null);
@@ -91,10 +98,21 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 	const listKey = useMemo(() => issuesQuery(projectUid).queryKey, [projectUid]);
 
 	useEffect(() => {
-		if (notice === null) return;
-		const timer = setTimeout(() => setNotice(null), NOTICE_MS);
+		if (notices.every(({ kept }) => kept !== undefined)) return;
+		const timer = setTimeout(
+			() => setNotices((all) => all.filter(({ kept }) => kept !== undefined)),
+			NOTICE_MS,
+		);
 		return () => clearTimeout(timer);
-	}, [notice]);
+	}, [notices]);
+
+	/** Says `notice`, or with null nothing, of `field`, beside what other fields keep. */
+	const tell = useCallback((field: EditField, notice: FieldNotice | null): void => {
+		setNotices((all) => [
+			...all.filter((each) => each.field !== field && each.kept !== undefined),
+			...(notice === null ? [] : [notice]),
+		]);
+	}, []);
 
 	const isThis = useCallback(
 		(issue: IssueSummary): boolean => {
@@ -168,7 +186,7 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 			const entry: Pending = { field, value };
 			pending.current.push(entry);
 			setBoth((issue) => withField(issue, field, value));
-			setNotice(null);
+			tell(field, null);
 			if (conflict?.field === field) resolveConflict(conflictKey);
 			const save = beginSave(projectUid, issueRef);
 			// A status change is a move, which the list or board can undo (`undo.ts`); it ends dropped unless it landed.
@@ -185,9 +203,11 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 				void queryClient.invalidateQueries({ queryKey: ["project", projectUid] });
 			};
 			/** Puts the value back and says why, beside the field and in the status bar. */
-			const refused = (refusal: EditRefusal, lost = false): void => {
+			const refused = (refusal: EditRefusal, lost = false, again = false): void => {
+				// A later edit of the field on its way is what the person wants now, not this one.
+				const keeps = again && !pending.current.some((p) => p !== entry && p.field === field);
 				putBack();
-				setNotice({ field, ...refusal });
+				tell(field, { field, ...refusal, ...(keeps ? { kept: { value, seen } } : {}) });
 				// The status bar names the issue, unless the sentence already does.
 				const message = refusal.message.includes(label)
 					? refusal.message
@@ -253,7 +273,7 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 					const outcome = await send({
 						scope: { cwd: NO_FOLDER, project: projectUid },
 						ref: issueRef,
-						...editInput(field, value),
+						...editInput(field, value, seen),
 						expected_revision: revision,
 						idempotency_key: newKey(),
 					});
@@ -266,7 +286,7 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 						save.saved();
 						// A status out of Done reopened it (ADR 0026): the notice beside the status says what that did.
 						const { reopen } = outcome.value;
-						if (reopen !== undefined) setNotice({ field, ...reopenNotice(reopen, label) });
+						if (reopen !== undefined) tell(field, { field, ...reopenNotice(reopen, label) });
 						const rank = outcome.value.issue.rank ?? null;
 						tracked?.landed([
 							{
@@ -296,7 +316,7 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 						);
 						return;
 					}
-					refused(editRefusal(error, label));
+					refused(editRefusal(error, label, field), false, isRetryable(error));
 					return;
 				}
 				if (revision === null) return;
@@ -308,7 +328,7 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 			};
 			enqueueWrite(projectUid, issueRef, () => write().finally(() => tracked?.dropped()));
 		},
-		[queryClient, projectUid, issueRef, showKey, shown, setBoth, send, conflict, conflictKey],
+		[queryClient, projectUid, issueRef, showKey, shown, setBoth, send, tell, conflict, conflictKey],
 	);
 
 	const keepMine = useCallback((): void => {
@@ -317,12 +337,21 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 		edit(conflict.field, conflict.yours);
 	}, [conflict, conflictKey, edit]);
 
+	const tryAgain = useCallback(
+		(field: EditField): void => {
+			const kept = notices.find((each) => each.field === field)?.kept;
+			if (kept !== undefined) edit(field, kept.value, kept.seen);
+		},
+		[notices, edit],
+	);
+
 	return {
 		edit,
 		conflict,
-		notice,
+		notices,
+		tryAgain,
 		keepMine,
 		takeTheirs: () => resolveConflict(conflictKey),
-		dismiss: () => setNotice(null),
+		dismiss: (field) => tell(field, null),
 	};
 }

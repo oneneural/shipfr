@@ -31,9 +31,11 @@ export function Field({
 				"aria-invalid": problem !== null || undefined,
 				"aria-describedby": described,
 			})}
-			<div id={described} className="flex flex-col gap-0.5 text-xs">
+			<div id={described} className="flex flex-col gap-0.5 text-xs empty:hidden">
 				{problem === null ? (
-					<p className="text-muted-foreground">{note}</p>
+					note === null ? null : (
+						<p className="text-muted-foreground">{note}</p>
+					)
 				) : (
 					<>
 						<p role="alert" data-field-problem="" className="text-destructive">

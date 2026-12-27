@@ -1,8 +1,14 @@
-import { type IssueSummary, SIMPLE_WORKFLOW, SOFTWARE_WORKFLOW } from "@shipfr/contracts";
+import {
+	type IssueDetail,
+	type IssueSummary,
+	SIMPLE_WORKFLOW,
+	SOFTWARE_WORKFLOW,
+} from "@shipfr/contracts";
 import { describe, expect, it, vi } from "vitest";
 import {
 	afterStale,
 	allowedMoves,
+	type Block,
 	editInput,
 	editRefusal,
 	fieldValue,
@@ -10,6 +16,8 @@ import {
 	newKey,
 	sameValue,
 	suggestions,
+	typeChoices,
+	typeSlug,
 	valueText,
 	withField,
 } from "../src/edits.ts";
@@ -250,5 +258,141 @@ describe("suggestions", () => {
 			"ship-cx",
 		]);
 		expect(suggestions(issues, "labels", [], ["web"])).toStrictEqual(["ui"]);
+	});
+});
+
+// SHIP-430.1: the fields only the CLI and MCP could change before.
+
+const full = (over: Partial<IssueDetail> = {}): IssueDetail => ({
+	...issue(),
+	project_uid: "p",
+	created_at: null,
+	type: "bug",
+	parent_uid: "parent-1",
+	milestone_uid: "m-uid",
+	estimate: { value: 3, unit: "points" },
+	due: "2026-12-31",
+	blocked_by: [],
+	documents: [],
+	body: "",
+	body_line: 1,
+	criteria: null,
+	...over,
+});
+
+const block: Block = { type: "decision", reason: "No answer", owner: "dana", next: "Ask again" };
+const blockedIssue = (over: Partial<IssueDetail> = {}): IssueDetail =>
+	full({
+		blocked: true,
+		blocked_type: "decision",
+		blocked_reason: "No answer",
+		blocked_owner: "dana",
+		blocked_next_action: "Ask again",
+		...over,
+	});
+
+describe("the type, parent, milestone, due date, estimate and block", () => {
+	it("are read from the issue, and set in it as the file will have them", () => {
+		const one = full();
+		expect(fieldValue(one, "type")).toBe("bug");
+		expect(fieldValue(one, "parent")).toBe("parent-1");
+		expect(fieldValue(one, "milestone")).toBe("m-uid");
+		expect(fieldValue(one, "due")).toBe("2026-12-31");
+		expect(fieldValue(one, "estimate")).toStrictEqual({ value: 3, unit: "points" });
+		expect(fieldValue(one, "blocked")).toBeNull();
+		expect(fieldValue(blockedIssue(), "blocked")).toStrictEqual(block);
+		expect(withField(one, "parent", null).parent_uid).toBeNull();
+		expect(withField(one, "milestone", "other").milestone_uid).toBe("other");
+		expect(withField(one, "due", "2027-01-02").due).toBe("2027-01-02");
+		expect(withField(one, "blocked", block)).toStrictEqual(blockedIssue());
+		expect(fieldValue(withField(blockedIssue(), "blocked", null), "blocked")).toBeNull();
+	});
+
+	it("say nothing of what an issue that isn't blocked still has in its file", () => {
+		expect(fieldValue(full({ blocked: false, blocked_owner: "sam" }), "blocked")).toBeNull();
+	});
+
+	it("compare a block and an estimate by what they hold", () => {
+		expect(sameValue(block, { ...block })).toBe(true);
+		expect(sameValue(block, { ...block, owner: null })).toBe(false);
+		expect(sameValue(block, null)).toBe(false);
+		expect(sameValue({ value: 3, unit: "points" }, { value: 3, unit: "points" })).toBe(true);
+		expect(sameValue({ value: 3, unit: "points" }, { value: 3, unit: "days" })).toBe(false);
+	});
+
+	it("send a new block whole, and of a block that changed only the parts that did", () => {
+		expect(editInput("blocked", { ...block, owner: null }, null)).toStrictEqual({
+			blocked: true,
+			blocked_type: "decision",
+			blocked_reason: "No answer",
+			// Said to be nobody, or an owner left in the file from an earlier block would come back unseen.
+			blocked_owner: null,
+			blocked_next_action: "Ask again",
+		});
+		expect(editInput("blocked", { ...block, next: "Call them" }, block)).toStrictEqual({
+			blocked: true,
+			blocked_next_action: "Call them",
+		});
+		expect(editInput("blocked", null, block)).toStrictEqual({ blocked: false });
+		expect(editInput("estimate", { value: 2.5, unit: "days" }, null)).toStrictEqual({
+			estimate: { value: 2.5, unit: "days" },
+		});
+		expect(editInput("due", null, "2026-12-31")).toStrictEqual({ due: null });
+	});
+
+	it("aren't known from a list's row, which has no due date or estimate: read again, never taken for none", () => {
+		const row = issue();
+		expect(firstSend(row, "due", null)).toStrictEqual({ kind: "recheck" });
+		expect(firstSend(row, "estimate", null)).toStrictEqual({ kind: "recheck" });
+		expect(firstSend(full({ due: null }), "due", null)).toStrictEqual({
+			kind: "send",
+			revision: "sha256:aaa",
+		});
+		// And a row isn't given one it would then seem to know.
+		expect("due" in withField(row, "due", "2026-12-31")).toBe(false);
+		expect("estimate" in withField(row, "estimate", null)).toBe(false);
+	});
+
+	it("read as words, a record by its name when it is known", () => {
+		const { states } = SIMPLE_WORKFLOW;
+		expect(valueText("type", null, states)).toBe("No type");
+		expect(valueText("parent", null, states)).toBe("No parent");
+		expect(valueText("milestone", null, states)).toBe("No milestone");
+		expect(valueText("due", null, states)).toBe("No due date");
+		expect(valueText("estimate", null, states)).toBe("No estimate");
+		expect(valueText("estimate", { value: 3, unit: "points" }, states)).toBe("3 points");
+		expect(valueText("blocked", null, states)).toBe("Not blocked");
+		expect(valueText("blocked", block, states)).toBe(
+			"Decision: No answer. Next action: Ask again. Next by: dana",
+		);
+		expect(
+			valueText("blocked", { type: null, reason: null, owner: null, next: null }, states),
+		).toBe("Type unspecified");
+		const name = (uid: string) => (uid === "m-uid" ? "Public beta" : null);
+		expect(valueText("milestone", "m-uid", states, name)).toBe("Public beta");
+		expect(valueText("milestone", "gone", states, name)).toBe("gone");
+	});
+
+	it("say who holds the claim that keeps a block as it is", () => {
+		const refusal = editRefusal(
+			{ code: "conflict.claim_held", message: "x", details: { actor: "agent-1", via: "mcp" } },
+			"ATL-1",
+			"blocked",
+		);
+		expect(refusal.message).toBe(
+			"agent-1 (mcp) holds ATL-1's claim, so only they can block or unblock it.",
+		);
+	});
+});
+
+describe("a type as it is typed", () => {
+	it("is what the file will hold: lowercase, without spaces around it", () => {
+		expect(typeSlug("  Bug ")).toBe("bug");
+	});
+
+	it("is offered from the types in use, the most used first, then the usual ones", () => {
+		const rows = [{ type: "spike" }, { type: "bug" }, { type: "spike" }, { type: null }, {}];
+		expect(typeChoices(rows)).toStrictEqual(["spike", "bug", "feature", "chore", "docs"]);
+		expect(typeChoices([])).toStrictEqual(["feature", "bug", "chore", "docs"]);
 	});
 });

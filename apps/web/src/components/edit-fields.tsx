@@ -33,20 +33,21 @@ import {
 import { isAway } from "../connection.ts";
 import type { CycleChoice } from "../cycles.ts";
 import type { FieldNotice } from "../editing.ts";
-import { allowedMoves, type EditField, FIELD_LABEL, valueText } from "../edits.ts";
+import { allowedMoves, type EditField, FIELD_LABEL, type FieldValue, valueText } from "../edits.ts";
 import type { EpicChoice } from "../epics.ts";
 import { cn } from "../lib/cn.ts";
 import type { ReleaseChoice } from "../releases.ts";
 import type { FieldConflict } from "../saves.ts";
 import { statusLabel } from "../statuses.ts";
 import { typedIn, useUnsaved } from "../unsaved.ts";
+import { KeptValue } from "./kept-value.tsx";
 import { PriorityIcon } from "./priority-icon.tsx";
 import { StatusIcon } from "./status-icon.tsx";
 import { Button } from "./ui/button.tsx";
 import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from "./ui/menu.tsx";
 
 /** The look of a property that opens a picker: the value itself, which a hover and focus mark as a button. */
-const TRIGGER =
+export const TRIGGER =
 	"-mx-1.5 flex min-h-7 w-[calc(100%+0.75rem)] min-w-0 cursor-default items-center gap-1.5 rounded-sm px-1.5 text-left text-sm outline-none transition-colors duration-100 hover:bg-muted focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring data-popup-open:bg-muted";
 
 /**
@@ -158,7 +159,7 @@ export function EditableTitle({
  * The field's value when its picker last opened: what the person saw while choosing, kept even if a live update
  * changes the field under the open picker (ADR 0020). `onOpenChange` records it.
  */
-function useSeenAtOpen<T>(value: T): {
+export function useSeenAtOpen<T>(value: T): {
 	readonly seen: () => T;
 	readonly onOpenChange: (open: boolean) => void;
 } {
@@ -178,7 +179,7 @@ function useSeenAtOpen<T>(value: T): {
  * faded out, and a Tab pressed before that was lost, or left the Properties popover (SHIP-433.2). A click elsewhere and
  * Tab past the last choice take focus where they go.
  */
-function useFocusBack(): {
+export function useFocusBack(): {
 	readonly trigger: RefObject<HTMLButtonElement | null>;
 	readonly onOpenChange: (open: boolean, details: { readonly reason: string }) => void;
 } {
@@ -315,7 +316,7 @@ const menuArriving = (arriving: Arriving | undefined) =>
 
 /** A picker beside the link that is its value. */
 const SMALL_TRIGGER =
-	"flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid";
+	"my-0.5 flex size-6 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-ring focus-visible:outline-solid";
 
 /** An epic in words: its ID and title. */
 const epicText = (epic: EpicChoice): string =>
@@ -627,8 +628,17 @@ export function ReleasePicker({
 	);
 }
 
-/** A popover with a field to type in and a list of choices under it: the shape of the assignee and labels pickers. */
-function PickerPopover({
+/** The field of a picker whose arrow keys move through its choices, while focus stays in the field. */
+export interface Combobox {
+	readonly listId: string;
+	/** The marked choice's element. */
+	readonly activeId: string | undefined;
+	/** A key in the field; answers whether it took it. */
+	readonly onKey: (key: string) => boolean;
+}
+
+/** A popover with a field to type in and a list of choices under it: the shape of every picker that is typed in. */
+export function PickerPopover({
 	field,
 	trigger,
 	name,
@@ -640,6 +650,9 @@ function PickerPopover({
 	onQuery,
 	onOpenChange,
 	arriving,
+	beside = false,
+	combobox,
+	wide = false,
 }: {
 	/** What it edits, as `data-edit` and `data-picker` name it. */
 	field: string;
@@ -658,6 +671,12 @@ function PickerPopover({
 	/** Opening or closing, to record what the person sees as it opens. */
 	onOpenChange: (open: boolean) => void;
 	arriving?: Arriving | undefined;
+	/** Its value is a link: the picker is a small button beside it. */
+	beside?: boolean;
+	/** Its choices are a listbox the field moves through; left out, they are buttons Tab goes to. */
+	combobox?: Combobox;
+	/** Its choices are titles, which need the room. */
+	wide?: boolean;
 }): ReactElement {
 	const [open, setOpen] = useState(arriving !== undefined);
 	const id = useId();
@@ -696,7 +715,12 @@ function PickerPopover({
 				if (!now) arriving?.onClosed();
 			}}
 		>
-			<Popover.Trigger ref={back.trigger} data-edit={field} aria-label={name} className={TRIGGER}>
+			<Popover.Trigger
+				ref={back.trigger}
+				data-edit={field}
+				aria-label={name}
+				className={beside ? SMALL_TRIGGER : TRIGGER}
+			>
 				{trigger}
 			</Popover.Trigger>
 			<Popover.Portal>
@@ -709,9 +733,23 @@ function PickerPopover({
 					<Popover.Popup
 						data-picker={field}
 						inert={!open}
-						className="w-60 origin-(--transform-origin) rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-popover outline-none transition-[opacity,scale] duration-150 ease-out-expo data-ending-style:scale-[0.98] data-ending-style:opacity-0 data-starting-style:scale-[0.98] data-starting-style:opacity-0"
+						className={cn(
+							"origin-(--transform-origin) rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-popover outline-none transition-[opacity,scale] duration-150 ease-out-expo data-ending-style:scale-[0.98] data-ending-style:opacity-0 data-starting-style:scale-[0.98] data-starting-style:opacity-0",
+							wide ? "w-80 max-w-(--available-width)" : "w-60",
+						)}
 					>
 						<input
+							{...(combobox === undefined
+								? {}
+								: {
+										role: "combobox",
+										"aria-expanded": true,
+										"aria-controls": combobox.listId,
+										"aria-autocomplete": "list" as const,
+										"aria-activedescendant": combobox.activeId,
+										autoComplete: "off",
+										spellCheck: false,
+									})}
 							ref={inputRef}
 							id={id}
 							aria-label={label}
@@ -719,6 +757,9 @@ function PickerPopover({
 							value={query}
 							onChange={(event) => onQuery(event.target.value)}
 							onKeyDown={(event) => {
+								// A key that ends an input method's word isn't the picker's.
+								if (event.nativeEvent.isComposing) return;
+								if (combobox?.onKey(event.key) === true) event.preventDefault();
 								if (event.key !== "Enter") return;
 								event.preventDefault();
 								// What was typed waits here while no service would get it.
@@ -1014,6 +1055,7 @@ export function TextPicker({
 	fixed = false,
 	placeholder,
 	onPick,
+	arriving,
 }: {
 	field: string;
 	/** The property's name, for the trigger's and the field's accessible names. */
@@ -1024,6 +1066,7 @@ export function TextPicker({
 	placeholder: string;
 	/** The value picked (null clears it), and the one the person saw when the picker opened. */
 	onPick: (value: string | null, seen: string | null) => void;
+	arriving?: Arriving | undefined;
 }): ReactElement {
 	const [query, setQuery] = useState("");
 	const opened = useSeenAtOpen(value);
@@ -1039,6 +1082,7 @@ export function TextPicker({
 	};
 	return (
 		<PickerPopover
+			arriving={arriving}
 			field={field}
 			onOpenChange={opened.onOpenChange}
 			name={`${label}: ${value ?? "None"}`}
@@ -1117,9 +1161,12 @@ export function TextPicker({
  */
 export function FieldNoticeView({
 	notice,
+	kept,
 	onDismiss,
 }: {
 	notice: FieldNotice;
+	/** The value the notice keeps, in words, and sending it again. */
+	kept?: { readonly text: string; readonly onTryAgain: () => void } | undefined;
 	onDismiss: () => void;
 }): ReactElement {
 	return (
@@ -1155,12 +1202,13 @@ export function FieldNoticeView({
 						))}
 					</ul>
 				)}
-				{notice.kind === "refused" || notice.kind === "claimed" ? (
+				{notice.field === "status" && (notice.kind === "refused" || notice.kind === "claimed") ? (
 					<span className="text-muted-foreground text-xs">
 						Override from the CLI with{" "}
 						<code className="font-mono">shipfr issue move --override</code>.
 					</span>
 				) : null}
+				{kept === undefined ? null : <KeptValue what={FIELD_LABEL[notice.field]} {...kept} />}
 			</span>
 			<button
 				type="button"
@@ -1183,14 +1231,17 @@ export function ConflictView({
 	theirs,
 	by,
 	states,
+	name,
 	onKeepMine,
 	onTakeTheirs,
 }: {
 	conflict: FieldConflict;
 	/** The value in the file now, as the page shows it. */
-	theirs: string | null | readonly string[];
+	theirs: FieldValue;
 	by: string | null;
 	states: readonly WorkflowState[];
+	/** What the UID of a parent, a milestone, an epic, a cycle or a release stands for. */
+	name?: ((uid: string) => string | null) | undefined;
 	onKeepMine: () => void;
 	onTakeTheirs: () => void;
 }): ReactElement {
@@ -1207,11 +1258,11 @@ export function ConflictView({
 			<dl className="grid grid-cols-[auto_minmax(0,1fr)] gap-x-2 gap-y-0.5">
 				<dt className="text-muted-foreground">Theirs</dt>
 				<dd data-conflict-theirs="" className="break-words">
-					{valueText(field, theirs, states)}
+					{valueText(field, theirs, states, name)}
 				</dd>
 				<dt className="text-muted-foreground">Yours</dt>
 				<dd data-conflict-yours="" className="break-words">
-					{valueText(field, conflict.yours, states)}
+					{valueText(field, conflict.yours, states, name)}
 				</dd>
 			</dl>
 			<span className="flex gap-2">
