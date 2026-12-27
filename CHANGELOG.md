@@ -8,7 +8,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 **Update soon** if you pull or clone projects that other people write to. The three fixes below are about what a file from someone else can do to what your agent reads, and to your other projects.
 
-**At this upgrade,** if you have 0.13.0-beta.5 or later, your agents keep working. Run `npm install -g @oneneural/shipfr`, then `shipfr service start`:
+**At this upgrade,** if you have 0.13.0-beta.5 or later, your agents keep working. Run `npm install -g @oneneural/shipfr`, then run `shipfr service start`:
 
 - The fixes reach your agents with the newer service: until it runs, they read what the older one gives them. Agent sessions that are already open get the fixes from it too, without a restart.
 - With no claim live, `shipfr service start` replaces the older service at the same address. While an agent holds a claim it leaves the older one and says so. To have the fixes at once, run `shipfr service stop`, then `shipfr service start`: the claims stay, and the sessions go on with them. If a program such as systemd runs your service, restart it there instead.
