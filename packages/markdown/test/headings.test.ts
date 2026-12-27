@@ -1,5 +1,8 @@
 import { describe, expect, it } from "vitest";
-import { openFence, readHeadings, readTaskItems } from "../src/index.ts";
+import { cpuOf } from "../../../test/cpu.ts";
+import { madeUpTexts } from "../../../test/random.ts";
+import { openBlock, openFence, readHeadings, readTaskItems } from "../src/index.ts";
+import { headingsByTree, openBlockByTree } from "./whole-parse.ts";
 
 // ADR 0027, append under a heading: the headings a body writes, with where they are.
 
@@ -147,5 +150,47 @@ describe("readTaskItems", () => {
 		const body = "Intro\n\n  - [ ] Indented\n";
 		const [item] = readTaskItems(body);
 		expect(item === undefined ? "" : body.slice(item.start, item.end)).toBe("  - [ ] Indented");
+	});
+});
+
+describe("headings and open blocks of made-up texts", () => {
+	const pieces =
+		"# |## |#|a|b c|*|**|_|`|[a]|[a]: u\n|![x](y)|&amp;|\\\\|<b>|<!--|-->|<div>|<?|```|~~~|````|===|---|> |- |1. |  |    |\t| "
+			.split("|")
+			.concat("\n", "\n", "\n", "\n\n", "\r\n", "\n===\n", "\n---\n");
+
+	it.each([6, 12, 24])("are the ones of the library's tree, up to %i pieces", (longest) => {
+		for (const text of madeUpTexts(pieces, 700, { longest, seed: longest })) {
+			const open = openBlockByTree(text);
+			const got = [readHeadings(text), openBlock(text), openFence(text)];
+			const want = [
+				headingsByTree(text),
+				open?.line ?? null,
+				open?.code === true ? open.line : null,
+			];
+			if (JSON.stringify(got) !== JSON.stringify(want))
+				expect({ text, got }).toStrictEqual({ text, got: want });
+		}
+	});
+});
+
+describe("the time to read headings and open blocks", () => {
+	const fill = (piece: string): string => piece.repeat(200_000 / piece.length);
+	const FENCE = "```";
+
+	it.each([
+		["nested lists", `# a\n\n${fill("- ")}x\n\n${FENCE}`],
+		["quotes in quotes", `# a\n\n${fill("> ")}x\n\n${FENCE}`],
+		["brackets", `# a\n\n${fill("[a][")}\n\n${FENCE}`],
+		["one long heading", `# ${fill("[a][")}\n\n${FENCE}`],
+		[
+			"many headings",
+			`${Array.from({ length: 16_000 }, (_, i) => `# *${i}*`).join("\n")}\n${FENCE}`,
+		],
+		["a changelog", `${fill("## 1.2.3\n\n- one change\n- another\n\n")}\n${FENCE}`],
+	])("is in proportion to the text: %s", (_, body) => {
+		const plain = cpuOf(() => body.split("").length);
+		const read = cpuOf(() => [readHeadings(body), openFence(body), openBlock(body)], 1);
+		expect(read).toBeLessThan(plain * 60 + 1500);
 	});
 });

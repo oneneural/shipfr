@@ -1,12 +1,14 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
+import { toString as textOf } from "mdast-util-to-string";
 import {
+	type BodyHeading,
 	type BodyLink,
 	type BodyWikiLink,
 	wikiLinkFromMarkdown,
 	wikiLinkSyntax,
 } from "../src/index.ts";
 
-// Links as the Markdown library's tree of a whole body has them: what `readLinks` and `readWikiLinks` are compared with.
+// What the Markdown library's tree of a whole body says: the readers of links, headings and open blocks are compared with it.
 
 interface Node {
 	readonly type: string;
@@ -59,4 +61,28 @@ export function wikiLinksByTree(body: string): BodyWikiLink[] {
 	const extensions = { extensions: [wikiLinkSyntax], mdastExtensions: [wikiLinkFromMarkdown] };
 	visit(fromMarkdown(body, extensions) as Node);
 	return links;
+}
+
+/** Every heading at the top level of a body. */
+export function headingsByTree(body: string): BodyHeading[] {
+	const headings: BodyHeading[] = [];
+	for (const node of fromMarkdown(body).children) {
+		if (node.type !== "heading") continue;
+		const endLine = node.position?.end.line ?? 0;
+		headings.push({
+			level: node.depth,
+			text: textOf(node).trim(),
+			...placeOf(node as Node),
+			endLine,
+		});
+	}
+	return headings;
+}
+
+/** The line of the block that takes in a heading written after the body and a blank line, and whether it is code. */
+export function openBlockByTree(body: string): { line: number; code: boolean } | null {
+	const tree = fromMarkdown(`${body}\n\n## Next`);
+	const last = tree.children.at(-1);
+	if (last === undefined || last.type === "heading") return null;
+	return { line: last.position?.start.line ?? 0, code: last.type === "code" };
 }

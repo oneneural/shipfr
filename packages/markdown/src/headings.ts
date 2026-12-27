@@ -1,6 +1,6 @@
 import { fromMarkdown } from "mdast-util-from-markdown";
-import { toString as plainOf } from "mdast-util-to-string";
-import { type UnclosedBlock, visitText } from "./blocks.ts";
+import { type TextBlock, type UnclosedBlock, visitText } from "./blocks.ts";
+import { headingReader, isTopHeading } from "./heading-text.ts";
 
 /**
  * A heading written in a Markdown body (ADR 0027, append under a heading): an ATX heading (`## Install`) or a setext one
@@ -38,26 +38,25 @@ const MAY_FENCE = /^ {0,3}(?:`{3,}|~{3,})/m;
 
 /**
  * Every heading at the top level of a Markdown body, in order (CommonMark, as `parseDocument` reads bodies). Headings
- * inside code, HTML, quotes or lists are not the body's sections, so they are left out. Reads only.
+ * inside code, HTML, quotes or lists are not the body's sections, so they are left out. One with a line under it starts
+ * with the link definitions right before it, if any. Reads only.
  */
 export function readHeadings(body: string): BodyHeading[] {
 	if (!MAY_HEAD.test(body)) return [];
-	const headings: BodyHeading[] = [];
-	for (const node of fromMarkdown(body).children) {
-		const position = (node as BlockNode).position;
-		if (node.type !== "heading" || position === undefined) continue;
-		const { start, end } = position;
-		if (start.offset === undefined || end.offset === undefined) continue;
-		headings.push({
-			level: node.depth,
-			text: plainOf(node).trim(),
-			start: start.offset,
-			end: end.offset,
-			line: start.line,
-			endLine: end.line,
-		});
-	}
-	return headings;
+	const blocks: TextBlock[] = [];
+	visitText(body, (block) => {
+		if (isTopHeading(block)) blocks.push(block);
+		return false;
+	});
+	const texts = headingReader(body)(blocks);
+	return blocks.map(({ level, lines, end, line, endLine }, index) => ({
+		level,
+		text: texts[index] ?? "",
+		start: lines[0] ?? 0,
+		end,
+		line,
+		endLine,
+	}));
 }
 
 /**
