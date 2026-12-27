@@ -6,7 +6,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 - Set every field of an issue in the web app, on its page and in the pane beside the list, by mouse or by keyboard alone: type, parent, milestone, due date, estimate, what it waits on (another project's issue too) and its documents. What ShipFR refuses is said under the field, and what you typed stays there with Try again when the same change can still go through.
 - Block an issue in the web app with a type, a reason, the next action and who acts next, and unblock it with one press. Its status stays.
-- Fixed: in a list that mixes checkboxes and plain items, each plain item shows its bullet, or its number, when you read a document, a preview, an issue or a comment, as it does while you edit.
+- Fixed: in a list that mixes checkboxes and plain items, each plain item shows its bullet, or its number, when you read a document, a preview, an issue or a comment, as it does while you edit. An exported site no longer shows a bullet beside a checkbox.
 
 ## 0.13.0-beta.10 (2026-12-27)
 

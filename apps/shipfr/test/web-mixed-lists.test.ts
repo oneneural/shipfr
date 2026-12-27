@@ -106,34 +106,48 @@ describe.skipIf(browser === null)("a list with checkboxes and plain items (SHIP-
 		}
 	});
 
-	it("shows them on the exported site too, a document's and an issue's", async () => {
+	it("shows them on the exported site too, and no marker beside a checkbox", async () => {
 		const { m, atlas, page, as } = await openAtlas({ full: false });
+		const text = `${MIXED_LISTS}\nAnd one with blank lines.\n\n- [ ] Box apart\n\n- Plain apart\n`;
 		mkdirSync(join(atlas, "docs"));
-		writeFileSync(join(atlas, "docs", "lists.md"), MIXED_LISTS);
+		writeFileSync(join(atlas, "docs", "lists.md"), text);
 		as("dana", ["doc", "mount", "docs"]);
 		const body = join(m.root, "lists.md");
-		writeFileSync(body, MIXED_LISTS);
+		writeFileSync(body, text);
 		as("dana", ["issue", "create", "--title", "Mixed lists", "--body-file", body]);
 		const site = join(m.root, "site");
 		as("dana", ["export", "site", "--all-issues", "--docs", "docs/lists.md", "--output", site]);
 		for (const path of ["docs/docs/lists.html", "issues/ATL-44.html"]) {
 			await page.goto(pathToFileURL(join(site, path)).href);
-			const plain = (await drawn(page, ".body")).filter((item) => !item.box);
-			// The site's nested bullets are the browser's own: a disc, a circle, then a square. All stand where they
-			// do in a list with no checkbox.
-			expect(plain, path).toStrictEqual(
-				[
-					["Plain one", "•"],
-					["Plain in plain", "◦"],
-					["Plain in box", "◦"],
-					["Plain deeper", "■"],
-					["Number two", "2."],
-					["Plain in number", "◦"],
-					["Number three", "3."],
-					["Ordinary", "•"],
-				].map(([text, marker]) => ({ text, marker, box: false, left: plain.at(-1)?.left })),
+			const items = await drawn(page, ".body");
+			// The site's nested bullets are the browser's own: a disc, a circle, then a square. An item with a checkbox
+			// has none, in a list with blank lines between its items too.
+			expect(
+				items.map(({ text, marker, box }) => [text, marker, box]),
+				path,
+			).toStrictEqual([
+				["Box one", null, true],
+				["Plain one", "•", false],
+				["Plain in plain", "◦", false],
+				["Box in plain", null, true],
+				["Box two", null, true],
+				["Plain in box", "◦", false],
+				["Plain deeper", "■", false],
+				["Box first", null, true],
+				["Number two", "2.", false],
+				["Box in number", null, true],
+				["Plain in number", "◦", false],
+				["Number three", "3.", false],
+				["Ordinary", "•", false],
+				["Box apart", null, true],
+				["Plain apart", "•", false],
+			]);
+			// A plain item stands where it does in a list with no checkbox.
+			const ordinary = items.find((item) => item.text === "Ordinary")?.left;
+			expect(ordinary, path).toBeGreaterThan(15);
+			expect(new Set(items.filter((item) => !item.box).map((item) => item.left)), path).toEqual(
+				new Set([ordinary]),
 			);
-			expect(plain.at(-1)?.left, path).toBeGreaterThan(15);
 		}
 	});
 });
