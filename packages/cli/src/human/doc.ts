@@ -105,7 +105,7 @@ Nothing is mounted. Mount a folder or a Markdown file with \`shipfr doc mount <p
 	return `${lines.join("\n")}\n`;
 }
 
-/** `doc show`: the title, where it is, the documents and issues that link to it, then the body as written. */
+/** `doc show`: the title, where it is, the documents and issues that link to it, then the body. */
 export function docShow(
 	{ project, document, linked_documents, linked_issues }: DocShow,
 	ctx: HumanContext,

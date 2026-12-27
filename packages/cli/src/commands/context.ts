@@ -61,6 +61,6 @@ export function registerContext(cli: Runner, parent: Command, name: string): voi
 				format,
 				...(holder === undefined ? {} : { holder }),
 			});
-			cli.report("issue.context", outcome, (value) => human.issueContext(value));
+			cli.report("issue.context", outcome, (value) => human.issueContext(value), "written");
 		});
 }

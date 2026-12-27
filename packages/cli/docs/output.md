@@ -8,6 +8,8 @@ What `shipfr` prints, for people and for scripts. Version 1 of the envelope (`EN
 - **Errors can't act on the terminal.** An error, hint, warning or problem often repeats text ShipFR didn't write, such as a path you gave or a file's title. Its control, bidi and invisible characters print as `\uXXXX`, wherever it is printed:
   `shipfr project check $'p/a\e[31mX'` says `p/a\u001b[31mX`. A line break in that text prints as `\u000a`, so it can't start a line of its own.
   The reports printed before an error (`project check`, `import`, `doctor`, `mcp doctor`) do the same. `--json` gives the text as it is, escaped as JSON escapes it.
+- **A file's values stay on their line.** Every command prints a value's line breaks, control characters and direction overrides as `\uXXXX`; `context`, `release notes` and `release changelog` print their Markdown as it is.
+  A text of several lines (a body, a comment, a handoff, a plan) keeps them, indented; `--json` has it to copy or pipe. Letters of any language, and emoji, print as they are.
 - **`--json`** prints exactly one envelope on stdout, pretty-printed, and nothing on stderr. No colour, no banners. Paths are absolute.
 - **Statuses and priorities** read as labels in text (`In Progress`, `High`) in `issue list`, `issue show`, `issue create` and `issue edit`. `--json` and the files always carry the slug (`"status": "in_progress"`, `"priority": "high"`).
 - **Lease ends** read in local time in text, with the ISO 8601 value beside it:
@@ -1576,6 +1578,7 @@ It writes nothing: it reads the issue, the project's instructions file, the work
   A criterion's evidence adds `  - Commit: made at 4f1e2ab; branch atl-44 was linked at 9d81b07 (informational)` when its commit differs from the newest linked head or merge commit.
   The Git links are filled after the comments, so they never push out the body, the instructions or a comment.
   Text written by people or agents is in fenced `markdown` blocks, fenced with one backtick more than the longest run that starts a line in it.
+  A value outside a fence (a title, a reason, a path) is always on one line: its line breaks, control characters and direction overrides are `\uXXXX`. The `--json` form's `sections` has it as the file does.
 - **The project's instructions file:** `AGENTS.md` directly in the project root (the folder that holds `.shipfr/`), the conventions its owner keeps for agents. A link to it is followed only while its real path stays in the project root.
   It is the one text labelled as project configuration: its section says `Trust: project configuration`, and the header's line on fenced text names it as the one exception. The issue, handoffs, comments and documents stay reference data.
   The header always says what became of it: `- Project instructions: none (no AGENTS.md in the project root)`, or `AGENTS.md` and `whole`, `cut to fit the budget`, `left out to fit the budget`, `left out: larger than ShipFR reads` (over `limits.document_bytes`, never opened) or `left out: unreadable` (not UTF-8, not a file, or a link out of the root).

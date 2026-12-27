@@ -37,10 +37,15 @@ export interface Runner {
 	/** The hint a usage error gives: the help of the command the arguments reach (ADR 0034). */
 	helpHint: () => string;
 	/** Prints an outcome as an envelope (--json) or as text, and sets the exit code from its error category. */
+	/**
+	 * Prints a result: its envelope, or its text, made from a copy in which each value is one line (`readable`).
+	 * `written` hands the renderer the value itself: for a command that prints a file's text exactly as it is.
+	 */
 	report<T>(
 		command: CommandName,
 		outcome: Outcome<T>,
 		render: (value: T, here: human.HumanContext) => string,
+		written?: "written",
 	): void;
 	fail(command: CommandName, error: ShipfrError): void;
 	usage(message: string): void;
@@ -92,6 +97,7 @@ export function createRunner(io: CliIo, json: boolean): Runner {
 			command: CommandName,
 			outcome: Outcome<T>,
 			render: (value: T, here: human.HumanContext) => string,
+			written?: "written",
 		): void {
 			cli.ran = command;
 			if (outcome.ok) {
@@ -111,7 +117,7 @@ export function createRunner(io: CliIo, json: boolean): Runner {
 					io.stdout.write(`${JSON.stringify(envelope, null, 2)}\n`);
 				} else {
 					io.stdout.write(
-						render(outcome.value, {
+						render(written === undefined ? human.readable(outcome.value) : outcome.value, {
 							...ctx,
 							...(outcome.worktree === undefined ? {} : { worktree: outcome.worktree }),
 							...(outcome.binding === undefined ? {} : { binding: outcome.binding }),

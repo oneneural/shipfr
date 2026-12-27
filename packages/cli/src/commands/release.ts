@@ -261,8 +261,11 @@ export function registerRelease(cli: Runner, program: Command): void {
 			const scope = scopeOf(io.cwd, options.project);
 			const read = await io.api.releaseNotes({ scope, ref });
 			if (options.regenerate !== true) {
-				return cli.report("release.notes", read, (value, here) =>
-					human.releaseNotesText(value, here),
+				return cli.report(
+					"release.notes",
+					read,
+					(value, here) => human.releaseNotesText(value, here),
+					"written",
 				);
 			}
 			if (!read.ok) return cli.fail("release.notes", read.error);
@@ -284,7 +287,7 @@ export function registerRelease(cli: Runner, program: Command): void {
 						"release notes --regenerate replaces the notes people may have edited: give --yes to replace them, or --dry-run to see the diff first.",
 					);
 				}
-				io.stdout.write(human.releaseNotesDiff(notes, cli.ctx));
+				io.stdout.write(human.releaseNotesDiff(human.readable(notes), cli.ctx));
 				const shown = notes.release.version ?? notes.release.id ?? ref;
 				io.stdout.write(`\nReplace the notes of ${shown} with the ones above? [y/N] `);
 				const answer = (await io.stdin.readLine?.()) ?? null;
@@ -326,7 +329,7 @@ export function registerRelease(cli: Runner, program: Command): void {
 			const { io } = cli;
 			const outcome = await io.api.releaseChangelog({ scope: scopeOf(io.cwd, options.project) });
 			if (options.output === undefined) {
-				return cli.report("release.changelog", outcome, (value) => value.markdown);
+				return cli.report("release.changelog", outcome, (value) => value.markdown, "written");
 			}
 			if (!outcome.ok) return cli.fail("release.changelog", outcome.error);
 			const refused = await notGenerated(cli, options.output);

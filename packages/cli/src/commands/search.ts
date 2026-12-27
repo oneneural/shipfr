@@ -71,7 +71,8 @@ export function registerSearch(cli: Runner, program: Command): void {
 				...(limit === undefined ? {} : { limit }),
 				...(offset === undefined ? {} : { offset }),
 			});
-			cli.report("search", outcome, (value, here) => human.searchResult(value, here));
+			// Its matches are places in the snippet as it was found: the renderer makes its own readable copy.
+			cli.report("search", outcome, (value, here) => human.searchResult(value, here), "written");
 		});
 
 	const index = program

@@ -96,7 +96,7 @@ export function planShow(list: ReviewList, diff: boolean, ctx: HumanContext): st
 		),
 		"",
 	];
-	if (!diff) lines.push(list.plan_text);
+	if (!diff) lines.push(indent(list.plan_text));
 	else if (list.diff === null) lines.push(style.dim("No approved revision to compare with."));
 	else lines.push(...diffLines(list.diff, ctx));
 	return `${lines.join("\n")}\n`;

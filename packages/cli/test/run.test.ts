@@ -6328,7 +6328,8 @@ describe("issue approve, request-changes, plan and reviews (ADR 0026, SHIP-329.2
 		expect(plan.code).toBe(0);
 		expect(plan.stdout).toContain(PLAN);
 		expect(plan.stdout).toContain("Stale: the plan changed since it was reviewed");
-		expect(plan.stdout).toContain("1. Do it.\n2. Test it.");
+		// Indented, so a line of the plan never reads as one of ShipFR's.
+		expect(plan.stdout).toContain("\n\n  1. Do it.\n  2. Test it.\n");
 		const diff = await run(["issue", "plan", "ATL-1", "--diff"], api);
 		expect(diff.stdout).toContain(
 			"Since ATL-1-r1 approved sha256:bbbbbbbbbbbb, now sha256:aaaaaaaaaaaa:",

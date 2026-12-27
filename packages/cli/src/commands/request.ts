@@ -367,7 +367,7 @@ async function confirmed(
 		io.stdin.readLine !== undefined;
 	if (!terminal) return { revision, via: "cli" };
 	if (read.value.request.state !== "pending") return { revision, via: "terminal" };
-	io.stdout.write(human.requestShow(read.value, cli.ctx));
+	io.stdout.write(human.requestShow(human.readable(read.value), cli.ctx));
 	io.stdout.write(`\n${verb} ${read.value.request.id} as shown above? Type yes to confirm: `);
 	const answer = (await io.stdin.readLine?.()) ?? null;
 	if (answer === null || !/^\s*y(es)?\s*$/i.test(answer)) {
