@@ -20,9 +20,11 @@ import {
 	Rocket,
 } from "lucide-react";
 import {
+	createContext,
 	type ReactElement,
 	type ReactNode,
 	type RefObject,
+	useContext,
 	useEffect,
 	useLayoutEffect,
 	useRef,
@@ -91,6 +93,17 @@ const ADDABLE_LABEL: Readonly<Record<Addable, string>> = {
 };
 
 /**
+ * Whether the properties are a new issue's, still being filled in (SHIP-430.2): each link then opens a tab of its own,
+ * so a look at an epic never leaves what is typed, and there is no file to speak of yet.
+ */
+export const DraftContext = createContext(false);
+
+const NEW_TAB = { target: "_blank" } as const;
+
+/** Where a link in the properties opens. */
+const useLinkPlace = (): Partial<typeof NEW_TAB> => (useContext(DraftContext) ? NEW_TAB : {});
+
+/**
  * An issue's properties (SHIP-433.2), one line each: its work, its plan and its links, the value itself the link or the
  * way to change it. Empty ones wait under Add property. While something is still being read its line says so or isn't
  * there; nothing false is said meanwhile.
@@ -114,6 +127,8 @@ export function IssueProperties({
 	children?: ReactNode;
 }): ReactElement {
 	const states = useStates();
+	const draft = useContext(DraftContext);
+	const place = useLinkPlace();
 	const [adding, setAdding] = useState<Addable | null>(null);
 	const [keepStatus, setKeepStatus] = useState(false);
 	const add = useRef<HTMLButtonElement>(null);
@@ -311,6 +326,7 @@ export function IssueProperties({
 						<span className="flex min-w-0 items-center">
 							{epicUid === null ? null : epicName !== null && epicLink?.resolved !== false ? (
 								<Link
+									{...place}
 									to="/projects/$ref/epics/$epic"
 									params={{ ref: project, epic: epicUid }}
 									data-epic={epicLink?.id ?? epicChoice?.id ?? ""}
@@ -348,6 +364,7 @@ export function IssueProperties({
 						<span className="flex min-w-0 items-center">
 							{cycleUid === null ? null : cycleName !== null && cycleLink?.resolved !== false ? (
 								<Link
+									{...place}
 									to="/projects/$ref/cycles/$cycle"
 									params={{ ref: project, cycle: cycleUid }}
 									data-cycle={cycleLink?.id ?? cycleChoice?.id ?? ""}
@@ -387,6 +404,7 @@ export function IssueProperties({
 							{releaseUid === null ? null : releaseName !== null &&
 								releaseLink?.resolved !== false ? (
 								<Link
+									{...place}
 									to="/projects/$ref/releases/$release"
 									params={{ ref: project, release: releaseUid }}
 									data-release={releaseLink?.id ?? releaseChoice?.id ?? ""}
@@ -433,6 +451,7 @@ export function IssueProperties({
 							{read.shippedIn.map((entry) => (
 								<li key={entry.uid}>
 									<Link
+										{...place}
 										to="/projects/$ref/releases/$release"
 										params={{ ref: project, release: entry.uid }}
 										data-shipped-in={entry.id ?? entry.uid}
@@ -626,43 +645,45 @@ export function IssueProperties({
 				<AddProperty buttonRef={add} addable={addable} onAdd={setAdding} />
 			)}
 			{children}
-			<div className="flex flex-col gap-1 border-t border-border/60 py-3 text-muted-foreground text-xs">
-				<span>
-					{read?.issue.created_at ? (
-						<>
-							Created{" "}
-							<time
-								dateTime={read.issue.created_at}
-								title={fullTime(read.issue.created_at)}
-								data-created=""
-							>
-								{shortTime(read.issue.created_at)}
-							</time>
-						</>
-					) : null}
-					{issue.updated_at === null ? null : (
-						<>
-							{read?.issue.created_at ? ", changed " : "Changed "}
-							<time
-								dateTime={issue.updated_at}
-								title={`${fullTime(issue.updated_at)}, when the file last changed on this machine`}
-								data-updated=""
-							>
-								{shortTime(issue.updated_at)}
-							</time>
-						</>
-					)}
-				</span>
-				<span data-issue-file="" className="break-all font-mono text-[11px] leading-4">
-					{issue.file}
-					{issue.revision === null ? null : (
-						<span title={issue.revision}>
-							{" "}
-							{issue.revision.replace(/^sha256:/, "").slice(0, 12)}
-						</span>
-					)}
-				</span>
-			</div>
+			{draft ? null : (
+				<div className="flex flex-col gap-1 border-t border-border/60 py-3 text-muted-foreground text-xs">
+					<span>
+						{read?.issue.created_at ? (
+							<>
+								Created{" "}
+								<time
+									dateTime={read.issue.created_at}
+									title={fullTime(read.issue.created_at)}
+									data-created=""
+								>
+									{shortTime(read.issue.created_at)}
+								</time>
+							</>
+						) : null}
+						{issue.updated_at === null ? null : (
+							<>
+								{read?.issue.created_at ? ", changed " : "Changed "}
+								<time
+									dateTime={issue.updated_at}
+									title={`${fullTime(issue.updated_at)}, when the file last changed on this machine`}
+									data-updated=""
+								>
+									{shortTime(issue.updated_at)}
+								</time>
+							</>
+						)}
+					</span>
+					<span data-issue-file="" className="break-all font-mono text-[11px] leading-4">
+						{issue.file}
+						{issue.revision === null ? null : (
+							<span title={issue.revision}>
+								{" "}
+								{issue.revision.replace(/^sha256:/, "").slice(0, 12)}
+							</span>
+						)}
+					</span>
+				</div>
+			)}
 		</div>
 	);
 }
@@ -814,6 +835,7 @@ function ParentLine({ read, project, editing, arriving }: LineProps): ReactEleme
 
 /** The milestone (ADR 0017): a link to it, and the picker beside it. */
 function MilestoneLine({ read, project, editing, arriving }: LineProps): ReactElement {
+	const place = useLinkPlace();
 	const uid = read.issue.milestone_uid ?? null;
 	const link = read.milestone?.uid === uid ? read.milestone : null;
 	const choice = editing?.milestones?.find((milestone) => milestone.uid === uid);
@@ -837,6 +859,7 @@ function MilestoneLine({ read, project, editing, arriving }: LineProps): ReactEl
 					<Unnamed uid={uid} />
 				) : (
 					<Link
+						{...place}
 						to="/projects/$ref/milestones/$milestone"
 						params={{ ref: project, milestone: id }}
 						data-milestone={id}
@@ -1361,6 +1384,7 @@ function IssueLinks({
 	onRemove?: ((issue: Blocker) => void) | undefined;
 }): ReactElement {
 	const states = useStates();
+	const place = useLinkPlace();
 	return (
 		<ul data-issue-links={kind} className="flex flex-wrap gap-x-3">
 			{issues.map((b) => (
@@ -1372,6 +1396,7 @@ function IssueLinks({
 						<CrossLink issue={b} />
 					) : b.resolved && b.id !== null ? (
 						<Link
+							{...place}
 							to="/projects/$ref/issues/$issue"
 							search
 							params={{ ref: project, issue: b.id }}
@@ -1412,6 +1437,7 @@ const DISCLOSURE_TEXT: Readonly<Record<LinkDisclosure, string>> = {
  * project's workflow; a badge says what can't be used, and an open one counts as not done.
  */
 function CrossLink({ issue: b }: { issue: Blocker }): ReactElement {
+	const place = useLinkPlace();
 	const key = b.project_key ?? null;
 	const where = b.project_name ?? key ?? b.project_uid ?? "";
 	const disclosure = b.disclosure ?? null;
@@ -1429,6 +1455,7 @@ function CrossLink({ issue: b }: { issue: Blocker }): ReactElement {
 			{b.resolved && b.id !== null && b.project_uid !== undefined ? (
 				<>
 					<Link
+						{...place}
 						to="/projects/$ref/issues/$issue"
 						search
 						params={{ ref: b.project_uid, issue: b.id }}
@@ -1484,6 +1511,7 @@ function LinkedDocRow({
 	project: string;
 	onRemove?: (() => void) | undefined;
 }): ReactElement {
+	const place = useLinkPlace();
 	const remove =
 		onRemove === undefined ? null : (
 			<RemoveLink label={`Remove ${document.path}`} onRemove={onRemove} />
@@ -1513,6 +1541,7 @@ function LinkedDocRow({
 	return (
 		<li className="flex min-w-0 items-center">
 			<Link
+				{...place}
 				to="/projects/$ref/docs/$"
 				params={{ ref: project, _splat: document.path }}
 				data-linked-doc={document.path}

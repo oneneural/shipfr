@@ -396,8 +396,9 @@ const ALWAYS: ReadonlySet<string | symbol> = new Set(["status", "webKey", "subsc
 /**
  * The writes whose form knows better than their input which are the same one, so they go under the key it gives. A
  * comment (SHIP-428): "+1" said twice on purpose is two, and only its draft can tell that from a lost one sent again.
+ * A new issue (SHIP-430.2): its draft goes under the lost one's key also when it was changed since (`creating.ts`).
  */
-const OWN_KEY: ReadonlySet<string | symbol> = new Set(["addComment"]);
+const OWN_KEY: ReadonlySet<string | symbol> = new Set(["addComment", "createIssue"]);
 
 interface LostWrite {
 	readonly key: string;

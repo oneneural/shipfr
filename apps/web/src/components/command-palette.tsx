@@ -129,6 +129,7 @@ import {
 	controlForm,
 	newCycle,
 	newEpic,
+	newIssue,
 	newProject,
 	newRelease,
 	openIn,
@@ -683,6 +684,18 @@ export function CommandPalette({
 				const href = viewHref(project, target);
 				if (router.state.location.pathname !== href) void router.navigate({ href });
 				requestCreate(project.uid);
+			},
+			createFullIssue: (project) => {
+				// One is being filled in: it stays.
+				if (newIssue.get() !== null) return;
+				newIssue.set({
+					project,
+					title: "",
+					status: null,
+					creation: null,
+					from: null,
+					onCreated: null,
+				});
 			},
 			edit: (target, field, value) => {
 				const now = editor.current;

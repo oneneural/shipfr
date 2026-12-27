@@ -392,3 +392,21 @@ The rules above hold for each: the shown revision, a key per change, and a field
 ## 2026-12-28: a lost answer keeps the change (SHIP-735)
 
 After a second loss the page reads the issue. A file that has the change means it was saved. Otherwise the change stays under its field or link with Try again, which sends it as it first went, with its key and revision, so core answers one that was saved with its first result and nothing is written over a later change. Two answers let a new key go out for the same change, each after the file was read and under the conflict rule above: `conflict.stale_revision`, since the change was then never saved, and `conflict.idempotency_pending` on Try again, since that key's write stopped halfway and may never finish.
+
+## 2026-12-28: a new issue takes every field in one create (SHIP-430.2)
+
+The quick-create row stays: `C`, a title, Enter. Beside it a full form takes the title, the description with the editor, acceptance criteria and every field the page above can set. No method is added: `createIssue`, already on the browser's list, takes the fields it was missing.
+
+- **One create is one write of one file,** never a create followed by edits. A second write that failed would leave half an issue, and an agent could claim it in between. So `createIssue` takes `description`, `milestone`, the block (`blocked` and its four parts), `blocked_by`, `related` and `duplicate_of`, by the rules, the checks and the messages of `editIssue`, whose code it shares.
+- **A refusal writes nothing.** A prerequisite, a milestone or a document that is gone, a heading in the description that would start another section, a gate of the state it would start in, a secret: each refuses the whole create.
+- **`description` and `body` don't go together** (`invalid_input`): one is the text before the sections, the other the whole body.
+- **A new issue marked a duplicate** starts in the workflow's first `canceled` state unless the create names a state, as marking one moves it.
+- **The Definition of Done** is still added by core. The form shows the project's items and sends none.
+- **One draft makes one issue.** It has one idempotency key, kept after a lost answer whatever is changed since, until ShipFR says what became of it:
+  - The same draft again gets the first answer.
+  - A changed draft under that key is refused as reused, which says that the first one landed. The page names that issue and creates this one, under a new key, only when the person asks.
+  - A key whose write stopped half way answers `conflict.idempotency_pending` each time. The page says that it can't tell, and offers the list to look at and a create under a new key.
+- **The row's draft goes along** when the form opens, with its key, so a create whose answer was lost in the row isn't made again in the form.
+- **The page's client doesn't choose the key** of a create any more, as it doesn't for a comment: the draft does.
+- **From another machine,** with the network setting on, the new fields can be set as the page's edits can: they are text and names, never a path, and a document only one the project mounts.
+- **API 1.6:** the optional inputs are new, so the minor is.

@@ -65,6 +65,8 @@ const HELD: ReadonlyMap<string, number> = new Map([
 	["components/issue-link-edit.tsx", 1],
 	["components/issue-plan.tsx", 1],
 	["components/mount-docs.tsx", 2],
+	// The title, the criteria and the description, held as one draft.
+	["components/new-issue.tsx", 3],
 	["components/new-project.tsx", 3],
 	["components/open-in-settings.tsx", 1],
 	["components/quick-create.tsx", 1],

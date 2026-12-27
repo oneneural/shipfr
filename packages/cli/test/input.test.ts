@@ -666,7 +666,11 @@ describe("issue create --input", () => {
 			'{"title": "T", "priority": null}',
 			'"priority" must be a string, not null.',
 		],
-		["a key only an edit takes", '{"title": "T", "milestone": "m-1"}', 'Unknown key "milestone".'],
+		[
+			"a key only an edit takes",
+			'{"title": "T", "add_labels": ["x"]}',
+			'Unknown key "add_labels".',
+		],
 		["a list for the title", '{"title": ["T"]}', '"title" must be a string, not a list.'],
 	])("refuses %s", async (_what, json, message) => {
 		const { api, calls } = recording();

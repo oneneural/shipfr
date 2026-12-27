@@ -1,14 +1,14 @@
-import { answerLost } from "@shipfr/client";
-import type { IssueCreate, Outcome, WorkflowState } from "@shipfr/contracts";
+import type { WorkflowState } from "@shipfr/contracts";
 import { useQueryClient } from "@tanstack/react-query";
-import { AlertTriangle } from "lucide-react";
-import { type ReactElement, useRef, useState } from "react";
+import { type ReactElement, useState } from "react";
 import { docLinksQuery, NO_FOLDER, service } from "../api.ts";
-import { newKey, unreachableText } from "../edits.ts";
+import { type CreateEnd, type Creation, newCreation } from "../creating.ts";
 import { keepsListMounted } from "../issue-view.ts";
+import { titleOf } from "../new-issue.ts";
 import { beginSave } from "../saves.ts";
 import { statusLabel } from "../statuses.ts";
 import { typedIn, useUnsaved } from "../unsaved.ts";
+import { CreateNotice } from "./create-notice.tsx";
 import { StatusIcon } from "./status-icon.tsx";
 import { Button } from "./ui/button.tsx";
 import { Kbd } from "./ui/kbd.tsx";
@@ -17,26 +17,35 @@ import { Menu, MenuContent, MenuRadioGroup, MenuRadioItem, MenuTrigger } from ".
 /**
  * Quick create (ADR 0020), as in Linear: a row at the top of the list with a title and a status, the workflow's first
  * state unless a group's + chose another. Enter creates the issue and selects it; Esc or Cancel closes the row and gives
- * focus back to where it was when the row opened (a row, the New issue button; SHIP-149). A refusal stays
- * in the row, with the title. The draft keeps one idempotency key until ShipFR answers it (ADR 0020): a lost answer is
- * sent once more with it, and pressing Enter again on the same title and status sends it again, so a create that did
- * land is never made twice. A changed title or status is a new draft, with a new key. The status bar shows it saving
- * until ShipFR answers (`saves.ts`).
+ * focus back to where it was when the row opened (a row, the New issue button; SHIP-149). Shift+Enter or All fields goes
+ * on in the full form, with what is typed (SHIP-430.2). A refusal stays in the row, with the title. The draft makes one
+ * issue however often it is sent (`creating.ts`), and the status bar shows it saving until ShipFR answers (`saves.ts`).
  */
 export function QuickCreate({
 	projectUid,
+	project,
 	states,
 	status,
 	onStatus,
 	onCreated,
+	onAllFields,
 	onClose,
 }: {
 	projectUid: string;
+	/** The project's ref in URLs. */
+	project: string;
 	states: readonly WorkflowState[];
 	status: string;
 	onStatus: (status: string) => void;
 	/** The new issue's ID (or UID), once it is written. */
 	onCreated: (ref: string) => void;
+	/** Goes on in the full form with the row's draft. */
+	onAllFields: (row: {
+		readonly title: string;
+		readonly status: string;
+		readonly creation: Creation;
+		readonly from: Element | null;
+	}) => void;
 	onClose: () => void;
 }): ReactElement {
 	const queryClient = useQueryClient();
@@ -58,54 +67,44 @@ export function QuickCreate({
 	const typed = typedIn("New issue", title);
 	const settle = useUnsaved(typed === null ? null : { ...typed, staysAt });
 	const [busy, setBusy] = useState(false);
-	const [error, setError] = useState<string | null>(null);
-	/** The draft still waiting for an answer: its key and what it asked for. */
-	const unanswered = useRef<{ key: string; title: string; status: string } | null>(null);
+	const [end, setEnd] = useState<Exclude<CreateEnd, { readonly kind: "created" }> | null>(null);
+	const [creation] = useState(() =>
+		newCreation(
+			(input) => service.createIssue(input),
+			(key) => beginSave(projectUid, key),
+		),
+	);
 
 	const create = async (): Promise<void> => {
-		const text = title.replace(/\s+/g, " ").trim();
+		const text = titleOf(title);
 		if (text === "" || busy) return;
 		setBusy(true);
-		setError(null);
-		const draft = unanswered.current;
-		const key =
-			draft !== null && draft.title === text && draft.status === status ? draft.key : newKey();
-		unanswered.current = { key, title: text, status };
-		const save = beginSave(projectUid, key);
-		const input = {
-			scope: { cwd: NO_FOLDER, project: projectUid },
-			title: text,
-			status,
-			idempotency_key: key,
-		};
-		let outcome: Outcome<IssueCreate> = await service.createIssue(input);
-		if (answerLost(outcome)) outcome = await service.createIssue(input);
+		setEnd(null);
+		const scope = { cwd: NO_FOLDER, project: projectUid };
+		const ended = await creation.send({ scope, title: text, status });
 		setBusy(false);
-		const answered =
-			!answerLost(outcome) && (outcome.ok || outcome.error.code !== "conflict.idempotency_pending");
-		if (answered) unanswered.current = null;
-		if (!outcome.ok) {
-			const lost = answerLost(outcome);
-			const message = lost
-				? "ShipFR didn't answer, so the issue may have been created. Check the list before trying again."
-				: (unreachableText(outcome.error) ?? outcome.error.message);
-			setError(message);
-			save.failed(lost ? message : `The issue wasn't created: ${message}`, lost);
+		if (ended === null) return;
+		if (ended.kind !== "created") {
+			setEnd(ended);
 			return;
 		}
-		save.saved();
 		settle();
-		const { issue } = outcome.value;
+		const { issue } = ended;
 		await queryClient.invalidateQueries({ queryKey: ["project", projectUid] });
 		// The link report has its own key: a new issue can bring links.
 		void queryClient.invalidateQueries({ queryKey: docLinksQuery(projectUid).queryKey });
 		setTitle("");
 		onCreated(issue.id ?? issue.uid ?? "");
 	};
+	const allFields = (): void => {
+		if (busy) return;
+		settle();
+		onAllFields({ title, status, creation, from: returnTo });
+	};
 
 	return (
 		<div data-quick-create="" className="border-b bg-muted/40 px-4 py-2">
-			<div className="flex items-center gap-3">
+			<div className="flex flex-wrap items-center gap-x-3 gap-y-2">
 				<Menu>
 					<MenuTrigger
 						data-create-status=""
@@ -138,7 +137,12 @@ export function QuickCreate({
 					disabled={busy}
 					onChange={(event) => setTitle(event.target.value)}
 					onKeyDown={(event) => {
-						if (event.key === "Enter") {
+						// An input method's Enter takes its word.
+						if (event.nativeEvent.isComposing) return;
+						if (event.key === "Enter" && event.shiftKey) {
+							event.preventDefault();
+							allFields();
+						} else if (event.key === "Enter") {
 							event.preventDefault();
 							void create();
 						} else if (event.key === "Escape") {
@@ -147,25 +151,40 @@ export function QuickCreate({
 							close();
 						}
 					}}
-					className="h-8 min-w-0 flex-1 rounded-sm border border-field bg-background px-2 text-sm outline-none focus-visible:border-ring"
+					className="h-8 min-w-0 flex-1 basis-52 rounded-sm border border-field bg-background px-2 text-sm outline-none focus-visible:border-ring"
 				/>
 				<Button size="sm" onClick={() => void create()} disabled={busy || title.trim() === ""}>
 					Create
-					<Kbd>Enter</Kbd>
+					<Kbd className="max-sm:hidden">Enter</Kbd>
+				</Button>
+				<Button
+					size="sm"
+					variant="outline"
+					data-create-all-fields=""
+					aria-keyshortcuts="Shift+Enter"
+					onClick={allFields}
+					disabled={busy}
+				>
+					All fields
+					<Kbd aria-hidden="true" className="max-sm:hidden">
+						⇧↵
+					</Kbd>
 				</Button>
 				<Button size="sm" variant="ghost" onClick={close}>
 					Cancel
 				</Button>
 			</div>
-			{error === null ? null : (
-				<p
-					role="alert"
-					data-create-error=""
-					className="mt-2 flex items-start gap-2 text-destructive text-sm"
-				>
-					<AlertTriangle className="mt-0.5 size-4 shrink-0" strokeWidth={1.5} aria-hidden="true" />
-					{error}
-				</p>
+			{end === null ? null : (
+				<div className="mt-2">
+					<CreateNotice
+						end={end}
+						project={project}
+						onAgain={() => {
+							creation.startOver();
+							void create();
+						}}
+					/>
+				</div>
 			)}
 		</div>
 	);

@@ -50,6 +50,10 @@ The web app works the same on macOS, Linux and, from version `0.13.0-beta.2`, Wi
   - **Parent**, **Milestone**, **Waits on** and **Docs** find what you mean by its ID or words of its title. To wait on another project's issue, type its key first, such as `WEB-`.
   - **Blocked** opens a small form: the type, the reason, the next action and who acts next. **Unblock** clears it. The status stays as it is.
   - **The browser's find** reaches a folded line once you have opened it.
+- **Create an issue:** press `C`, type a title and press Enter. For more than a title, press Shift+Enter there, or Shift+C to start with the full form: the description, the acceptance criteria and every field an issue's page has.
+  - Create, or ⌘Enter (Ctrl+Enter), writes it all at once. If ShipFR refuses something, it says what and where, writes nothing, and keeps what you typed.
+  - Your project's Definition of Done is added to the issue, and the form shows it.
+  - Closing the form with something in it asks first.
 - **Edit in place:** an issue's title and every property, each on its own line, by mouse or by keyboard alone. A field someone else changed since you opened it shows both values; nothing is overwritten silently ([ADR 0020](https://github.com/oneneural/shipfr/blob/main/docs/adr/0020-browser-writes.md)). When ShipFR couldn't take a change just then, such as while the machine is too busy to check who is calling, what you typed stays under the field with **Try again**. The same goes when ShipFR didn't answer and the file doesn't show the change: trying again never makes it twice, and never writes over what someone else set meanwhile.
 - **Backlog, Blocked, Milestones, Epics, Cycles and Releases (each once a project has one), Changelog, Docs, Overview and Projects** views, and search across issues, documents and comments (`/`). The Projects view creates a project or adds a folder you have, and archives or unarchives one from its row's actions menu; a project's Overview and Docs mount and unmount doc folders.
 - **Agents:** each agent holding a claim, what it works on, when it was last heard from (`12 s ago`), whether it waits for you and its question, its phase and latest progress report; then recent handoffs and submits, each with its full record. An issue shows its agent's work the same way. Every project's agents, or one project's (G then A).
@@ -108,7 +112,7 @@ A move shows at once, in every open browser. If ShipFR can't make it, the list g
 - `?` lists every shortcut.
 - `J` and `K` go down and up in every list, and Enter opens the selected row. When a change elsewhere takes that row away, the next one is selected.
 - Tab, on any page, first reaches Skip to content, which takes you past the sidebar.
-- `C` creates an issue.
+- `C` creates an issue, and Shift+C opens the form with every field.
 - `O` opens the issue in [your default tool](#open-an-issue-in-your-coding-tool).
 - ⌘Z (Ctrl+Z) undoes the last move, and ⌘⇧Z (Ctrl+Shift+Z) redoes it. In a text field they undo your typing, as always.
 - G then a letter goes to a view, and G then `,` to settings.

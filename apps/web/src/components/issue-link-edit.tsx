@@ -121,7 +121,8 @@ export function AddLink({
 			autoComplete="off"
 			onChange={(event) => setText(event.target.value)}
 			onKeyDown={(event) => {
-				if (event.key === "Enter") {
+				// With ⌘ or Ctrl it is the create form's own, which this field is also in (SHIP-430.2).
+				if (event.key === "Enter" && !event.metaKey && !event.ctrlKey) {
 					event.preventDefault();
 					const ref = text.trim();
 					if (ref === "" || isAway()) return;

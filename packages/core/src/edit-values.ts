@@ -132,7 +132,7 @@ const BLOCKED_DETAILS = [
 	"blocked_next_action",
 ] as const satisfies readonly TextField[];
 /** One of the blocked keys besides `blocked`. */
-export type BlockedDetail = (typeof BLOCKED_DETAILS)[number];
+type BlockedDetail = (typeof BLOCKED_DETAILS)[number];
 const EACH_DEPENDENCY = "A dependency must be an issue's readable ID or UID.";
 const EACH_RELATED = "A related issue must be its readable ID or UID.";
 // Control characters (line breaks among them) and the Unicode line and paragraph separators.
