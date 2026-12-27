@@ -38,6 +38,7 @@ import { installedLayout, npmCommand, runnable, system32, windowsEnv } from "./i
 import { PACKAGE_NAME } from "./npm-package.ts";
 import { offlineNpmEnv, packedTarball } from "./offline-install.ts";
 import { cachedOldNodes, reportsNode } from "./old-node.ts";
+import { turn } from "./turn.ts";
 
 const windows = process.platform === "win32";
 // The service's port in the smoke test, kept for it in the workspace's test/ports.ts (no other test binds it).
@@ -545,7 +546,10 @@ async function claimRace(cwd: string, rounds: number, how: string): Promise<void
 	for (let round = 1; round <= rounds; round += 1) {
 		const runs = await Promise.all(
 			actors.map((actor) =>
-				shipfrAsync(["issue", "claim", "ATL-41", "--actor", actor, "--json"], cwd),
+				turn(
+					() => shipfrAsync(["issue", "claim", "ATL-41", "--actor", actor, "--json"], cwd),
+					(run) => envelopeOf(run)?.error?.code,
+				),
 			),
 		);
 		const won = runs.findIndex(
