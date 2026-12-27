@@ -4,6 +4,18 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## Unreleased
 
+## 0.13.0-beta.8 (2026-12-27)
+
+**Update soon** if you pull or clone projects that other people write to. The three fixes below are about what a file from someone else can do to what your agent reads, and to your other projects.
+
+**At this upgrade,** if you have 0.13.0-beta.5 or later, your agents keep working. Run `npm install -g @oneneural/shipfr`, then `shipfr service start`:
+
+- The fixes reach your agents with the newer service: until it runs, they read what the older one gives them. Agent sessions that are already open get the fixes from it too, without a restart.
+- With no claim live, `shipfr service start` replaces the older service at the same address. While an agent holds a claim it leaves the older one and says so. To have the fixes at once, run `shipfr service stop`, then `shipfr service start`: the claims stay, and the sessions go on with them. If a program such as systemd runs your service, restart it there instead.
+- An open page of the web app keeps what you typed and can save it once the newer service runs at the same address. After a stop and a start the address is another one, unless you set a port: the page then shows the command that starts ShipFR at its own address. Reload the page once it says that ShipFR was updated.
+
+If you have 0.13.0-beta.4 or earlier, stop the service and restart your agents once, as [the upgrade steps](https://shipfr.dev/docs/install/#upgrade-or-remove-it) say. A restarted agent can claim its issue again when the old claim's lease ends, or at once after you run `shipfr issue revoke <issue>`.
+
 - Fixed: in the context pack, and in what the commands print, a value from a project's file stays on its own line, its line breaks and control characters shown as `\u000a`, so an agent can tell the project's instructions from everything else. Upgrade to get it.
 - Fixed: one project file that can't be read, because a YAML value in it contains itself, no longer stops ShipFR in your other projects. ShipFR names the file and the line, and `project list`, `issue list` and `doctor` point to it. Upgrade, then run `shipfr service stop` and `shipfr service start` if a service is running, since with such a file an older one isn't replaced by itself; `shipfr project list` then shows what to fix.
 - Fixed: when a request's file changed after a person answered it, the context pack, `issue show` and the lists now say so, and today's text of an option is no longer shown as what the person chose. A Git checkout that only converts line endings, as on Windows, is no change. Upgrade to get it.
