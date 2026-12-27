@@ -326,6 +326,34 @@ test("an edit's own second send that couldn't be checked is told as lost", async
 	expect(answers).toHaveLength(0);
 });
 
+test("a key whose write stopped halfway holds up no write under a revision, and still every other", async () => {
+	const p = open("own");
+	const pending = { ok: false, error: { code: "conflict.idempotency_pending", message: "" } };
+	const keys: string[] = [];
+	const stopped = ({ idempotency_key: key }: { idempotency_key: string }) => {
+		keys.push(key);
+		return Promise.resolve(keys.length === 1 ? gone(true) : key === keys[0] ? pending : ok("made"));
+	};
+	const client = page.whileAnswering({
+		editIssue: stopped,
+		createIssue: stopped,
+	} as unknown as ServiceClient);
+	await tick();
+	p.now().options.onEvent(READY);
+	const edit = (key: string) =>
+		client.editIssue({ ref: "ATL-1", expected_revision: "r1", idempotency_key: key } as never);
+	await edit("k1");
+	expect(await edit("k1")).toEqual(pending);
+	expect(await edit("k2")).toEqual(ok("made"));
+	keys.length = 0;
+	const create = (key: string) =>
+		client.createIssue({ title: "Share links", idempotency_key: key } as never);
+	await create("k3");
+	await create("k4");
+	expect(await create("k5")).toEqual(pending);
+	expect(keys).toEqual(["k3", "k3", "k3"]);
+});
+
 test("says that the service couldn't check who calls, never that it is another's, and goes on once it can", async () => {
 	const unchecked = {
 		code: "service.refused",

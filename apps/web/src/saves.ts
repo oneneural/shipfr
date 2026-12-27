@@ -80,6 +80,10 @@ export const step = {
 		conflicts: [...state.conflicts.filter((each) => each.key !== conflict.key), conflict],
 	}),
 	settled: (state: Saves): Saves => ended(state),
+	foundSaved: (state: Saves, message: string, at: number): Saves =>
+		state.failure?.lost === true && state.failure.message === message
+			? { ...state, failure: null, savedAt: at }
+			: state,
 	resolve: (state: Saves, key: string): Saves =>
 		state.conflicts.some((each) => each.key === key)
 			? { ...state, conflicts: state.conflicts.filter((each) => each.key !== key) }
@@ -159,6 +163,11 @@ export function resolveConflict(key: string): void {
 
 export function dismissFailure(): void {
 	set(step.dismissFailure(state));
+}
+
+/** The write that failed as lost with `message` was saved after all: the file has it. */
+export function foundSaved(message: string): void {
+	set(step.foundSaved(state, message, Date.now()));
 }
 
 function subscribe(listener: () => void): () => void {

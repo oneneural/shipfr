@@ -1,17 +1,13 @@
-import { answerLost } from "@shipfr/client";
 import {
-	type EditIssueInput,
-	type IssueEdit,
 	type IssueList,
 	type IssueShow,
 	type IssueStatus,
 	type IssueSummary,
 	isRetryable,
-	type Outcome,
 } from "@shipfr/contracts";
 import { hashKey, useQueryClient } from "@tanstack/react-query";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
-import { issueQuery, issuesQuery, NO_FOLDER, service } from "./api.ts";
+import { issueQuery, issuesQuery, NO_FOLDER } from "./api.ts";
 import {
 	afterStale,
 	type EditField,
@@ -22,14 +18,24 @@ import {
 	type FieldValue,
 	fieldValue,
 	firstSend,
+	holdsValue,
 	newKey,
 	reopenNotice,
 	sameValue,
 	withField,
 } from "./edits.ts";
 import {
+	isRepeat,
+	lostText,
+	readSoon,
+	type SentAnswer,
+	type SentEdit,
+	sendEdit,
+} from "./lost-edits.ts";
+import {
 	beginSave,
 	type FieldConflict,
+	foundSaved,
 	issueKey,
 	resolveConflict,
 	useFieldConflict,
@@ -45,8 +51,13 @@ const MAX_RESENDS = 3;
 /** Why the last edit of a field didn't land, beside that field. */
 export interface FieldNotice extends EditRefusal {
 	readonly field: EditField;
-	/** What wasn't saved, when the same edit can land as it is (`isRetryable`), and the value the person saw. */
-	readonly kept?: { readonly value: FieldValue; readonly seen: FieldValue };
+	/** What wasn't saved, or may not have been, when the same edit can land as it is, and the value the person saw. */
+	readonly kept?: {
+		readonly value: FieldValue;
+		readonly seen: FieldValue;
+		/** Set when its answer was lost: what it went under, and what the status bar says of it. */
+		readonly lost?: { readonly sent: SentEdit; readonly said: string };
+	};
 }
 
 export interface IssueEdits {
@@ -79,7 +90,8 @@ interface Pending {
  * page and in the list's row, and the write follows through the issue's write queue with a new idempotency key and
  * the revision of the issue as the server last gave it (`server`: its reads and this page's answered writes, never a
  * pending value), and only when the field there is what the person saw (`firstSend`); an edit is never sent without a
- * revision. A lost answer is sent once more with the same key. A stale revision, or a field the server changed under
+ * revision. A lost answer is sent once more with the same key; lost again, the file tells whether it was saved, and
+ * until it does the value is kept, to send again as it went (`lost-edits.ts`). A stale revision, or a field the server changed under
  * a pending value, reads the issue again: the edit goes again when its field is as the person saw it, and otherwise
  * becomes a conflict for them to settle. A refusal puts the value back and says why; one that may pass (a service that
  * couldn't check who calls, a locked store) keeps the value beside its words, to send again. Each edit reports its end to the
@@ -91,6 +103,14 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 	const conflict = useFieldConflict(projectUid, issueRef);
 	const conflictKey = issueKey(projectUid, issueRef);
 	const [notices, setNotices] = useState<readonly FieldNotice[]>([]);
+	/** The same, for what happens outside a render. */
+	const told = useRef<readonly FieldNotice[]>([]);
+	const keepNotices = useCallback((kept: (notice: FieldNotice) => boolean, more?: FieldNotice) => {
+		const next = told.current.filter(kept);
+		if (more === undefined && next.length === told.current.length) return;
+		told.current = more === undefined ? next : [...next, more];
+		setNotices(told.current);
+	}, []);
 	const pending = useRef<Pending[]>([]);
 	/** The issue as the server last gave it: its reads and this page's answered writes, without pending values. */
 	const server = useRef<IssueSummary | null>(null);
@@ -99,20 +119,27 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 
 	useEffect(() => {
 		if (notices.every(({ kept }) => kept !== undefined)) return;
-		const timer = setTimeout(
-			() => setNotices((all) => all.filter(({ kept }) => kept !== undefined)),
-			NOTICE_MS,
-		);
+		const timer = setTimeout(() => keepNotices(({ kept }) => kept !== undefined), NOTICE_MS);
 		return () => clearTimeout(timer);
-	}, [notices]);
+	}, [notices, keepNotices]);
 
 	/** Says `notice`, or with null nothing, of `field`, beside what other fields keep. */
-	const tell = useCallback((field: EditField, notice: FieldNotice | null): void => {
-		setNotices((all) => [
-			...all.filter((each) => each.field !== field && each.kept !== undefined),
-			...(notice === null ? [] : [notice]),
-		]);
-	}, []);
+	const tell = useCallback(
+		(field: EditField, notice: FieldNotice | null): void =>
+			keepNotices((each) => each.field !== field && each.kept !== undefined, notice ?? undefined),
+		[keepNotices],
+	);
+
+	/** The file as it was just read: an edit that may have been saved, and was, is no longer offered. */
+	const settle = useCallback(
+		(read: IssueSummary): void =>
+			keepNotices(({ field, kept }) => {
+				if (kept?.lost === undefined || !holdsValue(read, field, kept.value)) return true;
+				foundSaved(kept.lost.said);
+				return false;
+			}),
+		[keepNotices],
+	);
 
 	const isThis = useCallback(
 		(issue: IssueSummary): boolean => {
@@ -149,13 +176,16 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 			const data = event.query.state.data as IssueShow | IssueList | undefined;
 			const read =
 				data === undefined ? undefined : "issue" in data ? data.issue : data.issues.find(isThis);
-			if (read !== undefined) server.current = read;
+			if (read !== undefined) {
+				server.current = read;
+				settle(read);
+			}
 			if (pending.current.length === 0) return;
 			const overlay = <T extends IssueSummary>(issue: T): T =>
 				pending.current.reduce((now, { field, value }) => withField(now, field, value), issue);
 			setBoth(overlay);
 		});
-	}, [queryClient, showKey, listKey, setBoth, isThis]);
+	}, [queryClient, showKey, listKey, setBoth, isThis, settle]);
 
 	/** The issue as the page shows it now: the full read, else the list's row. */
 	const shown = useCallback((): IssueSummary | undefined => {
@@ -164,14 +194,9 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 		return queryClient.getQueryData<IssueList>(listKey)?.issues.find(isThis);
 	}, [queryClient, showKey, listKey, isThis]);
 
-	const send = useCallback(async (input: EditIssueInput): Promise<Outcome<IssueEdit>> => {
-		const outcome = await service.editIssue(input);
-		// The answer was lost, so it may have landed: the same key and input are safe to send once more.
-		return answerLost(outcome) ? service.editIssue(input) : outcome;
-	}, []);
-
 	const edit = useCallback(
-		(field: EditField, value: FieldValue, saw?: FieldValue): void => {
+		/** `lost` is what the same edit went under before, when its answer was lost: it goes under that first. */
+		(field: EditField, value: FieldValue, saw?: FieldValue, lost?: SentEdit): void => {
 			const before = shown();
 			if (before === undefined) return;
 			// What the page shows now: put back if the write is refused.
@@ -197,22 +222,45 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 			};
 			/** Whether a later edit of this field is still on its way: it settles the field, so this one leaves it. */
 			const superseded = (): boolean => pending.current.some((p) => p.field === field);
-			const putBack = (): void => {
+			const putBack = (to: FieldValue): void => {
 				answered();
-				if (!superseded()) setBoth((issue) => withField(issue, field, showing));
+				if (!superseded()) setBoth((issue) => withField(issue, field, to));
 				void queryClient.invalidateQueries({ queryKey: ["project", projectUid] });
 			};
+			/** Shows the file's value in place of the person's; false when a later edit of the field settles it instead. */
+			const showFile = (file: IssueSummary): boolean => {
+				answered();
+				if (superseded()) return false;
+				const now = fieldValue(file, field);
+				setBoth((issue) => withField({ ...issue, revision: file.revision }, field, now));
+				return true;
+			};
 			/** Puts the value back and says why, beside the field and in the status bar. */
-			const refused = (refusal: EditRefusal, lost = false, again = false): void => {
-				// A later edit of the field on its way is what the person wants now, not this one.
-				const keeps = again && !pending.current.some((p) => p !== entry && p.field === field);
-				putBack();
-				tell(field, { field, ...refusal, ...(keeps ? { kept: { value, seen } } : {}) });
+			const refused = (
+				refusal: EditRefusal,
+				{
+					keep = false,
+					sent,
+					now = showing,
+				}: {
+					/** Keeps the value, to send again. */
+					readonly keep?: boolean;
+					/** What it went under, when its answer was lost. */
+					readonly sent?: SentEdit;
+					/** The file's value, when it was just read. */
+					readonly now?: FieldValue;
+				} = {},
+			): void => {
 				// The status bar names the issue, unless the sentence already does.
-				const message = refusal.message.includes(label)
+				const said = refusal.message.includes(label)
 					? refusal.message
 					: `${label}: ${refusal.message}`;
-				save.failed(message, lost);
+				// A later edit of the field on its way is what the person wants now, not this one.
+				const keeps = keep && !pending.current.some((p) => p !== entry && p.field === field);
+				putBack(now);
+				const kept = { value, seen, ...(sent === undefined ? {} : { lost: { sent, said } }) };
+				tell(field, { field, ...refusal, ...(keeps ? { kept } : {}) });
+				save.failed(said, sent !== undefined);
 			};
 			const failed = (message: string): EditRefusal => ({ kind: "failed", message, reasons: [] });
 			const noRevision = (): void =>
@@ -240,13 +288,8 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 						noRevision();
 						return null;
 					}
-					answered();
-					if (superseded()) {
-						save.settled();
-						return null;
-					}
-					setBoth((issue) => withField({ ...issue, revision: fresh.issue.revision }, field, now));
-					if (next === "conflict") {
+					if (!showFile(fresh.issue)) save.settled();
+					else if (next === "conflict") {
 						save.conflict(
 							`${label}'s ${FIELD_LABEL[field].toLowerCase()} changed since you opened it.`,
 							{
@@ -257,7 +300,12 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 					} else save.saved();
 					return null;
 				};
-				const start = firstSend(server.current, field, seen);
+				/** What the lost try went under, until it is answered. */
+				let tried = lost;
+				const start =
+					tried?.revision == null
+						? firstSend(server.current, field, seen)
+						: ({ kind: "send", revision: tried.revision } as const);
 				if (start.kind === "no_revision") {
 					noRevision();
 					return;
@@ -270,16 +318,31 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 					attempt += 1
 				) {
 					if (revision === "failed") break;
-					const outcome = await send({
-						scope: { cwd: NO_FOLDER, project: projectUid },
-						ref: issueRef,
-						...editInput(field, value, seen),
-						expected_revision: revision,
-						idempotency_key: newKey(),
-					});
+					const sent: SentEdit = tried ?? { revision, key: newKey() };
+					const { outcome, unsure, stuck }: SentAnswer = await sendEdit(
+						{
+							scope: { cwd: NO_FOLDER, project: projectUid },
+							ref: issueRef,
+							...editInput(field, value, seen),
+							expected_revision: revision,
+							idempotency_key: sent.key,
+						},
+						tried !== undefined,
+					);
+					const resumed = tried !== undefined;
+					tried = undefined;
 					if (outcome.ok) {
+						// It was saved by an earlier try, and somebody may have changed the field since: the file says.
+						const fresh = isRepeat(outcome)
+							? await readSoon(queryClient, projectUid, issueRef)
+							: undefined;
+						if (fresh !== undefined && !holdsValue(fresh.issue, field, value)) {
+							showFile(fresh.issue);
+							save.saved();
+							return;
+						}
 						answered();
-						const now = outcome.value.revision;
+						const now = fresh?.issue.revision ?? outcome.value.revision;
 						const base = server.current;
 						if (base !== null) server.current = { ...withField(base, field, value), revision: now };
 						setBoth((issue) => ({ ...issue, revision: now }));
@@ -302,21 +365,31 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 						return;
 					}
 					const { error } = outcome;
-					if (error.code === "conflict.stale_revision") {
+					// Stuck, asked for again: the file says whether it was saved, and what is left to do goes under a new key.
+					if (error.code === "conflict.stale_revision" || (stuck && resumed)) {
 						// Compared with what the person saw, never with a read that landed since: that may hold a change they never saw.
 						revision = await recheck(seen);
+						if (revision === "failed" && stuck) {
+							refused(failed(lostText(false)), { keep: true, sent });
+							return;
+						}
 						continue;
 					}
-					if (answerLost(outcome) || error.code === "conflict.idempotency_pending") {
-						refused(
-							failed(
-								"ShipFR didn't answer, so the change may have been saved. This shows the file now.",
-							),
-							true,
-						);
+					if (unsure) {
+						const fresh = await readSoon(queryClient, projectUid, issueRef);
+						if (fresh !== undefined && holdsValue(fresh.issue, field, value)) {
+							showFile(fresh.issue);
+							save.saved();
+							return;
+						}
+						refused(failed(lostText(fresh !== undefined)), {
+							keep: true,
+							sent,
+							...(fresh === undefined ? {} : { now: fieldValue(fresh.issue, field) }),
+						});
 						return;
 					}
-					refused(editRefusal(error, label, field), false, isRetryable(error));
+					refused(editRefusal(error, label, field), { keep: isRetryable(error) });
 					return;
 				}
 				if (revision === null) return;
@@ -324,11 +397,12 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 					revision === "failed"
 						? failed("The issue changed and ShipFR couldn't read it again, so this wasn't saved.")
 						: failed("The issue kept changing while this was saved, so it wasn't. Try again."),
+					{ keep: true },
 				);
 			};
 			enqueueWrite(projectUid, issueRef, () => write().finally(() => tracked?.dropped()));
 		},
-		[queryClient, projectUid, issueRef, showKey, shown, setBoth, send, tell, conflict, conflictKey],
+		[queryClient, projectUid, issueRef, showKey, shown, setBoth, tell, conflict, conflictKey],
 	);
 
 	const keepMine = useCallback((): void => {
@@ -340,7 +414,7 @@ export function useIssueEdits(projectUid: string, issueRef: string): IssueEdits 
 	const tryAgain = useCallback(
 		(field: EditField): void => {
 			const kept = notices.find((each) => each.field === field)?.kept;
-			if (kept !== undefined) edit(field, kept.value, kept.seen);
+			if (kept !== undefined) edit(field, kept.value, kept.seen, kept.lost?.sent);
 		},
 		[notices, edit],
 	);
