@@ -5,7 +5,7 @@
         "description": "The API version that made the answer, on every answer under /v1/.",
         "schema": {
           "examples": [
-            "1.5"
+            "1.6"
           ],
           "type": "string"
         }
@@ -19,7 +19,7 @@
         "required": false,
         "schema": {
           "examples": [
-            "1.5"
+            "1.6"
           ],
           "type": "string"
         }
@@ -559,7 +559,7 @@
       "name": "AGPL-3.0-or-later"
     },
     "title": "ShipFR local HTTP API",
-    "version": "1.5"
+    "version": "1.6"
   },
   "openapi": "3.1.0",
   "paths": {
@@ -3782,6 +3782,27 @@
                   "assignee": {
                     "type": "string"
                   },
+                  "blocked": {
+                    "type": "boolean"
+                  },
+                  "blocked_by": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
+                  },
+                  "blocked_next_action": {
+                    "type": "string"
+                  },
+                  "blocked_owner": {
+                    "type": "string"
+                  },
+                  "blocked_reason": {
+                    "type": "string"
+                  },
+                  "blocked_type": {
+                    "type": "string"
+                  },
                   "body": {
                     "type": "string"
                   },
@@ -3794,6 +3815,9 @@
                   "delegate": {
                     "type": "string"
                   },
+                  "description": {
+                    "type": "string"
+                  },
                   "documents": {
                     "items": {
                       "type": "string"
@@ -3804,6 +3828,9 @@
                     "type": "boolean"
                   },
                   "due": {
+                    "type": "string"
+                  },
+                  "duplicate_of": {
                     "type": "string"
                   },
                   "epic": {
@@ -3837,11 +3864,20 @@
                     },
                     "type": "array"
                   },
+                  "milestone": {
+                    "type": "string"
+                  },
                   "parent": {
                     "type": "string"
                   },
                   "priority": {
                     "type": "string"
+                  },
+                  "related": {
+                    "items": {
+                      "type": "string"
+                    },
+                    "type": "array"
                   },
                   "release": {
                     "type": [

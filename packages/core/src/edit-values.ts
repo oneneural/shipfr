@@ -131,6 +131,10 @@ const BLOCKED_DETAILS = [
 	"blocked_owner",
 	"blocked_next_action",
 ] as const satisfies readonly TextField[];
+/** One of the blocked keys besides `blocked`. */
+export type BlockedDetail = (typeof BLOCKED_DETAILS)[number];
+const EACH_DEPENDENCY = "A dependency must be an issue's readable ID or UID.";
+const EACH_RELATED = "A related issue must be its readable ID or UID.";
 // Control characters (line breaks among them) and the Unicode line and paragraph separators.
 const UNSAFE_TEXT = /[\p{Cc}\u2028\u2029]/u;
 const UNIT_WORDS: Readonly<Record<string, EstimateUnit>> = {
@@ -192,7 +196,7 @@ export function parseAskedValues(
 		remove: "remove_related",
 		field: "related",
 		both: "Relate issues or unrelate them, not both in one edit.",
-		each: "A related issue must be its readable ID or UID.",
+		each: EACH_RELATED,
 	});
 	if (!related.ok) return related;
 	const duplicate = parseDuplicate(input.duplicate_of, input.keep_status);
@@ -365,7 +369,7 @@ function parseBlockedBy(
 		remove: "remove_blocked_by",
 		field: "blocked_by",
 		both: "Add dependencies or remove them, not both in one edit.",
-		each: "A dependency must be an issue's readable ID or UID.",
+		each: EACH_DEPENDENCY,
 	});
 }
 
@@ -499,6 +503,8 @@ export interface NewIssueValues {
 	readonly title: string;
 	/** The parent to create the issue under (ADR 0017), resolved under the lock. */
 	readonly parent?: IssueRef;
+	/** The milestone to file it under (ADR 0017), resolved under the lock. */
+	readonly milestone?: MilestoneRef;
 	/**
 	 * The epic to put the issue in (ADR 0031), resolved under the lock; null for none. Left out, a child gets its
 	 * parent's `epic_uid` (call 3).
@@ -521,7 +527,18 @@ export interface NewIssueValues {
 	readonly due?: string;
 	/** Paths to link, in NFC, each once (ADR 0010); left out when none was given. Resolved under the lock. */
 	readonly documents?: readonly string[];
+	/** Set when it starts blocked (ADR 0012), with the parts given. */
+	readonly blocked?: ReadonlyMap<BlockedDetail, string>;
+	/** The issues it waits on (ADR 0013), resolved under the lock; left out when none was given. */
+	readonly blockedBy?: readonly IssueRef[];
+	/** The issues it is related to (ADR 0031), resolved under the lock; left out when none was given. */
+	readonly related?: readonly IssueRef[];
+	/** The issue it duplicates (ADR 0031), resolved under the lock. */
+	readonly duplicate?: IssueRef;
+	/** Empty with a `description`. */
 	readonly body: string;
+	/** The text before the sections, planned under the lock as an edit's. Never with a body. */
+	readonly description?: string;
 	/** The acceptance criteria's texts, AC-1 up; empty for none. */
 	readonly acceptanceCriteria: readonly string[];
 }
@@ -546,6 +563,8 @@ export function parseNewIssueValues(
 	if (!title.ok) return title;
 	const parent = input.parent === undefined ? undefined : parseParent(input.parent, false);
 	if (parent !== undefined && !parent.ok) return parent;
+	const milestone = input.milestone === undefined ? undefined : parseMilestone(input.milestone);
+	if (milestone !== undefined && !milestone.ok) return milestone;
 	const epic = input.epic === undefined ? undefined : parseEpic(input.epic);
 	if (epic !== undefined && !epic.ok) return epic;
 	const cycle = input.cycle === undefined ? undefined : parseCycleAsk(input.cycle);
@@ -578,8 +597,26 @@ export function parseNewIssueValues(
 		input.documents === undefined ? {} : { documents: input.documents },
 	);
 	if (!documents.ok) return documents;
+	const blocked = parseNewBlocked(input);
+	if (!blocked.ok) return blocked;
+	const blockedBy = parseNewLinks(input.blocked_by, "blocked_by", EACH_DEPENDENCY);
+	if (!blockedBy.ok) return blockedBy;
+	const related = parseNewLinks(input.related, "related", EACH_RELATED);
+	if (!related.ok) return related;
+	const duplicate = parseDuplicate(input.duplicate_of, undefined);
+	if (!duplicate.ok) return duplicate;
 	const body = parseBody(input.body ?? "");
 	if (!body.ok) return body;
+	const description =
+		input.description === undefined ? undefined : parseDescription(input.description);
+	if (description !== undefined && !description.ok) return description;
+	if (description !== undefined && input.body !== undefined) {
+		return failure(
+			"invalid_input",
+			"Give the description or the whole body, not both: the body holds the description.",
+			{ details: { field: "description" } },
+		);
+	}
 	const criteria = input.acceptance_criteria ?? [];
 	if (!Array.isArray(criteria)) {
 		return failure("invalid_input", "`acceptance_criteria` must be a list of texts.", {
@@ -600,6 +637,7 @@ export function parseNewIssueValues(
 	return success({
 		title: title.value,
 		...(parent === undefined || parent.value === null ? {} : { parent: parent.value }),
+		...(milestone === undefined || milestone.value === null ? {} : { milestone: milestone.value }),
 		...(epic === undefined ? {} : { epic: epic.value }),
 		...(cycle === undefined ? {} : { cycle: cycle.value }),
 		...(release === undefined ? {} : { release: release.value }),
@@ -612,9 +650,70 @@ export function parseNewIssueValues(
 		...(estimate === undefined || estimate.value === null ? {} : { estimate: estimate.value }),
 		...(due === undefined ? {} : { due: due.value }),
 		...(linked.length === 0 ? {} : { documents: linked }),
+		...(blocked.value === null ? {} : { blocked: blocked.value }),
+		...(blockedBy.value.length === 0 ? {} : { blockedBy: blockedBy.value }),
+		...(related.value.length === 0 ? {} : { related: related.value }),
+		...(duplicate.value?.ref == null ? {} : { duplicate: duplicate.value.ref }),
 		body: body.value,
+		...(description === undefined ? {} : { description: description.value }),
 		acceptanceCriteria: criteria,
 	});
+}
+
+/** The block a new issue starts with, by an edit's rules: its parts, or null when it isn't blocked. */
+function parseNewBlocked(
+	input: Pick<CreateIssueInput, "blocked" | BlockedDetail>,
+): Outcome<ReadonlyMap<BlockedDetail, string> | null> {
+	const text = new Map<TextField, string | null>();
+	for (const field of BLOCKED_DETAILS) {
+		const given = input[field];
+		if (given === undefined) continue;
+		const parsed = parseField(field, given, null);
+		if (!parsed.ok) return parsed;
+		text.set(field, parsed.value);
+	}
+	const blocked = parseBlocked(input.blocked, text);
+	if (!blocked.ok) return blocked;
+	if (blocked.value !== true) return success(null);
+	const parts = new Map<BlockedDetail, string>();
+	for (const field of BLOCKED_DETAILS) {
+		const part = text.get(field) ?? null;
+		if (part !== null) parts.set(field, part);
+	}
+	return success(parts);
+}
+
+/** The issues a new one names in a list of links, by an edit's rules; an empty list is none. */
+function parseNewLinks(
+	given: readonly string[] | undefined,
+	field: "blocked_by" | "related",
+	each: string,
+): Outcome<readonly IssueRef[]> {
+	if (given === undefined) return success([]);
+	if (!Array.isArray(given)) {
+		return failure("invalid_input", `\`${field}\` must be a list of issues.`, {
+			details: { field },
+		});
+	}
+	if (given.length === 0) return success([]);
+	const parsed = parseLinkRefs(given, undefined, {
+		add: field,
+		remove: field,
+		field,
+		both: "",
+		each,
+	});
+	if (!parsed.ok) return inField(parsed, field);
+	return success(parsed.value?.refs ?? []);
+}
+
+/** A refusal that says which input it is about, when it doesn't yet. */
+export function inField<T>(outcome: Outcome<T>, field: string): Outcome<T> {
+	if (outcome.ok || outcome.error.details?.field !== undefined) return outcome;
+	return {
+		...outcome,
+		error: { ...outcome.error, details: { ...outcome.error.details, field } },
+	};
 }
 
 /** The labels after an edit, from the file's current list. */

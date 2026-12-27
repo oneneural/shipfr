@@ -98,6 +98,7 @@ The aliases `doc edit` and `import backlog`, and `mcp start`, which MCP clients 
   Each `--add-doc` links a document by its path from `doc list`, checked as `issue edit --add-doc` checks it: a path that isn't a mounted document is `not_found.document`, exit 3, and creates nothing.
   Each `--ac` is an acceptance criterion, written under `## Acceptance criteria` as `AC-1` up, and the workflow's Definition of Done follows as `DOD-1` up ([criteria](output.md#acceptance-criteria-and-definition-of-done)).
   `--input` takes the issue as one JSON object (a file, or `-` for standard input) and `--dry-run` shows the issue it would create, writing nothing ([JSON input and dry runs](output.md#changes-from-a-json-file)).
+  The input also sets what no flag does: the milestone, a block, and what the issue waits on, is related to and duplicates.
   `--clear` and `--expected-revision` don't apply.
 - `shipfr issue show <ref>`: one issue by readable ID (`ATL-42` or `ATL-42.1`, any case) or UID:
   its fields, its type, its parent, what it waits on and what it blocks (in other registered projects too, with why any can't be read), and its children with how many are done (`Children  1/2 done`; each with ID, title and status), revision, its acceptance criteria and Definition of Done with progress (`1/3 checked (self-reported)`), problems and body.

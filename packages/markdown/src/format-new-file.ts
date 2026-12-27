@@ -15,7 +15,8 @@ export interface NestedMapping {
 
 /**
  * A value of a new file's key: a scalar, a list of strings, a mapping (of plain keys to strings, numbers, booleans,
- * lists of strings or further mappings), or a list of mappings of plain keys to strings (a descriptor's mounts).
+ * lists of strings or further mappings), or a list with mappings of plain keys to strings (a descriptor's mounts, or
+ * link entries, some of them strings).
  */
 export type FileValue =
 	| string
@@ -23,7 +24,7 @@ export type FileValue =
 	| boolean
 	| null
 	| readonly string[]
-	| readonly Readonly<Record<string, string>>[]
+	| readonly (string | Readonly<Record<string, string>>)[]
 	| NestedMapping;
 
 /** One top-level frontmatter key of a new file. */
@@ -147,16 +148,18 @@ function renderMapping(
 }
 
 /**
- * One mapping of a list as block lines, the layout `doc mount` appends: `  - key: docs`, then `    path: docs`. With
- * `quote`, every value is double-quoted (an evidence record's criteria).
+ * One item of a list that holds mappings, as block lines: a mapping in the layout `doc mount` appends, `  - key: docs`,
+ * then `    path: docs`; a string beside one as in any list. With `quote`, every value is double-quoted (an evidence
+ * record's criteria).
  */
 function renderItem(
 	key: string,
 	item: string | Readonly<Record<string, string>>,
 	quote: boolean,
 ): string[] {
-	if (typeof item === "string" || Object.keys(item).length === 0) {
-		throw new Error(`formatNewFile: an item of "${key}" is empty or not a mapping`);
+	if (typeof item === "string") return renderList(key, [item], quote, 1);
+	if (Object.keys(item).length === 0) {
+		throw new Error(`formatNewFile: an item of "${key}" is an empty mapping`);
 	}
 	return Object.entries(item).map(([inner, value], i) => {
 		checkKey(inner);

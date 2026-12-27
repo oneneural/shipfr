@@ -1,6 +1,6 @@
 # The service's HTTP API
 
-API version 1.5, under `/v1/` ([versions](#versions)), on `http://127.0.0.1:<port>`, and with the network setting on, also at this machine's network addresses ([on the local network](#on-the-local-network)).
+API version 1.6, under `/v1/` ([versions](#versions)), on `http://127.0.0.1:<port>`, and with the network setting on, also at this machine's network addresses ([on the local network](#on-the-local-network)).
 The route table and the statuses are constants in `@shipfr/contracts` (`API_ROUTES`, `HTTP_STATUS`); `@shipfr/client` is the one client.
 The reference, built from the code, is [`openapi.json`](openapi.json) (OpenAPI 3.1), and the service answers it at `GET /v1/openapi.json` ([the reference](#the-reference)); this page is the guide to it.
 The same port serves the web app, which needs no sign-in ([below](#the-web-app), [ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)).
@@ -139,14 +139,17 @@ Every write names how it keeps a caller from changing what it didn't see: `API_G
 
 ## Versions
 
-The API's version is `1.5`: `API_VERSION` in `@shipfr/contracts`, a major and a minor, each a whole number. The major is the path's, `/v1/` ([ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#the-api-version-ship-194-calls-6-7)).
+The API's version is `1.6`: `API_VERSION` in `@shipfr/contracts`, a major and a minor, each a whole number. The major is the path's, `/v1/` ([ADR 0035](../../../docs/adr/0035-read-only-agents-and-a-versioned-http-api.md#the-api-version-ship-194-calls-6-7)).
 
-- **Told.** Every answer under `/v1/` carries `ShipFR-API-Version: 1.5` (`API_VERSION_HEADER`): a success, every refusal, a route not found, a thrown error and the event stream. The web app's pages don't. `GET /v1/service` has `api_version: "1.5"`, and `shipfr service status --json` shows it, null when no service runs or the running one is from before this version.
+- **Told.** Every answer under `/v1/` carries `ShipFR-API-Version: 1.6` (`API_VERSION_HEADER`): a success, every refusal, a route not found, a thrown error and the event stream. The web app's pages don't. `GET /v1/service` has `api_version: "1.6"`, and `shipfr service status --json` shows it, null when no service runs or the running one is from before this version.
 - **Asked, if a program wants.** A request may send `ShipFR-API-Version: <major>.<minor>`, the version the program was written for. The service answers it when the major is its own and the minor is its own or lower.
-  Otherwise it is `422 api.version_unsupported` (`schema_unsupported`, CLI exit 5), `details: { requested, supported: "1.5" }`, hint "This program needs a newer ShipFR: upgrade it, or use the program's version for API 1.5.", and nothing runs.
+  Otherwise it is `422 api.version_unsupported` (`schema_unsupported`, CLI exit 5), `details: { requested, supported: "1.6" }`, hint "This program needs a newer ShipFR: upgrade it, or use the program's version for API 1.6.", and nothing runs.
   A value that isn't two whole numbers is `400 invalid_input`, `details.field: "ShipFR-API-Version"`. Without the header nothing is checked.
 - **Where it is checked:** after the owner, Host, Origin, peer, URL and token checks, and before the read-only check and the body, on every route under `/v1/`.
-- **`@shipfr/client`** sends `ShipFR-API-Version: 1.5`, or an older service's own version (`apiVersion`), on the event stream and on every request but the status and the stop, which a service of any 1.x must answer so that an upgraded `shipfr` can restart it. ShipFR's own CLI and MCP work with any service of their API major ([the rule](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-26-a-service-of-another-version-ship-421)), and look in `API_SINCE` (`@shipfr/contracts`) for what an older one lacks. A change that adds a method, an input key or an input value adds it there. A method whose older answer would mislead has `answer` there, the first minor that answers it rightly, and no older service gets the call.
+- **`@shipfr/client`** sends `ShipFR-API-Version: 1.6`, or an older service's own version (`apiVersion`), on the event stream and on every request but the status and the stop, which a service of any 1.x must answer so that an upgraded `shipfr` can restart it. ShipFR's own CLI and MCP work with any service of their API major ([the rule](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-26-a-service-of-another-version-ship-421)), and look in `API_SINCE` (`@shipfr/contracts`) for what an older one lacks. A change that adds a method, an input key or an input value adds it there. A method whose older answer would mislead has `answer` there, the first minor that answers it rightly, and no older service gets the call.
+
+**1.6** adds ten optional inputs of `createIssue`, so a new issue takes every field an edit can set in its one write: `description`, `milestone`, `blocked`, `blocked_type`, `blocked_reason`, `blocked_owner`, `blocked_next_action`, `blocked_by`, `related` and `duplicate_of`
+([ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-28-a-new-issue-takes-every-field-in-one-create-ship-4302)).
 
 **1.5** adds one optional input, `description` of `editIssue`: the text before the issue's sections, set alone, with `expected_revision` required ([ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-27-the-browser-edits-an-issues-description-ship-427)). An activity entry gains `via`. The `author` of `addComment` is optional, since a page leaves it out ([ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-27-a-person-comments-from-the-browser-ship-428)); any other call without one is still `invalid_input`.
 It also adds the state `unverified`, which `listControls` takes as a filter ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md#2026-12-27-a-control-counts-when-this-machine-can-verify-it-ship-708)).

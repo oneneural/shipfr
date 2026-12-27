@@ -294,7 +294,8 @@ JSON
 ```
 
 - **The keys** are the API's own (`CreateIssueInput`, `EditIssueInput`), with the same values and rules as the flags:
-  - `issue create`: `title`, `parent`, `epic` (null: no epic), `cycle`, `release` (null: none), `type`, `status`, `priority`, `assignee`, `delegate`, `labels`, `estimate`, `due`, `documents`, `body`, `acceptance_criteria`. No nulls: a new issue has nothing to clear. The title may come from `--title` instead.
+  - `issue create`: `title`, `parent`, `milestone`, `epic` (null: no epic), `cycle`, `release` (null: none), `type`, `status`, `priority`, `assignee`, `delegate`, `labels`, `estimate`, `due`, `documents`, `blocked`, `blocked_type`, `blocked_reason`, `blocked_owner`, `blocked_next_action`, `blocked_by`, `related`, `duplicate_of`, `body`, `acceptance_criteria`. No nulls: a new issue has nothing to clear. The title may come from `--title` instead.
+    `milestone`, the block, `blocked_by`, `related` and `duplicate_of` have no flag of their own. A duplicate without a `status` is created in the workflow's first canceled state.
   - `issue edit`: `title`, `type`, `parent`, `milestone`, `epic`, `cycle`, `release`, `status`, `priority`, `assignee`, `delegate`, `due`, `labels`, `add_labels`, `remove_labels`, `documents`, `add_documents`, `remove_documents`, `add_blocked_by`, `remove_blocked_by`, `blocked`, `blocked_type`, `blocked_reason`, `blocked_owner`,
     `blocked_next_action`, `estimate`, `body`, `criteria`.
     `null` clears an optional field, as `--clear` does.

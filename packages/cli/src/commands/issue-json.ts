@@ -18,7 +18,8 @@ import { readText } from "./issue-input.ts";
 export type CreateJson = Partial<Pick<CreateIssueInput, "title">> &
 	Omit<
 		CreateIssueInput,
-		"scope" | "actor" | "idempotency_key" | "dry_run" | "title" | "allow_secret"
+		// The body holds the description: the page alone sets it apart from the rest.
+		"description" | "scope" | "actor" | "idempotency_key" | "dry_run" | "title" | "allow_secret"
 	>;
 
 /**
@@ -81,6 +82,7 @@ const createSchema = exact<CreateJson>()(
 	z.strictObject({
 		title: text.exactOptional(),
 		parent: text.exactOptional(),
+		milestone: text.exactOptional(),
 		epic: text.nullable().exactOptional(),
 		cycle: text.nullable().exactOptional(),
 		release: text.nullable().exactOptional(),
@@ -93,6 +95,14 @@ const createSchema = exact<CreateJson>()(
 		estimate: estimate.exactOptional(),
 		due: text.exactOptional(),
 		documents: list.exactOptional(),
+		blocked: z.boolean().exactOptional(),
+		blocked_type: text.exactOptional(),
+		blocked_reason: text.exactOptional(),
+		blocked_owner: text.exactOptional(),
+		blocked_next_action: text.exactOptional(),
+		blocked_by: list.exactOptional(),
+		related: list.exactOptional(),
+		duplicate_of: text.exactOptional(),
 		body: text.exactOptional(),
 		acceptance_criteria: list.exactOptional(),
 	}),
@@ -155,6 +165,7 @@ const CRITERIA =
 const CREATE_TAKES = {
 	title: STRING,
 	parent: STRING,
+	milestone: STRING,
 	epic: "a string, or null for no epic",
 	cycle: "a string, or null for no cycle",
 	release: "a string, or null for no release",
@@ -167,6 +178,14 @@ const CREATE_TAKES = {
 	estimate: ESTIMATE,
 	due: STRING,
 	documents: LIST,
+	blocked: "true or false",
+	blocked_type: STRING,
+	blocked_reason: STRING,
+	blocked_owner: STRING,
+	blocked_next_action: STRING,
+	blocked_by: LIST,
+	related: LIST,
+	duplicate_of: STRING,
 	body: STRING,
 	acceptance_criteria: LIST,
 } as const satisfies Record<keyof CreateJson, string>;

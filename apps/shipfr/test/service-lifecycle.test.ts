@@ -88,7 +88,7 @@ describe("shipfr service start, status and stop", () => {
 				pid,
 				address: `http://127.0.0.1:${port}`,
 				version: VERSION,
-				api_version: "1.5",
+				api_version: "1.6",
 			},
 		});
 		expect(status.data.started_at).toMatch(/^\d{4}-\d\d-\d\dT\d\d:\d\d:\d\dZ$/);

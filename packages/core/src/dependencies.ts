@@ -19,6 +19,16 @@ import type { IssueFile } from "./issue-view.ts";
 import { findIssue, type IssueRef } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
 
+/**
+ * What a link edit reads of the issue that holds the links: an issue file, or one still being created, which has its UID
+ * and no link yet.
+ */
+export interface LinkHolder {
+	readonly detail: Pick<IssueFile["detail"], "uid" | "file" | "blocked_by">;
+	readonly links?: readonly LinkEntry[];
+	readonly related?: readonly LinkEntry[];
+}
+
 /** An issue's `blocked_by` after an edit, and what happened to each issue the edit named. */
 export interface NextBlockedBy {
 	/** As it will be written, in file order: entries kept as written, new ones appended (ADR 0013). */
@@ -80,7 +90,7 @@ export function splitLinks(
  */
 export async function nextBlockedBy(
 	files: readonly IssueFile[],
-	issue: IssueFile,
+	issue: LinkHolder,
 	project: ProjectDetail,
 	edit: BlockedByEdit,
 	/** How the issue is named in messages. */
