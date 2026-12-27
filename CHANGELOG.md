@@ -11,6 +11,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - Fixed: in a list that mixes checkboxes and plain items, each plain item shows its bullet, or its number, when you read a document, a preview, an issue or a comment, as it does while you edit. An exported site no longer shows a bullet beside a checkbox.
 - When ShipFR doesn't answer a change you make to an issue's field or link in the web app, the page reads the file. Unless the file has the change, what you typed stays under the field with Try again, which never makes the change twice and never writes over what somebody else set meanwhile.
 - Fixed: when somebody else changed the same field, the box with Keep mine and Take theirs is whole beside the issue at every width, however long the value.
+- Fixed: in the web app's menus, such as Add property, status and priority, a choice typed with Enter right after the menu opens is taken. On a busy page the menu could close with nothing chosen.
 
 ## 0.13.0-beta.10 (2026-12-27)
 

@@ -169,6 +169,43 @@ describe.skipIf(browser === null)("an issue's properties (SHIP-433.2)", () => {
 		expect(await js(page, `${at("[data-properties]")} !== null`)).toBe(true);
 	});
 
+	it("takes a menu's choice typed before the page draws its next frame (SHIP-736)", async () => {
+		const { page, address } = await openAtlas({ full: false });
+		await page.goto(`${address}/projects/ATL/issues/ATL-43`);
+		await page.waitForSelector("[data-properties] [data-add-property]");
+		// A busy page's next frame comes late: here, not before the choice is made.
+		await js(
+			page,
+			`(() => {
+				const real = window.requestAnimationFrame.bind(window), cancel = window.cancelAnimationFrame.bind(window);
+				let held = null, last = 1e6;
+				window.requestAnimationFrame = (frame) => held === null ? real(frame) : (held.set(++last, frame), last);
+				window.cancelAnimationFrame = (id) => { if (held?.delete(id) !== true) cancel(id); };
+				window.holdFrames = () => { held = new Map(); };
+				window.letFramesGo = () => { const frames = [...held.values()]; held = null; frames.forEach(real); };
+			})()`,
+		);
+		const choose = async (button: string, typed: string, option: string): Promise<void> => {
+			await tabTo(page, button);
+			await js(page, "holdFrames()");
+			await page.keyboard.press("Enter");
+			await page.waitForSelector(option);
+			await page.keyboard.type(typed);
+			await shows(page, `${at(option)}?.hasAttribute("data-highlighted") === true`);
+			// What is marked has the focus, so Enter is its own.
+			expect(await js(page, `document.activeElement === ${at(option)}`)).toBe(true);
+			await page.keyboard.press("Enter");
+			await js(page, "letFramesGo()");
+		};
+		await choose("[data-add-property]", "Par", '[data-add-property-option="parent"]');
+		await page.waitForSelector('[data-picker="parent"]:not([inert])');
+		await page.keyboard.press("Escape");
+		await shows(page, `${at("[data-picker]")} === null`);
+		// Every menu is the same one: the priority's too.
+		await choose('[data-properties] [data-edit="priority"]', "Lo", '[data-priority-option="low"]');
+		await shows(page, `${at('[data-properties] [data-edit="priority"]')}?.dataset.value === "low"`);
+	});
+
 	it.each(["light", "dark"] as const)(
 		"puts three under the title of a narrow page, and never hides a block (%s)",
 		async (colorScheme) => {
