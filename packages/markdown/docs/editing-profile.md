@@ -9,14 +9,21 @@ The issue format itself is [file format v1](../../../docs/adr/0001-file-format-v
 | Library | Version | Why |
 | --- | --- | --- |
 | [`yaml`][yaml] | 2.9.1, pinned exactly | Its document model gives each node's exact source range, and keeps comments, anchors and scalar styles. Its own check for duplicate keys is off, since its time grows with the square of the keys: `read-yaml.ts` finds them. Pinned because edits rely on its ranges; a version change is reviewed against the golden tests. |
-| [`mdast-util-from-markdown`][from-markdown], [`mdast-util-to-string`][to-string] | 2.1.0, 4.0.0, pinned exactly | CommonMark parsing of headings for an import or an append, the text of the heading that is a document's title, and the named character references in a link's address. The remark parser, without its plugin pipeline. |
+| [`mdast-util-from-markdown`][from-markdown], [`mdast-util-to-string`][to-string] | 2.1.0, 4.0.0, pinned exactly | CommonMark parsing of a heading's own text, for a title, an import or an append, and of the named character references in a link's address. The remark parser, without its plugin pipeline. |
 | Node `node:crypto` | Node 24.16.0 or later (the installed package's minimum) | SHA-256 for revisions. |
 
 [yaml]: https://eemeli.org/yaml/
 [from-markdown]: https://github.com/syntax-tree/mdast-util-from-markdown
 [to-string]: https://github.com/syntax-tree/mdast-util-to-string
 
-Edits never parse the body: field edits don't touch it, and a body edit replaces it whole, so the body is opaque text. `parseDocument` finds a document's title line by line (`blocks.ts`): the library's tree of a whole body takes seconds for a few hundred KB, so only the heading's own text goes to it. `readLinks` and `readWikiLinks` find the blocks the same way and read each text once (`inline.ts`), in time in proportion to the body. The tests compare the scanner's blocks, titles and links with the library's.
+Edits never parse the body: field edits don't touch it, and a body edit replaces it whole, so the body is opaque text.
+A body is read line by line (`blocks.ts`), in time in proportion to its size: the library's tree of a whole body takes seconds for a few hundred KB, and minutes for some.
+
+- **Titles and headings** (`heading-text.ts`): only a heading's own text goes to the library, up to 1,000 characters of it.
+- **Links and wiki links** (`inline.ts`): each heading's and paragraph's text is read once, by the library's rules.
+- **Task items, and a fence or comment never closed:** the line scanner knows them.
+
+The tests compare all of these with the library's tree, over the fixtures and made-up texts (`test/whole-parse.ts`).
 
 ## How an edit works
 
