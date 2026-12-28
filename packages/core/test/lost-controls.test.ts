@@ -289,33 +289,40 @@ describe("a retry that was started", () => {
 		expect(await t.groups()).toStrictEqual({ answer: [], start: [] });
 		expect(await t.show()).toMatchObject({ state: "done", over: true, retried_by: "ATL-42-e2" });
 		const files = t.names("executions");
+		const first = {
+			claim: null,
+			dispatched: true,
+			execution: { id: "ATL-42-e2", state: "released", missing: "missing" },
+		};
 		for (const holder of [A, B]) {
-			expect(error(await t.start(holder, C1))).toMatchObject({
-				code: "not_found.execution",
-				details: { ref: "ATL-42-e2", reason: "missing", dispatch_key: C1 },
-			});
+			expect(value(await t.start(holder, C1))).toMatchObject(first);
 		}
-		expect(
-			error(await t.api.nextIssue({ scope, claim: true, start: true, holder: B, dispatch_key: C1 }))
-				.code,
-		).toBe("not_found.execution");
+		const { claim, execution } = value(
+			await t.api.nextIssue({ scope, claim: true, start: true, holder: B, dispatch_key: C1 }),
+		);
+		expect({ claim, ...execution }).toMatchObject(first);
 		expect(t.names("executions")).toStrictEqual(files);
 	});
 
-	it("gives its own holder its file again while it runs, as any start does", async () => {
+	it("answers with its attempt while it runs, and its holder's next start makes the file again", async () => {
 		const t = await started();
 		t.lose("executions", "ATL-42-e2");
-		expect(error(await t.start(A, C1)).code).toBe("not_found.execution");
-		expect(value(await t.start(B, C1)).execution.id).toBe("ATL-42-e2");
+		for (const holder of [A, B]) {
+			const again = value(await t.start(holder, C1));
+			expect(again).toMatchObject({ dispatched: true, execution: { id: "ATL-42-e2" } });
+			expect(again.claim?.actor ?? null).toBe(holder === B ? "dana" : null);
+		}
+		expect(t.names("executions")).not.toContain("ATL-42-e2.md");
+		expect(value(await t.start(B)).execution.id).toBe("ATL-42-e2");
 		expect(t.content.executionText(ROOT, "ATL-42-e2.md")).toContain(`dispatch_key: "${C1}"`);
 	});
 
 	it("before this record is judged by its file alone, and is offered again when that goes", async () => {
 		const t = await started();
-		const row = [...t.ports.runtime.controls.values()][0];
-		if (row === undefined) throw new Error("no row");
 		// As a start through an older ShipFR leaves it.
-		t.ports.runtime.controls.set(row.uid, { ...row, startedAs: null });
+		for (const [uid, one] of t.ports.runtime.starts) {
+			if (one.dispatchKey === C1) t.ports.runtime.starts.delete(uid);
+		}
 		await t.release(B);
 		expect(await t.groups()).toStrictEqual({ answer: [], start: [] });
 		t.lose("executions", "ATL-42-e2");

@@ -56,7 +56,10 @@ function record(m: M): { controls: string[]; answers: string[]; writes: number }
 		const { n } = db.prepare("SELECT count(*) AS n FROM writes").get() as { n: number };
 		return {
 			controls: db
-				.prepare("SELECT id, kind, actor, started_as FROM controls ORDER BY id")
+				.prepare(
+					`SELECT c.id, c.kind, c.actor, (SELECT e.id FROM execution_starts s JOIN executions e ON e.uid = s.uid
+						WHERE s.retry_uid = c.uid) AS started_as FROM controls c ORDER BY c.id`,
+				)
 				.all()
 				.map((row) => `${row.id} ${row.kind} ${row.actor} ${row.started_as}`),
 			answers: db

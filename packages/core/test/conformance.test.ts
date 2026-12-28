@@ -211,6 +211,7 @@ async function readsOf(
 		attempts: new Map(),
 		dispatched: new Map(),
 		fileless: new Map(),
+		keys: new Set<string>(),
 		issueIds: new Map(),
 	};
 	// The files alone: nothing here was given on this machine.

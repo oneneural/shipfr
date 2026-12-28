@@ -164,7 +164,7 @@ export function ExecutionOverlaps({
 
 /**
  * Where an execution's file says otherwise than this computer's record, which the page shows (ADR 0014): who runs it, or
- * whether it ended, as after a `git pull`. One warning line each; nothing when they agree.
+ * whether it ended, or that its file is gone, as after a `git pull`. One warning line each; nothing when they agree.
  */
 export function ExecutionMismatches({
 	diagnostics,
@@ -174,7 +174,10 @@ export function ExecutionMismatches({
 	className?: string;
 }): ReactElement | null {
 	const found = diagnostics.filter(
-		({ code }) => code === "execution.holder_mismatch" || code === "execution.state_mismatch",
+		({ code }) =>
+			code === "execution.holder_mismatch" ||
+			code === "execution.state_mismatch" ||
+			code === "execution.missing",
 	);
 	if (found.length === 0) return null;
 	return (

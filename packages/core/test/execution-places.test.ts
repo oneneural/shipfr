@@ -230,6 +230,8 @@ describe("the runner (ADR 0030)", () => {
 					`${line}runner:\n  name: "herdr"\n  controls:\n    - "pause"\n    - "retry"\n    - "cancel"\n    - "retry"\n`,
 			);
 		t.content.execution(ROOT, "ATL-42-e1.md", text);
+		// An attempt from elsewhere: only its file says what runs it.
+		t.ports.runtime.starts.clear();
 		const shown = value(await t.api.showExecution({ scope: { cwd: ROOT }, ref: "ATL-42-e1" }));
 		expect(shown.execution.runner).toStrictEqual({
 			name: "herdr",

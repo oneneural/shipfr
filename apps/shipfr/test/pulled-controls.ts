@@ -1,7 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { Client } from "@modelcontextprotocol/client";
+import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
+import type { Envelope } from "@shipfr/contracts";
+import { onTestFinished } from "vitest";
+import { childEnv } from "../../../test/child-env.ts";
 import { type machine, NO_GIT_MAINTENANCE } from "./harness.ts";
+import { bin } from "./service-harness.ts";
 
 // Two clones of one project with a real Git between them, for the tests of controls that come with a pull (SHIP-708):
 // `atlas` is this machine's registered checkout, `theirs` another clone, whose files are written by hand.
@@ -61,6 +67,36 @@ export function shareWith(m: M, atlas: string) {
 			gitIn(m, atlas, "pull", "-q", "--no-rebase");
 		},
 	};
+}
+
+/** An agent's own `shipfr mcp start` in `cwd`, until the test ends: calls a tool and gives its envelope. */
+export async function agentOver(m: M, cwd: string, actor: string) {
+	const client = new Client({ name: "pulled-test", version: "0" });
+	onTestFinished(() => client.close().catch(() => undefined));
+	await client.connect(
+		new StdioClientTransport({
+			command: process.execPath,
+			args: [bin, "mcp", "start", "--actor", actor],
+			cwd,
+			env: childEnv({
+				PATH: process.env.PATH ?? "",
+				HOME: m.home,
+				SHIPFR_HOME: m.data,
+				NO_COLOR: "1",
+			}),
+			stderr: "pipe",
+		}),
+	);
+	return async <T>(name: string, args: Record<string, unknown>): Promise<Envelope<T>> => {
+		const result = await client.callTool({ name, arguments: args });
+		return result.structuredContent as unknown as Envelope<T>;
+	};
+}
+
+/** The project's attempt files; none when Git took the folder with the last of them. */
+export function attemptNames(atlas: string): string[] {
+	const folder = join(atlas, ".shipfr", "executions");
+	return existsSync(folder) ? readdirSync(folder).sort() : [];
 }
 
 /** One frontmatter value of a file. */

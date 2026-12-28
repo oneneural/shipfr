@@ -10,6 +10,7 @@ import {
 	type ExecutionAttempt,
 	type ExecutionControl,
 	type ExecutionEntry,
+	type ExecutionFileProblem,
 	type ExecutionLatest,
 	type ExecutionOutcome,
 	type ExecutionRunner,
@@ -48,6 +49,7 @@ import type {
 	ExecutionRecord,
 	ExecutionsRead,
 	SourceRead,
+	StartWritten,
 } from "./ports.ts";
 import { recordNameCheck } from "./record-names.ts";
 import { suspectedInSource } from "./secret-writes.ts";
@@ -241,6 +243,17 @@ export interface ExecutionFile {
 	readonly newerSchema: boolean;
 	/** Each frontmatter key's 1-based file line, for a diagnostic that compares files; empty when it can't be parsed. */
 	readonly keyLines: ReadonlyMap<string, number>;
+	/** Only on an attempt from this machine's record: what became of its file. */
+	readonly lost?: LostFile;
+	/** Only when its file names another issue, runner, dispatch key or `retry_of` than this machine's record: as read. */
+	readonly asRead?: ExecutionFile;
+}
+
+/** What became of the file of an attempt started here that no file holds. */
+interface LostFile {
+	readonly problem: ExecutionFileProblem;
+	/** Another attempt's file has its name. */
+	readonly taken: boolean;
 }
 
 /**
@@ -637,6 +650,237 @@ export async function loadExecutions(
 	return success(checkExecutionSet(files));
 }
 
+const fileNameOf = (row: Pick<ExecutionRecord, "file">): string =>
+	row.file.slice(row.file.lastIndexOf("/") + 1);
+
+/** Whether a file has the name of the attempt with this ID, in any case. */
+function sameName(name: string, id: string): boolean {
+	return name.toLowerCase() === `${id.toLowerCase()}.md`;
+}
+
+/** Whether an attempt still runs by its row and its issue's claim alone, whatever its file says. */
+function runsNow(row: ExecutionRecord, liveness: Extract<Liveness, { kind: "read" }>): boolean {
+	const claim = liveness.claims.get(row.issueUid) ?? null;
+	return row.endedAt === null && derivedEnd(row, claim, liveness.time, liveness.epoch) === null;
+}
+
+/**
+ * The project's attempts, from their files and this machine's record of those started here (ADR 0014). One started here
+ * is held by the file with its UID, whatever that is named, and its issue, runner, dispatch key and `retry_of` are the
+ * record's. Without such a file it comes from the record (`lost`): an unreadable file under its name is that altered
+ * file, and a file there with another UID is another attempt, which stands for itself.
+ *
+ * With `keep`, only files of these names count, and a lost attempt only while it runs or when it is among `uids`. An
+ * attempt that runs is looked for in the whole folder, after its row was read, before it is called lost.
+ */
+export async function loadAttempts(
+	content: ContentReader,
+	project: ProjectOwner & { readonly path: string },
+	liveness: Liveness,
+	ask: {
+		readonly keep?: (name: string) => boolean;
+		/** The files already read. */
+		readonly files?: readonly ExecutionFile[];
+		/** Only these attempts are sought, instead of every one of the project. */
+		readonly issueUid?: string;
+		readonly uids?: ReadonlySet<string>;
+		/** For a list: a lost attempt that ended isn't in one (`isListedAttempt`), so none is made. */
+		readonly listed?: boolean;
+	} = {},
+): Promise<Outcome<ExecutionFile[]>> {
+	const keep = ask.keep ?? (() => true);
+	const read =
+		ask.files === undefined
+			? await loadExecutions(content, project.path, project, keep)
+			: success(ask.files);
+	if (!read.ok) return read;
+	if (liveness.kind !== "read") return success([...read.value]);
+	const rows = [...liveness.rows.values()].filter((row) => row.started !== undefined);
+	const have = new Set(read.value.map((file) => file.uid));
+	const sought = new Set(
+		rows
+			.filter(
+				(row) =>
+					!have.has(row.uid) &&
+					(ask.uids?.has(row.uid) === true ||
+						((ask.issueUid === undefined || ask.issueUid === row.issueUid) &&
+							runsNow(row, liveness))),
+			)
+			.map((row) => row.uid),
+	);
+	let files = read.value;
+	if (sought.size > 0) {
+		const all = await loadExecutions(content, project.path, project);
+		if (!all.ok) return all;
+		files = all.value.filter(
+			(file) => keep(file.name) || (file.uid !== null && sought.has(file.uid)),
+		);
+	}
+	const every = ask.keep === undefined && ask.issueUid === undefined && ask.listed !== true;
+	return success(placeAttempts(files, rows, (row) => every || sought.has(row.uid)));
+}
+
+/** The files with this machine's record of the attempts started here, and those that no file holds, if `wanted`. */
+function placeAttempts(
+	files: readonly ExecutionFile[],
+	rows: readonly ExecutionRecord[],
+	wanted: (row: ExecutionRecord) => boolean,
+): ExecutionFile[] {
+	const byName = new Map(files.map((file) => [file.name, file]));
+	const byUid = new Map(rows.map((row) => [row.uid, row]));
+	const held = new Set(files.map((file) => file.uid));
+	const altered = new Map<ExecutionFile, ExecutionFile>();
+	const lost: ExecutionFile[] = [];
+	for (const row of rows) {
+		if (held.has(row.uid)) continue;
+		const named = byName.get(fileNameOf(row));
+		if (named !== undefined && named.uid === null) altered.set(named, lostAttempt(row, named));
+		else if (wanted(row)) lost.push(lostAttempt(row, named ?? null));
+	}
+	return [
+		...files.map((file) => {
+			const row = file.uid === null ? undefined : byUid.get(file.uid);
+			return row === undefined ? (altered.get(file) ?? file) : byRecord(file, row);
+		}),
+		...lost,
+	];
+}
+
+/** An attempt's file with what this machine's record says it was started with; the file itself when they agree. */
+export function byRecord(file: ExecutionFile, row: ExecutionRecord): ExecutionFile {
+	const { started } = row;
+	if (started === undefined) return file;
+	const recorded = {
+		issueUid: row.issueUid,
+		runner: started.runner,
+		dispatchKey: started.dispatchKey,
+		retryOf: started.retryOf,
+	};
+	return differing(file, recorded).length === 0 ? file : { ...file, ...recorded, asRead: file };
+}
+
+/** The frontmatter keys in which a file says otherwise. */
+function differing(
+	file: ExecutionFile,
+	by: Pick<ExecutionFile, "issueUid" | "runner" | "dispatchKey" | "retryOf">,
+): ("issue_uid" | "runner" | "dispatch_key" | "retry_of")[] {
+	return [
+		...(file.issueUid === by.issueUid ? [] : ["issue_uid" as const]),
+		...(JSON.stringify(runnerParts(file.runner)) === JSON.stringify(runnerParts(by.runner))
+			? []
+			: ["runner" as const]),
+		...(file.dispatchKey === by.dispatchKey ? [] : ["dispatch_key" as const]),
+		...(file.retryOf === by.retryOf ? [] : ["retry_of" as const]),
+	];
+}
+
+const runnerParts = (runner: ExecutionRunner | null): unknown =>
+	runner === null ? null : [runner.name, runner.instance, runner.controls];
+
+/** An attempt started here whose file is gone or altered (`there`), as the record has it: never its reports. */
+export function lostAttempt(row: ExecutionRecord, there: ExecutionFile | null): ExecutionFile {
+	const started = row.started;
+	const altered = there !== null && there.uid === null;
+	return {
+		name: fileNameOf(row),
+		file: row.file,
+		revision: null,
+		uid: row.uid,
+		id: row.id,
+		issueUid: row.issueUid,
+		agent: row.agent,
+		actor: started?.actor ?? null,
+		via: started?.via ?? null,
+		session: row.session,
+		generation: row.generation,
+		startedAt: wholeSeconds(new Date(row.startedAt)),
+		endedAt: null,
+		outcome: null,
+		runner: started?.runner ?? null,
+		dispatchKey: started?.dispatchKey ?? null,
+		retryOf: started?.retryOf ?? null,
+		body: null,
+		diagnostics: altered ? there.diagnostics : [],
+		valid: !altered,
+		newerSchema: altered && there.newerSchema,
+		keyLines: new Map(),
+		lost: { problem: altered ? "altered" : "missing", taken: there !== null && !altered },
+	};
+}
+
+/** What the landed write of a new attempt's file records, from the file itself; null when it can't be told. */
+export function startWrittenBy(
+	name: string,
+	read: SourceRead,
+	project: ProjectOwner,
+): StartWritten | null {
+	if (read.kind === "missing") return null;
+	const { uid, issueUid, actor, via, runner, dispatchKey, retryOf } = viewExecution(
+		name,
+		read,
+		project,
+	);
+	if (uid === null || issueUid === null || actor === null || via === null) return null;
+	return { projectUid: project.uid, issueUid, uid, actor, via, runner, dispatchKey, retryOf };
+}
+
+/** Whether a list shows an attempt: not one that ended and has no file, as after a prune. By its ID it is still shown. */
+export function isListedAttempt(summary: Pick<ExecutionSummary, "missing" | "state">): boolean {
+	return (
+		summary.missing !== "missing" || summary.state === "running" || summary.state === "waiting"
+	);
+}
+
+/**
+ * The attempts a reference to an execution names, more than one only for a copy. An ID means the attempt that runs here
+ * under it before a file that took its name, then the file of that name, one that says it is that ID, and one started
+ * here under it, whatever its file is called now or whether it has one.
+ */
+export async function findAttempts(
+	content: ContentReader,
+	project: ProjectOwner & { readonly path: string },
+	ref: Exclude<ExecutionRef, { kind: "other" }>,
+	liveness: Liveness,
+	/** The files read first for an ID, before the whole folder. */
+	near: (name: string) => boolean = (name) => ref.kind === "id" && sameName(name, ref.id),
+): Promise<Outcome<ExecutionFile[]>> {
+	const rows = liveness.kind === "read" ? [...liveness.rows.values()] : [];
+	const mine = (uid: string | null): boolean =>
+		uid !== null &&
+		(ref.kind === "uid"
+			? uid === ref.uid
+			: rows.some((row) => row.uid === uid && row.id === ref.id));
+	const uids = new Set(rows.filter((row) => mine(row.uid)).map((row) => row.uid));
+	const runs = (file: ExecutionFile): boolean => {
+		const row = rowOf(file, liveness);
+		return row !== undefined && liveness.kind === "read" && runsNow(row, liveness);
+	};
+	const rules: ((file: ExecutionFile) => boolean)[] =
+		ref.kind === "uid"
+			? [(file) => file.uid === ref.uid]
+			: [
+					(file) => file.lost !== undefined && mine(file.uid) && runs(file),
+					(file) => file.lost?.problem !== "missing" && sameName(file.name, ref.id),
+					(file) => file.lost?.problem !== "missing" && file.id === ref.id,
+					(file) => mine(file.uid),
+				];
+	const first = (files: readonly ExecutionFile[], among = rules): ExecutionFile[] => {
+		for (const rule of among) {
+			const found = files.filter(rule);
+			if (found.length > 0) return found;
+		}
+		return [];
+	};
+	if (ref.kind === "id") {
+		const beside = await loadAttempts(content, project, liveness, { keep: near, uids });
+		if (!beside.ok) return beside;
+		const found = first(beside.value, rules.slice(0, 2));
+		if (found.length > 0) return success(found);
+	}
+	const all = await loadAttempts(content, project, liveness, { uids });
+	return all.ok ? success(first(all.value)) : all;
+}
+
 /**
  * ADR 0014's identity rules across the files read: each file whose uid another has gets `identity.duplicate_uid`, an
  * error, and each whose id another has gets `identity.duplicate_id`, a warning, naming the others, as issues get them
@@ -698,7 +942,9 @@ export function attemptChain(
 ): ExecutionAttempt[] {
 	const idOf = (one: ExecutionFile): string =>
 		one.id ?? executionNameId(one.name) ?? one.name.replace(/\.md$/, "");
-	const all = files.some((one) => one.name === file.name) ? [...files] : [...files, file];
+	const all = files.some((one) => one.name === file.name && one.uid === file.uid)
+		? [...files]
+		: [...files, file];
 	const chain = new Set<string>([idOf(file)]);
 	for (let grew = true; grew; ) {
 		grew = false;
@@ -781,6 +1027,8 @@ export type Liveness =
 			readonly asking: ReadonlyMap<string, string>;
 			/** The appends to execution files the journal still has open: file name to the revision put in place. */
 			readonly appending: ReadonlyMap<string, string>;
+			/** False when the checkout is known to be off its home branch, where a missing file says nothing (ADR 0008). */
+			readonly atHome?: boolean;
 	  }
 	| { readonly kind: "unavailable" };
 
@@ -791,6 +1039,7 @@ export function livenessOf(
 	read: ExecutionsRead,
 	clock: Date,
 	asking: ReadonlyMap<string, string> = NOT_ASKING,
+	atHome = true,
 ): Liveness {
 	if (read.kind === "unavailable") return { kind: "unavailable" };
 	return {
@@ -801,6 +1050,7 @@ export function livenessOf(
 		epoch: read.epoch,
 		asking,
 		appending: read.appending,
+		atHome,
 	};
 }
 
@@ -963,7 +1213,11 @@ export function summarize(
 		row === undefined || !live
 			? []
 			: [
-					claim === undefined ? null : holderMismatch(file, id, row, claim),
+					file.lost === undefined
+						? claim === undefined
+							? null
+							: holderMismatch(file, id, row, claim)
+						: missingFile(file, id, file.lost, issueId, liveness),
 					stateMismatch(file, id, state, endedAt),
 				].filter((one) => one !== null);
 	const entries = file.body?.entries ?? [];
@@ -998,6 +1252,7 @@ export function summarize(
 		// Filled in by `withOverlaps`, which reads the project's other live attempts.
 		overlaps: [],
 		revision: file.revision ?? "",
+		...(file.lost === undefined ? {} : { missing: file.lost.problem }),
 		diagnostics: mismatches.length === 0 ? file.diagnostics : [...file.diagnostics, ...mismatches],
 	};
 }
@@ -1061,9 +1316,52 @@ export function stateMismatchWarning(
 	};
 }
 
+/** The warning on an attempt that runs here and that no file holds: that it still counts, and what ends it. */
+function missingFile(
+	file: ExecutionFile,
+	id: string,
+	lost: LostFile,
+	issueId: string | null,
+	liveness: Liveness,
+): Diagnostic | null {
+	if (liveness.kind !== "read" || liveness.atHome === false) return null;
+	const what = lost.taken
+		? `another attempt's file has its name, ${file.file}`
+		: lost.problem === "missing"
+			? `its file, ${file.file}, is missing here`
+			: `its file, ${file.file}, has been altered so that ShipFR can't read it`;
+	const next = lost.taken
+		? "Reports to it are refused until that file is renamed."
+		: lost.problem === "missing"
+			? "Its next report makes the file again."
+			: "Reports to it are refused until the file is put right.";
+	const issue = issueId ?? splitExecutionId(id)?.issue ?? id;
+	return {
+		code: "execution.missing",
+		severity: "warning",
+		message: `${id} runs on this machine, and ${what}, so its reports aren't shown.${file.runner === null ? "" : ` Its runner, ${file.runner.name}, is still asked.`} ${next} If it shouldn't run any more, end it: ${endingWith(issue)}.`,
+		details: { execution: id, file: file.file, problem: lost.problem },
+	};
+}
+
+/** The keys of an attempt's file that this computer's record has too, in words. */
+const STARTED_WITH = {
+	agent: "agent profile",
+	actor: "actor",
+	issue_uid: "issue",
+	runner: "runner",
+	dispatch_key: "dispatch key",
+	retry_of: "retried attempt",
+} as const;
+
+/** What ends a live attempt at an issue, for its holder and for anyone else. */
+function endingWith(issue: string): string {
+	return `\`shipfr issue release ${issue}\` as its holder (MCP: issue_release), or \`shipfr issue revoke ${issue}\` in a terminal`;
+}
+
 /**
- * The warning on a live attempt whose file names another agent profile or actor than this computer's record: what the
- * file says is in `details`, never in the sentence. The file names who started the attempt, so after a resume (its
+ * The warning on a live attempt whose file names another agent profile, actor, issue, runner, dispatch key or retried
+ * attempt than this computer's record: what the file says is in `details`, never in the sentence. The file names who started the attempt, so after a resume (its
  * claim was granted after the attempt started) two differences are a resume's own: a session with a profile may take
  * over an attempt without one, and another actor of the profile an attempt with one.
  */
@@ -1076,20 +1374,36 @@ function holderMismatch(
 	const resumed = Date.parse(claim.claimedAt) > Date.parse(row.startedAt);
 	const agentDiffers = file.agent !== row.agent && !(resumed && file.agent === null);
 	const actorDiffers = file.actor !== claim.actor && !(resumed && row.agent !== null);
-	if (!agentDiffers && !actorDiffers) return null;
-	const differs = [...(agentDiffers ? ["agent profile"] : []), ...(actorDiffers ? ["actor"] : [])];
-	const key = agentDiffers ? "agent" : "actor";
+	const said = file.asRead ?? file;
+	const differs = [
+		...(agentDiffers ? ["agent" as const] : []),
+		...(actorDiffers ? ["actor" as const] : []),
+		...differing(said, file),
+	];
+	const [key] = differs;
+	if (key === undefined) return null;
 	return {
 		code: "execution.holder_mismatch",
 		severity: "warning",
-		message: `${file.file} doesn't match this computer's record of who runs ${id} (${differs.join(" and ")}). The record counts: ${claim.actor}, ${row.agent === null ? "without an agent profile" : `under the agent profile ${row.agent}`}.`,
+		message: `${file.file} doesn't match this computer's record of who runs ${id} (${differs.map((one) => STARTED_WITH[one]).join(" and ")}). The record counts: ${claim.actor}, ${row.agent === null ? "without an agent profile" : `under the agent profile ${row.agent}`}${file.asRead === undefined ? "" : `, ${file.runner === null ? "without a runner" : `on the runner ${file.runner.name}`}`}.`,
 		...locate(file)(key),
 		details: {
 			execution: id,
 			file: file.file,
 			agent: row.agent,
 			actor: claim.actor,
-			from_file: { agent: file.agent, actor: file.actor },
+			from_file: {
+				agent: file.agent,
+				actor: file.actor,
+				...(file.asRead === undefined
+					? {}
+					: {
+							issue_uid: said.issueUid,
+							runner: said.runner,
+							dispatch_key: said.dispatchKey,
+							retry_of: said.retryOf,
+						}),
+			},
 		},
 	};
 }
@@ -1195,6 +1509,7 @@ export function viewOfLive(summary: ExecutionSummary): ExecutionView | null {
 		runner: summary.runner,
 		workspace: summary.workspace,
 		overlaps: summary.overlaps,
+		...(summary.missing === undefined ? {} : { missing: summary.missing }),
 	};
 }
 

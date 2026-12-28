@@ -1,6 +1,12 @@
 import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
-import type { ControlAnswerRow, ControlRow, ControlWritten, WriteEntry } from "@shipfr/core";
+import type {
+	ControlAnswerRow,
+	ControlRead,
+	ControlRow,
+	ControlWritten,
+	WriteEntry,
+} from "@shipfr/core";
 import { afterEach, describe, expect, it } from "vitest";
 import {
 	createFileRuntimeStore,
@@ -55,7 +61,6 @@ const control = (n: number, extra: Partial<ControlRow> = {}): ControlRow => ({
 	agent: null,
 	via: "web",
 	createdAt: `2026-12-28T09:00:0${n}Z`,
-	startedAs: null,
 	...extra,
 });
 
@@ -74,13 +79,6 @@ const answer = (n: number, extra: Partial<ControlAnswerRow> = {}): ControlAnswer
 	...extra,
 });
 
-const started = (n: number, startedAs: string, projectUid = PROJECT): ControlWritten => ({
-	kind: "start",
-	projectUid,
-	id: `ATL-1-e1-c${n}`,
-	startedAs,
-});
-
 /** Each in a write of its own, from its entry to its end. */
 async function write(store: FileRuntimeStore, ...all: ControlWritten[]): Promise<void> {
 	for (const controlled of all) {
@@ -88,6 +86,9 @@ async function write(store: FileRuntimeStore, ...all: ControlWritten[]): Promise
 		await store.endWrite(id, { key: null, receipt: null, controlled }, NOW);
 	}
 }
+
+/** A control as it is read, before any start. */
+const unstarted = (row: ControlRow): ControlRead => ({ ...row, startedAs: null });
 
 const given = (row: ControlRow): ControlWritten => ({ kind: "control", control: row });
 const answered = (row: ControlAnswerRow): ControlWritten => ({ kind: "answer", answer: row });
@@ -121,7 +122,7 @@ describe("the controls given on this machine", () => {
 		await write(store, given(control(2)), given(control(1, { kind: "cancel" })), given(elsewhere));
 		await write(store, given(control(4, { projectUid: OTHER })), answered(answer(1)));
 		await write(store, answered(answer(2, { outcome: "refused", runner: null, agent: null })));
-		const mine = [control(1, { kind: "cancel" }), control(2)];
+		const mine = [control(1, { kind: "cancel" }), control(2)].map(unstarted);
 		const answers = [answer(1), answer(2, { outcome: "refused", runner: null, agent: null })];
 		for (const one of [store, open(folder)]) {
 			expect(await one.readControls({ projectUid: PROJECT, issueUid: ISSUE })).toStrictEqual({
@@ -131,20 +132,10 @@ describe("the controls given on this machine", () => {
 			});
 			expect(await one.readControls({ projectUid: PROJECT })).toStrictEqual({
 				kind: "read",
-				controls: [...mine, elsewhere],
+				controls: [...mine, unstarted(elsewhere)],
 				answers,
 			});
 		}
-	});
-
-	it("keep the first attempt that a retry's key started, a cancel none", async () => {
-		const store = open(tempFolder());
-		await write(store, given(control(1)), given(control(2, { kind: "cancel" })));
-		await write(store, started(1, "ATL-1-e2", OTHER), started(3, "ATL-1-e2"));
-		await write(store, started(1, "ATL-1-e2"), started(1, "ATL-1-e3"), started(2, "ATL-1-e2"));
-		expect(await store.readControls({ projectUid: PROJECT })).toMatchObject({
-			controls: [{ startedAs: "ATL-1-e2" }, { startedAs: null }],
-		});
 	});
 
 	it("are recorded only as their entry ends, never twice, and together with it", async () => {
@@ -156,7 +147,7 @@ describe("the controls given on this machine", () => {
 		await store.endWrite(id, { ...end, controlled: given(control(1)) }, NOW);
 		await store.endWrite(id, { ...end, controlled: given(control(2)) }, NOW);
 		await write(store, given(control(1, { actor: "lee" })));
-		const one = { kind: "read", controls: [control(1)], answers: [] };
+		const one = { kind: "read", controls: [unstarted(control(1))], answers: [] };
 		expect(await store.readControls({ projectUid: PROJECT })).toStrictEqual(one);
 		sql(
 			folder,

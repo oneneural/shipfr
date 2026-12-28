@@ -23,13 +23,13 @@ import {
 	viewAckFile,
 	viewControlFile,
 } from "./controls.ts";
-import { viewExecution } from "./executions.ts";
 import type { ProjectOwner } from "./forks.ts";
 import { folderFailure } from "./link-out.ts";
 import { success } from "./outcome.ts";
 import type {
 	ContentReader,
 	ControlAnswerRow,
+	ControlRead,
 	ControlReader,
 	ControlRow,
 	ControlWritten,
@@ -53,7 +53,7 @@ type ControlProject = ProjectOwner & Pick<ProjectDetail, "path">;
 
 /** The recorded controls and answers judged with the files. */
 interface Rows {
-	readonly controls: readonly ControlRow[];
+	readonly controls: readonly ControlRead[];
 	/** By `answerKey`; the first given of each. */
 	readonly answers: ReadonlyMap<string, ControlAnswerRow>;
 	/** Why the record can't be read, so only the files count; null when it was. */
@@ -115,14 +115,15 @@ export function withCopies(files: readonly ControlFile[]): ControlFile[] {
  */
 function placed(
 	files: readonly ControlFile[],
-	rows: readonly ControlRow[],
+	rows: readonly ControlRead[],
 ): { readonly control: ControlFile; readonly startedAs: string | null }[] {
 	const marked = withCopies(files);
 	const byName = new Map(marked.map((file) => [file.name, file]));
 	const byUid = new Map<string, ControlFile[]>();
-	const known = new Map<string, { id: string; row: ControlRow | null; holder: ControlFile | null }>(
-		rows.map((row) => [row.uid, { id: row.id, row, holder: null }]),
-	);
+	const known = new Map<
+		string,
+		{ id: string; row: ControlRead | null; holder: ControlFile | null }
+	>(rows.map((row) => [row.uid, { id: row.id, row, holder: null }]));
 	for (const file of marked) {
 		if (holds(file)) {
 			known.set(file.uid, { id: file.id, row: known.get(file.uid)?.row ?? null, holder: file });
@@ -310,7 +311,7 @@ export async function loadAttemptControls(
 	const given = rows.controls.filter((row) => row.executionUid === attempt.uid);
 	let files = await readControlFiles(ports, project, [...mine]);
 	const held = holdersOf(files);
-	const waits = (row: ControlRow): boolean =>
+	const waits = (row: ControlRead): boolean =>
 		row.startedAs === null && !rows.answers.has(answerKey(row.uid, row.id));
 	if (given.some((row) => waits(row) && !held.has(row.uid))) {
 		const rest = all.filter((name) => !mine.has(name));
@@ -386,28 +387,12 @@ export async function answeredNow(
 	};
 }
 
-/** The IDs of the controls given here for an issue, whose numbers are never given again. */
+/** The IDs of the controls given here in the project, whose numbers are never given again, whatever their issue is now. */
 export async function recordedIds(
 	reader: ControlReader,
 	project: ControlProject,
-	issueUid: string,
 ): Promise<string[]> {
-	return (await readRows(reader, project, issueUid)).controls.map((row) => row.id);
-}
-
-/** The retry given here whose ID a start names as its dispatch key, once an attempt took it; null otherwise. */
-export async function startedRetry(
-	reader: ControlReader,
-	project: ControlProject,
-	key: string,
-): Promise<(ControlRow & { readonly startedAs: string }) | null> {
-	const rows = await readRows(reader, project);
-	for (const row of rows.controls) {
-		if (row.id === key && row.kind === "retry" && row.startedAs !== null) {
-			return { ...row, startedAs: row.startedAs };
-		}
-	}
-	return null;
+	return (await readRows(reader, project)).controls.map((row) => row.id);
 }
 
 /** What a landed write of a control or acknowledgement file records, from the file itself; null when it can't be told. */
@@ -437,7 +422,6 @@ export function controlWrittenBy(
 				agent,
 				via,
 				createdAt,
-				startedAs: null,
 			},
 		};
 	}
@@ -462,18 +446,6 @@ export function controlWrittenBy(
 			createdAt,
 		},
 	};
-}
-
-/** What the landed write of a new attempt's file records: the retry whose key it names was started. Null without a key. */
-export function startWrittenBy(
-	name: string,
-	read: SourceRead,
-	project: ProjectOwner,
-): ControlWritten | null {
-	if (read.kind === "missing") return null;
-	const { id, dispatchKey } = viewExecution(name, read, project);
-	if (id === null || dispatchKey === null) return null;
-	return { kind: "start", projectUid: project.uid, id: dispatchKey, startedAs: id };
 }
 
 /** Newest first: by `created_at`, then by number; a file without a valid time last. */

@@ -6,6 +6,7 @@ import {
 	type BackupRow,
 	CONTROL_KINDS,
 	CONTROL_OUTCOMES,
+	EXECUTION_CONTROLS,
 	EXECUTION_OUTCOMES,
 	type RecordedDecision,
 } from "@shipfr/contracts";
@@ -24,7 +25,7 @@ import {
 	type ClaimState,
 	type ClaimsRead,
 	type ControlAnswerRow,
-	type ControlRow,
+	type ControlRead,
 	type ControlsRead,
 	type ControlWritten,
 	type DecisionRecord,
@@ -34,6 +35,7 @@ import {
 	type EpochRotationAsk,
 	type ExecutionMachinePlace,
 	type ExecutionRecord,
+	type ExecutionStartRecord,
 	type ExecutionsRead,
 	type InterruptedWrite,
 	type KeyedOperation,
@@ -42,6 +44,7 @@ import {
 	PortFailure,
 	type RunnerCheckinsRead,
 	type RuntimeStore,
+	type StartWritten,
 	type WriteEnd,
 	type WriteEntry,
 } from "@shipfr/core";
@@ -204,7 +207,6 @@ const CONTROLS_TABLES = `CREATE TABLE IF NOT EXISTS controls (
 		agent TEXT,
 		via TEXT NOT NULL,
 		created_at TEXT NOT NULL,
-		started_as TEXT,
 		PRIMARY KEY (project_uid, uid)
 	) STRICT;
 	CREATE INDEX IF NOT EXISTS controls_by_issue ON controls (project_uid, issue_uid);
@@ -223,6 +225,36 @@ const CONTROLS_TABLES = `CREATE TABLE IF NOT EXISTS controls (
 		PRIMARY KEY (project_uid, uid)
 	) STRICT;
 	CREATE INDEX IF NOT EXISTS control_answers_by_issue ON control_answers (project_uid, issue_uid);`;
+
+/**
+ * What each attempt was started with on this machine (ADR 0014): one row per attempt whose file ShipFR put in place,
+ * beside its row in `executions`, which has the rest. `retry_uid` is the retry given here that the start answered (ADR
+ * 0030), known when the row is written. Made beside the versioned schema as the decisions are.
+ */
+const STARTS_TABLE = `CREATE TABLE IF NOT EXISTS execution_starts (
+		project_uid TEXT NOT NULL,
+		uid TEXT NOT NULL,
+		actor TEXT NOT NULL,
+		via TEXT NOT NULL,
+		runner TEXT,
+		runner_instance TEXT,
+		runner_controls TEXT,
+		dispatch_key TEXT,
+		retry_of TEXT,
+		retry_uid TEXT,
+		PRIMARY KEY (project_uid, uid)
+	) STRICT;
+	CREATE INDEX IF NOT EXISTS execution_starts_by_retry ON execution_starts (project_uid, retry_uid);`;
+
+/** A project's executions, each with what it was started with when the file has that table. */
+function executionsQuery(starts: boolean, where = ""): string {
+	return starts
+		? `SELECT e.*, s.actor AS start_actor, s.via AS start_via, s.runner, s.runner_instance, s.runner_controls,
+				s.dispatch_key, s.retry_of
+			FROM executions e LEFT JOIN execution_starts s ON s.project_uid = e.project_uid AND s.uid = e.uid
+			WHERE e.project_uid = ?${where}`
+		: `SELECT * FROM executions WHERE project_uid = ?${where}`;
+}
 
 /** The first schema version with the write journal: an older file has no interrupted writes. */
 const JOURNAL_SINCE = 2;
@@ -275,7 +307,7 @@ interface Statements {
 	readonly decide: StatementSync;
 	readonly giveControl: StatementSync;
 	readonly answerControl: StatementSync;
-	readonly startControl: StatementSync;
+	readonly recordStart: StatementSync;
 	readonly projectWrites: StatementSync;
 	readonly blockWrite: StatementSync;
 	readonly dropWrite: StatementSync;
@@ -314,6 +346,14 @@ interface ExecutionRow {
 	/** Absent in a file older than schema 6, read without migrating it. */
 	readonly worktree_path?: string | null;
 	readonly common_dir?: string | null;
+	/** From `execution_starts`: all null without a row there, and absent when the file has no such table. */
+	readonly start_actor?: string | null;
+	readonly start_via?: string | null;
+	readonly runner?: string | null;
+	readonly runner_instance?: string | null;
+	readonly runner_controls?: string | null;
+	readonly dispatch_key?: string | null;
+	readonly retry_of?: string | null;
 }
 
 interface EpochRow {
@@ -621,6 +661,9 @@ export function createFileRuntimeStore(
 				if (Number(ended.changes) > 0 && end.controlled !== undefined) {
 					recordControl(statements, end.controlled);
 				}
+				if (Number(ended.changes) > 0 && end.started !== undefined) {
+					recordStart(statements, end.started);
+				}
 				if (end.key === null) return;
 				if (receipt === null) statements.release.run(end.key);
 				else statements.complete.run(receipt, now.toISOString(), end.key);
@@ -828,7 +871,9 @@ export function createFileRuntimeStore(
 						version >= EXECUTIONS_SINCE
 							? (
 									db
-										.prepare("SELECT * FROM executions WHERE project_uid = ? AND issue_uid = ?")
+										.prepare(
+											executionsQuery(hasTable(db, "execution_starts"), " AND issue_uid = ?"),
+										)
 										.all(key.projectUid, key.issueUid) as unknown as ExecutionRow[]
 								).map((row) => executionOf(row, path))
 							: [],
@@ -897,8 +942,14 @@ export function createFileRuntimeStore(
 				const { db } = tables;
 				const where = `WHERE project_uid = ?${key.issueUid === undefined ? "" : " AND issue_uid = ?"}`;
 				const of = key.issueUid === undefined ? [key.projectUid] : [key.projectUid, key.issueUid];
+				const startedAs = hasTable(db, "execution_starts")
+					? `(SELECT e.id FROM execution_starts s JOIN executions e ON e.uid = s.uid
+						WHERE s.project_uid = controls.project_uid AND s.retry_uid = controls.uid)`
+					: "NULL";
 				const controls = db
-					.prepare(`SELECT * FROM controls ${where} ORDER BY created_at, id`)
+					.prepare(
+						`SELECT *, ${startedAs} AS started_as FROM controls ${where} ORDER BY created_at, id`,
+					)
 					.all(...of) as unknown as ControlTableRow[];
 				const answers = db
 					.prepare(`SELECT * FROM control_answers ${where} ORDER BY created_at, control_id`)
@@ -1085,7 +1136,7 @@ export function createFileRuntimeStore(
 					.all(projectUid) as unknown as (ClaimRow & { issue_uid: string })[];
 				const rows = tables.executions
 					? (tables.db
-							.prepare("SELECT * FROM executions WHERE project_uid = ?")
+							.prepare(executionsQuery(hasTable(tables.db, "execution_starts")))
 							.all(projectUid) as unknown as ExecutionRow[])
 					: [];
 				return {
@@ -1130,7 +1181,9 @@ export function createFileRuntimeStore(
 					executions: tables.executions
 						? (
 								tables.db
-									.prepare("SELECT * FROM executions WHERE project_uid = ? AND issue_uid = ?")
+									.prepare(
+										executionsQuery(hasTable(tables.db, "execution_starts"), " AND issue_uid = ?"),
+									)
 									.all(key.projectUid, key.issueUid) as unknown as ExecutionRow[]
 							).map((row) => executionOf(row, path))
 						: [],
@@ -1280,6 +1333,7 @@ function openOnce(
 		migrate(db);
 		db.exec(DECISIONS_TABLE);
 		db.exec(CONTROLS_TABLES);
+		db.exec(STARTS_TABLE);
 		return { db, statements: prepare(db) };
 	} catch (error) {
 		db?.close();
@@ -1365,17 +1419,24 @@ function prepare(db: DatabaseSync): Statements {
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (project_uid, uid) DO NOTHING`,
 		),
 		giveControl: db.prepare(
-			`INSERT INTO controls (project_uid, uid, issue_uid, execution_uid, id, kind, actor, agent, via, created_at, started_as)
-				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (project_uid, uid) DO NOTHING`,
+			`INSERT INTO controls (project_uid, uid, issue_uid, execution_uid, id, kind, actor, agent, via, created_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (project_uid, uid) DO NOTHING`,
 		),
 		answerControl: db.prepare(
 			`INSERT INTO control_answers (project_uid, uid, issue_uid, control_uid, control_id, outcome, runner, actor, agent, via, created_at)
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (project_uid, uid) DO NOTHING`,
 		),
-		// The first attempt a retry's key opened stays.
-		startControl: db.prepare(
-			`UPDATE controls SET started_as = ?
-				WHERE project_uid = ? AND id = ? AND kind = 'retry' AND started_as IS NULL`,
+		// The retry the start answers is the one given by now that has its key as ID and no attempt yet: the same issue's
+		// first, as two may have one ID.
+		recordStart: db.prepare(
+			`INSERT INTO execution_starts (project_uid, uid, actor, via, runner, runner_instance, runner_controls,
+					dispatch_key, retry_of, retry_uid)
+				VALUES (:project, :uid, :actor, :via, :runner, :instance, :controls, :key, :retry_of, (
+					SELECT c.uid FROM controls c
+						WHERE c.project_uid = :project AND c.id = :key AND c.kind = 'retry' AND NOT EXISTS (
+							SELECT 1 FROM execution_starts s WHERE s.project_uid = c.project_uid AND s.retry_uid = c.uid)
+						ORDER BY c.issue_uid = :issue DESC, c.created_at DESC LIMIT 1))
+				ON CONFLICT (project_uid, uid) DO NOTHING`,
 		),
 		projectWrites: db.prepare("SELECT * FROM writes WHERE project_uid = ? ORDER BY id"),
 		blockWrite: db.prepare(
@@ -1426,7 +1487,7 @@ function prepare(db: DatabaseSync): Statements {
 				ON CONFLICT (project_uid) DO UPDATE SET epoch = epoch + 1, rotated_at = excluded.rotated_at,
 				reason = excluded.reason, rotated_by = excluded.rotated_by`,
 		),
-		executions: db.prepare("SELECT * FROM executions WHERE project_uid = ? AND issue_uid = ?"),
+		executions: db.prepare(executionsQuery(true, " AND issue_uid = ?")),
 		startExecution: db.prepare(
 			`INSERT INTO executions (uid, project_uid, issue_uid, id, file, generation, agent, session, started_at,
 				last_seen_at, worktree_path, common_dir) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`,
@@ -1566,10 +1627,6 @@ function decisionOf(row: DecisionRow, path: string): DecisionRecord {
 
 /** Keeps what a landed write says of a control (ADR 0030); settling one already recorded changes nothing. */
 function recordControl(statements: Statements, written: ControlWritten): void {
-	if (written.kind === "start") {
-		statements.startControl.run(written.startedAs, written.projectUid, written.id);
-		return;
-	}
 	if (written.kind === "control") {
 		const row = written.control;
 		statements.giveControl.run(
@@ -1583,7 +1640,6 @@ function recordControl(statements: Statements, written: ControlWritten): void {
 			row.agent,
 			row.via,
 			row.createdAt,
-			row.startedAs,
 		);
 		return;
 	}
@@ -1603,8 +1659,24 @@ function recordControl(statements: Statements, written: ControlWritten): void {
 	);
 }
 
+/** What an attempt whose file is in place was started with, once: settling a write that recorded it changes nothing. */
+function recordStart(statements: Statements, row: StartWritten): void {
+	statements.recordStart.run({
+		project: row.projectUid,
+		uid: row.uid,
+		issue: row.issueUid,
+		actor: row.actor,
+		via: row.via,
+		runner: row.runner?.name ?? null,
+		instance: row.runner?.instance ?? null,
+		controls: row.runner === null ? null : row.runner.controls.join(" "),
+		key: row.dispatchKey,
+		retry_of: row.retryOf,
+	});
+}
+
 /** A control's row as core sees it; one ShipFR could not have written means the file is damaged. */
-function controlOf(row: ControlTableRow, path: string): ControlRow {
+function controlOf(row: ControlTableRow, path: string): ControlRead {
 	const kind = CONTROL_KINDS.find((one) => one === row.kind);
 	if (kind === undefined) {
 		throw invalid(path, "damaged", `${path} holds a control ShipFR didn't write.`);
@@ -1725,6 +1797,27 @@ function executionOf(row: ExecutionRow, path: string): ExecutionRecord {
 		outcome: row.outcome as ExecutionRecord["outcome"],
 		worktreePath: row.worktree_path ?? null,
 		commonDir: row.common_dir ?? null,
+		...(row.start_actor == null || row.start_via == null
+			? {}
+			: { started: startOf(row, row.start_actor, row.start_via) }),
+	};
+}
+
+function startOf(row: ExecutionRow, actor: string, via: string): ExecutionStartRecord {
+	const listed = (row.runner_controls ?? "").split(" ");
+	return {
+		actor,
+		via,
+		runner:
+			row.runner == null
+				? null
+				: {
+						name: row.runner,
+						instance: row.runner_instance ?? null,
+						controls: EXECUTION_CONTROLS.filter((control) => listed.includes(control)),
+					},
+		dispatchKey: row.dispatch_key ?? null,
+		retryOf: row.retry_of ?? null,
 	};
 }
 

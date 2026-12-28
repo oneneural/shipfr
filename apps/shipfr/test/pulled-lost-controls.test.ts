@@ -364,7 +364,10 @@ describe("a retry that was accepted, started and submitted", () => {
 					"--dispatch-key",
 					id,
 				);
-				expect(again).toMatchObject({ ok: false, error: { code: "not_found.execution" } });
+				expect(again).toMatchObject({
+					ok: true,
+					data: { change: "none", claim: null, execution: { dispatched: true } },
+				});
 			},
 		};
 	}

@@ -165,7 +165,7 @@ The numbers and the method are in [ADR 0013](adr/0013-ready-work-next-cross-proj
 
 ### Dispatch keys
 
-A start with a dispatch key first looks through every execution file of the project for the key, under the project lock, with no cache: the files are the authority ([ADR 0030](adr/0030-runs-runners-workspaces-dispatch-and-controls.md)).
+A start with a dispatch key first asks this machine's record, then looks through every execution file of the project for the key, under the project lock, with no cache ([ADR 0030](adr/0030-runs-runners-workspaces-dispatch-and-controls.md#2026-12-28-a-dispatch-key-used-here-names-one-attempt-for-good-ship-751)).
 Parsing them all cost about 150 ms at 2,000 files, so the look reads their bytes (a few milliseconds) and parses only the files whose frontmatter has a `dispatch_key` line that could be the key.
 The first version searched each whole file for the key's text, so a short or common key, which every file contains somewhere, parsed nearly all of them; reading only the frontmatter's `dispatch_key` line makes a short key as fast as a long one.
 A keyed `issue next --claim --start` looks once, for the pick and the start together.
@@ -177,6 +177,8 @@ A keyed `issue next --claim --start` looks once, for the pick and the start toge
 | With a key, parsing every file | 376 to 427 ms | |
 | With a long key, parsing only the files that could name it | 240 to 279 ms | 250 to 266 ms |
 | With a short key (`a1`, `e`) | | 241 to 267 ms |
+
+The record of the attempts started here is read whole with their rows. With 10,000 ended attempts and no files, on 2026-12-28, a CLI command's CPU time (median of five, no service) grew over the release before by up to 150 ms for a keyed start and a runner's check-in, and not measurably for `execution list` and `issue show`.
 
 The fixture has no executions, so `pnpm bench` doesn't measure this.
 

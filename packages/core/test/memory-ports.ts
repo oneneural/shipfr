@@ -129,6 +129,7 @@ import type {
 	SealCheck,
 	SearchIndex,
 	SourceRead,
+	StartWritten,
 	WriteEnd,
 	WriteEntry,
 	WriteJournal,
@@ -2824,15 +2825,33 @@ export class MemoryRuntime implements RuntimeStore {
 		if (written === undefined) return;
 		if (written.kind === "control") {
 			this.controls.set(written.control.uid, structuredClone(written.control));
-		} else if (written.kind === "answer") {
-			this.answers.set(written.answer.uid, structuredClone(written.answer));
 		} else {
-			for (const [uid, row] of this.controls) {
-				if (row.projectUid !== written.projectUid || row.id !== written.id) continue;
-				if (row.kind !== "retry" || row.startedAs !== null) continue;
-				this.controls.set(uid, { ...row, startedAs: written.startedAs });
-			}
+			this.answers.set(written.answer.uid, structuredClone(written.answer));
 		}
+	}
+
+	/** What each attempt was started with here, by its UID, and the retry it answered (ADR 0014). */
+	readonly starts = new Map<string, StartWritten & { readonly retryUid: string | null }>();
+
+	private recordStart(written: WriteEnd["started"]): void {
+		if (written === undefined || this.starts.has(written.uid)) return;
+		const taken = new Set([...this.starts.values()].map((one) => one.retryUid));
+		const retries = [...this.controls.values()].filter(
+			(row) =>
+				row.projectUid === written.projectUid &&
+				row.id === written.dispatchKey &&
+				row.kind === "retry" &&
+				!taken.has(row.uid),
+		);
+		const retry = retries.find((row) => row.issueUid === written.issueUid) ?? retries[0];
+		this.starts.set(written.uid, { ...structuredClone(written), retryUid: retry?.uid ?? null });
+	}
+
+	private startOf(uid: string): Pick<ExecutionRecord, "started"> {
+		const start = this.starts.get(uid);
+		if (start === undefined) return {};
+		const { actor, via, runner, dispatchKey, retryOf } = start;
+		return { started: structuredClone({ actor, via, runner, dispatchKey, retryOf }) };
 	}
 
 	async readControls(key: { projectUid: string; issueUid?: string }): Promise<ControlsRead> {
@@ -2843,7 +2862,13 @@ export class MemoryRuntime implements RuntimeStore {
 			(key.issueUid === undefined || row.issueUid === key.issueUid);
 		return {
 			kind: "read",
-			controls: structuredClone([...this.controls.values()].filter(mine)),
+			controls: structuredClone(
+				[...this.controls.values()].filter(mine).map((row) => {
+					const start = [...this.starts.values()].find((one) => one.retryUid === row.uid);
+					const startedAs = start === undefined ? undefined : this.executions.get(start.uid)?.id;
+					return { ...row, startedAs: startedAs ?? null };
+				}),
+			),
 			answers: structuredClone([...this.answers.values()].filter(mine)),
 		};
 	}
@@ -2855,6 +2880,7 @@ export class MemoryRuntime implements RuntimeStore {
 		if (this.writes.has(id)) {
 			for (const row of end.decided ?? []) this.decisions.set(row.uid, structuredClone(row));
 			this.recordControl(end.controlled);
+			this.recordStart(end.started);
 		}
 		this.writes.delete(id);
 		if (end.key === null) return;
@@ -2957,7 +2983,10 @@ export class MemoryRuntime implements RuntimeStore {
 	private executionsOf(key: ClaimKey): ExecutionRecord[] {
 		return [...this.executions.values()]
 			.filter((row) => row.projectUid === key.projectUid && row.issueUid === key.issueUid)
-			.map(({ projectUid: _project, ...row }) => structuredClone(row));
+			.map(({ projectUid: _project, ...row }) => ({
+				...structuredClone(row),
+				...this.startOf(row.uid),
+			}));
 	}
 
 	/** The open appends to execution files, by file name. */
@@ -2987,7 +3016,10 @@ export class MemoryRuntime implements RuntimeStore {
 			kind: "read",
 			executions: [...this.executions.values()]
 				.filter((row) => row.projectUid === projectUid)
-				.map(({ projectUid: _project, ...row }) => structuredClone(row)),
+				.map(({ projectUid: _project, ...row }) => ({
+					...structuredClone(row),
+					...this.startOf(row.uid),
+				})),
 			claims,
 			appending: this.appendingIn(projectUid),
 			highWater: this.highWater,

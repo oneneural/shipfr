@@ -23,7 +23,7 @@ import {
 import { controlAckSealMessage, controlSealMessage, planText } from "@shipfr/markdown";
 import { AGENT_NAME } from "./agents.ts";
 import { isLive } from "./claims.ts";
-import { derivedEnd, livenessOf, loadExecutions, summarize } from "./executions.ts";
+import { derivedEnd, livenessOf, loadAttempts, loadExecutions, summarize } from "./executions.ts";
 import { ownedText, ownsProjectUid, type ProjectOwner } from "./forks.ts";
 import {
 	type FileRules,
@@ -572,15 +572,28 @@ export interface AttemptFacts {
 	readonly generation: number | null;
 	/** Its holder's last call on the issue on this machine (`last_update`); null without a row. */
 	readonly lastSeenAt: string | null;
+	/** It is known from this machine's record alone: no file holds it. */
+	readonly lost: boolean;
+	/** The ID it was started with here, which its file may not say any more; null without a row. */
+	readonly startedId: string | null;
 }
 
-/** The project's attempts as controls need them: each by UID, and the dispatch keys taken, each to its attempt's ID. */
+/** An attempt that took a dispatch key. */
+interface DispatchedAttempt {
+	readonly id: string;
+	readonly issueUid: string | null;
+	readonly startedAt: string | null;
+}
+
+/** The project's attempts as controls need them: each by UID, and the dispatch keys taken here, each to its attempts. */
 export interface ControlContext {
 	readonly attempts: ReadonlyMap<string, AttemptFacts>;
-	readonly dispatched: ReadonlyMap<string, string>;
+	readonly dispatched: ReadonlyMap<string, readonly DispatchedAttempt[]>;
+	/** Every dispatch key an attempt of the project names, wherever it ran: none is given to a new control. */
+	readonly keys: ReadonlySet<string>;
 	/**
-	 * The attempts that ran here and have no file now, as on another branch: whether each ended, by the runtime store
-	 * alone. A cancel of one is done by this.
+	 * The attempts that ran here, have no file now and no record of their start (an older ShipFR's): whether each ended, by
+	 * the runtime store alone. A cancel of one is done by this.
 	 */
 	readonly fileless: ReadonlyMap<string, Pick<AttemptFacts, "ended" | "endedAt">>;
 	/** False when the checkout is known to be off its home branch, where a missing file says nothing (ADR 0008). */
@@ -609,7 +622,7 @@ interface BlockingFacts {
 const DEFAULT_LEASE_MS = CLAIM_LEASE_MINUTES.default * 60_000;
 
 /**
- * The project's attempts, read from their files and the runtime store, for judging controls. An attempt whose state
+ * The project's attempts, from their files and this machine's record (`loadAttempts`), for judging controls. An attempt whose state
  * can't be told (the runtime store can't be read) is neither live nor ended. Of an attempt that ran here, the runtime
  * store says whether it ended, not its file, which a pull may have changed; and only such an attempt takes a retry's
  * dispatch key. With `blocking`, the project's issues and workflow states, it also gathers what `blocked` is judged by:
@@ -634,8 +647,11 @@ export async function controlContext(
 	if (!files.ok) return files;
 	const read = await ports.reader.readExecutions(project.uid);
 	const liveness = livenessOf(read, ports.now);
+	const loaded = await loadAttempts(ports.content, project, liveness, { files: files.value });
+	if (!loaded.ok) return loaded;
 	const attempts = new Map<string, AttemptFacts>();
-	const dispatched = new Map<string, string>();
+	const dispatched = new Map<string, DispatchedAttempt[]>();
+	const keys = new Set<string>();
 	// Each issue's live claim, and whether an attempt runs under it, for `claim_held` and `live_attempt`.
 	const claims = new Map<string, { generation: number; leaseMs: number; running: boolean }>();
 	if (liveness.kind === "read") {
@@ -649,7 +665,7 @@ export async function controlContext(
 			}
 		}
 	}
-	for (const file of files.value) {
+	for (const file of loaded.value) {
 		const issueId = file.issueUid === null ? null : (issueIds.get(file.issueUid) ?? null);
 		const row =
 			liveness.kind === "read" && file.uid !== null ? liveness.rows.get(file.uid) : undefined;
@@ -685,10 +701,16 @@ export async function controlContext(
 				state,
 				generation: row?.generation ?? null,
 				lastSeenAt: row?.lastSeenAt ?? null,
+				lost: file.lost?.problem === "missing",
+				startedId: row?.id ?? null,
 			});
 		}
-		if (file.dispatchKey !== null && here !== false && !dispatched.has(file.dispatchKey)) {
-			dispatched.set(file.dispatchKey, summary.id);
+		if (file.dispatchKey !== null) {
+			keys.add(file.dispatchKey);
+			if (here === false) continue;
+			const { issueUid, startedAt } = file;
+			const others = dispatched.get(file.dispatchKey) ?? [];
+			dispatched.set(file.dispatchKey, [...others, { id: summary.id, issueUid, startedAt }]);
 		}
 	}
 	const fileless = new Map<string, Pick<AttemptFacts, "ended" | "endedAt">>();
@@ -707,7 +729,7 @@ export async function controlContext(
 			fileless.set(uid, { ended: end !== null, endedAt: end?.at ?? null });
 		}
 	}
-	if (blocking === undefined) return success({ attempts, dispatched, fileless, issueIds });
+	if (blocking === undefined) return success({ attempts, dispatched, keys, fileless, issueIds });
 	const issues = new Map<string, { closed: boolean; blocked: boolean }>();
 	for (const { detail } of blocking.issues) {
 		if (detail.uid === null) continue;
@@ -726,10 +748,31 @@ export async function controlContext(
 	return success({
 		attempts,
 		dispatched,
+		keys,
 		fileless,
 		issueIds,
 		blocking: { now, issues, claims, checkins },
 	});
+}
+
+/**
+ * The attempts an ID names, more than one only for a copy: the one that runs here under it without a file, before the
+ * files that say it, then one started here under it (as `findAttempts` does for `execution show`).
+ */
+export function attemptsNamed(
+	context: Pick<ControlContext, "attempts">,
+	id: string,
+): AttemptFacts[] {
+	const all = [...context.attempts.values()];
+	for (const rule of [
+		(one: AttemptFacts) => one.lost && one.live && one.id === id,
+		(one: AttemptFacts) => !one.lost && one.id === id,
+		(one: AttemptFacts) => one.startedId === id,
+	]) {
+		const found = all.filter(rule);
+		if (found.length > 0) return found;
+	}
+	return [];
 }
 
 /**
@@ -926,10 +969,9 @@ export function judge(
 					]),
 				};
 	const id = control.id ?? controlNameId(control.name);
-	// By this machine's record or a file: a retry once started stays done when a prune takes the attempt's file.
 	const retriedBy =
 		control.kind === "retry" && id !== null
-			? (record.startedAs ?? context.dispatched.get(id) ?? null)
+			? (record.startedAs ?? startedFor(id, control, context.dispatched))
 			: null;
 	const run =
 		attempt ??
@@ -966,6 +1008,25 @@ export function judge(
 			: null;
 	const state: ControlState = blockedReasonNow === null ? settled : "blocked";
 	return { state, over, ack: view, runner, retriedBy, blockedReason: blockedReasonNow };
+}
+
+/**
+ * The attempt that took a retry's ID as its dispatch key, by its file or this machine's record, when the start itself
+ * recorded none for the retry. One at another issue, or from before the retry, only happens to have the same key.
+ */
+function startedFor(
+	id: string,
+	control: Pick<ControlFile, "issueUid" | "createdAt">,
+	dispatched: ControlContext["dispatched"],
+): string | null {
+	const attempt = dispatched
+		.get(id)
+		?.find(
+			(one) =>
+				(control.issueUid === null || one.issueUid === control.issueUid) &&
+				atOrAfter(one.startedAt, control.createdAt),
+		);
+	return attempt?.id ?? null;
 }
 
 /**

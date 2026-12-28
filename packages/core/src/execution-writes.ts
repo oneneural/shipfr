@@ -1,6 +1,7 @@
 import {
 	type ClaimHolder,
 	type ClaimView,
+	type Diagnostic,
 	EXECUTIONS_FOLDER,
 	type ExecutionChange,
 	type ExecutionEntry,
@@ -34,7 +35,6 @@ import {
 	type NewExecution,
 	parseRequest,
 } from "./claims.ts";
-import { startedRetry } from "./control-records.ts";
 import { checkRetryOf } from "./dispatch.ts";
 import { publish } from "./events.ts";
 import { namesIssueEvidence } from "./evidence.ts";
@@ -47,11 +47,15 @@ import {
 } from "./execution-places.ts";
 import {
 	afterEntry,
+	byRecord,
 	type ExecutionFile,
 	entryOf,
+	findAttempts,
 	type Liveness,
 	latestWorkspace,
+	livenessOf,
 	loadExecutions,
+	lostAttempt,
 	namesIssue,
 	parseExecutionRef,
 	splitExecutionId,
@@ -73,6 +77,7 @@ import type {
 	EventSink,
 	ExecutionMachinePlace,
 	ExecutionRecord,
+	ExecutionStartRecord,
 	IdGenerator,
 	Ports,
 	ProjectLocks,
@@ -249,8 +254,8 @@ async function startOnce(
 /**
  * Claims the issue (or renews the caller's claim) and opens an execution under it, inside a journaled write: the
  * number is the next of the issue's executions, from its files and the runtime store's rows; the row is recorded in
- * the claim's transaction, then the file is created. A live one under the caller's claim is returned as it is, and
- * its file made again if it went missing.
+ * the claim's transaction, then the file is created, and with it what the attempt was started with. A live one under the
+ * caller's claim is returned as it is, and its file made again if it went missing, which the answer says.
  */
 async function openExecution(
 	ports: ExecutionPorts,
@@ -290,15 +295,18 @@ async function openExecution(
 		target.id === null ? () => false : namesIssue(target.id),
 	);
 	if (!files.ok) return files;
-	if (opening?.retryOf != null) {
-		const retry = checkRetryOf(opening.retryOf, target, files.value);
-		if (!retry.ok) return retry;
-	}
 	const before = await ports.runtime.readClaim({ projectUid: project.uid, issueUid: target.uid });
 	const rows = before.kind === "read" ? before.executions : [];
+	if (opening?.retryOf != null) {
+		const retry = checkRetryOf(opening.retryOf, target, files.value, rows);
+		if (!retry.ok) return retry;
+	}
 	let start: NewExecution | null = null;
 	if (how.start && target.id !== null) {
-		const id = `${target.id}-e${nextNumber(target.id, files.value, rows)}`;
+		// Every attempt recorded in the project: another issue may have had this ID before a pull renumbered it.
+		const all = await ports.runtime.readExecutions(project.uid);
+		const given = all.kind === "read" ? all.executions : rows;
+		const id = `${target.id}-e${nextNumber(target.id, files.value, given)}`;
 		start = {
 			uid: ports.ids.uuid(),
 			id,
@@ -355,9 +363,10 @@ async function openExecution(
 }
 
 /**
- * A keyed start's refusal when the caller already holds a live attempt at the issue whose file has no such key (ADR
+ * A keyed start's refusal when the caller already holds a live attempt at the issue started without that key (ADR
  * 0030): the start would return that attempt, so the key would name nothing for good. Null to go on, also when the
- * live attempt's file is missing (a start killed before it landed): the start makes it again, with the key.
+ * live attempt has neither a file nor a record of its start (it was killed before the file landed): the start makes the
+ * file, with the key.
  */
 async function liveUnkeyed(
 	ports: ExecutionPorts,
@@ -376,8 +385,9 @@ async function liveUnkeyed(
 	const row = read.executions.find(
 		(candidate) => candidate.endedAt === null && candidate.generation === claim.generation,
 	);
-	const file = row === undefined ? undefined : files.find((one) => one.uid === row.uid);
-	if (row === undefined || file === undefined || file.dispatchKey === key) return null;
+	if (row === undefined) return null;
+	const startedWith = row.started ?? files.find((one) => one.uid === row.uid);
+	if (startedWith === undefined || startedWith.dispatchKey === key) return null;
 	return failure(
 		"invalid_input",
 		`You hold ${row.id}, a live attempt started without dispatch key ${key}, so a start with that key would name no attempt of its own.`,
@@ -389,8 +399,8 @@ async function liveUnkeyed(
 }
 
 /**
- * The issue of the caller's live attempt in the project whose file is missing: a keyed start killed after its claim
- * and row, before its file landed (ADR 0030). A keyed `issue next` resends there, as `execution start` and
+ * The issue of the caller's live attempt in the project with neither a file nor a record of its start: a keyed start
+ * killed after its claim and row, before its file landed (ADR 0030). A keyed `issue next` resends there, as `execution start` and
  * `issue claim` do, instead of picking another issue. Null when there is none.
  */
 export async function orphanedStart(
@@ -416,7 +426,7 @@ export async function orphanedStart(
 		const row = read.executions.find(
 			(candidate) => candidate.endedAt === null && candidate.generation === claim.generation,
 		);
-		if (row !== undefined && !names.has(row.file.slice(row.file.lastIndexOf("/") + 1)))
+		if (row !== undefined && row.started === undefined && !names.has(fileName(row)))
 			return issueUid;
 	}
 	return null;
@@ -577,7 +587,18 @@ export async function writeExecutions(
 	}>
 > {
 	const ended: ExecutionSummary[] = [];
-	for (const { record, end } of changes.ended) {
+	const warnings: Diagnostic[] = [];
+	for (const { record: row, end } of changes.ended) {
+		const held = await holderOf(ports, project, row, known);
+		if (held.kind !== "held") {
+			// The runtime store has the end; the next line says so of one just given to an attempt started here.
+			if (row.started !== undefined && (end.outcome === "released" || end.outcome === "revoked")) {
+				ended.push(await summaryNow(ports, project, lostAttempt(row, held.file), target));
+				warnings.push(endNotWritten(row, held));
+			}
+			continue;
+		}
+		const record = { ...row, file: held.file.file };
 		const closed = await appendTo(
 			ports,
 			project,
@@ -602,15 +623,12 @@ export async function writeExecutions(
 				// Whose end is in it can't be told, so it is never put in place of: the runtime store has this one.
 				skip: file.outcome !== null && file.endedAt !== null,
 			}),
-			{ known: knownFile(known, record) },
+			{ known: held.file },
 		);
 		// An end the file can't take (gone, invalid) is left: the runtime store has it.
 		if (!closed.ok) continue;
 		if (closed.value === null) {
-			const there = await ports.content.readExecutionFile(project.path, fileName(record));
-			if (there.kind === "missing") continue;
-			const file = viewExecution(fileName(record), there, project);
-			ended.push(await summaryNow(ports, project, file, target));
+			ended.push(await summaryNow(ports, project, held.file, target));
 			continue;
 		}
 		ended.push((await readAfter(ports, project, record, closed.value.file, target)).summary);
@@ -630,13 +648,14 @@ export async function writeExecutions(
 			target,
 			opened,
 			holder,
-			knownFile(known, opened),
+			known,
 			// Only a file made now takes the start's runner and workspace; a live one's file made again doesn't, unless a
 			// keyed start makes it again: that start was killed before its file landed, so the file is the resend's
 			// whole opening, its runner and workspace with its key (ADR 0030).
 			changes.started !== null || opening?.dispatchKey != null ? opening : null,
 		);
 		if (!created.ok) return created;
+		warnings.push(...created.warnings);
 		const summary = created.value.summary;
 		if (changes.started !== null) started = summary;
 		else live = summary;
@@ -647,7 +666,58 @@ export async function writeExecutions(
 			});
 		}
 	}
-	return success({ started, live, ended });
+	return success({ started, live, ended }, warnings);
+}
+
+/** Where an attempt's next write goes. */
+type Holder =
+	| { readonly kind: "held"; readonly file: ExecutionFile }
+	/** No file: `file` is null. `altered`: the file under its name can't be read as it. `taken`: it is another attempt's. */
+	| { readonly kind: "missing"; readonly file: null }
+	| { readonly kind: "altered" | "taken"; readonly file: ExecutionFile };
+
+/** The file that holds an attempt: the one with its UID, under its own name first, else under any other. */
+async function holderOf(
+	{ content }: Pick<ExecutionPorts, "content">,
+	project: ProjectDetail,
+	record: Pick<ExecutionRecord, "uid" | "file" | "started">,
+	/** Files already read under this lock. */
+	known: readonly ExecutionFile[],
+): Promise<Holder> {
+	const name = fileName(record);
+	let there = known.find((file) => file.name === name) ?? null;
+	if (there === null) {
+		const read = await content.readExecutionFile(project.path, name);
+		if (read.kind !== "missing") there = viewExecution(name, read, project);
+	}
+	if (there?.uid === record.uid) return { kind: "held", file: there };
+	// A new attempt, or a start killed before its file landed: no file under any name is its own yet.
+	if (there === null && record.started === undefined) return { kind: "missing", file: null };
+	const all = await loadExecutions(content, project.path, project);
+	const file = all.ok ? all.value.find((one) => one.uid === record.uid) : undefined;
+	if (file !== undefined) return { kind: "held", file };
+	if (there === null) return { kind: "missing", file: null };
+	return { kind: there.uid === null ? "altered" : "taken", file: there };
+}
+
+/** The warning on an end that no file could take: it counts all the same. */
+function endNotWritten(record: Pick<ExecutionRecord, "id" | "file">, holder: Holder): Diagnostic {
+	const why =
+		holder.kind === "taken"
+			? `${record.file} is another attempt's file now`
+			: holder.kind === "altered"
+				? `${record.file} can't be read as its file any more`
+				: `${record.file} is missing here`;
+	return {
+		code: "execution.missing",
+		severity: "warning",
+		message: `${record.id} has ended, by this machine's record. The end wasn't written to a file, because ${why}.`,
+		details: {
+			execution: record.id,
+			file: record.file,
+			problem: holder.kind === "altered" ? "altered" : "missing",
+		},
+	};
 }
 
 /** A change event about an execution of the issue. */
@@ -676,53 +746,54 @@ function fileName(record: Pick<ExecutionRecord, "file">): string {
 
 /**
  * Creates an execution's file: its frontmatter and no entries (ADR 0014). A file already there for it (a live one
- * returned as it is) is read, not written.
+ * returned as it is) is read, not written, and so is an altered one, or another attempt's under its name: the attempt
+ * then comes from its record. One made again has what the attempt was started with, by that record.
  */
-async function createFile(
+export async function createFile(
 	ports: ExecutionPorts,
 	project: ProjectDetail,
 	session: WriteSession,
 	target: ClaimTarget,
 	record: ExecutionRecord,
 	holder: ClaimHolder,
-	known: ExecutionFile | null,
+	known: readonly ExecutionFile[],
 	opening: Opening | null,
 ): Promise<
 	Outcome<{
+		readonly file: ExecutionFile;
 		readonly summary: ExecutionSummary;
 		readonly revision: string;
 		readonly created: boolean;
 	}>
 > {
 	const name = fileName(record);
-	// Read under this lock already: it is there, and parsing it again changes nothing.
-	let there = known;
-	if (there === null) {
-		const present = await ports.content.readExecutionFile(project.path, name);
-		if (present.kind === "read") there = viewExecution(name, present, project);
-	}
-	if (there !== null) {
+	const held = await holderOf(ports, project, record, known);
+	if (held.kind !== "missing") {
+		const file =
+			held.kind === "held" ? byRecord(held.file, record) : lostAttempt(record, held.file);
 		return success({
-			summary: await summaryNow(ports, project, there, target),
-			revision: there.revision ?? "",
+			file,
+			summary: await summaryNow(ports, project, file, target),
+			revision: file.revision ?? "",
 			created: false,
 		});
 	}
+	const again = record.started !== undefined;
+	const start: ExecutionStartRecord = record.started ?? {
+		actor: holder.actor,
+		via: holder.via,
+		runner: opening?.runner ?? null,
+		dispatchKey: opening?.dispatchKey ?? null,
+		retryOf: opening?.retryOf ?? null,
+	};
+	const agent = again ? record.agent : (holder.agent ?? null);
+	const by = again ? record.session : (holder.session ?? null);
 	const journal = session.attempt({
 		issueUid: target.uid,
 		issueId: target.id,
 		expectedRevision: null,
-		// With the file, not with the claim before it: a start killed between the two leaves the retry to start.
-		...(opening?.dispatchKey == null
-			? {}
-			: {
-					controlled: {
-						kind: "start",
-						projectUid: project.uid,
-						id: opening.dispatchKey,
-						startedAs: record.id,
-					},
-				}),
+		// With the file, not with the claim before it: a start killed between the two is still to be started.
+		started: { projectUid: project.uid, issueUid: target.uid, uid: record.uid, ...start },
 	});
 	const write = await ports.content.createExecutionFile(
 		project.path,
@@ -734,27 +805,23 @@ async function createFile(
 				{ key: "id", value: record.id, quote: true },
 				{ key: "project_uid", value: project.uid, quote: true },
 				{ key: "issue_uid", value: target.uid, quote: true },
-				...(holder.agent === undefined ? [] : [{ key: "agent", value: holder.agent, quote: true }]),
-				{ key: "actor", value: holder.actor, quote: true },
-				{ key: "via", value: holder.via, quote: true },
-				...(holder.session === undefined
-					? []
-					: [{ key: "session", value: holder.session, quote: true }]),
+				...(agent === null ? [] : [{ key: "agent", value: agent, quote: true }]),
+				{ key: "actor", value: start.actor, quote: true },
+				{ key: "via", value: start.via, quote: true },
+				...(by === null ? [] : [{ key: "session", value: by, quote: true }]),
 				{ key: "generation", value: record.generation },
 				{ key: "started_at", value: wholeSeconds(new Date(record.startedAt)), quote: true },
-				...(opening?.runner == null
+				...(start.runner === null
 					? []
-					: [{ key: "runner", value: runnerMapping(opening.runner), quote: true }]),
-				...(opening?.dispatchKey == null
+					: [{ key: "runner", value: runnerMapping(start.runner), quote: true }]),
+				...(start.dispatchKey === null
 					? []
-					: [{ key: "dispatch_key", value: opening.dispatchKey, quote: true }]),
-				...(opening?.retryOf == null
-					? []
-					: [{ key: "retry_of", value: opening.retryOf, quote: true }]),
+					: [{ key: "dispatch_key", value: start.dispatchKey, quote: true }]),
+				...(start.retryOf === null ? [] : [{ key: "retry_of", value: start.retryOf, quote: true }]),
 			],
 			// Workspace 1 after one blank line, as an append would write it, at the start's own time (ADR 0030).
 			body:
-				opening?.workspace == null
+				again || opening?.workspace == null
 					? ""
 					: `\n${formatExecutionEntry(startedAt(opening.workspace, wholeSeconds(new Date(record.startedAt))))}`,
 		},
@@ -784,11 +851,24 @@ async function createFile(
 		);
 	}
 	const file = viewExecution(name, read, project);
-	return success({
-		summary: await summaryNow(ports, project, file, target),
-		revision: write.revision,
-		created: true,
-	});
+	return success(
+		{
+			file,
+			summary: await summaryNow(ports, project, file, target),
+			revision: write.revision,
+			created: true,
+		},
+		again
+			? [
+					{
+						code: "execution.missing",
+						severity: "warning",
+						message: `${record.file} was missing here, so ShipFR made it again, without the entries it had.`,
+						details: { execution: record.id, file: record.file, problem: "missing" },
+					},
+				]
+			: [],
+	);
 }
 
 /** What an append gives the file: the entry, the end keys with the last one, or `skip` to write nothing. */
@@ -802,7 +882,7 @@ export interface Appending {
 
 /**
  * Appends one entry to an execution's file (ADR 0014, writing safely): the file is read again, must take entries
- * (`takesEntries`), and the entry goes after its last byte in one atomic, journaled write. That the execution still runs
+ * (`takesEntries`) and be this attempt's by its UID, and the entry goes after its last byte in one atomic, journaled write. That the execution still runs
  * is the caller's to know, from the runtime store: an end the file has, as after a `git pull`, stops nothing here. A file
  * a person changed between the read and the rename is read again and the entry appended to their bytes. Null: `build`
  * asked to skip.
@@ -812,7 +892,7 @@ export async function appendTo(
 	project: ProjectDetail,
 	session: WriteSession,
 	target: Pick<ClaimTarget, "uid" | "id">,
-	record: Pick<ExecutionRecord, "file" | "id">,
+	record: Pick<ExecutionSummary, "uid" | "file" | "id">,
 	build: (file: ExecutionFile) => Appending,
 	options: {
 		/** The answer a keyed write's resend gets if the process stops after the entry is in place. */
@@ -856,6 +936,9 @@ export async function appendTo(
 				);
 			}
 			file = viewExecution(name, read, project);
+		}
+		if (file.uid !== null && record.uid !== null && file.uid !== record.uid) {
+			return anothersFile(record, file, target);
 		}
 		if (file.newerSchema) {
 			return failure(
@@ -956,6 +1039,23 @@ export async function appendTo(
 				);
 		}
 	}
+}
+
+/** A report's refusal when another attempt's file has this one's name: what to do next, from any client. */
+function anothersFile(
+	record: Pick<ExecutionSummary, "id" | "file">,
+	file: ExecutionFile,
+	target: Pick<ClaimTarget, "uid" | "id">,
+): Outcome<never> {
+	const issue = target.id ?? target.uid;
+	return failure(
+		"validation.failed",
+		`${record.file} is another attempt's file now (its uid is ${file.uid}), so nothing was written to it. ${record.id} and its claim stay yours.`,
+		{
+			hint: `To go on now, end ${record.id} with \`shipfr issue release ${issue}\` (MCP: issue_release), open a new attempt with \`shipfr execution start ${issue}\` (MCP: issue_claim with start: true), and send this again to ${issue}. To keep ${record.id}, have a person rename ${record.file}, then send this again.`,
+			details: { file: record.file, execution: record.id, reason: "another_attempt" },
+		},
+	);
 }
 
 /** The issue's file for this execution among those already read, if it was. */
@@ -1094,7 +1194,7 @@ async function appendOnce(
 					input: input.key.input,
 				};
 	return journaledWrite(ports, project, "execution.append", keyed, async (session) => {
-		const found = await findPostTarget(ports.content, project, input.ref);
+		const found = await findPostTarget(ports, project, input.ref);
 		if (!found.ok) return found;
 		const { target, named } = found.value;
 		if (named !== null && named.outcome !== null) {
@@ -1268,38 +1368,21 @@ function asksForAnswer(entry: PostedEntry): boolean {
 }
 
 /**
- * What a post names: an execution by its ID or UID (then its issue), or an issue. An execution ID with no file is
- * `not_found.execution`; two files with one ID, `not_found.execution` with `duplicate`.
+ * What a post names: an execution by its ID or UID (then its issue), or an issue. An execution ID that neither a file
+ * nor this machine's record has is `not_found.execution`; two files with one ID, `not_found.execution` with `duplicate`.
  */
 async function findPostTarget(
-	content: ContentStore,
+	{ content, runtime, clock }: Pick<ExecutionPorts, "content" | "runtime" | "clock">,
 	project: ProjectDetail,
 	ref: string,
 ): Promise<Outcome<{ readonly target: ClaimTarget; readonly named: ExecutionFile | null }>> {
 	const parsed = parseExecutionRef(ref);
 	if (parsed.kind !== "other") {
-		const matches = (file: ExecutionFile): boolean =>
-			parsed.kind === "uid"
-				? file.uid === parsed.uid
-				: file.id === parsed.id || file.name.toLowerCase() === `${parsed.id.toLowerCase()}.md`;
-		// An ID reads the file of that name first, as `execution show` does; every file only when none has it.
-		const byName =
-			parsed.kind === "id"
-				? await loadExecutions(
-						content,
-						project.path,
-						project,
-						(name) => name.toLowerCase() === `${parsed.id.toLowerCase()}.md`,
-					)
-				: null;
-		if (byName !== null && !byName.ok) return byName;
-		let named = byName?.value.filter(matches) ?? [];
-		if (named.length === 0) {
-			const files = await loadExecutions(content, project.path, project);
-			if (!files.ok) return files;
-			named = files.value.filter(matches);
-		}
-		const unique = [...new Map(named.map((file) => [file.file, file])).values()];
+		// As `execution show` finds it: also one started here whose file is gone or has another name.
+		const liveness = livenessOf(await runtime.readExecutions(project.uid), clock.now());
+		const named = await findAttempts(content, project, parsed, liveness);
+		if (!named.ok) return named;
+		const unique = named.value;
 		if (unique.length > 1) {
 			return failure(
 				"not_found.execution",
@@ -1399,7 +1482,8 @@ async function sentAgain(
 	if (there.kind !== "read" || there.modifiedAt === null) return null;
 	const file = viewExecution(fileName(row), there, project);
 	const last = file.body?.entries.at(-1);
-	if (file.outcome !== "submitted" || last?.kind !== "Submitted") return null;
+	if (file.uid !== row.uid || file.outcome !== "submitted" || last?.kind !== "Submitted")
+		return null;
 	const facts = last.facts.filter(([label]) => label !== "At");
 	const lines = (text: string): string => text.replaceAll("\r\n", "\n").trim();
 	const same =
@@ -1560,31 +1644,42 @@ export async function recordSubmit(
 	const same =
 		machine === null ? null : await sentAgain(ports, project, target, machine, submitted, place);
 	let placed = false;
-	const appended = await appendTo(
-		ports,
-		project,
-		session,
-		target,
-		live,
-		(file) => {
-			read.file = file;
-			if (same === null || same.revision !== file.revision) {
-				const before = submitPlace(placeEntry(place, project, file, at), place, file, machine);
-				placed = before !== null;
-				return {
-					entry: { heading: "Submitted", facts, text: submitted.text },
-					...(before === null ? {} : { before: [before.entry] }),
-					end: { ended_at: at, outcome: "submitted" },
-				};
-			}
-			// It is there already: the rest is finished, and the answer is the entry in the file.
-			const kept = file.body?.entries.at(-1);
-			if (kept !== undefined) entry = entryOf(kept);
-			endedAt = file.endedAt ?? at;
-			return { entry: { heading: "Submitted", facts }, skip: true };
-		},
-		{ known: knownFile(files, live), actor: live.actor, hold: true },
-	);
+	// Another attempt's file has its name, so none is its own: the end goes in the record, and the submit isn't held up.
+	const unwritten =
+		live.missing === "missing" && machine !== null ? lostAttempt(machine, null) : null;
+	const appended: Awaited<ReturnType<typeof appendTo>> =
+		unwritten !== null
+			? success(null)
+			: await appendTo(
+					ports,
+					project,
+					session,
+					target,
+					live,
+					(file) => {
+						read.file = file;
+						if (same === null || same.revision !== file.revision) {
+							const before = submitPlace(
+								placeEntry(place, project, file, at),
+								place,
+								file,
+								machine,
+							);
+							placed = before !== null;
+							return {
+								entry: { heading: "Submitted", facts, text: submitted.text },
+								...(before === null ? {} : { before: [before.entry] }),
+								end: { ended_at: at, outcome: "submitted" },
+							};
+						}
+						// It is there already: the rest is finished, and the answer is the entry in the file.
+						const kept = file.body?.entries.at(-1);
+						if (kept !== undefined) entry = entryOf(kept);
+						endedAt = file.endedAt ?? at;
+						return { entry: { heading: "Submitted", facts }, skip: true };
+					},
+					{ known: knownFile(files, live), actor: live.actor, hold: true },
+				);
 	if (!appended.ok) return appended;
 	if (placed && place !== null) await ports.runtime.placeExecution(liveUid, machinePlaceOf(place));
 	if (appended.value !== null) {
@@ -1607,9 +1702,12 @@ export async function recordSubmit(
 		return claim;
 	}
 	// The runtime store has the end. The journal entry ends with the submit's own receipt, in one transaction.
-	const before = appended.value?.file ?? read.file;
+	const before = appended.value?.file ?? read.file ?? unwritten;
 	if (before === null) throw new Error("a submit read no execution file");
-	const after = await readAfter(ports, project, live, before, target);
+	const after =
+		unwritten === null
+			? await readAfter(ports, project, live, before, target)
+			: { summary: await summaryNow(ports, project, unwritten, target) };
 	// What stood in the file, by the format's own values: an outcome or a time that breaks its rule isn't repeated.
 	const said = [before.outcome, before.endedAt].filter((one) => one !== null).join(", ");
 	const replaced =
@@ -1624,6 +1722,7 @@ export async function recordSubmit(
 		},
 		[
 			...opened.warnings,
+			...(unwritten === null ? [] : [endNotWritten(live, { kind: "taken", file: unwritten })]),
 			...(replaced
 				? [
 						stateMismatchWarning(
@@ -1659,30 +1758,24 @@ export async function dispatchedFirst(
 ): Promise<Outcome<Dispatched | null>> {
 	if (opening?.dispatchKey == null) return success(null);
 	const key = opening.dispatchKey;
-	const found = await findDispatched(ports, project, key, asked.holder);
-	if (!found.ok || found.value !== null) return found;
-	// A retry given here that was started once never is again, also when the file of its attempt is gone (ADR 0030).
-	const retry = await startedRetry(ports.runtime, project, key);
-	if (retry === null) return success(null);
-	const read = await ports.runtime.readClaim(
-		{ projectUid: project.uid, issueUid: retry.issueUid },
-		asked.holder?.token,
-	);
-	const claim = callerClaimOf(read, ports.clock.now());
-	const running =
-		read.kind === "read" && claim !== null
-			? read.executions.find((row) => row.endedAt === null && row.generation === claim.generation)
-			: undefined;
-	// Its own holder, while it runs, gets its file made again, as any live attempt does.
-	if (running?.id === retry.startedAs) return success(null);
-	return failure(
-		"not_found.execution",
-		`Dispatch key ${key} already started ${retry.startedAs}, whose file isn't here now, so nothing was started again.`,
-		{
-			hint: `For a new attempt, ask for a retry of the latest one (\`shipfr execution retry\`), or start without the dispatch key.`,
-			details: { ref: retry.startedAs, reason: "missing", dispatch_key: key },
-		},
-	);
+	// This machine's record first: a key used here counts for good, whatever became of the attempt's file (ADR 0030).
+	const read = await ports.runtime.readExecutions(project.uid);
+	if (read.kind === "unavailable") {
+		return failure(
+			"store.runtime_invalid",
+			`Whether dispatch key ${key} was used here can't be told, because the runtime store can't be read, so nothing was started: ${read.message}`,
+			{ hint: "Run shipfr doctor, then send it again.", details: { dispatch_key: key } },
+		);
+	}
+	const row = read.executions
+		.filter((one) => one.started?.dispatchKey === key)
+		.sort((a, b) => a.startedAt.localeCompare(b.startedAt) || a.id.localeCompare(b.id))[0];
+	if (row === undefined) return findDispatched(ports, project, key, asked.holder, read.executions);
+	const liveness = livenessOf(read, ports.clock.now());
+	const files = await findAttempts(ports.content, project, { kind: "uid", uid: row.uid }, liveness);
+	if (!files.ok) return files;
+	const file = files.value[0] ?? lostAttempt(row, null);
+	return success(await dispatchedAs(ports, project, file, row.issueUid, row.id, asked.holder));
 }
 
 /** The attempt a dispatch key already names (ADR 0030), as a start returns it. */
@@ -1739,14 +1832,16 @@ function issueIdOf(executionId: string | null): string | null {
 
 /**
  * The attempt of the project whose frontmatter `dispatch_key` is `key`, under the project lock (ADR 0030); null when
- * none has it. The execution files are the authority: every one is read, and only one naming the key is checked in
- * full, so the scan costs one read per file. Two files with the key (a copy) give the first by name.
+ * none has it. For an attempt this machine has no record of starting, its file says it: every one is read, and only one
+ * naming the key is checked in full, so the scan costs one read per file. Two files with the key (a copy) give the first
+ * by name.
  */
 async function findDispatched(
 	ports: ExecutionPorts,
 	project: ProjectDetail,
 	key: string,
 	holder: ClaimHolder | null,
+	rows: readonly ExecutionRecord[],
 ): Promise<Outcome<Dispatched | null>> {
 	const texts = await ports.content.readExecutionTexts(project.path);
 	if (texts.kind === "unreadable") {
@@ -1773,22 +1868,37 @@ async function findDispatched(
 	for (const [name, read] of reads) {
 		if (read.kind !== "read" || !read.source.ok || read.source.data.dispatch_key !== key) continue;
 		const file = viewExecution(name, read, project);
+		// One started here under another key, or none, whose file a pull changed: its record counts.
+		if (rows.some((row) => row.uid === file.uid && row.started !== undefined)) continue;
 		if (file.dispatchKey === key && file.issueUid !== null) {
 			found = file;
 			break;
 		}
 	}
 	if (found === null) return success(null);
-	const issueUid = found.issueUid as string;
+	return success(
+		await dispatchedAs(ports, project, found, found.issueUid as string, found.id, holder),
+	);
+}
+
+/** An attempt a dispatch key names, as a start answers with it: with the caller's own claim at most. */
+async function dispatchedAs(
+	ports: ExecutionPorts,
+	project: ProjectDetail,
+	file: ExecutionFile,
+	issueUid: string,
+	id: string | null,
+	holder: ClaimHolder | null,
+): Promise<Dispatched> {
 	// The key names the attempt for good, so it is the answer even when its issue file is gone or ambiguous now: the
-	// target is then what the execution file knows of it.
+	// target is then what the attempt's file or record knows of it.
 	const read = await findTarget(ports.content, project, issueUid, "Start");
 	const target: ClaimTarget = read.ok
 		? read.value
-		: { uid: issueUid, id: issueIdOf(found.id), title: null, file: "", name: "" };
+		: { uid: issueUid, id: issueIdOf(id), title: null, file: "", name: "" };
 	const claim = callerClaimOf(
 		await ports.runtime.readClaim({ projectUid: project.uid, issueUid }, holder?.token),
 		ports.clock.now(),
 	);
-	return success({ target, claim, execution: await summaryNow(ports, project, found, target) });
+	return { target, claim, execution: await summaryNow(ports, project, file, target) };
 }

@@ -380,12 +380,13 @@ describe("dispatch keys after the PR 213 review (SHIP-335.4)", () => {
 				}),
 		};
 		for (const [how, start] of Object.entries(starts)) {
-			const { api, content, files, file } = atlas();
+			const { api, content, files, file, ports } = atlas();
 			value(await start(api));
 			const [name] = files();
 			if (name === undefined) throw new Error(how);
 			// The start was killed after its claim and row, before its file landed.
 			content.executions.get(ROOT)?.delete(name);
+			ports.runtime.starts.clear();
 			value(await start(api));
 			expect(files(), how).toStrictEqual([name]);
 			expect(file(name), how).toContain('dispatch_key: "k"');
@@ -498,7 +499,7 @@ describe("dispatch keys after the PR 213 review (SHIP-335.4)", () => {
 			['"k-1"   # quoted, with a comment', "k-1"],
 		];
 		for (const [spelled, key] of spellings) {
-			const { api, content, file } = atlas();
+			const { api, content, file, ports } = atlas();
 			value(await api.startExecution({ scope, ref: "ATL-42", holder: A, dispatch_key: "seed" }));
 			value(await api.releaseClaim({ scope, ref: "ATL-42", holder: A }));
 			content.execution(
@@ -506,6 +507,8 @@ describe("dispatch keys after the PR 213 review (SHIP-335.4)", () => {
 				"ATL-42-e1.md",
 				file("ATL-42-e1.md").replace('dispatch_key: "seed"', `dispatch_key: ${spelled}`),
 			);
+			// An attempt from elsewhere: only its file has the key.
+			ports.runtime.starts.clear();
 			expect(
 				value(await api.startExecution({ scope, ref: "ATL-42", holder: A, dispatch_key: key })),
 				spelled,

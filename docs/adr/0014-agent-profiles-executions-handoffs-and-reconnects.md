@@ -647,3 +647,27 @@ An attempt that runs on this computer goes on until it is ended here, and a subm
 - **The same submit sent again** answers with the attempt it finished (`opened: false`), adds no entry and releases the claim as asked. Everything a person would see must be the same: the issue is in review already, the file ends with a `## Submitted` of the same text, state, branch and revision, the work is at the same place, and the issue, its evidence and its Git links weren't written after that file. Anything else is a submit of its own, on the next attempt.
 
 **Accepted limits:** "written after" goes by the files' modification times, so a checkout that touches the issue in between makes the next submit a new attempt. A pull that changes the file between the kill and the settling leaves the entry blocked and the attempt running, since nothing tells the submit's end from the pull's: the same submit sent again then ends it, without a second entry if the file still ends with the first. A submit killed after everything was recorded, but before its receipt, has released its claim: sending it again is `conflict.claim_lost`, with the issue in review and the attempt submitted.
+
+## 2026-12-28: an attempt started here outlives its file (SHIP-751)
+
+An attempt's runner and dispatch key stood only in its file, which is in Git. Once a pull took the file away, the attempt was in no list, its runner was asked nothing, and its next report made the file again without its runner.
+
+**The record.** `runtime.sqlite` keeps what each attempt was started with on this machine: actor, surface, runner, dispatch key and `retry_of` ([data folder](../../packages/store/docs/data-folder.md#starts-made-here)). As for a control ([ADR 0030](0030-runs-runners-workspaces-dispatch-and-controls.md#2026-12-28-a-control-given-here-outlives-its-file-ship-749)), the row is written in the transaction that ends the file's journal entry, so it is there exactly when the file was put in place, a killed start included.
+
+**What it does:**
+
+- **An attempt that runs here is shown and asked** whatever became of its file: in the lists, `execution show`, `issue show`, the context pack, the overlaps, the web app and its runner's groups. `missing` says `missing`, or `altered` for a file that can't be read. Its reports aren't shown, since only the file has them.
+- **Its issue, runner, dispatch key and `retry_of` are the record's.** A file that says otherwise is the warning `execution.holder_mismatch`.
+- **Its file is the one with its UID,** under any name. A report goes there.
+- **Its next report makes a missing file again,** with everything the record has. The earlier entries are gone from it; Git has them.
+- **The warning `execution.missing`** is on such an attempt while it runs, and names the commands that end it: `shipfr issue release` for its holder, `shipfr issue revoke` for anyone else. Once it has ended there is no warning. An attempt without a file that ended is in no list, and `execution show` still tells of it.
+
+**Another attempt's file under its name** is never written. A report is refused (`validation.failed`, `details.reason: "another_attempt"`), and the hint gives the way on: release and start again, which opens the next number, or rename that file. A release, a revoke and a submit are never held up: the end is recorded, the claim is free, and the answer has the warning that the file wasn't written.
+
+**An ID given here is never given again,** on another issue with the same number either.
+
+**No alarm** for an attempt that ended, so none after `shipfr prune`. None off the home branch ([ADR 0008](0008-worktrees-share-the-registered-checkout.md)), where the file may never have been; the attempt still counts there.
+
+**Without a row,** an attempt goes by its file alone, as before: one from before the upgrade, and one started through an older ShipFR that uses the same data folder. A backup leaves the rows out.
+
+The table doesn't raise the schema version, for the reason given for the decisions ([ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-28-a-decision-given-here-outlives-its-file-ship-710)).

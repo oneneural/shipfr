@@ -16,6 +16,7 @@ import {
 import { type ControlReadPorts, findControl, loadControls } from "./control-records.ts";
 import {
 	type AttemptFacts,
+	attemptsNamed,
 	type ControlContext,
 	controlContext,
 	controlViewOf,
@@ -53,6 +54,9 @@ export type CheckIn = (runner: string, instance: string, at: string) => Promise<
  * committed after its reads is listed on the next one rather than lost. Listing a stop twice is harmless.
  */
 const STOP_MARGIN_MS = 5_000;
+
+/** The youngest attempt `shipfr prune` removes: one day after its end. */
+const PRUNE_MIN_AGE_MS = 24 * 60 * 60 * 1000;
 
 /** One control with its acknowledgement and state (ADR 0030); writes nothing. */
 export async function showControl(
@@ -143,12 +147,11 @@ export async function listControls(
 	let executionUid: string | null = null;
 	if (input.execution !== undefined) {
 		const ref = parseExecutionRef(input.execution);
-		const attempts = [...context.value.attempts.values()];
 		const hit =
 			ref.kind === "uid"
 				? context.value.attempts.get(ref.uid)
 				: ref.kind === "id"
-					? attempts.find((one) => one.id === ref.id)
+					? attemptsNamed(context.value, ref.id)[0]
 					: undefined;
 		if (ref.kind === "other") {
 			return failure(
@@ -339,6 +342,12 @@ function runnerGroups(
 		if (reason === null) continue;
 		// An end since `since`; one at an unknown time is listed until it is known.
 		const ended = attempt.endedAt === null ? Number.NaN : Date.parse(attempt.endedAt);
+		// Without a file it may have been pruned, which takes none that ended less than a day ago: a runner that never
+		// checked in hears only of those, so the pruned past never comes up.
+		if (attempt.lost && reason !== "issue_closed") {
+			const from = Number.isNaN(since) ? Date.parse(checkedIn.at) - PRUNE_MIN_AGE_MS : since;
+			if (Number.isNaN(ended) || ended < from) continue;
+		}
 		if (
 			reason !== "issue_closed" &&
 			!Number.isNaN(since) &&
