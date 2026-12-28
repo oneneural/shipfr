@@ -40,7 +40,7 @@ Under the project lock, inside `journaledWrite` (operation `control.ack`):
 
 1. An unknown control is `not_found.control`. A control with an acknowledgement file already is `control.acknowledged`, naming who answered and how, with the state and the acknowledgement in `details`, whether that file counts or not; ShipFR never removes it.
 2. An invalid control can't be acknowledged (`validation.failed`).
-3. A withdrawal by someone other than the asker (same actor, or same agent profile), from a surface that isn't a person's (`web`, `terminal`, `elicitation`), is `control.person_required`. The service refuses a token call that claims `web` or `elicitation`.
+3. A withdrawal by someone other than the asker (`mayWithdrawControl`: the same agent profile, or without one the same MCP session, or a script under the same name), from a surface that isn't a person's (`web`, `terminal`, `elicitation`), is `control.person_required`. The service refuses a token call that claims `web` or `elicitation`.
 4. The acknowledgement is created exclusively under its fixed name, `<control file name>-ack.md`, named from the control's file, as reads look for it. Its `id` is the control's own `id` and `-ack`, so the answer to a renamed control counts; the name mismatch is a warning on each file. If another writer's create won meanwhile, the answer is `control.acknowledged` with the winner: the first answer wins.
 
 An acknowledgement of an unverified control is written too: a person's withdrawal dismisses it, and an agent that was stopping for it can finish.
@@ -76,7 +76,7 @@ It is also seen when the attempt's own `last_update` in the runtime store is at 
 
 A `blocked` control is `pending` or `accepted` underneath (`underlyingState`): a `state` filter matches either, so `--pending` still lists the unanswered ones that are blocked.
 
-An acknowledgement counts when it is valid, its seal verifies here, its `id` and `control_uid` are the control's, a refusal has a reason, and a withdrawal is the asker's or a person's.
+An acknowledgement counts when it is valid, its seal verifies here, its `id` and `control_uid` are the control's, a refusal has a reason, and a withdrawal is the asker's or a person's (one by an agent without a profile in another session counts too, since an earlier release took it). A recorded one is judged by the same rule. A stored withdrawal of a retry counts by the same name or profile too, as it was given, so an update never starts what was taken back.
 One that doesn't shows with `counts: false` and the note `control.ack_ignored`, and the control reads as unanswered.
 When the runtime store can't be read, no attempt counts as live or ended, so a cancel is never `done` for want of it, and a new cancel is refused (step 2 above).
 
@@ -94,7 +94,7 @@ A control or an acknowledgement can come with a pull, from another machine or by
 
 - **Nobody is named.** `actor`, `agent`, `via`, `session` and `reason` (`body` on an acknowledgement) are null, and `from_file` has what the file says.
 - **Nobody acts on it.** It is in none of a runner's groups to act on, and blocks no new control.
-- **What a person does:** ask again here if it is theirs, or dismiss it by withdrawing it. That is a person's alone (`web` or `terminal`): an agent under the name the file gives isn't its asker (`isAsker`).
+- **What a person does:** ask again here if it is theirs, or dismiss it by withdrawing it. That is a person's alone (`web` or `terminal`): an agent under the name the file gives isn't its asker (`mayWithdrawControl`).
 - **One that is over warns nobody.** `over` on the view (`movesNobody`) is true once it would move nobody even if its writer were known: a cancel whose attempt ended, one of an attempt that didn't run here, a retry whose issue closed or after which an attempt started, or a retry refused or withdrawn in a file while its attempt no longer runs. So the controls from before the seals stay quiet, and one that still waits doesn't.
 - **An unverified acknowledgement** answers nothing: the control stays as it was.
 

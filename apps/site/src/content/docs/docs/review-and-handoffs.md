@@ -110,7 +110,9 @@ shipfr issue evidence MYP-2
 ```
 
 With `--ac` it records evidence, one new file in `.shipfr/evidence/`; without, it lists the issue's evidence by criterion. ShipFR never runs what `--source` names.
-Evidence recorded by the claim holder is self-reported; anyone else's is observed. It goes stale when the plan or the criterion changes.
+Evidence recorded by whoever works on the issue, or did last, is self-reported, also after a submit; anyone else's is observed.
+What you record on the issue page or in a terminal is yours, also when an agent under your user name did the work.
+Evidence goes stale when the plan or the criterion changes.
 
 ## Answer an agent's question
 

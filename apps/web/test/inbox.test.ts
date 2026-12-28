@@ -315,7 +315,7 @@ describe("a refused answer", () => {
 		const message =
 			"ATL-42-q1 already has a resolution file, .shipfr/requests/ATL-42-q1-resolution.md, which doesn't count (no seal). Nothing was written.";
 		const hint =
-			"ShipFR never removes a file it can't vouch for: remove .shipfr/requests/ATL-42-q1-resolution.md by hand to answer here.";
+			"ShipFR never removes a file it can't vouch for: move .shipfr/requests/ATL-42-q1-resolution.md out of its folder, then answer or withdraw here.";
 		const problem = requestProblem({
 			code: "request.resolved",
 			message,

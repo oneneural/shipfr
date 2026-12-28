@@ -36,9 +36,11 @@ import { journaledWrite } from "./journal.ts";
 import { folderFailure } from "./link-out.ts";
 import { failure, success } from "./outcome.ts";
 import type {
+	ClaimRecord,
 	Clock,
 	ContentStore,
 	EventSink,
+	ExecutionRecord,
 	GitReader,
 	IdGenerator,
 	NewIssueField,
@@ -53,6 +55,7 @@ import { refuseTranscripts } from "./retention.ts";
 import { loadIssueReviews, NO_REVIEWS } from "./reviews.ts";
 import { wholeSeconds } from "./time.ts";
 import { isSingleLine } from "./values.ts";
+import { type Attribution, whoIsWho, whoOf } from "./who.ts";
 import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 
@@ -89,11 +92,10 @@ const encoder = new TextEncoder();
 /**
  * Records evidence on acceptance criteria (ADR 0026). The values are checked first. Under the project lock, core finds
  * the issue, reads each named criterion (one the issue lacks, has removed or has twice is `not_found.criterion`) and
- * the plan's revision, and derives the provenance from the issue's live claim and execution: the holder of the live
- * claim, or the actor or agent profile of its live execution, records `self_reported`, and asking for `observed` is
- * refused; anyone else records `observed`. Then it takes the issue's next number (`<issue ID>-ev<n>`) and creates the
- * file, never over another; the issue file is not written. With an idempotency key, a repeated call returns the first
- * one's result.
+ * the plan's revision, and derives the provenance from the issue's newest claim and attempt: the issue's own worker, by
+ * them, records `self_reported`, and asking for `observed` is refused; anyone else records `observed`. Then it takes the
+ * issue's next number (`<issue ID>-ev<n>`) and creates the file, never over another; the issue file is not written. With
+ * an idempotency key, a repeated call returns the first one's result.
  */
 export async function addEvidence(
 	ports: EvidencePorts,
@@ -372,10 +374,10 @@ function coveredCriteria(
 }
 
 /**
- * Provenance as ADR 0026 derives it: the holder of the issue's live claim (by actor, or by agent profile when both
- * have one), or the agent profile of its live execution, is the issue's own worker and records `self_reported`, with
- * its live execution; asking for `observed` is refused. Anyone else records `observed`. Claims that can't be read
- * can't tell, so nothing is written.
+ * Provenance as ADR 0026 derives it: who holds or last held the issue's newest claim, and who ran its newest attempt, is
+ * the issue's own worker and records `self_reported`, with the live execution when it is theirs; asking for `observed` is
+ * refused. Anyone else (`whoIsWho`: `other`) records `observed`; whom the records can't tell from the worker doesn't.
+ * Claims that can't be read can't tell, so nothing is written.
  */
 async function provenanceOf(
 	ports: EvidencePorts,
@@ -394,28 +396,50 @@ async function provenanceOf(
 			{ details: { reason: "claims_unavailable" } },
 		);
 	}
+	const by = whoOf(author);
+	const isBy = (worker: Attribution | null): boolean =>
+		worker !== null && whoIsWho(worker, by) !== "other";
+	const newest = newestAttempt(read.executions);
+	const holds = isBy(read.record);
+	if (!holds && !isBy(runnerOf(newest, read.record))) {
+		return success({ provenance: "observed", execution: null });
+	}
 	const { claim } = shownClaim(read, ports.clock.now());
-	const live =
-		claim === null
-			? undefined
-			: read.executions.find((row) => row.endedAt === null && row.generation === claim.generation);
-	const agent = author.agent ?? null;
-	const own =
-		claim !== null &&
-		(author.actor === claim.actor ||
-			(agent !== null && (agent === claim.agent || agent === (live?.agent ?? null))));
-	if (!own) return success({ provenance: "observed", execution: null });
+	const live = holds && claim !== null;
 	if (observed) {
 		return failure(
 			"invalid_input",
-			`${author.actor} holds the issue's claim, so evidence it records is self-reported; it can't be recorded as observed. Nothing was written.`,
+			`${author.actor} ${live ? "holds the issue's claim" : "worked on the issue last"}, so evidence it records is self-reported; it can't be recorded as observed. Nothing was written.`,
 			{
 				hint: "Record it without --observed, or have someone else (CI, a reviewer, a person in the web app) observe it.",
 				details: { field: "observed", reason: "self_reported" },
 			},
 		);
 	}
-	return success({ provenance: "self_reported", execution: live?.id ?? null });
+	const running =
+		live && newest?.endedAt === null && newest.generation === claim.generation ? newest.id : null;
+	return success({ provenance: "self_reported", execution: running });
+}
+
+/** The issue's newest attempt on this machine: claims are numbered, and an attempt holds one. */
+function newestAttempt(rows: readonly ExecutionRecord[]): ExecutionRecord | null {
+	return rows.reduce<ExecutionRecord | null>(
+		(newest, row) =>
+			newest === null ||
+			row.generation > newest.generation ||
+			(row.generation === newest.generation && row.startedAt >= newest.startedAt)
+				? row
+				: newest,
+		null,
+	);
+}
+
+/** Who ran an attempt: its claim's holder while that is the newest claim, else as its start was recorded. */
+function runnerOf(row: ExecutionRecord | null, claim: ClaimRecord | null): Attribution | null {
+	if (row === null) return null;
+	const { actor, via } =
+		row.generation === claim?.generation ? claim : (row.started ?? { actor: null, via: null });
+	return { actor, via, agent: row.agent, session: row.session };
 }
 
 /**

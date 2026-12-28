@@ -46,6 +46,7 @@ import {
 	uid,
 	type ValueCheck,
 } from "./values.ts";
+import { isPersonVia, mayWithdraw } from "./who.ts";
 
 // Requests to people and their resolutions (ADR 0029): one file each in `.shipfr/requests/`, read and judged here.
 
@@ -83,27 +84,6 @@ export function characters(text: string): number {
 }
 
 /**
- * Whether `via` is a person's surface (ADR 0029): the web page, the CLI in a terminal, or MCP elicitation (the client
- * shows the form to its user, not to the model).
- */
-export function isPersonVia(via: string | null | undefined): boolean {
-	return via === "web" || via === "terminal" || isElicitedVia(via);
-}
-
-/** Whether `via` is MCP elicitation's (ADR 0029, call 3): `elicitation`, or `elicitation <client>`. */
-function isElicitedVia(via: string | null | undefined): boolean {
-	return via === "elicitation" || (via?.startsWith("elicitation ") ?? false);
-}
-
-/** Whether two attributions are the same asker: the same actor, or the same agent profile when both have one. */
-export function sameAsker(
-	a: { readonly actor: string | null; readonly agent: string | null },
-	b: { readonly actor: string | null; readonly agent: string | null },
-): boolean {
-	return (a.actor !== null && a.actor === b.actor) || (a.agent !== null && a.agent === b.agent);
-}
-
-/**
  * Whether an answer is the asker's own (ADR 0029), when it is written and when it is counted: it has the asker's agent
  * profile, or the asker's name from a surface that isn't a person's. On a person's surface the name alone says nothing:
  * an agent started without a name of its own asks under the OS user's, which is the person's who answers.
@@ -117,7 +97,7 @@ export function isOwnAnswer(
 	},
 ): boolean {
 	if (request.agent !== null && request.agent === answer.agent) return true;
-	return sameAsker(request, answer) && !isPersonVia(answer.via);
+	return request.actor !== null && request.actor === answer.actor && !isPersonVia(answer.via);
 }
 
 /** The request ID a file name is (`ATL-44-q1` for `ATL-44-q1.md`), or null; a resolution's name is not one. */
@@ -637,7 +617,7 @@ function faultOf(request: RequestFile, resolution: ResolutionFile): ResolutionFa
 	}
 	if (resolution.unverified !== null) return resolution.unverified;
 	if (resolution.outcome === "withdrawn") {
-		return sameAsker(request, resolution) || isPersonVia(resolution.via) ? null : "not_a_person";
+		return mayWithdraw(request, resolution, true) ? null : "not_a_person";
 	}
 	if (isOwnAnswer(request, resolution)) return "own_request";
 	if (request.answerBy !== "anyone" && !isPersonVia(resolution.via)) return "not_a_person";
@@ -686,7 +666,10 @@ export function judge(record: RequestRecord): {
 					{
 						code: "request.resolution_ignored" as const,
 						severity: "note" as const,
-						message: FAULT_MESSAGE[fault],
+						message:
+							fault === "not_a_person" && resolution.outcome === "withdrawn"
+								? `The withdrawal is neither the asker's nor a person's (from the web or a terminal), so it doesn't count. Move ${resolution.file} out of its folder to answer or withdraw here.`
+								: FAULT_MESSAGE[fault],
 					},
 				]),
 		...(changed

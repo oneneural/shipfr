@@ -3803,6 +3803,31 @@ export class MemorySeals implements ReviewSeals {
 	}
 }
 
+/**
+ * A sealed record as an earlier release wrote it for somebody else: its attribution changed and sealed again, which no
+ * edit from outside can do.
+ */
+export async function resealedAs(
+	seals: MemorySeals,
+	text: string,
+	by: {
+		readonly actor: string;
+		readonly via: string;
+		readonly agent?: string;
+		readonly session?: string;
+	},
+	message: (data: Readonly<Record<string, unknown>>, body: string) => string,
+): Promise<string> {
+	const lines = Object.entries(by).map(([key, one]) => `${key}: ${JSON.stringify(one)}`);
+	const unsealed = text
+		.replace(/^(actor|agent|via|session|seal): .*\n/gm, "")
+		.replace(/^created_at: /m, `${lines.join("\n")}\ncreated_at: `);
+	const read = parseSource(new TextEncoder().encode(unsealed));
+	if (!read.ok) throw new Error(JSON.stringify(read.diagnostics));
+	const seal = await seals.seal(message(read.data, read.body));
+	return unsealed.replace(/^created_at: .*\n/m, (line) => `${line}seal: "${seal}"\n`);
+}
+
 function sealWith(key: Buffer, message: string): string {
 	return `hmac-sha256:${createHmac("sha256", key).update(message, "utf8").digest("hex")}`;
 }

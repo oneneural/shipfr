@@ -845,7 +845,7 @@ export interface ShipfrApi {
 	listReviews(input: ListReviewsInput): Promise<Outcome<ReviewList>>;
 	/**
 	 * Records evidence on acceptance criteria (ADR 0026): one new file in `.shipfr/evidence/`, numbered
-	 * `<issue ID>-ev<n>` under the project lock, its provenance derived from the issue's live claim and execution. A
+	 * `<issue ID>-ev<n>` under the project lock, its provenance derived from the issue's newest claim and attempt. A
 	 * criterion the issue lacks or removed is `not_found.criterion`; the issue's own worker asking for `observed` is
 	 * refused. The issue file doesn't change.
 	 */

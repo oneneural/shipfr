@@ -8,6 +8,7 @@ import {
 	type IssueGate,
 	isOpenControl,
 	nextControlChange,
+	uncountedText,
 	unverifiedText,
 	withdrawable,
 } from "../src/controls.ts";
@@ -277,5 +278,19 @@ describe("a control this machine can't verify", () => {
 		);
 		expect(unverifiedText("bad_seal", "retry", false)).toContain("ask again here with Retry.");
 		expect(unverifiedText("copied", "cancel", false)).not.toContain("ask again");
+	});
+});
+
+describe("an answer that doesn't count", () => {
+	const note = (code: "control.ack_ignored" | "validation.missing_key", message: string) => ({
+		diagnostics: [{ code, severity: "note" as const, message }],
+	});
+
+	it("says why in the service's words, and falls back to the format", () => {
+		const why = "The withdrawal is neither the asker's nor a person's, so it doesn't count.";
+		expect(uncountedText(note("control.ack_ignored", why))).toBe(why);
+		expect(uncountedText(note("validation.missing_key", "outcome is missing"))).toBe(
+			"It doesn't count: it doesn't follow the format.",
+		);
 	});
 });

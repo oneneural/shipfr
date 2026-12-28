@@ -1195,7 +1195,7 @@ export const issueEvidenceSchema = exact<IssueEvidenceArgs>()(
 		observed: z
 			.boolean()
 			.describe(
-				"Asks for observed. Refused (invalid_input, details.reason self_reported) when this session holds the issue's claim or runs its execution; anyone else's evidence is observed anyway.",
+				"Asks for observed. Refused (invalid_input, details.reason self_reported) when this session is the issue's own worker, also after its submit; anyone else's evidence is observed anyway.",
 			)
 			.exactOptional(),
 		artifact: text

@@ -216,7 +216,7 @@ export interface RequestProblem {
 /**
  * The words for a refused answer or withdrawal (ADR 0029). A stale revision asks for a fresh read. A `request.resolved`
  * whose winner counts names who answered or withdrew it first; one whose resolution file doesn't count (it can't be
- * vouched for, so the request is still pending) gives core's message and hint, which say to remove the file by hand.
+ * vouched for, so the request is still pending) gives core's message and hint, which name the file to move away.
  * Any other refusal gives the service's message and its next step.
  */
 export function requestProblem(error: {

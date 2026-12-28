@@ -1,6 +1,6 @@
 # ADR 0029: Requests to people, their answers, and the agent delegate
 
-- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-333's plan (calls 1-A to 9-A, as recommended). Requests and resolutions built 2026-12-07 by SHIP-333.1; asking over MCP, waiting and the events built 2026-12-07 by SHIP-333.2 ([as built](#2026-12-07-asking-over-mcp-and-learning-the-answer-as-built-ship-3332)); the agent delegate built 2026-12-07 by SHIP-333.5; the inbox built 2026-12-07 by SHIP-333.3 ([as built](#2026-12-07-the-inbox-as-built-ship-3333)); MCP elicitation built 2026-12-07 by SHIP-333.4 ([as built](#2026-12-07-mcp-elicitation-as-built-ship-3334)), with one change to the counting rule (call 4 of SHIP-333.4); a person's answer under the asker's name counts since 2026-12-26 ([what changed](#2026-12-26-a-persons-answer-under-the-askers-name-ship-560), SHIP-560); a request changed since its answer says so everywhere since 2026-12-27 ([what changed](#2026-12-27-a-changed-request-says-so-everywhere-ship-620), SHIP-620).
+- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-333's plan (calls 1-A to 9-A, as recommended). Requests and resolutions built 2026-12-07 by SHIP-333.1; asking over MCP, waiting and the events built 2026-12-07 by SHIP-333.2 ([as built](#2026-12-07-asking-over-mcp-and-learning-the-answer-as-built-ship-3332)); the agent delegate built 2026-12-07 by SHIP-333.5; the inbox built 2026-12-07 by SHIP-333.3 ([as built](#2026-12-07-the-inbox-as-built-ship-3333)); MCP elicitation built 2026-12-07 by SHIP-333.4 ([as built](#2026-12-07-mcp-elicitation-as-built-ship-3334)), with one change to the counting rule (call 4 of SHIP-333.4); a person's answer under the asker's name counts since 2026-12-26 ([what changed](#2026-12-26-a-persons-answer-under-the-askers-name-ship-560), SHIP-560); a request changed since its answer says so everywhere since 2026-12-27 ([what changed](#2026-12-27-a-changed-request-says-so-everywhere-ship-620), SHIP-620); who may withdraw a request goes by more than its name since 2026-12-29 ([what changed](#2026-12-29-what-a-person-said-stays-the-persons-ship-650), SHIP-650).
 - **Date:** 2026-12-07
 - **Task:** SHIP-333.1, the first subtask of M4 slice 4, people in the loop (SHIP-333); the format for SHIP-333.2 to SHIP-333.5 and catalog items SHIP-171, SHIP-176, SHIP-183 and SHIP-188
 - **Deciders:** the maintainers
@@ -134,7 +134,7 @@ Read from the request and its resolution file:
 | --- | --- | --- |
 | `pending` | No resolution file, or one that doesn't [count](#when-a-resolution-counts) (shown with why) | The asker: an agent through MCP or the CLI, or a person through the CLI |
 | `answered` | A resolution that counts, with `outcome: answered` | `answer_by: person`: a person, in the web, in a terminal (ADR 0026's terminal rule) or inline through MCP elicitation (call 3). `anyone`: any actor through any surface. Never the asker from a program |
-| `withdrawn` | A resolution that counts, with `outcome: withdrawn` | The asker (the same actor, or the same agent profile), or a person from the web or a terminal, dismissing it with a reason |
+| `withdrawn` | A resolution that counts, with `outcome: withdrawn` | The asker ([who that is](#2026-12-29-what-a-person-said-stays-the-persons-ship-650)), or a person from the web or a terminal, dismissing it with a reason |
 
 - **No expiry** (call 4). A request waits until someone answers or withdraws it.
 - **An answer is final.** To change it, the agent asks again.
@@ -152,7 +152,7 @@ A resolution counts when all of these hold:
 2. Its seal checks on this machine.
 3. It follows the rule for its outcome:
    - **An answer:** its agent is not the request's agent when both have one, and its actor is not the request's actor unless its `via` is a person's surface: an agent without a name of its own asks under the person's ([what changed](#2026-12-26-a-persons-answer-under-the-askers-name-ship-560)). For `answer_by: person`, its `via` is a person's surface. A decision's answer names one of the request's options, and a question's answer has a body.
-   - **A withdrawal:** it is made by the request's actor or agent profile, or its `via` is a person's surface.
+   - **A withdrawal:** it is made by the request's asker ([who that is](#2026-12-29-what-a-person-said-stays-the-persons-ship-650)), or its `via` is a person's surface.
 
 **A request changed since it was resolved.** Requests aren't sealed, but the seal covers `request_revision`, the request as the person was shown it. When the request file's revision is another now, the resolution still counts, with `request_changed: true` and the warning `request.changed_since_answer`, shown wherever the request is. Its `option` stays the key the person chose, and `option_label` is null, so an edited label is never shown as their choice.
 
@@ -408,3 +408,17 @@ Found the answer in the design notes.
 ## 2026-12-28: An answer from the CLI names the revision that was read (SHIP-716)
 
 Off a terminal, `request answer` and `request withdraw` read the request's revision themselves and sent it as the one the answerer was shown, so an option changed in between was recorded as chosen. They now take `--expected-revision` and are refused without it. In a terminal they still show the request, and send the revision shown. The rule and the refusal are in [ADR 0017](0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#2026-12-28-the-cli-never-fills-in-the-revision-of-a-text-that-must-have-been-read-ship-716).
+
+## 2026-12-29: What a person said stays the person's (SHIP-650)
+
+The entry `mcp setup` writes names no actor, so an agent acts under its person's login name. [The rules](#when-a-resolution-counts) compared names: an agent could withdraw what its person had asked, and one agent another's question.
+
+- **One rule says who is who,** for writing and for reading: `whoIsWho` (`packages/core/src/who.ts`). Requests, controls ([ADR 0030](0030-runs-runners-workspaces-dispatch-and-controls.md#2026-12-29-a-persons-cancel-is-the-persons-to-take-back-ship-650)) and evidence ([ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-29-the-issues-own-worker-also-after-its-claim-ship-567)) use it.
+  1. Two agent profiles are compared with each other, and the name says nothing.
+  2. Without both, one MCP session is one agent.
+  3. Else the names must be equal, and that alone is never enough: an agent (a profile, a session or `mcp`) isn't the person at a person's surface (`web`, `terminal`, `elicitation <client>`), and it can't be told from the plain CLI (`cli`), which both use.
+- **A withdrawal** is a person's, from a person's surface, or the asker's own, the way it asked. Anyone else's is `request.person_required`, whose hint says both ways.
+- **An agent with a profile** withdraws its own request after a restart, in any session. **An agent without one** has only its session: in the next one it can't be told from another agent of the same name. It leaves the request, or its person dismisses it.
+- **A script on the CLI** withdraws what a script asked under the same `--actor`, as before.
+- **A stored withdrawal** is judged by the same rule on every read, and no file is edited. One side is wider: a withdrawal by an agent without a profile in another session goes on counting, since it may be the asker's own from before this change. One that was another agent's, or an agent's of a person's request, has the fault `not_a_person`, and the request waits again. The refusal of an answer then names the withdrawal's file, which a person moves out of its folder first.
+- **Answers keep their rule** ([SHIP-560](#2026-12-26-a-persons-answer-under-the-askers-name-ship-560)): the asker's name from a program is never an answer to its own request.

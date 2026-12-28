@@ -5,6 +5,7 @@ import type {
 	RequestAuthor,
 	ShipfrError,
 } from "@shipfr/contracts";
+import { resolutionSealMessage } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
 import { createShipfr, PortFailure } from "../src/index.ts";
 import {
@@ -14,6 +15,7 @@ import {
 	MemoryContent,
 	MemoryRegistry,
 	memoryPorts,
+	resealedAs,
 	uid,
 } from "./memory-ports.ts";
 
@@ -523,9 +525,9 @@ describe("answering", () => {
 			}),
 		);
 		expect(late.code).toBe("request.resolved");
-		// The winner is a file ShipFR can't vouch for: it doesn't count, and the hint says to remove it by hand.
+		// The winner is a file ShipFR can't vouch for: it doesn't count, and the hint says to move it away.
 		expect(late.details).toMatchObject({ resolution: { counts: false, fault: "invalid" } });
-		expect(late.hint).toContain("remove .shipfr/requests/ATL-1-q1-resolution.md by hand");
+		expect(late.hint).toContain("move .shipfr/requests/ATL-1-q1-resolution.md out of its folder");
 		expect(content.requestText(ROOT, "ATL-1-q1-resolution.md")).toContain("One minute.");
 	});
 
@@ -792,7 +794,7 @@ describe("withdrawing", () => {
 				id: first.id,
 				request_revision: first.revision as string,
 				reason: "Found it in the design notes.",
-				author: { actor: "dana", via: "cli" },
+				author: ASKER,
 			}),
 		);
 		expect(own.request).toMatchObject({
@@ -826,6 +828,58 @@ describe("withdrawing", () => {
 				}),
 			).details,
 		).toMatchObject({ state: "withdrawn" });
+	});
+});
+
+describe("withdrawing when agents and their person share one login name", () => {
+	const S2 = "019b3fa1-2ce8-7000-8000-000000000b02";
+	const PLAIN: RequestAuthor = { actor: "dana", via: "mcp claude-code", session: SESSION };
+	const withdraw = (
+		api: ReturnType<typeof atlas>["api"],
+		request: { readonly id: string; readonly revision: string | null },
+		author: RequestAuthor,
+	) =>
+		api.withdrawRequest({
+			scope,
+			id: request.id,
+			request_revision: request.revision as string,
+			author,
+		});
+
+	it.each([
+		["another agent", ASKER, { ...ASKER, agent: "codex-1", session: S2 }],
+		["an agent with no profile", ASKER, { ...PLAIN, session: S2 }],
+		["a shell, which any agent has", ASKER, { actor: "dana", via: "cli" }],
+		["another session, neither with a profile", PLAIN, { ...PLAIN, session: S2 }],
+		["an agent, of what was asked on the CLI", { actor: "dana", via: "cli" }, ASKER],
+	] as const)("is refused to %s", async (_name, asker, by) => {
+		const { api, content } = atlas();
+		const asked = value(await api.askRequest(question({ author: asker }))).request;
+		const refused = error(await withdraw(api, asked, by));
+		expect(refused.code).toBe("request.person_required");
+		expect(refused.hint).toContain("in a terminal");
+		expect(content.requestWrites).toHaveLength(1);
+		expect(value(await api.showRequest({ scope, id: asked.id })).request.state).toBe("pending");
+	});
+
+	it.each([
+		["the same profile in a new session", ASKER, { ...ASKER, session: S2 }],
+		["the same session with no profile", PLAIN, PLAIN],
+		[
+			"the CLI, of what was asked on the CLI",
+			{ actor: "dana", via: "cli" },
+			{ actor: "dana", via: "cli" },
+		],
+		["the person in a terminal", ASKER, { actor: "dana", via: "terminal" }],
+		["the person on the page", PLAIN, { actor: "dana", via: "web" }],
+	] as const)("is taken from %s, and still counts when read again", async (_name, asker, by) => {
+		const { api } = atlas();
+		const asked = value(await api.askRequest(question({ author: asker }))).request;
+		expect(value(await withdraw(api, asked, by)).request.state).toBe("withdrawn");
+		expect(value(await api.showRequest({ scope, id: asked.id })).request).toMatchObject({
+			state: "withdrawn",
+			resolution: { counts: true, fault: null },
+		});
 	});
 });
 
@@ -899,6 +953,47 @@ describe("reading requests", () => {
 		expect(await judged()).toMatchObject({ state: "pending", resolution: { fault: "no_key" } });
 		ports.seals.key = ports.seals.next;
 		expect((await judged()).state).toBe("answered");
+	});
+
+	it("counts an earlier release's withdrawal as the asker's own only when it may be", async () => {
+		const other = "019b3fa1-2ce8-7000-8000-000000000b02";
+		const plain = { actor: "dana", via: "mcp claude-code", session: SESSION };
+		for (const [asker, by, state] of [
+			[ASKER, { ...ASKER, session: other }, "withdrawn"],
+			// A restart, or another agent: nobody can tell, so an agent's own stays withdrawn.
+			[plain, { ...plain, session: other }, "withdrawn"],
+			[ASKER, { ...ASKER, agent: "codex-1", session: other }, "pending"],
+			[ASKER, { ...plain, session: other }, "pending"],
+			[ASKER, { actor: "dana", via: "cli" }, "pending"],
+		] as const) {
+			const { api, content, ports } = atlas();
+			const q = value(await api.askRequest(question({ author: asker }))).request;
+			value(
+				await api.withdrawRequest({
+					scope,
+					id: q.id,
+					request_revision: q.revision as string,
+					author: { actor: "dana", via: "web" },
+				}),
+			);
+			const file = "ATL-1-q1-resolution.md";
+			const older = await resealedAs(
+				ports.seals,
+				content.requestText(ROOT, file),
+				by,
+				resolutionSealMessage,
+			);
+			content.requestFile(ROOT, file, older);
+			const read = value(await api.showRequest({ scope, id: q.id })).request;
+			expect(read, JSON.stringify(by)).toMatchObject({
+				state,
+				resolution:
+					state === "withdrawn"
+						? { counts: true, fault: null }
+						: { counts: false, fault: "not_a_person", actor: "dana" },
+			});
+			expect(content.requestText(ROOT, file)).toBe(older);
+		}
 	});
 
 	it("never counts a resolution naming another request or issue, and says which key is wrong", async () => {

@@ -54,8 +54,8 @@ type ControlProject = ProjectOwner & Pick<ProjectDetail, "path">;
 /** The recorded controls and answers judged with the files. */
 interface Rows {
 	readonly controls: readonly ControlRead[];
-	/** By `answerKey`; the first given of each. */
-	readonly answers: ReadonlyMap<string, ControlAnswerRow>;
+	/** By `answerKey`, the first given first. */
+	readonly answers: ReadonlyMap<string, readonly ControlAnswerRow[]>;
 	/** Why the record can't be read, so only the files count; null when it was. */
 	readonly unread: string | null;
 }
@@ -75,10 +75,10 @@ async function readRows(
 	if (read.kind === "unavailable") {
 		return { controls: [], answers: new Map(), unread: read.message };
 	}
-	const answers = new Map<string, ControlAnswerRow>();
+	const answers = new Map<string, ControlAnswerRow[]>();
 	for (const row of read.answers) {
 		const key = answerKey(row.controlUid, row.controlId);
-		if (!answers.has(key)) answers.set(key, row);
+		answers.set(key, [...(answers.get(key) ?? []), row]);
 	}
 	return { controls: read.controls, answers, unread: null };
 }
@@ -210,7 +210,8 @@ function lostAnswer(row: ControlAnswerRow, file: AckFile | null): AckFile {
 }
 
 /**
- * A control's answer. One recorded here is it, whatever became of its file. Else the acknowledgement beside the control's
+ * A control's answer. The first one recorded here that counts is it, whatever became of its file (an earlier release also
+ * recorded withdrawals by somebody who may not withdraw it). Else the acknowledgement beside the control's
  * file, or, for a control given here and renamed since, the one still under its own ID, when that one counts.
  */
 async function answerTo(
@@ -229,12 +230,12 @@ async function answerTo(
 	};
 	const beside = await read(own);
 	const named = control.unverified === null && ackName(id) !== own ? await read(ackName(id)) : null;
-	const recorded = control.uid === null ? undefined : answers.get(answerKey(control.uid, id));
-	if (recorded !== undefined) {
+	for (const row of (control.uid !== null && answers.get(answerKey(control.uid, id))) || []) {
 		const there = [beside, named].find(
-			(ack) => ack?.valid && ack.unverified === null && ack.uid === recorded.uid,
+			(ack) => ack?.valid && ack.unverified === null && ack.uid === row.uid,
 		);
-		return there ?? lostAnswer(recorded, beside ?? named);
+		const answer = there ?? lostAnswer(row, beside ?? named);
+		if (faultOf(control, answer) === null) return answer;
 	}
 	if (beside !== null && faultOf(control, beside) === null) return beside;
 	return named !== null && faultOf(control, named) === null ? named : beside;
