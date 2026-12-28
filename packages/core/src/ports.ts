@@ -2621,9 +2621,14 @@ export type BacklogFolderRead =
 export interface BacklogReader {
 	/**
 	 * The folder at `path` resolved against `base`. `not_backlog` when neither it holds `config.yml` nor its parent
-	 * `backlog.config.yml`; `root` when it holds `backlog.config.yml` instead.
+	 * `backlog.config.yml`; `root` when it holds `backlog.config.yml` instead. With `within`, `path` comes from a file in
+	 * `base`, not from the person: a place outside `base` is `missing`, and a link that leads there `unreadable`.
 	 */
-	readBacklogFolder(base: string, path: string): Promise<BacklogFolderRead>;
+	readBacklogFolder(
+		base: string,
+		path: string,
+		options?: { readonly within?: boolean },
+	): Promise<BacklogFolderRead>;
 }
 
 /**

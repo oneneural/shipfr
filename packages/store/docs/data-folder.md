@@ -178,6 +178,9 @@ Every read, listing, stat, watch and write in a project first asks `linkOut(root
   The reads are one synchronous run. The folder is judged again at its end, and a link put there meanwhile makes every read of the run `unreadable`. No answer is kept after the run, so the next read sees what a pull changed.
 - **What remains:** the same moment between a check and its call as [above](#writing-only-inside-the-project), for a record folder as long as one run of reads.
 
+Two readers of files that come with a repository, but aren't a project's records, ask it too: the Backlog.md import ([below](#reading-a-backlogmd-folder)), and `client-config.ts` for Claude Code's `.mcp.json`.
+That file is judged before it is read, right after, and before each call that writes it, against the checkout it is in (the project's folder or the bound one). Codex's own `config.toml` is the person's, and is followed wherever they link it.
+
 `test/linked-reads.test.ts` runs every method of the store that reads through such links, counts the calls that reach a target, and fails for a method it doesn't know. `test/folder-looks.test.ts` counts the looks at folders, which must not grow with the number of files.
 
 ## Project locks
@@ -946,13 +949,17 @@ It reads the zip subset the writer makes, and what `zip` and Python's `zipfile` 
 It never writes, creates, locks or changes a time in the source; the tests compare every path's bytes, mode and mtime before and after.
 
 - The folder is resolved to its real path; a missing one is `missing`.
+  With `within`, its path comes from a file in `base` (a root's `backlog_directory`), not from the person: a place outside `base` is `missing`, and a link that leads there is `unreadable`, naming it, without a look at the target.
+- **A folder of records that is a link** (`docs`, `tasks`, `archive`) is read only while it stays in the Backlog.md folder, judged by [`linkOut`](#links-out-of-the-project) with that folder as the root.
+  One that leads out is in `skipped`, once for each link, with where it leads and what to do, so core refuses the import. `docs` linked to `../docs` leads out too, whichever folder the person gives: the plan is the same from both.
+  It is judged before the folder is listed and again once its files are read, and a link found then gives nothing of them.
 - Its config, as Backlog.md finds it: `backlog.config.yml` in the folder's parent (Backlog.md 1.57), given in `files` as `../backlog.config.yml`, else `config.yml` inside; `config` names which.
   A folder with neither is `not_backlog`, unless it holds `backlog.config.yml` itself: then it is a project's root, `root` with that file, and core reads the backlog folder it names.
 - It reads the config and the `.md` files directly in `tasks/`, `completed/` (where Backlog.md moves a finished task), `archive/tasks/`, `drafts/`, `archive/drafts/`, `milestones/`, `archive/milestones/` and `decisions/`, and in `docs/` with its subfolders.
 - **Everything else is named, never dropped in silence:** `unread` lists each other file or folder with its `path` (a folder's ends in `/` and stands for all it holds), `reason`, `files` and `markdown`, how many files and Markdown files (`.md`, `.markdown`, any case) it holds.
   That is another folder (`archive/docs/`, `archive/decisions/`), a subfolder of a flat folder, a file that isn't `.md`, a name starting with `.`, a link outside the folders read, and a `config.yml` that `backlog.config.yml` overrides.
-  The counts are null where they can't be told: a link to a folder, or a folder that can't be read. An empty folder and an empty hidden file (`.gitkeep`) are left out, and `.git` is named without looking inside.
-- Each file is opened read-only with `O_NOFOLLOW`, at most `limits.document_bytes`. A symbolic link, a file too large or one that can't be read is listed in `skipped` with its reason, and core refuses its record.
+  The counts are null where they can't be told: a link to a folder, a link out of the Backlog.md folder without a Markdown name (nobody looks where it leads), or a folder that can't be read. An empty folder and an empty hidden file (`.gitkeep`) are left out, and `.git` is named without looking inside.
+- Each file is opened read-only with `O_NOFOLLOW`, at most `limits.document_bytes`. A symbolic link, a file too large, one that can't be read or one that can't be found by the name its folder lists (on Linux, a name that isn't UTF-8) is listed in `skipped` with its reason, and core refuses its record.
 - The revision is `sha256:` and the SHA-256 over, for each file read sorted by path, its path, a line feed, the hexadecimal SHA-256 of its bytes and a line feed. A byte changed anywhere in the files read changes it.
   `revisionWithoutCompleted` is the same over the files outside `completed/`, which an import recorded before `completed/` was read; null when `completed/` holds no `.md` file.
 

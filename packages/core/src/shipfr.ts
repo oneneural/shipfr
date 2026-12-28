@@ -97,6 +97,7 @@ import { verifyBacklogImport } from "./import-verify.ts";
 import { indexStatus, rebuildIndex } from "./index-admin.ts";
 import { listIssues, showIssue } from "./issues.ts";
 import { limitsOf, setSettings, showSettings } from "./limits.ts";
+import { saysLinkOut } from "./link-out.ts";
 import { listDocLinks } from "./link-problems.ts";
 import { listMilestones, showMilestone } from "./milestone-views.ts";
 import { createMilestone, editMilestone } from "./milestone-writes.ts";
@@ -1459,10 +1460,20 @@ function buildShipfr(ports: Ports): Shipfr {
 						kept ??= keptOutOf(reader.content, project);
 						return kept;
 					};
-					return exportSite(
+					/** What the issue list says of a link out of the project: a site then lacks an epic's title, say. */
+					const links = new Map<string, Diagnostic>();
+					const exported = await exportSite(
 						{
 							paths: pathsOf(reader.content),
-							listIssues: async (ask) => listIssues(reader.content, claims, project, ask),
+							listIssues: async (ask) => {
+								const listed = await listIssues(reader.content, claims, project, ask);
+								if (listed.ok) {
+									for (const warning of listed.warnings) {
+										if (saysLinkOut(warning.message)) links.set(warning.message, warning);
+									}
+								}
+								return listed;
+							},
 							showIssue: (ref) => showIssue(lookup, claims, project, ref),
 							listDocs: async (ask) => {
 								const listed = await listDocs(reader.content, project, { ...ask, archived: true });
@@ -1505,6 +1516,9 @@ function buildShipfr(ports: Ports): Shipfr {
 						project,
 						{ ...input, cwd: scope.cwd },
 					);
+					return exported.ok
+						? success(exported.value, [...links.values(), ...exported.warnings])
+						: exported;
 				}),
 			),
 		// `backup create` (ADR 0032): reads the project and its runtime rows, and writes only into `backups/`.

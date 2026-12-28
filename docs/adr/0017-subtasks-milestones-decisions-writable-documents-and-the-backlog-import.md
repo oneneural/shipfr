@@ -944,3 +944,14 @@ The "Set a section" row above no longer holds as written: a set replaced every l
 - **In a terminal a revision given for a request is checked against the one shown.** Another is refused as stale, and nothing is asked.
 - **Unchanged:** a change of keys alone, `doc archive`, `doc unarchive` and `doc append`, which splice and so lose no text, read the revision when none is given. The API, MCP, HTTP and the file format asked for the revision before and are as they were, so a session of an older release goes on as it did.
 - **A script that sent no revision** is refused with exit 2 and told what to add. Filling it in with a warning was the alternative: the text would be gone by the time anybody read the warning.
+
+## 2026-12-28: The Backlog.md import follows no link out of the folder (SHIP-511)
+
+The import never read a file through a symbolic link, but listed a folder of records that was one, wherever it led. Now:
+
+- **A folder of records that leads out of the Backlog.md folder** (`docs`, `tasks`, `archive`, or one a chain of links ends outside) stops the dry run and the import, as a linked file does. Both name the link, where it leads and what to do.
+- **`docs` linked to `../docs` leads out too,** also when the project's root is given: the plan is the same from either folder. The way on is to put the folder itself in the link's place.
+- **A link that stays inside the folder** is read, as before.
+- **Given the project's root,** the backlog folder must be inside it: a link out of it, or a `backlog_directory` such as `../other/backlog`, is refused (`import.source_invalid`).
+- **The folder the person names** may be reached through a link: that is their own word.
+- **A file that can't be found by the name its folder lists,** which on Linux is a name that isn't UTF-8, is a refused record. It was left out without a word.

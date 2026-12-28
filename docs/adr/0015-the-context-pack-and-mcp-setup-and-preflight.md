@@ -997,3 +997,18 @@ The doctors and `mcp setup` print commands that repair a client's entry. Whoever
 | One check with a list of entries inside | One line for each client, but the text and every script need to look inside | Rejected |
 | Ask Codex itself (`codex mcp list`) | Always as Codex reads them, but it runs a program and needs Codex on the `PATH` | Rejected |
 | Follow a link in the project | Reads what Codex reads, but can read any file of the person's | Rejected |
+
+## 2026-12-28: A project's `.mcp.json` is not followed out of its checkout (SHIP-682)
+
+"A symbolic link is followed, and its target is written" above holds for Codex's file, which is the person's own. `.mcp.json` comes with a repository, which can put a link in its place, so the repository would choose which file ShipFR writes.
+
+- **A link that leads out of the checkout** is neither read nor written, by `mcp setup` with or without `--write`. The answer is `io.failure`, and names the link and where it leads. A chain of links is judged at each link, by its own text, before anything looks at a target.
+- **The checkout** is the project's folder, or the bound checkout. Not Git's root: a home folder can be a repository too, and then `~/.claude.json` would be inside it.
+- **A link that stays inside** is written through, as before.
+- **The doctors** don't read through one that leads out. They warn that what Claude Code starts from it isn't known, as they do for a project's Codex file, and never say "Ready".
+
+| Option | Trade-off | Outcome |
+| --- | --- | --- |
+| **Refuse a link out of the checkout** | A person who keeps `.mcp.json` elsewhere and links it here puts the file itself in the project | **Chosen** |
+| Follow it, and name the target | The write has happened by the time anybody reads the name | Rejected |
+| Replace the link with a file | Changes what the repository holds without being asked | Rejected |

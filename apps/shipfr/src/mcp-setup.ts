@@ -15,6 +15,7 @@ import {
 	type ShipfrError,
 } from "@shipfr/contracts";
 import {
+	type ClientConfigCheckout,
 	type ClientConfigFormat,
 	entryOf,
 	entrySnippet,
@@ -54,6 +55,7 @@ import {
 	setupRepair,
 	takesNothing,
 } from "./mcp-entry-repair.ts";
+import { placesOf } from "./places.ts";
 
 export interface McpSetupDeps {
 	readonly api: ShipfrApi;
@@ -201,7 +203,10 @@ export async function mcpSetup(
 		}
 	}
 	const format = FORMAT[client];
-	const read = await readClientConfig(path, format);
+	// Claude Code's file comes with the repository, which can put a link in its place; Codex's is the person's own.
+	const checkout: { checkout?: ClientConfigCheckout } =
+		client === "claude-code" ? { checkout: { root: dirname(path), places: placesOf(deps) } } : {};
+	const read = await readClientConfig(path, format, checkout.checkout);
 	if (!read.ok) return read;
 	const { state, current } = entryState(read.value, name, entry, isOlder);
 	const servers = serversAt(read.value.value, [SERVERS[client]]) ?? {};
@@ -218,6 +223,7 @@ export async function mcpSetup(
 			entry,
 			replace: input.replace === true,
 			isOlder,
+			...checkout,
 		});
 		if (!written.ok) {
 			if (written.error.code !== "setup.entry_exists" || !isFields(held)) return written;

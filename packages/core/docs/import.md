@@ -27,7 +27,7 @@ It runs on [ADR 0019](../../../docs/adr/0019-importing-from-any-source.md)'s pip
 `name-uid.ts`: `nameUid(namespace, name)`, a UUIDv5 (RFC 9562) with SHA-1 written in TypeScript, since core imports no `node:*`.
 
 The store's `createBacklogReader` is the port's adapter:
-it reads the config and the folders' `.md` files read-only, never through a symbolic link (a link is reported as skipped and its record refused), names whatever else the folder holds, and gives the source's revision ([data folder](../../store/docs/data-folder.md#reading-a-backlogmd-folder)).
+it reads the config and the folders' `.md` files read-only, never through a symbolic link to a file (it is reported as skipped and its record refused), follows a folder of records that is a link only inside the Backlog.md folder, names whatever else the folder holds, and gives the source's revision ([data folder](../../store/docs/data-folder.md#reading-a-backlogmd-folder)).
 
 ## Where the config is
 
@@ -38,7 +38,7 @@ Backlog.md reads `backlog.config.yml` at the project's root when there is one, a
   The file is part of the source's files and its revision as `../backlog.config.yml` or `config.yml`, so a folder with `config.yml` keeps the revision it had.
   A `backlog.config.yml` whose `backlog_directory` names another folder refuses the run (`import.source_invalid`, `details.reason` `other_backlog_directory`).
 - **The folder given is the project's root,** holding `backlog.config.yml` and no `config.yml`: the import reads the folder `backlog_directory` names (`backlog/` or `.backlog/` when it names none), so the plan, the import and the check are the same from either folder.
-  A root whose backlog folder isn't there is `import.source_invalid` (`no_backlog_directory`).
+  A root whose backlog folder isn't there, or isn't inside it, is `import.source_invalid` (`no_backlog_directory`). One that is a link out of the root is too, naming the link (`unreadable`).
 
 The report's `source.config` says which file the settings came from.
 

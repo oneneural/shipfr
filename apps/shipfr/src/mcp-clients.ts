@@ -1,5 +1,5 @@
 import { dirname, join, resolve } from "node:path";
-import type { McpClientName, McpEntry } from "@shipfr/contracts";
+import type { McpClientName, McpEntry, ShipfrError } from "@shipfr/contracts";
 import { MCP_ENTRY_NAME } from "@shipfr/contracts";
 import type { McpClientRead, McpClientsAsk } from "@shipfr/core";
 import { entryOf, missingEnv, readClientConfig, serversAt, shownEntry } from "@shipfr/store";
@@ -35,6 +35,7 @@ import {
 	setupRepair,
 	takesNothing,
 } from "./mcp-entry-repair.ts";
+import { placesOf } from "./places.ts";
 
 // The one reader of the MCP clients' entries for ShipFR (ADR 0034): `shipfr doctor`'s `install/mcp` and `shipfr mcp
 // doctor`'s `client` check both call it. It reads the clients' files and never writes them.
@@ -117,6 +118,8 @@ function foldersUp(from: string, root: string): string[] {
 interface Place {
 	readonly path: string;
 	readonly at: string[];
+	/** For a project's file: the checkout it came with, which a link in its place may not lead out of. */
+	readonly checkout?: string;
 	/** Claude Code's scope this place is, for the command that changes an entry there. */
 	readonly scope: "project" | "local" | "user";
 	/** For its local scope: the folder its `projects` key names, matched as Windows matches folders there. */
@@ -156,21 +159,45 @@ type Fields = Readonly<Record<string, unknown>>;
  * one of that name is never started, so it says nothing, even where the first can't start.
  */
 async function claudeCandidates(
+	deps: McpClientsDeps,
 	places: readonly Place[],
-	platform: NodeJS.Platform,
-): Promise<Candidate[]> {
+): Promise<{ readonly candidates: Candidate[]; readonly linkedOut: McpEntryRead[] }> {
+	const { platform } = deps;
 	const found = new Map<string, Candidate>();
+	const linkedOut: McpEntryRead[] = [];
 	for (const place of places) {
-		const read = await readClientConfig(place.path, "json");
-		// A missing or broken file holds no entry; it is the client's, and the doctor only reads it.
-		if (!read.ok) continue;
+		const read = await readClientConfig(
+			place.path,
+			"json",
+			place.checkout === undefined ? undefined : { root: place.checkout, places: placesOf(deps) },
+		);
+		if (!read.ok) {
+			// A missing or broken file holds no entry; it is the client's, and the doctor only reads it. One that is a link
+			// out of the checkout may hold any, so nothing is called ready (SHIP-682).
+			if (read.error.details?.link !== undefined)
+				linkedOut.push(notFollowed(place.path, read.error));
+			continue;
+		}
 		for (const [name, value] of Object.entries(
 			serversIn(read.value.value, place, platform) ?? {},
 		)) {
 			if (!found.has(name)) found.set(name, { name, value, path: place.path, scope: place.scope });
 		}
 	}
-	return [...found.values()];
+	return { candidates: [...found.values()], linkedOut };
+}
+
+/** A project's file that is a link out of its checkout: ShipFR doesn't read it, so what the client starts isn't known. */
+function notFollowed(path: string, { message, details }: ShipfrError): McpEntryRead {
+	const client = "claude-code";
+	return {
+		client,
+		status: "warn",
+		code: "mcp.client_entry_differs",
+		message: `${message} What ${client} starts from it isn't known.`,
+		hint: `Put a file of its own in the link's place, or look at the file yourself before you start ${client} here.`,
+		details: { client, path, link: details?.link, unread: true, starts: false },
+	};
 }
 
 /**
@@ -263,19 +290,28 @@ async function claudeReads(
 			path: join(folder, ".mcp.json"),
 			at: ["mcpServers"],
 			scope: "project" as const,
+			checkout: folders.reads.at(-1) ?? folder,
 		})),
 		{ path: claude, at: ["mcpServers"], scope: "user" },
 	];
 	const project = folders.reads.at(-1);
 	const at = project === undefined ? deps : { ...deps, project };
-	const found = await allFound(at, client, await claudeCandidates(places, deps.platform));
-	if (found.length > 0) return found.map((one) => answered(deps, client, one));
+	const { candidates, linkedOut } = await claudeCandidates(deps, places);
+	const found = await allFound(at, client, candidates);
+	if (found.length + linkedOut.length > 0) {
+		return [...found.map((one) => answered(deps, client, one)), ...linkedOut];
+	}
 	const paths = places.map((p) => p.path).filter((p, i, all) => all.indexOf(p) === i);
 	// The file setup wrote, in a checkout this worktree gets it from only through Git.
 	if (!folders.reads.includes(resolve(folders.written))) {
 		const written = join(folders.written, ".mcp.json");
-		const place: Place = { path: written, at: ["mcpServers"], scope: "project" };
-		const there = await allFound(at, client, await claudeCandidates([place], deps.platform));
+		const place: Place = {
+			path: written,
+			at: ["mcpServers"],
+			scope: "project",
+			checkout: folders.written,
+		};
+		const there = await allFound(at, client, (await claudeCandidates(deps, [place])).candidates);
 		const server = there.find(({ runs }) => runs === "server");
 		if (server !== undefined) {
 			const here = join(folders.reads.at(-1) ?? ".", ".mcp.json");

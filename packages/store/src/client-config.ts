@@ -1,6 +1,6 @@
-import { type BigIntStats, constants } from "node:fs";
+import { type BigIntStats, constants, readFileSync } from "node:fs";
 import { lstat, mkdir, open, readFile, realpath, stat } from "node:fs/promises";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import type {
 	McpConfigState,
 	McpEntry,
@@ -8,10 +8,14 @@ import type {
 	Outcome,
 	ShipfrError,
 } from "@shipfr/contracts";
+import { type LinkOut, linkOutReason } from "@shipfr/core";
 import { revisionOf } from "@shipfr/markdown";
 import { parse as parseToml, TomlError } from "smol-toml";
 import { replaceFile } from "./atomic.ts";
+import { nodeFileOps } from "./file-ops.ts";
 import { errorCode } from "./io-failure.ts";
+import { createProjectFiles } from "./project-files.ts";
+import { linkOut } from "./project-links.ts";
 
 // An MCP client's own configuration file (ADR 0015): Claude Code's `.mcp.json` (JSON) and Codex's `config.toml`
 // (TOML 1.0). ShipFR reads it, and on `mcp setup --write` adds its one entry and keeps every other byte. The file holds
@@ -45,16 +49,50 @@ export interface ClientEntryState {
 }
 
 /**
+ * The checkout a client's file comes with, when it is a project's: its repository can put a link in the file's place,
+ * so the file is neither read nor written through one that leads out of the checkout (SHIP-682). A file of the
+ * person's own, such as Codex's, has none, and is followed wherever they link it.
+ */
+export interface ClientConfigCheckout {
+	/** Its root, which holds the file. */
+	readonly root: string;
+	/** The person's own folders an absolute link may be spelled through (`LinkRules.places`). */
+	readonly places?: readonly string[];
+}
+
+/** The first link on the way to a project's file that leads out of its checkout, by the links' own text; or null. */
+function linkOutOf(path: string, checkout: ClientConfigCheckout | undefined): LinkOut | null {
+	if (checkout === undefined) return null;
+	return linkOut(checkout.root, path, { places: checkout.places ?? [] });
+}
+
+function linkedOut<T>(path: string, link: LinkOut): Outcome<T> {
+	return fail({
+		code: "io.failure",
+		message: `${path} is neither read nor changed: ${linkOutReason(link)}.`,
+		hint: `Put a file of its own in the link's place, or remove the link, then run the command again.`,
+		details: { path, link: link.path },
+	});
+}
+
+/**
  * Reads and parses a client's file. A missing file is no file; one that doesn't parse (JSON with a duplicate key,
- * TOML that isn't 1.0) is `setup.config_invalid` with the parser's line.
+ * TOML that isn't 1.0) is `setup.config_invalid` with the parser's line. A project's file that is a link out of its
+ * `checkout` is `io.failure` with `details.link`: judged before the read, and again right after it.
  */
 export async function readClientConfig(
 	path: string,
 	format: ClientConfigFormat,
+	checkout?: ClientConfigCheckout,
 ): Promise<Outcome<ClientConfigFile>> {
+	const before = linkOutOf(path, checkout);
+	if (before !== null) return linkedOut(path, before);
 	let bytes: Uint8Array;
 	try {
-		bytes = new Uint8Array(await readFile(path));
+		// A project's file in one go with the look at its link.
+		bytes = new Uint8Array(checkout === undefined ? await readFile(path) : readFileSync(path));
+		const after = linkOutOf(path, checkout);
+		if (after !== null) return linkedOut(path, after);
 	} catch (error) {
 		if (errorCode(error) === "ENOENT") {
 			return ok({ path, format, bytes: null, revision: null, value: null });
@@ -335,8 +373,9 @@ export function planEntry(
 
 /**
  * Adds ShipFR's entry to a client's file (`mcp setup --write`). A missing file is created (its folder with mode
- * 0700, the file 0600); a symbolic link's target is written; the file is re-read just before the rename, and if
- * another program changed it meanwhile nothing is written (`conflict.stale_revision`).
+ * 0700, the file 0600); a symbolic link's target is written, for a project's file only inside its `checkout`; the file
+ * is re-read just before the rename, and if another program changed it meanwhile nothing is written
+ * (`conflict.stale_revision`).
  */
 export async function writeClientEntry(input: {
 	readonly path: string;
@@ -345,10 +384,13 @@ export async function writeClientEntry(input: {
 	readonly entry: McpEntry;
 	readonly replace: boolean;
 	readonly isOlder?: IsOlder;
+	/** For a project's file: the checkout it may not lead out of. */
+	readonly checkout?: ClientConfigCheckout;
 	/** Tests only: runs between reading the file and writing it, to change it meanwhile. */
 	readonly beforeWrite?: () => Promise<void>;
 }): Promise<Outcome<McpSetupWrite>> {
-	const read = await readClientConfig(input.path, input.format);
+	const { checkout } = input;
+	const read = await readClientConfig(input.path, input.format, checkout);
 	if (!read.ok) return read;
 	const file = read.value;
 	const plan = planEntry(file, input.name, input.entry, input.replace, input.isOlder);
@@ -365,7 +407,16 @@ export async function writeClientEntry(input: {
 	const bytes = new TextEncoder().encode(plan.value.text);
 	await input.beforeWrite?.();
 	try {
-		const target = file.bytes === null ? input.path : await linkTarget(input.path);
+		const link = linkOutOf(input.path, checkout);
+		if (link !== null) return linkedOut(input.path, link);
+		// In a checkout every call that changes a file looks at its folder's real path right before (SHIP-490).
+		const root = checkout === undefined ? null : await realpath(checkout.root);
+		const ops =
+			root === null
+				? nodeFileOps
+				: createProjectFiles(root, nodeFileOps, { places: checkout?.places ?? [] });
+		const given = root === null ? input.path : join(root, basename(input.path));
+		const target = file.bytes === null ? given : await linkTarget(given);
 		let mode = 0o600;
 		if (file.bytes === null) {
 			await mkdir(dirname(target), { recursive: true, mode: 0o700 });
@@ -374,6 +425,7 @@ export async function writeClientEntry(input: {
 		}
 		const written = await replaceFile(target, bytes, {
 			mode,
+			ops,
 			beforeRename: async () => sameBytes(await readOrNull(target), file.bytes),
 		});
 		if (!written) {
