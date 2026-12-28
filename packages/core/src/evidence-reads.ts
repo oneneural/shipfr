@@ -2,7 +2,7 @@ import type { EvidenceList, ListEvidenceInput, Outcome, ProjectDetail } from "@s
 import { loadEvidenceOf } from "./evidence.ts";
 import { findIssue, loadIssues, parseIssueRef, refOf } from "./issues.ts";
 import { success } from "./outcome.ts";
-import type { ContentReader, ReviewSeals } from "./ports.ts";
+import type { ReviewReads } from "./reviews.ts";
 
 /**
  * An issue's evidence (ADR 0026): each acceptance criterion's current record, the stale ones with why and the older
@@ -10,7 +10,7 @@ import type { ContentReader, ReviewSeals } from "./ports.ts";
  * the issue, then only the evidence and review files whose names say they are its; writes nothing.
  */
 export async function listEvidence(
-	ports: { readonly content: ContentReader; readonly seals: ReviewSeals },
+	ports: ReviewReads,
 	project: ProjectDetail,
 	input: Omit<ListEvidenceInput, "scope">,
 ): Promise<Outcome<EvidenceList>> {

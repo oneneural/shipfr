@@ -23,6 +23,7 @@ import type {
 	McpClientName,
 	Outcome,
 	ParsedSource,
+	RecordedDecision,
 	Retention,
 	RetentionName,
 	RetentionSet,
@@ -1737,6 +1738,36 @@ export interface InterruptedWrite extends WriteEntry {
 export interface WriteEnd {
 	readonly key: string | null;
 	readonly receipt: Outcome<unknown> | null;
+	/** The decisions whose review files the write put in place (ADR 0026); none when left out. */
+	readonly decided?: readonly DecisionRecord[];
+}
+
+/**
+ * A person's decision given on this machine, as the runtime store keeps it (ADR 0026): one row per review ShipFR sealed
+ * here that a gate reads, so a review file that is gone or altered is still known. Never its reason or the plan's text.
+ */
+export interface DecisionRecord {
+	readonly projectUid: string;
+	/** The review's UID. */
+	readonly uid: string;
+	readonly issueUid: string;
+	/** `<issue ID>-r<n>`, as the review was named. */
+	readonly id: string;
+	readonly decision: RecordedDecision;
+	/** The plan revision it was given on; null only for a reopen of an issue without a plan. */
+	readonly planRevision: string | null;
+	readonly actor: string;
+	readonly createdAt: string;
+}
+
+/** What reading an issue's recorded decisions found, oldest first; or why the store can't say. */
+export type DecisionsRead =
+	| { readonly kind: "read"; readonly decisions: readonly DecisionRecord[] }
+	| { readonly kind: "unavailable"; readonly message: string };
+
+/** Reading the decisions given on this machine, read-only: a store from before them has none. */
+export interface DecisionReader {
+	readDecisions(key: ClaimKey): Promise<DecisionsRead>;
 }
 
 /** Which issue a claim is on: claims key on UIDs, so moving or renaming the file keeps them. */
@@ -1932,7 +1963,7 @@ export type ExecutionsRead =
 	| { readonly kind: "unavailable"; readonly message: string };
 
 /** Reading claims. Reads get only this: it never creates, migrates or writes the runtime store (SHIP-45). */
-export interface ClaimReader {
+export interface ClaimReader extends DecisionReader {
 	/**
 	 * One issue's claim, read-only. With `token`, also whether it is the token the claim was granted to (`holds`), so a
 	 * read can tell its caller the claim is theirs (ADR 0015); only a digest is compared.
@@ -1982,8 +2013,8 @@ export interface RuntimeStore extends ClaimReader {
 	/** Records a write before it touches the file; returns the entry's id. */
 	beginWrite(entry: WriteEntry): Promise<string>;
 	/**
-	 * Removes a write's entry and, in the same transaction, completes its key with the receipt (or frees the key when
-	 * the receipt is null). A key that is no longer pending is left as it is.
+	 * Removes a write's entry and, in the same transaction, records the decisions it put in place and completes its key
+	 * with the receipt (or frees the key when the receipt is null). A key that is no longer pending is left as it is.
 	 */
 	endWrite(id: string, end: WriteEnd, now: Date): Promise<void>;
 	/** The entries of a project's writes that never finished, oldest first. */

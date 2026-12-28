@@ -19,33 +19,47 @@ import {
 	loadIssueEvidence,
 } from "./evidence.ts";
 import type { ProjectOwner } from "./forks.ts";
-import { success } from "./outcome.ts";
-import type { ContentReader, ReviewSeals } from "./ports.ts";
-import { issueReviewsOf, loadIssueReviews, type ReviewFile } from "./reviews.ts";
+import { lostText } from "./missing-reviews.ts";
+import { failure, success } from "./outcome.ts";
+import {
+	issueReviewsOf,
+	type LoadedReviews,
+	loadIssueReviews,
+	NO_REVIEWS,
+	newestLost,
+	type ReviewReads,
+} from "./reviews.ts";
 
 // ADR 0026, Gates: `plan_approval`, `evidence` and `observed_evidence`, judged on the issue as a move would leave it.
 
 /** What the completion gates read besides the body: the issue's review and evidence files, read and checked. */
 export interface CompletionFiles {
-	readonly reviews: readonly ReviewFile[];
+	readonly reviews: LoadedReviews;
 	readonly evidence: readonly EvidenceFile[];
 }
 
 /** No reviews and no evidence: a new issue's, or an issue's whose files the move doesn't need. */
-export const NO_COMPLETION_FILES: CompletionFiles = { reviews: [], evidence: [] };
+export const NO_COMPLETION_FILES: CompletionFiles = { reviews: NO_REVIEWS, evidence: [] };
 
 /**
  * The issue's review and evidence files, each seal checked, for a move into a state that requires one of ADR 0026's
- * gates. A folder that can't be read is `io.failure` (`details.folder` names it): the gates can't be judged, so nothing
- * is written.
+ * gates. A folder that can't be read is `io.failure` (`details.folder` names it), and decisions given here that can't be
+ * read are `store.runtime_invalid`: the gates can't be judged, so nothing is written.
  */
 export async function loadCompletionFiles(
-	ports: { readonly content: ContentReader; readonly seals: ReviewSeals },
-	project: { readonly path: string } & ProjectOwner,
+	ports: ReviewReads,
+	project: { readonly path: string; readonly uid: string } & ProjectOwner,
 	issue: { readonly id: string | null; readonly uid: string | null },
 ): Promise<Outcome<CompletionFiles>> {
 	const reviews = await loadIssueReviews(ports, project.path, project, issue);
 	if (!reviews.ok) return inFolder(reviews.error, REVIEWS_FOLDER);
+	if (reviews.value.unread !== null) {
+		return failure(
+			"store.runtime_invalid",
+			`The decisions given on this machine can't be read, so whether one is missing can't be told: ${reviews.value.unread}`,
+			{ hint: "Run shipfr doctor, then try again." },
+		);
+	}
 	const evidence = await loadIssueEvidence(ports.content, project.path, project, issue);
 	if (!evidence.ok) return inFolder(evidence.error, EVIDENCE_FOLDER);
 	return success({ reviews: reviews.value, evidence: evidence.value });
@@ -61,7 +75,8 @@ type EvidenceReason = Extract<MoveReason, { code: "evidence" | "observed_evidenc
 
 /**
  * Why `plan_approval` doesn't hold: none when the plan's state, read from the verified reviews only, is Approved.
- * Otherwise the state's reason, then each review of the plan's current revision that doesn't count, oldest first.
+ * Otherwise the state's reason, then the newest decision on the plan when it was given here and its file is missing or
+ * altered, then each review of the plan's current revision that doesn't count, oldest first.
  * `shown` names the issue (its ID), null for a new one.
  */
 export function planApprovalReasons(
@@ -75,7 +90,7 @@ export function planApprovalReasons(
 	const reason = (
 		problem: PlanReason["problem"],
 		message: string,
-		review: ReviewView | null = null,
+		review: Pick<ReviewView, "id" | "unverified"> | null = null,
 	): PlanReason => ({
 		code: "plan_approval",
 		message,
@@ -93,7 +108,10 @@ export function planApprovalReasons(
 	const newest = (keep: (view: ReviewView) => boolean): ReviewView | null =>
 		[...counted].reverse().find(keep) ?? null;
 	const reasons: PlanReason[] = [];
-	if (state === "changes_requested") {
+	const lost = newestLost(files.reviews, current);
+	// Changes requested here decide the state by themselves; a lost approval is named beside the state's own reason.
+	const lostRequest = lost?.decision === "changes_requested";
+	if (state === "changes_requested" && !lostRequest) {
 		const asked = newest(
 			(view) =>
 				view.standing === "verified" &&
@@ -107,7 +125,7 @@ export function planApprovalReasons(
 				asked,
 			),
 		);
-	} else {
+	} else if (!lostRequest) {
 		// Unreviewed or stale: the newest verified approval of an earlier revision says what changed since.
 		const approval =
 			state === "stale"
@@ -123,9 +141,14 @@ export function planApprovalReasons(
 					),
 		);
 	}
+	if (lost !== null) {
+		reasons.push(
+			reason("decision_missing", lostText(shown, lost), { id: lost.id, unverified: null }),
+		);
+	}
 	// A review of this revision that doesn't count is named, so nobody wonders why their approval is ignored.
 	for (const view of reviews) {
-		if (!onPlan(view) || view.plan_revision !== current) continue;
+		if (!onPlan(view) || view.plan_revision !== current || view.id === lost?.id) continue;
 		if (view.standing === "unverified") {
 			reasons.push(reason("unverified", `${view.id} is unverified, so it doesn't count`, view));
 		} else if (view.standing === "invalid") {

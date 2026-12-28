@@ -955,11 +955,18 @@ async function editOne(
 						revision: now,
 					};
 				};
+				const given =
+					plans.length === 0 || detail.uid === null
+						? null
+						: await ports.runtime.readDecisions({ projectUid: current.uid, issueUid: detail.uid });
+				const recorded = given?.kind === "read" ? given.decisions.map((one) => one.id) : [];
+				const nextReview = (): Promise<Outcome<string>> =>
+					nextReviewIdNow(ports.content, current, plans[0]?.issueId ?? "", recorded);
 				// A dry run answers what the write would: every check passed, and nothing is written. The move's reviews are
 				// named as the write would number them now.
 				if (dryRun) {
 					if (plans.length > 0) {
-						const next = await nextReviewIdNow(ports.content, current, plans[0]?.issueId ?? "");
+						const next = await nextReview();
 						if (!next.ok) return next;
 						named(numbered(next.value, plans.length));
 					}
@@ -974,8 +981,26 @@ async function editOne(
 					...(lines !== undefined ? { lines } : body === undefined ? {} : { body: body.value }),
 					expectedRevision: revision,
 				};
-				const attempt = (): WriteJournal =>
+				const attempt = (ids: readonly string[] = []): WriteJournal =>
 					session.attempt({
+						// A reopen given here is recorded with the write (ADR 0026); an override decides nothing later.
+						decided: plans.flatMap(
+							({ decision, uid, issueUid, planRevision, actor: who, createdAt }, i) =>
+								decision === "reopened"
+									? [
+											{
+												projectUid: current.uid,
+												uid,
+												issueUid,
+												id: ids[i] ?? "",
+												decision,
+												planRevision,
+												actor: who,
+												createdAt,
+											},
+										]
+									: [],
+						),
 						issueUid: detail.uid,
 						issueId: detail.id,
 						expectedRevision: revision,
@@ -990,7 +1015,7 @@ async function editOne(
 				} else {
 					// The move's reviews go with it, in the same journaled write: all land or none does.
 					for (let tried = 0; tried < REVIEW_ATTEMPTS; tried += 1) {
-						const next = await nextReviewIdNow(ports.content, current, plans[0]?.issueId ?? "");
+						const next = await nextReview();
 						if (!next.ok) return next;
 						const ids = numbered(next.value, plans.length);
 						const reviews: { name: string; file: { fields: NewIssueField[]; body: string } }[] = [];
@@ -1011,7 +1036,7 @@ async function editOne(
 							current.path,
 							name,
 							{ ...edit, reviews },
-							attempt(),
+							attempt(ids),
 						);
 						if (write.kind !== "review_exists") break;
 						await session.discard();

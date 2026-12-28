@@ -521,6 +521,10 @@ A review is its own file, `.shipfr/reviews/<issue ID>-r<n>.md`, sealed with the 
   A review that doesn't count says why: `unverified (no seal: not written by ShipFR)`, `unverified (the seal doesn't match: edited or forged)`, `unverified (no key here to check it)`, `stale` or `invalid`.
 - **`issue show`** carries `reviews` (`state` and `reviews`): the text adds `Review  Approved` (or the state) after `Plan`, and a `Reviews  <n>` part with one line per review.
   A reviews folder that can't be listed gives none and the warning `reviews.unreadable`.
+- **A decision given on this computer whose file is gone** ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-28-a-decision-given-here-outlives-its-file-ship-710)), as after a `git pull`: `issue show`, `issue plan` and `issue reviews` carry `missing` beside `state`, only when there is one, and the warning `review.missing` for each.
+  Each has `id`, `uid`, `file`, `decision` (`approved`, `changes_requested` or `reopened`), `plan_revision`, `actor`, `created_at`, `problem` (`missing`, `altered` or `no_key`), `message` and `next`, what a person does now.
+  The state holds to a lost change request: text `State  Changes requested (ATL-42-r2: its file is missing here)`. A move that needs `plan_approval` gives the reason `decision_missing`, naming the review.
+  `issue approve` and `issue request-changes` say it before they ask, and the new review decides. Off the home branch nothing is named missing.
 
 ### Evidence
 
@@ -2113,6 +2117,8 @@ Not an error: `issue ask --wait` or `request show --wait` ran out of time with t
 **Unreleased, a repair keeps an entry's settings** ([ADR 0015](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#2026-12-28-a-repair-keeps-what-the-person-set-ship-679-ship-672), [above](#setting-up-an-mcp-client)): `--actor` on `mcp setup`, `keep` and `local_leaves_out` on `McpSetup`, `keep` in the details of `setup.entry_exists`, `leaves_out` in those of the doctors' `mcp.client_entry_differs`, and the warning `setup.write_access`.
 
 **Unreleased, who runs a live attempt** ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#2026-12-28-this-computers-record-says-who-runs-a-live-attempt-ship-713), [above](#executions)): the warning `execution.holder_mismatch`. `API_VERSION` stays `1.6`.
+
+**Unreleased, a decision given here outlives its file** ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-28-a-decision-given-here-outlives-its-file-ship-710), [above](#plan-reviews)): `missing` beside a plan's `state`, the warning `review.missing`, the `plan_approval` problem `decision_missing`, and `decisions` in a backup's `left_out`. `API_VERSION` stays `1.6`.
 
 **New in v0.13.0-beta.11, a create takes every field** ([ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-28-a-new-issue-takes-every-field-in-one-create-ship-4302)): `issue create --input` takes `milestone`, `blocked` with its four parts, `blocked_by`, `related` and `duplicate_of`. HTTP API 1.6, whose `createIssue` also takes `description`.
 

@@ -1,6 +1,6 @@
 import type { ClaimView, IssueReopen, WorkflowDefinition } from "@shipfr/contracts";
 import { type EvidenceFile, staleByReopen } from "./evidence.ts";
-import { issueReviewsOf, type ReviewFile } from "./reviews.ts";
+import { issueReviewsOf, type LoadedReviews } from "./reviews.ts";
 
 // ADR 0026, Reopening (call D): a move out of Done writes a `reopened` review, and its answer states what that does.
 
@@ -25,7 +25,7 @@ export function isReopen(workflow: WorkflowDefinition, from: string | null, to: 
  * which keeps it; `would` words them for a check or a dry run, which write nothing.
  */
 export function reopenConsequences(input: {
-	readonly reviews: readonly ReviewFile[];
+	readonly reviews: LoadedReviews;
 	readonly evidence: readonly EvidenceFile[];
 	readonly plan: string | null;
 	readonly claim: ClaimView | null;

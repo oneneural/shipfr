@@ -267,7 +267,13 @@ async function evidenceCandidates(
 		if (issue.id === null || issue.uid === null) continue;
 		const lower = `${issue.id.toLowerCase()}-ev`;
 		if (!folder.names.some((name) => name.toLowerCase().startsWith(lower))) continue;
-		const loaded = await loadEvidenceOf(ports, project, issue, issue.plan?.revision ?? null);
+		// By the files alone: what was given here and lost never makes a record prunable.
+		const loaded = await loadEvidenceOf(
+			{ content: ports.content, seals: ports.seals, runtime: null },
+			project,
+			issue,
+			issue.plan?.revision ?? null,
+		);
 		if (!loaded.ok) return loaded;
 		const finished = finishedAs(issue.status, states);
 		for (const record of loaded.value.records) {

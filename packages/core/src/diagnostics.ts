@@ -200,6 +200,7 @@ const NO_CLAIMS: ClaimReader = {
 	readAllClaims: async () => UNREAD,
 	readExecutions: async () => UNREAD,
 	readRunnerCheckins: async () => UNREAD,
+	readDecisions: async () => UNREAD,
 };
 const UNREAD = { kind: "unavailable", message: "diagnostics reads no claim" } as const;
 

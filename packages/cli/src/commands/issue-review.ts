@@ -149,6 +149,8 @@ async function review(
 	if (list.diff?.lines.some((line) => line.op !== " ")) {
 		io.stdout.write(`\n${human.planDiffText(human.readable(list.diff), cli.ctx)}`);
 	}
+	const missing = human.missingText(human.readable(list));
+	if (missing !== "") io.stdout.write(`\n${missing}`);
 	const verb = decision === "approved" ? "Approve" : "Request changes to";
 	io.stdout.write(
 		`\n${verb} ${name}'s plan, revision ${list.plan.revision}, as shown above? Type yes to confirm: `,

@@ -1,6 +1,6 @@
 # ADR 0026: Completion contracts: plan revisions, reviews and evidence
 
-- **Status:** Accepted, 2026-12-06, with the coordinator's go on SHIP-329's plan (calls A, B, C, E and G as proposed; D as recommended; F with SHIP's own workflow left as it is). Reviews built 2026-12-06 by SHIP-329.2 ([reviews as built](#2026-12-06-reviews-as-built-ship-3292)); evidence built 2026-12-06 by SHIP-329.3 ([evidence as built](#2026-12-06-evidence-as-built-ship-3293)); overrides recorded 2026-12-06 by SHIP-329.5 ([overrides as built](#2026-12-06-overrides-as-built-ship-3295)); gates built 2026-12-06 by SHIP-329.4 ([gates as built](#2026-12-06-gates-as-built-ship-3294)); reopening built 2026-12-07 by SHIP-329.6 ([reopening as built](#2026-12-07-reopening-as-built-ship-3296))
+- **Status:** Accepted, 2026-12-06, with the coordinator's go on SHIP-329's plan (calls A, B, C, E and G as proposed; D as recommended; F with SHIP's own workflow left as it is). Reviews built 2026-12-06 by SHIP-329.2 ([reviews as built](#2026-12-06-reviews-as-built-ship-3292)); evidence built 2026-12-06 by SHIP-329.3 ([evidence as built](#2026-12-06-evidence-as-built-ship-3293)); overrides recorded 2026-12-06 by SHIP-329.5 ([overrides as built](#2026-12-06-overrides-as-built-ship-3295)); gates built 2026-12-06 by SHIP-329.4 ([gates as built](#2026-12-06-gates-as-built-ship-3294)); reopening built 2026-12-07 by SHIP-329.6 ([reopening as built](#2026-12-07-reopening-as-built-ship-3296)); amended 2026-12-28 ([a decision given here outlives its file](#2026-12-28-a-decision-given-here-outlives-its-file-ship-710))
 - **Date:** 2026-12-06
 - **Task:** SHIP-329.1, the first subtask of M4 slice 1, completion contracts (SHIP-329); the format for SHIP-181, SHIP-182, SHIP-153, SHIP-154, SHIP-155, SHIP-168 and SHIP-169
 - **Deciders:** the maintainers
@@ -645,3 +645,44 @@ SHIP-329.6 builds [Reopening](#reopening) and call D, as decided above, on the o
 ## 2026-12-08: Trusted review keys (ADR 0032)
 
 [ADR 0032](0032-backup-restore-and-format-upgrades.md#amendment-to-adr-0026-trusted-review-keys) carries `review.key` in a backup (unless `--no-review-key`), so approvals restored on another machine can stay verified. Only a person trusts it: the CLI's `backup restore` or `backup trust` with standard input and standard output terminals and no `--json`, after the person confirms, as for `issue approve`. It is then kept read-only as `review-keys/<key_id>.key` (`key_id`: the first 16 hexadecimal digits of the key's SHA-256), with a trust record, `review-keys/<key_id>.json`, listing for each project it is trusted in (the registered project's UID) the reviews it may verify there, by path and SHA-256: the ones the backup carried as verified, with the same bytes. A seal is checked with `review.key`, then with each trusted key whose record lists the project the file is read in (never the file's own `project_uid`: a review whose `project_uid` differs is never verified by a trusted key) and that review with its current bytes. The answer is `verified` if a key verifies it, `bad_seal` if a key could check it and none does, and `no_key` if none could. Only `review.key` seals, so a new or changed review never verifies with a trusted key. A limit beside this record's own: a process of the same user that writes `review-keys/` itself gets a key trusted, the same power as reading `review.key`. MCP, HTTP and every non-terminal restore trust no key and report the restored approvals unverified, so an agent can't make its own sealed reviews verify by restoring a key it knows. Older builds read only `review.key` and show such reviews unverified, as measured in ADR 0032.
+
+## 2026-12-28: A decision given here outlives its file (SHIP-710)
+
+A review is a file in Git, so a pull can take it away or alter it. A seal shows that a file was altered; nothing in the project shows that one is gone. Before this, losing the newest `changes_requested` let the approval before it stand again, and losing a reopen let the evidence from before it count.
+
+**The record.** `runtime.sqlite` keeps one row for each `approved`, `changes_requested` and `reopened` review ShipFR seals on this machine ([data folder](../../packages/store/docs/data-folder.md#decisions-given-here)): its UID, the project and the issue, its ID, the decision, the plan revision, who gave it and when. Not its reason, and not the plan's text. The row is written in the transaction that ends the review's journal entry, so it is there exactly when the file was put in place, a killed write included.
+
+**The record can only hold a gate or take evidence away. It never approves.** A decision is lost when no verified file has its UID, under the name it was given or any name the issue's reviews can have.
+
+| Lost | What follows |
+| --- | --- |
+| The newest decision on the plan's current revision, `changes_requested` | The plan's state stays Changes requested, and `plan_approval` refuses, naming the review |
+| The same, `approved` | The state comes from the files that are left. If that isn't Approved, the refusal names the lost approval too |
+| A reopen | The evidence from before it stays stale (`reopened`) |
+| Anything older, or on another revision | Nothing: it decides nothing now |
+
+- **The refusal's reason** is `plan_approval` with `problem: "decision_missing"`: "dana requested changes to the plan (ATL-44-r2), and the file of that review is missing here", or "has been altered". Without a key to check it: "this machine has no key to check the file of that review".
+- **Every read says so,** while it still matters: the warning `review.missing` on `issue show`, `issue plan`, `issue reviews`, the context pack and their MCP tools, and `reviews.missing`, there only when there is one, with `message` and `next`.
+- **What a person does next** is to decide again, in one step: the same `issue approve`, `issue request-changes` or buttons as before, and still nobody else can. A lost reopen has another way out, since an approval says nothing about evidence: new evidence for the criteria it names, or bringing the file back. A file that comes back as it was counts again by itself.
+- **An `override` review has no row.** It records what a move skipped, and nothing decides by it afterwards: the plan's state reads `approved` and `changes_requested`, staleness reads `reopened`, and the gates and a submit read those two.
+- **A new review never takes a lost one's number.**
+
+**No false alarm:**
+
+- **Off the home branch** ([ADR 0008](0008-worktrees-share-the-registered-checkout.md)) no review is named as missing: the files are that branch's, and every read already says so.
+- **An issue renumbered by hand** has no review named as missing: rows go by the issue's UID, and a review is also looked for under the name it was given. A review found only there doesn't count for the new ID, as before, except that a reopen still keeps the evidence from before it stale.
+- **`shipfr prune`** never removes a review, and judges evidence by the files alone.
+- **A fork** has a new UID, so it starts with no rows. A project removed from the registry keeps its rows, and they apply again when it is added again.
+
+**Decisions without a row** count by their files alone, as before this change:
+
+- those given before the upgrade, or through an older ShipFR that uses the same data folder;
+- those sealed on another machine and trusted here with a backup's key (`backup trust`). A backup leaves the rows out (`decisions` in `left_out`): they say what was given on this machine.
+
+A backup from before a decision, restored over the project on the same machine, is named like a pull that took the file away.
+
+**When `runtime.sqlite` can't be read,** a move that needs `plan_approval` or evidence is refused (`store.runtime_invalid`), and the context pack leaves those gates unjudged, as with a folder that can't be read. The reads still answer, from the files, with a warning.
+
+**The table doesn't raise the schema version.** An older ShipFR refuses to write a file whose version is newer than its own. It ignores a table it doesn't know, so an older service and a newer command can share the data folder during an upgrade.
+
+**Accepted limit:** the record is a file in the data folder, as the review key is. A process that runs as the user and sets out to change it can ([what local mode can promise](#only-a-person-approves-calls-b-and-c)).

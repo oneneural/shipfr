@@ -333,6 +333,7 @@ describe("shipfr backup create and backup list", () => {
 			"receipts",
 			"journal",
 			"runner_checkins",
+			"decisions",
 			"activity",
 			"search_index",
 			"machine_paths",

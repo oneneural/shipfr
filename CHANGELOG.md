@@ -12,6 +12,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - Fixed: `shipfr mcp doctor --client` checks every ShipFR entry your client starts, and says "Ready" and "read-only" only when they hold for all of them. Before, a second entry that writes could go unnoticed, and so could an entry that can't start while another scope had one that could. `shipfr mcp setup claude-code --actor` warns that everyone who shares the file would work under that name.
 - Fixed: `shipfr doctor` and `shipfr mcp doctor` read a project's own Codex settings (`.codex/config.toml`) as Codex does. If a pull brings an entry that starts another program in ShipFR's place, or takes read-only away, they say so and name the file, also before you trust the project in Codex.
 - Fixed: what an agent writes while a `git pull` or `git switch` is still changing files no longer lands on the other branch or gets lost. ShipFR waits up to 5 seconds for Git, then says `store.git_busy` and writes nothing, so the agent can send it again. If a stopped Git left its lock file behind, the message names the file to delete.
+- Fixed: a `git pull` that removes or changes the file of a review you gave on your computer no longer brings back your earlier approval of the plan, or the evidence from before you reopened an issue. ShipFR remembers your decision, says which review is missing or changed, and you approve or ask for changes again in one step. Decisions you gave before this version count by their files alone, as they did.
 
 ## 0.13.0-beta.11 (2026-12-28)
 

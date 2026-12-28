@@ -312,6 +312,7 @@ describe("backup create", () => {
 			"receipts",
 			"journal",
 			"runner_checkins",
+			"decisions",
 			"activity",
 			"search_index",
 			"machine_paths",

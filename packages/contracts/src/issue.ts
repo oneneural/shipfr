@@ -979,7 +979,9 @@ export type PlanApprovalProblem =
 	| "plan_changed"
 	| "changes_requested"
 	| "unverified"
-	| "invalid";
+	| "invalid"
+	/** A decision given on this machine is missing or altered (`review` names it). */
+	| "decision_missing";
 
 /** Why an evidence gate doesn't hold for one acceptance criterion (ADR 0026). */
 export type EvidenceGateProblem =

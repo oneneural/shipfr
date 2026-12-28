@@ -74,9 +74,13 @@ export function planLine(
 ): RecordLine {
 	const steps = countSteps(lines);
 	const state = unreadable === undefined ? (reviews?.state ?? null) : null;
+	// A decision given here whose file was altered is counted once, as that.
 	const uncounted = (reviews?.reviews ?? []).filter(
-		(review) => review.standing === "invalid" || review.standing === "unverified",
+		(review) =>
+			(review.standing === "invalid" || review.standing === "unverified") &&
+			!reviews?.missing?.some((one) => one.id === review.id),
 	).length;
+	const lost = reviews?.missing?.length ?? 0;
 	const approvedBefore = (reviews?.reviews ?? []).some(
 		(review) => review.decision === "approved" && review.standing === "stale",
 	);
@@ -94,15 +98,20 @@ export function planLine(
 					: "changed since its review"
 				: null,
 			state === "changes_requested" ? "changes requested" : null,
+			lost > 0 ? `${plural(lost, "review")} missing or altered` : null,
 			uncounted > 0 ? `${plural(uncounted, "review")} not counted` : null,
 			unreadable === undefined ? null : "its reviews can't be read",
 		],
 	);
 }
 
-/** Whether the plan waits for a person's review. */
+/** Whether the plan waits for a person's review: also when the file of the decision it rests on is missing or altered. */
 export function planWaits(reviews: IssueReviews | null): boolean {
-	return reviews?.state === "unreviewed" || reviews?.state === "stale";
+	return (
+		reviews?.state === "unreviewed" ||
+		reviews?.state === "stale" ||
+		(reviews?.missing ?? []).some((one) => one.decision !== "reopened")
+	);
 }
 
 /** An entry `shipfr issue note` appends: `2026-12-24 agent-1: text`. */

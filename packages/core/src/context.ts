@@ -78,6 +78,7 @@ import { type IssueLookup, lookupIssues } from "./issue-lookup.ts";
 import { type IssueFile, viewIssue } from "./issue-view.ts";
 import { findIssue, loadProjectIssues, parseIssueRef } from "./issues.ts";
 import { documentBytes } from "./limits.ts";
+import { missingReviewsOf, missingWarnings } from "./missing-reviews.ts";
 import { moveReasons } from "./move.ts";
 import { failure, success } from "./outcome.ts";
 import type {
@@ -92,6 +93,7 @@ import type {
 import { issuesByUid, resolvePrerequisite } from "./prerequisites.ts";
 import { DESCRIPTOR_FILE } from "./project-view.ts";
 import { askingOf, currentRequests, issueRequestsOf, requestsSince } from "./requests.ts";
+import { issueReviewsOf, loadIssueReviews, NO_REVIEWS } from "./reviews.ts";
 import { redactValue } from "./secrets.ts";
 import { submitTarget } from "./submit.ts";
 import { type ProjectWorkflow, readWorkflow, statesOf } from "./workflow.ts";
@@ -100,6 +102,8 @@ interface ContextPorts {
 	readonly content: ContentReader;
 	/** To tell a verified reopen, which makes earlier evidence stale (ADR 0026). */
 	readonly seals: ReviewSeals;
+	/** Whether a decision given here whose file is missing is named: not off the home branch (ADR 0008). */
+	readonly nameMissing: boolean;
 	readonly index: Pick<SearchIndex, "issueLinks" | "documentLinks" | "open">;
 	readonly claims: { readonly reader: ClaimReader; readonly clock: Clock };
 	/** Local Git, to check the issue's Git links as `issue show` does (ADR 0028). */
@@ -132,7 +136,7 @@ export async function issueContext(
 }
 
 async function packIssue(
-	{ content, index, claims, seals, check, registry, credentials }: ContextPorts,
+	{ content, index, claims, seals, nameMissing, check, registry, credentials }: ContextPorts,
 	project: ProjectDetail,
 	input: Omit<IssueContextInput, "scope">,
 	held: { lookup: IssueLookup | null },
@@ -297,14 +301,30 @@ async function packIssue(
 	const currentLinks = gitLinks.ok ? gitLinks.value.current : [];
 	// Each acceptance criterion's evidence (ADR 0026), each record's commit beside the newest link's (ADR 0028);
 	// evidence that can't be read is a warning, never a failed pack.
+	const reviewReads = { content, seals, runtime: claims.reader };
+	const planRevision = detail.plan?.revision ?? null;
+	const reviews = await loadIssueReviews(reviewReads, project.path, project, detail);
 	const evidence = await loadEvidenceOf(
-		{ content, seals },
+		reviewReads,
 		project,
 		detail,
-		detail.plan?.revision ?? null,
-		undefined,
+		planRevision,
+		reviews.ok ? reviews.value : NO_REVIEWS,
 		currentLinks,
 	);
+	// Decisions given here whose files are missing or altered (ADR 0026), while they still matter.
+	if (nameMissing && reviews.ok && detail.id !== null) {
+		warnings.push(
+			...missingWarnings(
+				missingReviewsOf(
+					reviews.value,
+					{ revision: planRevision, state: issueReviewsOf(reviews.value, planRevision).state },
+					evidence.ok ? evidence.value : null,
+					detail.id,
+				),
+			),
+		);
+	}
 	if (!evidence.ok) {
 		warnings.push({
 			code: "evidence.unreadable",
@@ -330,7 +350,7 @@ async function packIssue(
 		) ?? false;
 	let completionFiles: CompletionFiles | "unreadable" | undefined;
 	if (gated) {
-		const loaded = await loadCompletionFiles({ content, seals }, project, detail);
+		const loaded = await loadCompletionFiles(reviewReads, project, detail);
 		if (loaded.ok) completionFiles = loaded.value;
 		else {
 			completionFiles = "unreadable";

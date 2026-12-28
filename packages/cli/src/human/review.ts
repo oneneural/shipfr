@@ -1,5 +1,6 @@
 import type {
 	IssueReviews,
+	MissingReview,
 	PlanDiff,
 	PlanState,
 	ReviewAdd,
@@ -29,11 +30,34 @@ const STATE_TEXT: Readonly<Record<PlanState, string>> = {
 };
 
 /** The plan's state as `issue show` and `issue plan` print it, coloured for what it means. */
-export function planStateText(state: PlanState, ctx: HumanContext): string {
+function planStateText(state: PlanState, ctx: HumanContext): string {
 	const text = STATE_TEXT[state];
 	if (state === "approved") return ctx.style.ok(text);
 	if (state === "changes_requested" || state === "stale") return ctx.style.warning(text);
 	return text;
+}
+
+/** The plan's state, and beside it the decision given here whose file is gone, when the state rests on it. */
+export function reviewStateText(reviews: IssueReviews, ctx: HumanContext): string {
+	const lost = reviews.missing?.find((one) => one.decision !== "reopened");
+	return `${planStateText(reviews.state, ctx)}${lost === undefined ? "" : ctx.style.warning(` (${lost.id}: ${FILE_TEXT[lost.problem]})`)}`;
+}
+
+const FILE_TEXT: Readonly<Record<MissingReview["problem"], string>> = {
+	missing: "its file is missing here",
+	altered: "its file has been altered",
+	no_key: "no key here to check its file",
+};
+
+/** A decision given here whose file is missing or altered, on a line as a review's: ID, decision, who and when. */
+function missingLine(one: MissingReview, ctx: HumanContext): string {
+	const { style } = ctx;
+	return `${style.bold(one.id)}  ${decisionText(one)}  ${style.warning(FILE_TEXT[one.problem])}  ${one.actor}  ${style.dim(one.created_at)}`;
+}
+
+/** What a person hears before deciding again: each decision given here whose file is missing or altered. */
+export function missingText(reviews: IssueReviews): string {
+	return (reviews.missing ?? []).map((one) => `${one.message}\n`).join("");
 }
 
 /** `issue approve` and `issue request-changes`: the review written, the plan's state now, and where it is. */
@@ -65,10 +89,12 @@ export function reviewList(list: ReviewList, ctx: HumanContext): string {
 	const { style } = ctx;
 	const name = list.issue.id ?? list.issue.uid ?? "?";
 	const lines = [
-		`${style.bold(name)}  ${planStateText(list.state, ctx)}${list.plan === null ? "" : `  ${style.dim(shortRevision(list.plan.revision))}`}`,
+		`${style.bold(name)}  ${reviewStateText(list, ctx)}${list.plan === null ? "" : `  ${style.dim(shortRevision(list.plan.revision))}`}`,
 	];
-	if (list.reviews.length === 0) lines.push("", "No reviews yet.");
+	const missing = list.missing ?? [];
+	if (list.reviews.length === 0 && missing.length === 0) lines.push("", "No reviews yet.");
 	for (const review of list.reviews) lines.push("", ...reviewLines(review, ctx));
+	for (const one of missing) lines.push("", missingLine(one, ctx));
 	return `${lines.join("\n")}\n`;
 }
 
@@ -89,7 +115,7 @@ export function planShow(list: ReviewList, diff: boolean, ctx: HumanContext): st
 		...labelled(
 			[
 				["Revision", list.plan.revision],
-				["State", planStateText(list.state, ctx)],
+				["State", reviewStateText(list, ctx)],
 				["Section", `## ${list.plan.section}, line ${list.plan.line}`],
 			],
 			style,
@@ -135,7 +161,8 @@ export function issueReviewLines(
 	states: readonly WorkflowState[] = [],
 ): string[] {
 	const { style } = ctx;
-	if (reviews.reviews.length === 0) return [];
+	const missing = reviews.missing ?? [];
+	if (reviews.reviews.length === 0 && missing.length === 0) return [];
 	const lines = [style.bold(`Reviews  ${reviews.reviews.length}`)];
 	for (const review of reviews.reviews) {
 		lines.push(reviewLine(review, ctx, states));
@@ -144,6 +171,7 @@ export function issueReviewLines(
 			lines.push(...overrideLines(review));
 		}
 	}
+	for (const one of missing) lines.push(missingLine(one, ctx));
 	lines.push(style.dim(`The plan and its reviews: shipfr issue reviews ${issueRef}`));
 	return lines;
 }
@@ -192,7 +220,7 @@ function moveText(
 	return `${statusLabel(move.from, states)} to ${statusLabel(move.to, states)}`;
 }
 
-function decisionText(review: ReviewView): string {
+function decisionText(review: Pick<ReviewView, "decision">): string {
 	switch (review.decision) {
 		case "approved":
 			return "approved";

@@ -248,6 +248,12 @@ export type DiagnosticCode =
 	 */
 	| "review.unverified"
 	/**
+	 * A decision given on this machine (ADR 0026) whose review file is missing or altered now, while it still matters: the
+	 * message says who decided what and what a person does next. `details.review`, `file`, `decision`, `actor` and
+	 * `problem` (`missing`, `altered` or `no_key`).
+	 */
+	| "review.missing"
+	/**
 	 * A request's resolution file doesn't resolve it (ADR 0029): it isn't sealed here, or breaks the rule for its outcome.
 	 * The resolution's `fault` says which. The request stays pending.
 	 */
@@ -331,6 +337,7 @@ export interface Diagnostic {
 	 * For a body's link to a document (ADR 0027): the target as written, why it doesn't resolve, and the candidates.
 	 * For `execution.overlap` and `execution.shared_worktree` (ADR 0030): the other attempt and the shared paths.
 	 * For `execution.control_pending` and `execution.control_unverified` (ADR 0030): the control on the caller's attempt.
+	 * For `review.missing` (ADR 0026): the decision, and what happened to its file.
 	 * For `execution.holder_mismatch` (ADR 0014): who runs the attempt, and who its file says.
 	 */
 	readonly details?:
@@ -342,6 +349,7 @@ export interface Diagnostic {
 		| ControlPendingDetails
 		| ControlUnverifiedDetails
 		| HolderMismatchDetails
+		| MissingReviewDetails
 		| SecretDetails
 		| LimitExceededDetails
 		| KeptAsideDetails;
@@ -353,6 +361,17 @@ export interface KeptAsideDetails {
 	readonly path: string;
 	/** The temporary name in the same folder; null when the journal entry named none. */
 	readonly temp: string | null;
+}
+
+/** The decision a `review.missing` warning names (ADR 0026). */
+export interface MissingReviewDetails {
+	/** `<issue ID>-r<n>`, as the review was named. */
+	readonly review: string;
+	/** Where its file was, relative to the project root. */
+	readonly file: string;
+	readonly decision: "approved" | "changes_requested" | "reopened";
+	readonly actor: string;
+	readonly problem: "missing" | "altered" | "no_key";
 }
 
 /** The control an `execution.control_pending` warning names (ADR 0030). */

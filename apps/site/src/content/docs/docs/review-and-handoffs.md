@@ -90,6 +90,11 @@ shipfr issue reviews MYP-2
 
 Only a person reviews a plan: MCP has no such tool, and a coding agent's call is refused (`review.person_required`).
 Each review is a new file in `.shipfr/reviews/`, sealed with a key in ShipFR's data folder, so a review written or edited by hand shows as unverified and never counts.
+
+ShipFR also remembers, on your computer, which decisions you gave there. If a `git pull` removes or alters the file of your last decision, the plan doesn't go back to an older approval:
+`issue show`, `issue plan`, your agents and the issue's page say which review is missing, and a move that needs an approved plan is refused. Approve the plan or ask for changes again, and that decision counts. If the file comes back as it was, it counts again by itself.
+The same holds for a reopened issue: evidence from before it stays stale until there is new evidence.
+
 The web app's issue page approves plans and asks for changes too, and its Inbox lists the plans waiting for your approval.
 
 A workflow can make a state require an approved plan and evidence; `workflow show` lists the gates ([ADR 0026](https://github.com/oneneural/shipfr/blob/main/docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md)).
