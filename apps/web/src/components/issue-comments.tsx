@@ -4,7 +4,6 @@ import { useLocation } from "@tanstack/react-router";
 import { AlertTriangle, Bot } from "lucide-react";
 import { memo, type ReactElement, type ReactNode, useEffect, useRef, useState } from "react";
 import { commentsQuery } from "../api.ts";
-import { commentKey, useCommentDraft } from "../comment-draft.ts";
 import {
 	commentAnchor,
 	commentAuthor,
@@ -14,9 +13,11 @@ import {
 	earlierCount,
 	shownComments,
 } from "../comments.ts";
+import { entryKey, useEntryDraft } from "../entry-draft.ts";
+import { useSendComment } from "../entry-send.ts";
 import { useIssueRefs } from "../issue-refs.ts";
 import { fullTime, shortTime } from "../issues.ts";
-import { CommentField } from "./comment-field.tsx";
+import { EntryField } from "./entry-field.tsx";
 import { Markdown } from "./markdown.tsx";
 import { Problems } from "./problems.tsx";
 import { Button } from "./ui/button.tsx";
@@ -52,7 +53,8 @@ export function IssueComments({
 	/** The issue is gone from the project. */
 	removed: boolean;
 }): ReactElement {
-	const typed = useCommentDraft(issueUid === null ? null : commentKey(projectUid, issueUid));
+	const typed = useEntryDraft(issueUid === null ? null : entryKey("comment", projectUid, issueUid));
+	const send = useSendComment(issueRef);
 	const [wantsEarlier, setWantsEarlier] = useState(false);
 	const earlier = useQuery({ ...commentsQuery(projectUid, issueRef), enabled: wantsEarlier });
 	const all = wantsEarlier ? earlier.data : undefined;
@@ -115,12 +117,13 @@ export function IssueComments({
 			{/* What is typed stays, also where nothing can be written any more: sending then says why. */}
 			{issueUid === null ||
 			((!writable || unreadable !== undefined) && typed.text.trim() === "") ? null : (
-				<CommentField
+				<EntryField
+					kind="comment"
 					projectUid={projectUid}
-					issueRef={issueRef}
 					issueUid={issueUid}
 					name={name}
 					removed={removed}
+					send={send}
 				/>
 			)}
 		</section>

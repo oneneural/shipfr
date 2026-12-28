@@ -1,6 +1,6 @@
 import type { CommentAdd, Outcome } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
-import { commentDraft, commentKey, sendComment, typeComment } from "../src/comment-draft.ts";
+import { entryDraft, entryKey, holdEntry, sendEntry, typeEntry } from "../src/entry-draft.ts";
 import { holdUnsaved, lostAt, unsavedNow } from "../src/unsaved.ts";
 
 // SHIP-428: a comment being written, over a service held in memory: what is typed is kept until it landed, and one
@@ -26,10 +26,10 @@ const UNCHECKED = {
 
 let made = 0;
 /** One issue with a field open on it, and a service that writes each key once. */
-function open() {
+function open(kind: "comment" | "note" = "comment") {
 	made += 1;
-	const issue = { projectUid: "p", issueUid: `i-${made}`, name: `ATL-${made}` };
-	const key = commentKey(issue.projectUid, issue.issueUid);
+	const issue = { kind, projectUid: "p", issueUid: `i-${made}`, name: `ATL-${made}` };
+	const key = entryKey(kind, issue.projectUid, issue.issueUid);
 	const written = new Map<string, string>();
 	const calls: { body: string; key: string }[] = [];
 	const landed: string[] = [];
@@ -37,7 +37,7 @@ function open() {
 	/** Answers the next calls in some other way; each may write first. */
 	const next: ((write: () => Outcome<CommentAdd>) => unknown)[] = [];
 	const send = () =>
-		sendComment(issue, {
+		sendEntry(issue, {
 			write: async (body, idempotency) => {
 				calls.push({ body, key: idempotency });
 				const write = (): Outcome<CommentAdd> => {
@@ -61,8 +61,8 @@ function open() {
 		next,
 		send,
 		written: () => [...written.values()],
-		type: (text: string) => typeComment(issue, text),
-		draft: () => commentDraft(key),
+		type: (text: string) => typeEntry(issue, text),
+		draft: () => entryDraft(key),
 		held: () => unsavedNow().find((each) => each.key === key)?.text ?? null,
 	};
 }
@@ -85,6 +85,27 @@ describe("a comment being written (SHIP-428)", () => {
 		expect(one.held()).toBeNull();
 		expect(two.held()).toBe("For two.");
 	});
+
+	it.each(["comment", "note"] as const)(
+		"a %s whose issue is gone is still asked about when its send is refused after that",
+		async (kind) => {
+			const on = open(kind);
+			on.type("On nothing.");
+			let refuse = (_: unknown): void => undefined;
+			on.next.push(() => new Promise((resolve) => (refuse = resolve)));
+			const sending = on.send();
+			holdEntry(on.issue, "On nothing.", true);
+			refuse(refusal("not_found.issue"));
+			await sending;
+			expect(on.draft()).toMatchObject({ text: "On nothing.", sending: false });
+			expect(lostAt("/my-work").map(({ text }) => text)).toStrictEqual(["On nothing."]);
+			on.type("On nothing at all.");
+			expect(lostAt("/my-work").map(({ text }) => text)).toStrictEqual(["On nothing at all."]);
+			// The issue is back: the text stays wherever the person goes.
+			holdEntry(on.issue, "On nothing at all.", false);
+			expect(lostAt("/my-work")).toStrictEqual([]);
+		},
+	);
 
 	it("is written once, put in the thread, and leaves the field empty", async () => {
 		const c = open();
@@ -326,5 +347,25 @@ describe("a comment being written (SHIP-428)", () => {
 		});
 		await changed.send();
 		expect(changed.draft().text).toBe("One, two.");
+	});
+
+	it("is a note the same way, beside a comment on the same issue (SHIP-429)", async () => {
+		const at = open("note");
+		at.type("Checked on a phone.");
+		at.next.push(
+			(write) => {
+				write();
+				return LOST;
+			},
+			() => LOST,
+		);
+		await at.send();
+		expect(at.draft().problem?.message).toContain("the note may have been added");
+		expect(unsavedNow().find((each) => each.key === at.key)?.what).toBe(`Note on ${at.issue.name}`);
+		expect(entryDraft(entryKey("comment", "p", at.issue.issueUid)).text).toBe("");
+		await at.send();
+		await at.send();
+		expect(at.written()).toEqual(["Checked on a phone."]);
+		expect(at.draft()).toMatchObject({ text: "", sent: 1, justSent: true });
 	});
 });

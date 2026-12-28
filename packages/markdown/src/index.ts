@@ -86,6 +86,8 @@ export {
 	readTaskItems,
 	type TaskItem,
 } from "./headings.ts";
+export { diffLines } from "./line-diff.ts";
+export { lineEdits } from "./line-edits.ts";
 export { type BodyLink, type BodyWikiLink, readLinks, readWikiLinks } from "./links.ts";
 export { documentRevision, type ParsedDocument, parseDocument } from "./parse-document.ts";
 export { type ParseIssueResult, parseIssue, parseSource } from "./parse-issue.ts";

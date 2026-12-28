@@ -11,7 +11,7 @@ import {
 	type SkippedReason,
 	type UnverifiedReason,
 } from "@shipfr/contracts";
-import { planText, reviewSealMessage } from "@shipfr/markdown";
+import { diffLines, planText, reviewSealMessage } from "@shipfr/markdown";
 import { AGENT_NAME } from "./agents.ts";
 import { ownedText, ownsProjectUid, type ProjectOwner } from "./forks.ts";
 import {
@@ -23,7 +23,6 @@ import {
 } from "./frontmatter-rules.ts";
 import { ISSUE_ID_SOURCE } from "./issue-ids.ts";
 import { unreadableDiagnostic } from "./limits.ts";
-import { diffLines } from "./line-diff.ts";
 import { folderFailure } from "./link-out.ts";
 import { success } from "./outcome.ts";
 import type { ContentReader, ReviewSeals, SourceRead } from "./ports.ts";

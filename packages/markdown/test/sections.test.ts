@@ -129,7 +129,7 @@ describe("planSection: set", () => {
 	it("replaces only the section's lines, keeping its heading's bytes", () => {
 		const body = "## Goal\n\ng\n\n## plan  ##\nold\n\n### Inner\nmore\n## Notes\n\nn\n";
 		const write: SectionWrite = { mode: "set", names: ["Plan"], heading: "Plan", lines: ["new"] };
-		expect(written(body, write)).toBe("## Goal\n\ng\n\n## plan  ##\n\nnew\n\n## Notes\n\nn\n");
+		expect(written(body, write)).toBe("## Goal\n\ng\n\n## plan  ##\nnew\n## Notes\n\nn\n");
 	});
 
 	it("replaces up to the end of the body", () => {
@@ -139,8 +139,8 @@ describe("planSection: set", () => {
 			heading: "Plan",
 			lines: ["a", "b"],
 		};
-		expect(written("## Plan\nold\n\n", write)).toBe("## Plan\n\na\nb\n");
-		expect(written("## Plan\nold", write)).toBe("## Plan\n\na\nb");
+		expect(written("## Plan\nold\n\n", write)).toBe("## Plan\na\nb\n\n");
+		expect(written("## Plan\nold", write)).toBe("## Plan\na\nb");
 		expect(written("## Plan", write)).toBe("## Plan\n\na\nb");
 		expect(written("## Plan\n", write)).toBe("## Plan\n\na\nb\n");
 	});
@@ -153,8 +153,31 @@ describe("planSection: set", () => {
 	it("keeps CRLF line breaks", () => {
 		const write: SectionWrite = { mode: "set", names: ["Plan"], heading: "Plan", lines: ["a"] };
 		expect(written("## Plan\r\nold\r\n## Notes\r\n", write, "\r\n")).toBe(
-			"## Plan\r\n\r\na\r\n\r\n## Notes\r\n",
+			"## Plan\r\na\r\n## Notes\r\n",
 		);
+	});
+
+	// SHIP-429: what a set doesn't change stays, line endings and blank lines with it.
+	it("writes only the lines that differ", () => {
+		const body = "## Plan\r\n\r\n\r\none\r\ntwo\nthree\r\n  \n\n## Notes\n\nn\n";
+		const set = (lines: readonly string[]): string =>
+			written(body, { mode: "set", names: ["Plan"], heading: "Plan", lines });
+		expect(set(["one", "two", "three"])).toBe(body);
+		expect(set(["one", "2", "three"])).toBe(body.replace("two\n", "2\n"));
+		expect(set(["one", "three"])).toBe(body.replace("two\n", ""));
+		expect(set(["", "one", "two", "three", " "])).toBe(body);
+		expect(planSection(body, { ...notes("set", ["n"]) }).edits).toEqual([]);
+	});
+
+	it("adds and takes out lines without touching their neighbours", () => {
+		const body = "## Plan\r\n\r\na\r\nb\nc\r\n\r\n## Notes\r\n";
+		const { edits } = planSection(body, {
+			mode: "set",
+			names: ["Plan"],
+			heading: "Plan",
+			lines: ["a", "b", "new", "c"],
+		});
+		expect(edits).toEqual([{ kind: "insert", before: 4, lines: ["new"] }]);
 	});
 });
 

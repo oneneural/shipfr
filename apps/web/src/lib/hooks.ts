@@ -53,3 +53,19 @@ export function useStable<A extends readonly unknown[], R>(
 	});
 	return useCallback((...args: A) => latest.current(...args), []);
 }
+
+/** Runs `then` when the component is left for good while `on` is true: not when it is only drawn anew in its place. */
+export function useWhenLeft(on: boolean, then: () => void): void {
+	const shown = useRef(false);
+	const run = useStable(then);
+	useEffect(() => {
+		shown.current = true;
+		return () => {
+			shown.current = false;
+			if (!on) return;
+			window.setTimeout(() => {
+				if (!shown.current) run();
+			}, 0);
+		};
+	}, [on, run]);
+}

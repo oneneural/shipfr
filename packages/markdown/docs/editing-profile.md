@@ -151,9 +151,9 @@ A new line takes the newline of the line above it, else the line below, else the
 Nothing else moves: no line break is normalized, so a mixed or CRLF file keeps every byte outside the edit.
 `bodyLines(body)` gives each line's range and newline (a CR before the LF belongs to the break), and `applyBodyLines` does the same on a body alone.
 A body and line edits in one call are refused.
-A `replace` edit (a section set) swaps whole lines `from` to `to` for new ones: they end in the last replaced line's break, or, at the end of a body with no final newline, are joined by the break before them and the body still ends without one.
+A `replace` edit (several lines of a section or a description) swaps whole lines `from` to `to` for new ones: they end in the last replaced line's break, or, at the end of a body with no final newline, are joined by the break before them and the body still ends without one.
 
-**Sections** (ADR 0017): `readSections(body)` lists the `##` sections by ADR 0012's rule (a `## ` line outside fenced code, to the next level-1 or level-2 heading outside fenced code), `planSection(body, write)` turns an append or a set into those line edits,
+**Sections** (ADR 0017): `readSections(body)` lists the `##` sections by ADR 0012's rule (a `## ` line outside fenced code, to the next level-1 or level-2 heading outside fenced code), `planSection(body, write)` turns an append or a set into those line edits (a set through `lineEdits`, which touches only the lines that differ),
 and `sectionTextProblem(lines)` finds a heading or an open fence in new text that would end the section early ([the rules](../../core/docs/sections.md)).
 `openFenceIn(body)` gives the fence a body never closes, by the same rule, and `startsWithBlock(lines)` whether a text's first line starts a block that words in front of it would take away.
 `readPlan(body)` finds the plan as a `plan` write does and gives its revision, and `planTextRevision(text)` the revision of a plan's text ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#the-plans-revision)); both only read.

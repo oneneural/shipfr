@@ -1,124 +1,112 @@
-import type { IssueShow } from "@shipfr/contracts";
-import { useQueryClient } from "@tanstack/react-query";
 import { Copy } from "lucide-react";
 import {
 	type ReactElement,
 	type RefObject,
-	useCallback,
 	useEffect,
 	useId,
 	useMemo,
 	useRef,
 	useState,
 } from "react";
-import { commentsQuery, issueQuery, NO_FOLDER, service } from "../api.ts";
-import {
-	type CommentedIssue,
-	commentDraft,
-	commentKey,
-	dropComment,
-	holdComment,
-	sendComment,
-	typeComment,
-	useCommentDraft,
-} from "../comment-draft.ts";
-import { addedTo } from "../comments.ts";
 import { whenKnown } from "../connection.ts";
 import type { MarkdownEditor } from "../editor/markdown-editor.ts";
+import {
+	dropEntry,
+	type EntryKind,
+	type EntrySubject,
+	entryDraft,
+	entryKey,
+	entryName,
+	holdEntry,
+	typeEntry,
+	useEntryDraft,
+} from "../entry-draft.ts";
 import { useIssueRefs } from "../issue-refs.ts";
 import { cn } from "../lib/cn.ts";
 import { copyText } from "../lib/copy.ts";
 import { useHoldStill } from "../lib/hold-still.ts";
-import { beginSave } from "../saves.ts";
-import type { Shown } from "../screens/issue-detail.tsx";
+import { useStable, useWhenLeft } from "../lib/hooks.ts";
 import { keepFocus, useShortcuts } from "../shortcuts.ts";
 import { useEditorLookups, useSettled } from "./editor-lookups.ts";
 import { CodedText, Hint } from "./hint.tsx";
 import { Button } from "./ui/button.tsx";
 import { Kbd } from "./ui/kbd.tsx";
 
-type FullShown = Extract<Shown, { kind: "full" }>;
-
 /** ⌘↵, or Ctrl ↵ where there is no ⌘. */
 const SEND_KEYS = (): string => (/Mac|iPhone|iPad/.test(navigator.platform) ? "⌘↵" : "Ctrl ↵");
 
-/**
- * The issue as it was read last, while a comment typed on it isn't sent: an issue that is gone, or that can't be read
- * now, never takes the text off the page. Null while the issue is there, or with nothing typed.
- */
-export function useCommentKept(projectUid: string, known: Shown | null): FullShown | null {
-	const last = useRef<FullShown | null>(null);
-	if (known?.kind === "full") last.current = known;
-	const uid = last.current?.issue.uid ?? null;
-	const { text } = useCommentDraft(uid === null ? null : commentKey(projectUid, uid));
-	return known === null && text.trim() !== "" ? last.current : null;
-}
-
-/** Sends the issue's comment, and puts it in every read of its thread the page has. */
-function useSendComment(issue: CommentedIssue, issueRef: string): () => void {
-	const queryClient = useQueryClient();
-	return useCallback((): void => {
-		const { projectUid, issueUid, name } = issue;
-		const { queryKey } = issueQuery(projectUid, issueRef);
-		const all = commentsQuery(projectUid, issueRef).queryKey;
-		void sendComment(issue, {
-			write: (body, idempotency_key) =>
-				service.addComment({
-					scope: { cwd: NO_FOLDER, project: projectUid },
-					ref: issueUid,
-					body,
-					idempotency_key,
-				}),
-			landed: ({ comment }) => {
-				// A read under way may be from before the comment.
-				void queryClient.cancelQueries({ queryKey }).then(() => {
-					queryClient.setQueryData<IssueShow>(queryKey, (read) =>
-						read?.comments === undefined
-							? read
-							: { ...read, comments: addedTo(read.comments, comment) },
-					);
-					queryClient.setQueryData(all, (read) =>
-						read === undefined || read.some((each) => each.id === comment.id)
-							? read
-							: [...read, comment],
-					);
-					return queryClient.invalidateQueries({ queryKey });
-				});
-			},
-			begin: () => beginSave(projectUid, name),
-		});
-	}, [queryClient, issue, issueRef]);
-}
+/** How each kind of entry is spoken of. */
+const WORDS: Readonly<
+	Record<
+		EntryKind,
+		{
+			readonly field: string;
+			readonly placeholder: string;
+			readonly send: string;
+			readonly sent: string;
+			/** The key that goes to the field, as `aria-keyshortcuts` names it. */
+			readonly key?: string;
+		}
+	>
+> = {
+	comment: {
+		field: "Add a comment",
+		placeholder: "Write a comment",
+		send: "Comment",
+		sent: "Comment sent",
+		key: "M",
+	},
+	note: {
+		field: "Add a note",
+		placeholder: "Add a note, dated and with your name",
+		send: "Add note",
+		sent: "Note added",
+	},
+};
 
 /**
- * Where a person writes a comment (SHIP-428), at the end of an issue's comments. It is a plain text box until it has the
+ * Where a person writes an entry: a comment (SHIP-428), at the end of an issue's comments, or a note (SHIP-429), at the
+ * end of its notes. It is a plain text box until it has the
  * focus; then the Markdown editor loads and takes its place, with the text and the cursor as they are, so nobody waits
- * for it and an issue nobody comments on loads nothing. Mod+Enter and Comment send. The text is the draft's
- * (`comment-draft.ts`), so it outlives the field.
+ * for it and an issue nobody writes on loads nothing. Mod+Enter and the button send. The text is the draft's
+ * (`entry-draft.ts`), so it outlives the field.
  */
-export function CommentField({
+export function EntryField({
+	kind,
 	projectUid,
-	issueRef,
 	issueUid,
 	name,
 	removed,
+	send: sendAs,
+	asked = false,
+	onAsked,
+	onEmptied,
 }: {
+	kind: EntryKind;
 	projectUid: string;
-	/** The issue as the URL names it: the key its reads are cached under. */
-	issueRef: string;
 	issueUid: string;
 	/** What it goes by: its ID, else its UID. */
 	name: string;
 	/** The issue is gone from the project: the text stays until the person leaves. */
 	removed: boolean;
+	/** Sends the draft (`sendEntry`). */
+	send: (entry: EntrySubject) => void;
+	/** The field is asked for from elsewhere: it takes the focus, and says so (`onAsked`). */
+	asked?: boolean;
+	onAsked?: () => void;
+	/** Escape in the field while it is empty. */
+	onEmptied?: () => void;
 }): ReactElement {
 	const issue = useMemo(
-		(): CommentedIssue => ({ projectUid, issueUid, name }),
-		[projectUid, issueUid, name],
+		(): EntrySubject => ({ kind, projectUid, issueUid, name }),
+		[kind, projectUid, issueUid, name],
 	);
-	const key = commentKey(projectUid, issueUid);
-	const draft = useCommentDraft(key);
-	const send = useSendComment(issue, issueRef);
+	const words = WORDS[kind];
+	/** The names tests find the field's parts by: `data-comment-send`, `data-note-send`. */
+	const mark = (part: string): Record<string, string> => ({ [`data-${kind}-${part}`]: "" });
+	const key = entryKey(kind, projectUid, issueUid);
+	const draft = useEntryDraft(key);
+	const send = useStable(() => sendAs(issue));
 	const box = useRef<HTMLFieldSetElement>(null);
 	const area = useRef<HTMLTextAreaElement>(null);
 	const foot = useRef<HTMLDivElement>(null);
@@ -129,60 +117,65 @@ export function CommentField({
 	const problemId = useId();
 	useHoldStill(box);
 
-	const leave = useCallback((): void => {
+	const leave = useStable((): void => {
 		if (document.activeElement instanceof HTMLElement) document.activeElement.blur();
 		keepFocus();
-	}, []);
-	useShortcuts({
-		"comment.write": () => {
-			if (editor.current !== null) editor.current.focus();
-			else area.current?.focus();
-			box.current?.scrollIntoView({ block: "nearest" });
-			return true;
-		},
+		if (textOf(issue).trim() === "") onEmptied?.();
 	});
+	const goTo = useStable((): void => {
+		if (editor.current !== null) editor.current.focus();
+		else area.current?.focus();
+		box.current?.scrollIntoView({ block: "nearest" });
+	});
+	useShortcuts({
+		"comment.write":
+			kind === "comment"
+				? () => {
+						goTo();
+						return true;
+					}
+				: null,
+	});
+	useEffect(() => {
+		if (!asked) return;
+		goTo();
+		onAsked?.();
+	}, [asked, goTo, onAsked]);
 
 	// No page shows the text again once its issue is gone: leaving asks first, and then drops it.
 	useEffect(() => {
-		holdComment(issue, draft.text, removed);
+		holdEntry(issue, draft.text, removed);
 	}, [issue, draft.text, removed]);
-	const shown = useRef(false);
-	useEffect(() => {
-		shown.current = true;
-		return () => {
-			shown.current = false;
-			if (!removed) return;
-			window.setTimeout(() => {
-				if (!shown.current) dropComment(issue);
-			}, 0);
-		};
-	}, [issue, removed]);
+	useWhenLeft(removed, () => dropEntry(issue));
 
-	// Said only of what was sent from here, not of a comment that landed before this was opened.
+	// Said only of what was sent from here, not of an entry that landed before this was opened.
 	const [before] = useState(draft.sent);
 	const { problem, sending, text } = draft;
 	const landed = draft.justSent && draft.sent > before;
-	const label = `Comment on ${name}`;
+	const label = entryName(issue);
 	return (
 		<fieldset
 			ref={box}
-			data-comment-field=""
-			aria-label="Add a comment"
-			className="mt-4 min-w-0 rounded-md border border-field bg-card px-3 pt-2.5 text-card-foreground"
+			{...mark("field")}
+			aria-label={words.field}
+			className={cn(
+				"min-w-0 rounded-md border border-field bg-card px-3 pt-2.5 text-card-foreground",
+				kind === "comment" && "mt-4",
+			)}
 		>
 			<div className="lv-inline relative min-w-0 text-[13px] leading-6 [&_.cm-content]:min-h-6! [&_.cm-editor]:bg-transparent!">
 				{edits ? null : (
 					<textarea
 						ref={area}
-						data-comment-text=""
+						{...mark("text")}
 						rows={1}
 						value={text}
 						aria-label={label}
 						aria-describedby={problem === null ? undefined : problemId}
-						aria-keyshortcuts="M"
-						placeholder="Write a comment"
+						aria-keyshortcuts={words.key}
+						placeholder={words.placeholder}
 						onFocus={() => setWanted(true)}
-						onChange={(event) => typeComment(issue, event.target.value)}
+						onChange={(event) => typeEntry(issue, event.target.value)}
 						onKeyDown={(event) => {
 							if (event.nativeEvent.isComposing) return;
 							if (event.key === "Enter" && (event.metaKey || event.ctrlKey)) {
@@ -197,7 +190,7 @@ export function CommentField({
 					/>
 				)}
 				{wanted ? (
-					<CommentEditor
+					<EntryEditor
 						issue={issue}
 						label={label}
 						text={text}
@@ -214,14 +207,14 @@ export function CommentField({
 						aria-hidden="true"
 						className="pointer-events-none absolute top-0 left-0 text-muted-foreground"
 					>
-						Write a comment
+						{words.placeholder}
 					</span>
 				) : null}
 			</div>
 			{removed ? (
 				<div
 					role="alert"
-					data-comment-gone=""
+					{...mark("gone")}
 					className="mt-2 flex flex-wrap items-center gap-x-3 gap-y-2 text-sm"
 				>
 					<span className="min-w-0 flex-1 basis-60">
@@ -232,7 +225,7 @@ export function CommentField({
 						variant="outline"
 						size="sm"
 						className="gap-1.5"
-						data-comment-copy=""
+						{...mark("copy")}
 						onClick={() => void copyText(textOf(issue))}
 					>
 						<Copy className="size-3.5" strokeWidth={1.5} aria-hidden="true" />
@@ -241,7 +234,7 @@ export function CommentField({
 				</div>
 			) : null}
 			{problem === null ? null : (
-				<div id={problemId} role="alert" data-comment-problem="" className="mt-2 text-sm">
+				<div id={problemId} role="alert" {...mark("problem")} className="mt-2 text-sm">
 					<p className="text-destructive">
 						<CodedText text={problem.message} />
 					</p>
@@ -251,20 +244,20 @@ export function CommentField({
 			<div ref={foot} className="flex items-center gap-3 pt-2 pb-2.5">
 				<p
 					role="status"
-					data-comment-state=""
+					{...mark("state")}
 					className="min-w-0 flex-1 text-muted-foreground text-xs"
 				>
-					{sending ? "Sending…" : landed ? "Comment sent" : ""}
+					{sending ? "Sending…" : landed ? words.sent : ""}
 				</p>
 				<Button
 					variant="outline"
 					size="sm"
-					data-comment-send=""
+					{...mark("send")}
 					aria-disabled={sending || undefined}
 					onClick={send}
 					className={cn("gap-2", sending && "opacity-50")}
 				>
-					Comment
+					{words.send}
 					<Kbd aria-hidden="true">{SEND_KEYS()}</Kbd>
 				</Button>
 			</div>
@@ -272,11 +265,11 @@ export function CommentField({
 	);
 }
 
-const textOf = ({ projectUid, issueUid }: CommentedIssue): string =>
-	commentDraft(commentKey(projectUid, issueUid)).text;
+const textOf = ({ kind, projectUid, issueUid }: EntrySubject): string =>
+	entryDraft(entryKey(kind, projectUid, issueUid)).text;
 
 /** The editor in the text box's place: until it has loaded, and if it can't, the box stays and works. */
-function CommentEditor({
+function EntryEditor({
 	issue,
 	label,
 	text,
@@ -287,7 +280,7 @@ function CommentEditor({
 	onSend,
 	onEscape,
 }: {
-	issue: CommentedIssue;
+	issue: EntrySubject;
 	label: string;
 	text: string;
 	area: RefObject<HTMLTextAreaElement | null>;
@@ -300,13 +293,17 @@ function CommentEditor({
 }): ReactElement {
 	const host = useRef<HTMLDivElement>(null);
 	const { projectUid } = issue;
+	const { key } = WORDS[issue.kind];
 	const issueRefs = useIssueRefs(useSettled(text, 300), projectUid);
 	const images = useMemo(() => ({ projectUid }), [projectUid]);
 	const found = useEditorLookups(issueRefs, images);
-	// A comment shows no image in the thread, so it shows none while it is written.
+	// A comment shows no image in the thread, so it shows none while it is written; a note does.
 	const lookups = useMemo(
-		() => ({ ...found, image: () => ({ refused: "Comments don't show images" }) }),
-		[found],
+		() =>
+			issue.kind === "comment"
+				? { ...found, image: () => ({ refused: "Comments don't show images" }) }
+				: found,
+		[found, issue.kind],
 	);
 	const now = { issue, label, lookups, foot, onSend, onEscape };
 	const latest = useRef(now);
@@ -338,16 +335,19 @@ function CommentEditor({
 				lookups: latest.current.lookups,
 				onChange: (next) => {
 					own.current = next;
-					typeComment(latest.current.issue, next);
+					typeEntry(latest.current.issue, next);
 				},
 				// Before the editor's own Mod+Enter, which does something else in a table, a list and code.
 				keys: [
 					{ key: "Mod-Enter", run: () => latest.current.onSend() },
 					{ key: "Escape", run: () => latest.current.onEscape() },
 				],
-				// The row with Comment stays in view under the line that is written.
+				// The row with the button stays in view under the line that is written.
 				covered: () => latest.current.foot.current?.offsetHeight ?? 0,
-				attributes: { "data-comment-editor": "", "aria-keyshortcuts": "M" },
+				attributes: {
+					[`data-${latest.current.issue.kind}-editor`]: "",
+					...(key === undefined ? {} : { "aria-keyshortcuts": key }),
+				},
 			});
 			editor.current = mounted;
 			// What was typed or pasted before it loaded, as a change of its own, so undo takes it back here too.
@@ -359,7 +359,7 @@ function CommentEditor({
 		const loading = whenKnown().then(() => import("../editor/markdown-editor.ts"));
 		loading.then(
 			mount,
-			// The text box stays: an old page after an upgrade can still send its comment.
+			// The text box stays: an old page after an upgrade can still send its text.
 			() => undefined,
 		);
 		const begin = (): void => {
@@ -378,7 +378,7 @@ function CommentEditor({
 			editor.current = null;
 			onReady(false);
 		};
-	}, [area, editor, onReady]);
+	}, [area, editor, onReady, key]);
 
 	// Text that changed outside the editor: sent, or dropped. What was typed meanwhile goes on at its end.
 	// biome-ignore lint/correctness/useExhaustiveDependencies: the draft's text, read again when it changes.

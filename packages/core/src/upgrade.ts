@@ -12,12 +12,11 @@ import {
 	type UpgradeStepUse,
 	type UpgradeVersionCount,
 } from "@shipfr/contracts";
-import { editSource, type FieldValue, parseSource, revisionOf } from "@shipfr/markdown";
+import { diffLines, editSource, type FieldValue, parseSource, revisionOf } from "@shipfr/markdown";
 import { createBackup } from "./backup.ts";
 import { publish } from "./events.ts";
 import { journaledFile, journaledWrite } from "./journal.ts";
 import { documentBytes, grouped } from "./limits.ts";
-import { diffLines } from "./line-diff.ts";
 import { caught, failure, success } from "./outcome.ts";
 import type {
 	ContentReader,

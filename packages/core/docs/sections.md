@@ -22,14 +22,15 @@ Plans, notes and final summaries live in an issue's body as `##` sections ([ADR 
   With none of them the append is `invalid_input` (`details.field` `actor`).
   A text that starts with a block keeps it: `<date> <who>:` goes on a line of its own, then one blank line, then the text as given.
   Such a block is a code fence, a heading, a list, a quote, a table, a rule, indented code, an HTML block, or a link or footnote definition (`startsWithBlock` in `@shipfr/markdown`). Any other text follows the name on the same line.
-- **`set`:** Every line after the heading, to the section's end, becomes one blank line, the text, and one blank line when a heading follows.
+- **`set`:** Only the lines of the text that differ are written (`lineEdits`, as for a description): every other line keeps its bytes and its ending, and the blank lines around the text stay as they are.
+  A section with no text yet gets one blank line, the text, and one blank line when a heading follows.
   The heading line is kept byte for byte.
   Setting the text the section already has writes nothing (`change: "unchanged"`).
 - **Either, on a missing section:** After the body's last line that is not blank: one blank line, `## <heading>`, one blank line and the entry or text.
   Trailing blank lines stay after it.
   An empty or blank body starts with the heading.
 
-New lines take the line break of their neighbours (a CRLF file stays CRLF), and a body that ends without a line break still does. The writer gets line edits (`insert`, and `replace` for a set), so it splices only those bytes into the file it read under the revision check.
+New lines take the line break of their neighbours (a CRLF file stays CRLF), and a body that ends without a line break still does. The writer gets line edits (`insert`, and `splice` and `replace` for a set), so it splices only those bytes into the file it read under the revision check.
 
 ## Checks
 

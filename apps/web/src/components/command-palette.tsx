@@ -975,7 +975,9 @@ export function CommandPalette({
 								<span className="truncate">
 									{/* While a text is edited, the key has a second meaning there. */}
 									{open &&
-									document.querySelector("[data-doc-editor], [data-description-editor]") !== null
+									document.querySelector(
+										"[data-doc-editor], [data-description-editor], [data-record-editor]",
+									) !== null
 										? "Toggle, or a link on selected text"
 										: "Toggle"}
 								</span>

@@ -410,3 +410,15 @@ The quick-create row stays: `C`, a title, Enter. Beside it a full form takes the
 - **The page's client doesn't choose the key** of a create any more, as it doesn't for a comment: the draft does.
 - **From another machine,** with the network setting on, the new fields can be set as the page's edits can: they are text and names, never a path, and a document only one the project mounts.
 - **API 1.6:** the optional inputs are new, so the minor is.
+
+## 2026-12-28: the page writes criteria and records (SHIP-429)
+
+Within `editIssue` the web now also sends `criteria` (add and remove) and `section` (the plan, the notes and the summary). The method was on the list and took both already, so the list, the checks, the service and the API's version stay as they are.
+
+- **Never the body.** The page names one section and sends its text. Core writes only the lines that differ ([ADR 0017](0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#2026-12-28-setting-a-section-writes-only-the-lines-that-differ-ship-429)).
+- **Adding needs no revision.** A criterion and a note are appended to the file as it is then, so nothing an agent wrote meanwhile is a conflict. Core gives the criterion its ID and the note its date and the local user's name.
+- **Each is written once.** An item or a note has a key of its own, kept until its answer is known, so a lost answer or a second press adds one. The page's client leaves these keys alone, as it does a comment's.
+- **Setting a record and removing a criterion name the revision shown.** On `conflict.stale_revision` the page reads the issue again. The same text there means that the change was elsewhere, and the write goes again at the new revision. Another text is a conflict: a record shows both, and a criterion whose words changed is not removed.
+- **An approved plan:** the page says before Save that a change ends the approval ([ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md#reviews)). Saved unchanged, nothing is written and the approval stands.
+- **A claim held by somebody else** stops none of these, as in the CLI: only ticking is the holder's.
+- **Not from the page:** changing a criterion's words, putting a removed one back, and removing a record.

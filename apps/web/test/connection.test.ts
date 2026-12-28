@@ -383,19 +383,28 @@ test("says that the service couldn't check who calls, never that it is another's
 	p.controller.abort();
 });
 
-test.each(["addComment", "createIssue"] as const)(
-	"%s: a comment's own form keeps its key: the same text sent on purpose is never turned into the first one",
-	async (method) => {
-		const p = open("own");
+test.each([
+	["comment", "addComment", { body: "+1" }],
+	["new issue", "createIssue", { title: "+1" }],
+	["note", "editIssue", { section: { name: "notes", mode: "append", text: "+1" } }],
+	[
+		"criterion",
+		"editIssue",
+		{ criteria: { section: "acceptance_criteria", action: "add", texts: ["+1"] } },
+	],
+] as const)(
+	"a %s's own form keeps its key: the same text sent on purpose is never turned into the first one",
+	async (what, method, input) => {
+		const p = open(`own-${what}`);
 		const answers: Outcome<unknown>[] = [gone(true), ok("one"), ok("two")];
 		const keys: unknown[] = [];
 		const client = page.whileAnswering({
-			[method]: (input: { idempotency_key: string }) => {
-				keys.push(input.idempotency_key);
+			[method]: (sent: { idempotency_key: string }) => {
+				keys.push(sent.idempotency_key);
 				return Promise.resolve(answers.shift());
 			},
 		} as unknown as ServiceClient);
-		const say = (key: string) => client[method]({ body: "+1", idempotency_key: key } as never);
+		const say = (key: string) => client[method]({ ...input, idempotency_key: key } as never);
 		await tick();
 		p.now().options.onEvent(READY);
 		await say("k1");

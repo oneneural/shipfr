@@ -285,7 +285,10 @@ export function parseCriteriaAsk(given: CriteriaEditInput): Outcome<CriteriaAsk>
 				return failure(
 					"invalid_input",
 					`${JSON.stringify(entry)} would read as a removed item: don't wrap new text in ~~.`,
-					{ details: { field: "criteria.texts", value: entry } },
+					{
+						hint: "Write the item without them. Removing an item is what strikes it through.",
+						details: { field: "criteria.texts", value: entry },
+					},
 				);
 			}
 		}

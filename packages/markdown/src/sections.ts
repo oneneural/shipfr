@@ -1,5 +1,6 @@
 import { isParagraph } from "./blocks.ts";
 import { type BodyLineEdit, bodyLines } from "./body-lines.ts";
+import { lineEdits } from "./line-edits.ts";
 import { withoutClosingHashes } from "./text-ends.ts";
 
 /** One `##` section of a body (ADR 0017): its heading's line and the line after its last, counted from 0. */
@@ -162,8 +163,8 @@ export interface PlannedSection {
  *
  * - Append: after the section's last line that is not blank (the heading when it has none), one blank line and the
  *   entry; when a heading follows right after, one blank line before it.
- * - Set: every line after the heading is replaced by one blank line and the text, and one blank line when a heading
- *   follows. The heading line is kept as it is.
+ * - Set: only the lines of its text that differ (`lineEdits`); the heading and the blank lines around the text stay as
+ *   they are. A section without text gets one blank line, the text, and one blank line when a heading follows.
  * - Either, when the section is missing: after the body's last line that is not blank, one blank line, `## <heading>`,
  *   one blank line and the entry or text. An empty or blank body gets the heading on its first line.
  */
@@ -185,6 +186,15 @@ export function planSection(body: string, write: SectionWrite): PlannedSection {
 	}
 	const headingFollows = found.end < lines.length;
 	if (write.mode === "set") {
+		let first = found.heading + 1;
+		let end = found.end;
+		while (first < end && blank(first)) first += 1;
+		while (end > first && blank(end - 1)) end -= 1;
+		const next = withoutOuterBlanks(write.lines);
+		// The blank lines around a text aren't its own, so they stay as they are.
+		if (first < end && next.length > 0) {
+			return { found, edits: lineEdits(lines.slice(first, end), next, first) };
+		}
 		const added = ["", ...write.lines, ...(headingFollows ? [""] : [])];
 		const from = found.heading + 1;
 		const edit: BodyLineEdit =
@@ -198,4 +208,12 @@ export function planSection(body: string, write: SectionWrite): PlannedSection {
 	const before = last + 1;
 	const added = ["", ...write.lines, ...(before === found.end && headingFollows ? [""] : [])];
 	return { found, edits: [{ kind: "insert", before, lines: added }] };
+}
+
+function withoutOuterBlanks(lines: readonly string[]): readonly string[] {
+	let first = 0;
+	let end = lines.length;
+	while (first < end && lines[first]?.trim() === "") first += 1;
+	while (end > first && lines[end - 1]?.trim() === "") end -= 1;
+	return lines.slice(first, end);
 }

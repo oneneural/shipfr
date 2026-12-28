@@ -1,6 +1,6 @@
 import { CHANGELOG_MARKER, isGeneratedChangelog } from "@shipfr/contracts";
+import { diffLines } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
-import { diffLines } from "../src/line-diff.ts";
 import { changelogMarkdown, releaseNotes } from "../src/release-notes.ts";
 
 // The pure parts of ADR 0031's notes and changelog: the marker `--output` looks for, and the notes' lines.

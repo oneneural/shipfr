@@ -301,6 +301,36 @@ describe("MCP issue_section", () => {
 		});
 		expect(data(set).section).toMatchObject({ section: "Plan", created: true, entry: null });
 		expect(readFileSync(file, "utf8")).toBe(`${before}\n${entry}\n\n## Plan\n\nThe plan.\n`);
+
+		// The same text again: nothing written, and the answer in the same shape (SHIP-429).
+		const same = await tool<IssueEdit>(agent, "issue_section", {
+			ref: "ATL-42",
+			section: "plan",
+			mode: "set",
+			text: "The plan.\n",
+			expected_revision: await revision(),
+		});
+		expect(Object.keys(data(same)).sort()).toEqual(Object.keys(data(set)).sort());
+		expect(data(same)).toMatchObject({
+			change: "unchanged",
+			changes: [],
+			section: { ...data(set).section, created: false },
+		});
+		const cli = await m.run(
+			["issue", "note", "ATL-42", "--section", "plan", "--set", "--body-file", "-"].concat([
+				"--expected-revision",
+				await revision(),
+				"--actor",
+				"dana",
+				"--json",
+			]),
+			atlas,
+			undefined,
+			"The plan.\n",
+		);
+		const told = data(JSON.parse(cli.stdout) as Envelope<IssueEdit>);
+		expect(Object.keys(told).sort()).toEqual(Object.keys(data(set)).sort());
+		expect(told).toMatchObject({ change: "unchanged", section: data(same).section });
 	});
 });
 
