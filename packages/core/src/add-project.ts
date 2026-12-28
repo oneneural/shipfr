@@ -34,7 +34,7 @@ import { checkNewFile } from "./secret-writes.ts";
 import { wholeSeconds } from "./time.ts";
 import { validateDescriptor } from "./validate-descriptor.ts";
 import { isProjectKey, isSingleLine } from "./values.ts";
-import { otherWorktree } from "./worktree.ts";
+import { gitAtWork, otherWorktree } from "./worktree.ts";
 
 /**
  * Registers a project (SHIP-16), first writing a new descriptor with `init` (SHIP-17). Without `init` the root is
@@ -163,6 +163,8 @@ async function initialize(
 		{ key: "name", value: name, quote: true },
 		{ key: "created_at", value: wholeSeconds(ports.clock.now()), quote: true },
 	];
+	const busy = await gitAtWork(ports.git, folder);
+	if (busy !== null) return busy;
 	const written = await ports.content.createDescriptor(folder, fields);
 	return written === "exists" ? alreadyInitialized(folder) : success(null);
 }

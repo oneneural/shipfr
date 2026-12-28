@@ -70,6 +70,52 @@ async function ioFailureOf(run: Promise<unknown>): Promise<PortFailure> {
 	throw new Error("expected a PortFailure");
 }
 
+describe("a write stopped right before its file is put in place (SHIP-714)", () => {
+	const stopped = new PortFailure({ code: "store.git_busy", message: "Git came" });
+	const journal = (ready: () => void) => ({
+		begin: async () => undefined,
+		ready: async () => {
+			ready();
+			throw stopped;
+		},
+	});
+
+	it("leaves the file, and no temporary file, with the new bytes written by then", async () => {
+		const { root, file, original } = project();
+		const store = createFileContentStore();
+		let seen: string[] = [];
+		const run = store.editIssueFields(
+			root,
+			NAME,
+			edit(original),
+			journal(() => {
+				seen = entries(root);
+			}),
+		);
+		expect(await ioFailureOf(run)).toBe(stopped);
+		expect(seen).toHaveLength(2);
+		expect(entries(root)).toStrictEqual([NAME]);
+		expect(readFileSync(file).equals(original)).toBe(true);
+	});
+
+	it("leaves no new file either", async () => {
+		const { root } = project();
+		let seen: string[] = [];
+		const run = createFileContentStore().createIssueFile(
+			root,
+			"ATL-43-new.md",
+			{ fields: [{ key: "schema_version", value: 1 }], body: "" },
+			journal(() => {
+				seen = entries(root);
+			}),
+		);
+		expect(await ioFailureOf(run)).toBe(stopped);
+		// Both temporary files are there, and the name isn't yet.
+		expect(seen).toHaveLength(3);
+		expect(entries(root)).toStrictEqual([NAME]);
+	});
+});
+
 describe("setting an issue's status on disk", () => {
 	it("replaces only the status value, keeping the BOM, CRLF and comment", async () => {
 		const { root, file, original } = project();

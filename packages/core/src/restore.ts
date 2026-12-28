@@ -61,6 +61,7 @@ import {
 } from "./restore-report.ts";
 import { viewReview } from "./reviews.ts";
 import { wholeSeconds } from "./time.ts";
+import { gitAtWork } from "./worktree.ts";
 
 // `shipfr backup restore` (ADR 0032, SHIP-345.4), steps 1 to 6 and 8 to 10: the backup checked, a new folder written
 // through a hidden temporary folder and one rename, the runtime rows imported with the claim epoch moved on, the
@@ -221,6 +222,8 @@ async function restoreAt(
 
 	// Step 4: the files, through a hidden temporary folder and one rename.
 	if (!present.value) {
+		const busy = await gitAtWork(ports.git, target);
+		if (busy !== null) return busy;
 		await restore.clearLeftovers(target);
 		const written = await writeFiles(ports, checked, archive, target);
 		if (!written.ok) return written;

@@ -209,6 +209,7 @@ The branch checks of [ADR 0008](../../../docs/adr/0008-worktrees-share-the-regis
 | An archived project (any write or claim; checked again under the lock; [ADR 0013](../../../docs/adr/0013-ready-work-next-cross-project-dependencies-and-archived-projects.md)) | `project.archived` | 4 |
 | A project whose registered checkout is off its home branch (`issue create`, `issue edit`; [ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md)) | `conflict.branch_switched` | 4 |
 | A project whose registry entry records a repository, when Git can't be run or the checkout left it | `store.git_unavailable` | 6 |
+| A project in whose registered checkout a Git command is still at work after 5 s, or a stopped one left its lock file (any write or claim, no renewal; retryable) | `store.git_busy` | 6 |
 | An issue with any error, from its own checks or the cross-file ones (`malformed.*`, `refused.no_frontmatter`, `validation.*`, `identity.duplicate_uid`, `file.unreadable`) | `validation.failed`, the file's diagnostics | 5 |
 | An issue with a newer `schema_version` | `schema.unsupported` | 5 |
 | A valid issue with a field to change that the splice can't change (an alias, anchor, tag or folded value, or a comment inside a list or estimate: the editing profile's `refused.value_*`, naming the key) | `edit.refused`, that diagnostic | 5 |

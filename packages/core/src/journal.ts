@@ -40,6 +40,7 @@ import {
 	type InterruptedWrite,
 	type KeyedOperation,
 	type Ports,
+	type ProjectLocks,
 	REVIEW_TEMP_PREFIX,
 	type RuntimeStore,
 	type WriteEntry,
@@ -51,11 +52,12 @@ import { createdRelease } from "./release-views.ts";
 import { isToTell, settleRename } from "./rename-plan.ts";
 import { checkWrittenText, policyOf, type SecretPolicy } from "./secret-writes.ts";
 import { createdView } from "./view-reads.ts";
-import { withGate } from "./worktree.ts";
+import { beforeFirstChange, withGate } from "./worktree.ts";
 
 interface JournalPorts {
 	readonly content: ContentStore;
 	readonly runtime: RuntimeStore;
+	readonly locks: ProjectLocks;
 	readonly clock: Clock;
 	readonly events?: EventSink;
 	/** The call's secret policy (ADR 0033); none: a secret a write would add refuses it. */
@@ -237,6 +239,7 @@ async function journaled<T>(
 					startedAt: clock.now().toISOString(),
 				});
 			},
+			ready: () => beforeFirstChange(ports.locks, project.uid),
 		}),
 		wrote: () => {
 			wrote = true;

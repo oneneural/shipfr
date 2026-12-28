@@ -25,11 +25,12 @@ describe("error codes", () => {
 		}
 	});
 
-	it("marks only a held lock, an unreachable service and an export whose files changed as retryable", () => {
+	it("marks only a held lock, a Git at work, an unreachable service and an export whose files changed as retryable", () => {
 		const codes = Object.keys(ERROR_CATEGORY) as ErrorCode[];
 		expect(codes.filter((code) => isRetryable({ code }))).toStrictEqual([
 			"export.changed",
 			"store.locked",
+			"store.git_busy",
 			"service.unavailable",
 		]);
 	});

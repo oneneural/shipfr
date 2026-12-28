@@ -2,9 +2,11 @@ import { execFile } from "node:child_process";
 import { lstat, readFile, readlink, realpath, stat } from "node:fs/promises";
 import { platform as osPlatform } from "node:os";
 import { dirname, isAbsolute, join, parse, resolve } from "node:path";
+import { setTimeout as sleep } from "node:timers/promises";
 import type {
 	CheckoutRead,
 	CommitRead,
+	GitLock,
 	GitRead,
 	GitReader,
 	HeadMark,
@@ -182,6 +184,7 @@ export function createGitReader({
 	return {
 		inspect,
 		headMark,
+		settled,
 		origin,
 		/**
 		 * A checkout capture (ADR 0028): where the folder is and its branch (`inspect`), its own Git directory (ADR 0030),
@@ -425,7 +428,8 @@ function answerOf(stdout: string): string {
 /**
  * A folder's HEAD as its files show it (SHIP-401), found as Git finds it: the nearest `.git` at or above the folder, a
  * folder or a file naming one. The state is that `.git`'s identity, the HEAD file and, for reftable, whose HEAD file is a
- * stub, the work tree's own list of tables, which every change of its refs rewrites.
+ * stub, the work tree's own list of tables, which every change of its refs rewrites. With it goes whether a Git command
+ * is at work there (`gitLock`), read last, so one that ended meanwhile is still seen by its new index.
  */
 async function headMark(folder: string): Promise<HeadMark | null> {
 	try {
@@ -444,14 +448,87 @@ async function headMark(folder: string): Promise<HeadMark | null> {
 				if (head === null) return null;
 				const tables = await fileState(join(dir, "reftable", "tables.list"));
 				if (tables === null && head.text.trim() === REFTABLE_HEAD) return null;
-				return { root, state: JSON.stringify([dir, String(found.ino), head, tables]) };
+				const state = JSON.stringify([dir, String(found.ino), head, tables]);
+				const [lock, recent] = await Promise.all([gitLock(dir), changedNow(join(dir, "index"))]);
+				return { root, state, lock, recent };
 			}
 			const parent = dirname(root);
-			if (parent === root) return { root: null, state: "" };
+			if (parent === root) return { root: null, state: "", lock: null, recent: false };
 			root = parent;
 		}
 	} catch {
 		return null;
+	}
+}
+
+/** How long after Git's last change to its index or a filled lock the rest of its command may still follow. */
+const SETTLE_MS = 250;
+const LOCK_POLL_MS = 20;
+
+/**
+ * The lock file of a Git command that may be changing the files of the work tree whose own Git folder is `dir`
+ * (SHIP-714). Git takes `index.lock` first, changes the files while it is empty, fills it, renames it to `index` and then
+ * moves HEAD, under `HEAD.lock` (for reftable the lock of its list of tables).
+ *
+ * A filled `index.lock` that no longer changes is a commit's, waiting for its message or a hook: it changes no file, so
+ * it is no sign. `git status` and `git add` hold an empty one too while they read files, and can't be told apart.
+ */
+async function gitLock(dir: string): Promise<GitLock | null> {
+	const locks = [
+		join(dir, "index.lock"),
+		join(dir, "HEAD.lock"),
+		join(dir, "reftable", "tables.list.lock"),
+	];
+	const [index, ...refs] = await Promise.all(locks.map(lockAt));
+	if (index != null && (index.empty || isNow(index.age))) return seen(index);
+	const held = refs.find((lock) => lock !== null);
+	return held === undefined || held === null ? null : seen(held);
+}
+
+interface LockFile {
+	readonly path: string;
+	readonly empty: boolean;
+	readonly age: number;
+}
+
+async function lockAt(path: string): Promise<LockFile | null> {
+	try {
+		const file = await lstat(path);
+		return { path, empty: file.size === 0, age: Date.now() - file.mtimeMs };
+	} catch (error) {
+		// Windows refuses a file that Git is just removing or renaming: it is still there.
+		if (["EPERM", "EACCES", "EBUSY"].includes(errorCode(error) ?? "")) {
+			return { path, empty: true, age: 0 };
+		}
+		return absent(error);
+	}
+}
+
+function seen({ path, age }: LockFile): GitLock {
+	return { path, ageMs: age <= -SETTLE_MS ? null : Math.max(0, Math.round(age)) };
+}
+
+/** Whether a file was written or renamed there within the last moment. A time in the future says nothing. */
+async function changedNow(path: string): Promise<boolean> {
+	const file = await lstat(path).catch(absent);
+	if (file === null) return false;
+	const now = Date.now();
+	return isNow(now - file.mtimeMs) || isNow(now - file.ctimeMs);
+}
+
+/** Within `SETTLE_MS` either way: a file system's clock may be a little ahead of the process's. */
+function isNow(age: number): boolean {
+	return Math.abs(age) < SETTLE_MS;
+}
+
+async function settled(folder: string, patienceMs: number): Promise<HeadMark | null> {
+	const began = performance.now();
+	for (;;) {
+		const mark = await headMark(folder);
+		if (mark === null || (mark.lock === null && !mark.recent)) return mark;
+		if (performance.now() - began >= patienceMs) return mark;
+		if (mark.lock !== null && (mark.lock.ageMs ?? 0) >= patienceMs) return mark;
+		await sleep(LOCK_POLL_MS);
 	}
 }
 

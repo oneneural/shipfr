@@ -377,7 +377,12 @@ describe("exit codes follow the error's category", () => {
 			// Each code's next step, when core gave none (ADR 0034); an internal error says it is a bug.
 			message: code === "internal" ? "m. This is a bug in ShipFR." : "m",
 			hint: NEXT_STEPS[code],
-			retryable: ["store.locked", "service.unavailable", "export.changed"].includes(code),
+			retryable: [
+				"store.locked",
+				"store.git_busy",
+				"service.unavailable",
+				"export.changed",
+			].includes(code),
 			details: {},
 		});
 	});

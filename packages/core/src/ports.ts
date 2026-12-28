@@ -1232,6 +1232,11 @@ export interface WrittenText {
 /** Where a writer records its plan (doc-3 write path step 4). A failure to record stops the write untouched. */
 export interface WriteJournal {
 	begin(plan: WritePlan): Promise<void>;
+	/**
+	 * Runs once the new bytes are on disk under a temporary name, right before the file is put in place (or moved
+	 * aside, by a removal): what it throws stops the write with the file untouched (SHIP-714).
+	 */
+	ready?(): Promise<void>;
 }
 
 export type ContentStore = ContentReader & ContentWriter;
@@ -1518,6 +1523,21 @@ export interface HeadMark {
 	readonly root: string | null;
 	/** Compared only with another mark's. */
 	readonly state: string;
+	/** The lock file of a Git command that may be changing the work tree's files or HEAD now; null when there is none. */
+	readonly lock: GitLock | null;
+	/**
+	 * Whether Git replaced its index a moment ago: a `git switch` that has just changed the files moves HEAD right after.
+	 * Worth a short wait, never a refusal: every commit and `git add` replaces it too.
+	 */
+	readonly recent: boolean;
+}
+
+/** A Git command at work in a work tree, as its lock file shows it (SHIP-714). */
+export interface GitLock {
+	/** The lock file's path. */
+	readonly path: string;
+	/** How long it has been there; null when its time lies in the future, so nobody can say. */
+	readonly ageMs: number | null;
 }
 
 export interface GitReader {
@@ -1527,6 +1547,11 @@ export interface GitReader {
 	 * when the files can't be read or aren't laid out as expected.
 	 */
 	headMark(folder: string): Promise<HeadMark | null>;
+	/**
+	 * `headMark` once no Git command is at work there, or as it is when one still is after `patienceMs`. A lock that has
+	 * been there for longer than that already isn't waited for.
+	 */
+	settled(folder: string, patienceMs: number): Promise<HeadMark | null>;
 	/**
 	 * The URL of the `origin` remote of the repository holding `folder`, as Git's configuration says it; null when
 	 * there is none, the folder is in no repository, or Git can't be asked (ADR 0016).

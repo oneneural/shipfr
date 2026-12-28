@@ -183,8 +183,9 @@ function errorOf(error: ShipfrError): NonNullable<BulkItem["error"]> {
 /**
  * Applies one change to every item (ADR 0031): checks the whole input first and writes nothing when it is refused;
  * then resolves each item's project, and applies the projects one after another in the order first named, each
- * project's items in the given order. An item fails alone, but once one fails `store.locked`, its project's later
- * items fail with that error at once: each would wait the lock's whole time again (SHIP-342). An unexpected error stops
+ * project's items in the given order. An item fails alone, but once one fails `store.locked` or
+ * `store.git_busy`, its project's later items fail with that error at once: each would wait the whole time again
+ * (SHIP-342). An unexpected error stops
  * the bulk, and the items after it are `not_reached`.
  */
 export async function bulkEditIssues(
@@ -332,7 +333,8 @@ export async function bulkEditIssues(
 			if (!edited.ok) {
 				fail(index, edited.error, shown);
 				if (edited.error.code === "internal") stopped = true;
-				if (edited.error.code === "store.locked") locked = edited.error;
+				if (edited.error.code === "store.locked" || edited.error.code === "store.git_busy")
+					locked = edited.error;
 				continue;
 			}
 			results[index] = {

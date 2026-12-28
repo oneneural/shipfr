@@ -738,22 +738,22 @@ export async function removeView(
 				const { current, file, before, shown, revision } = found.value;
 				const result: ViewRemove = { project: refOf(current), view: before, change: "removed" };
 				// The journal holds the remove before it happens: a remove that stopped mid-way landed if the file is gone.
-				await session
-					.attempt({
-						issueUid: file.fields.uid,
-						issueId: file.fields.id,
-						expectedRevision: revision,
-						planned: () => result,
-					})
-					.begin({
-						file: file.name,
-						newRevision: "",
-						temps: [],
-						edited: [],
-						body: null,
-						// A remove leaves no text: nothing for the secret check (ADR 0033).
-						text: { path: `.shipfr/views/${file.name}`, before: null, after: new Uint8Array() },
-					});
+				const journal = session.attempt({
+					issueUid: file.fields.uid,
+					issueId: file.fields.id,
+					expectedRevision: revision,
+					planned: () => result,
+				});
+				await journal.begin({
+					file: file.name,
+					newRevision: "",
+					temps: [],
+					edited: [],
+					body: null,
+					// A remove leaves no text: nothing for the secret check (ADR 0033).
+					text: { path: `.shipfr/views/${file.name}`, before: null, after: new Uint8Array() },
+				});
+				await journal.ready?.();
 				const removed = await ports.content.removeViewFile(current.path, file.name, revision);
 				switch (removed.kind) {
 					case "removed":

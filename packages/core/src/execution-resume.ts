@@ -35,6 +35,7 @@ import {
 import { journaledWrite } from "./journal.ts";
 import { failure, success } from "./outcome.ts";
 import { wholeSeconds } from "./time.ts";
+import { beforeFirstChange } from "./worktree.ts";
 
 /**
  * `execution resume` (ADR 0014, the reconnect handle): a new session, after a restart, takes over a live execution by
@@ -69,6 +70,7 @@ export async function resumeExecution(
 	return journaledWrite(ports, project, "execution.append", null, async (session) => {
 		const target = await findTarget(ports.content, project, file.issueUid as string, "Resume");
 		if (!target.ok) return target;
+		await beforeFirstChange(ports.locks, project.uid);
 		const decided = await ports.runtime.updateClaim(
 			{ projectUid: project.uid, issueUid: target.value.uid },
 			holder.token,

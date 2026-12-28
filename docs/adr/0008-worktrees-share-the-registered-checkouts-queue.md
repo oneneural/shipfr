@@ -1,6 +1,6 @@
 # ADR 0008: Worktrees share the registered checkout's issue queue
 
-- **Status:** Accepted, 2026-12-03. Amended 2026-12-09 by ADR 0034 ([Attached checkouts](#2026-12-09-attached-checkouts-adr-0034)).
+- **Status:** Accepted, 2026-12-03. Amended 2026-12-09 by ADR 0034 ([Attached checkouts](#2026-12-09-attached-checkouts-adr-0034)) and 2026-12-28 ([a write waits for a Git command at work](#2026-12-28-a-write-waits-for-a-git-command-at-work-ship-714)).
 - **Date:** 2026-12-02
 - **Task:** SHIP-12.1 (the decision for SHIP-20 and SHIP-21), the Coordinate slice (SHIP-12); SHIP-12.4 builds it
 - **Deciders:** the maintainers
@@ -241,3 +241,37 @@ The question to Git no longer passes `--path-format=absolute`. A Git before 2.31
 - **An answer that is no path or no ref** is Git that can't say, and is never recorded.
 - **The registry** is read back before each write, so one ShipFR can't read is never written. A Git record misread earlier reads as none, and the project's next write records it again, as for a project registered before this decision.
 - **The oldest supported Git** is 2.31, which reading commits for Git links needs. Older ones, down to 2.15, still register a project and tell its branch.
+
+## 2026-12-28: A write waits for a Git command at work (SHIP-714)
+
+Git changes a checkout's files first and HEAD last. While a `git switch` or `git pull` checks files out, which takes long with Git LFS or a large checkout, HEAD still names the home branch over another commit's files. A write in that time landed on the other branch or was overwritten, and was answered `ok`. So a write now looks for a Git command at work too.
+
+**The sign is Git's own lock file,** in the work tree's own Git folder (`.git`, or `.git/worktrees/<name>` of a linked worktree). Tried with Git 2.56.1, reading it while each command ran:
+
+| Command | `index.lock` |
+| --- | --- |
+| `switch`, `checkout`, `pull`, `reset --hard`, `restore`, `stash` | Empty for as long as files are checked out, then filled within milliseconds and renamed to `index`; HEAD follows about 1 ms later, under `HEAD.lock` |
+| `commit -a`, `commit <path>` with the editor open or a hook at work | Full, and unchanged for all of that time |
+| `commit`, `commit --amend`, a merge's message, `rebase -i`'s list | None while the person types |
+| `status`, `add`, `rm`, `mv` | Empty while the command reads files: milliseconds, or 4 s to add a 400 MB file |
+| A command killed in a checkout, or in an open commit message | Stays, empty or full |
+
+- **At work** is an empty `index.lock`, a full one changed within the last 250 ms, or a `HEAD.lock` (for reftable, the lock of its list of tables). An `index` replaced within the last 250 ms is waited out too, since HEAD may be about to move, but it never refuses a write. A time in the future is no sign that something is recent.
+- **An open commit message holds nothing up:** its lock is full and no longer changes.
+- **A write waits up to 5 s, before the project lock,** and never under it. Then it is refused as `store.git_busy` (`store_unavailable`, exit 6, retryable), and nothing is written. A lock file older than that isn't waited for.
+- **A lock file that a stopped Git left behind** refuses writes until it is gone. The refusal names it, says how long it has been there and what to do. ShipFR never deletes it.
+- **`git add` and `git status` can't be told from a checkout** by any file. The 5 s outlast an ordinary one. One that takes longer, such as adding hundreds of megabytes, can get a write refused; the same write succeeds afterwards.
+- **A second look** comes right before a write puts its first file in place, or grants or ends a claim. A Git command that came since the first one sends the write back to wait. A write of several files that has begun goes on to its end.
+- **Claims:** a renewal writes no file, so it neither waits nor is refused. A release or a revoke waits, then goes through without its `## Ended` entry, as in a paused project. A new claim is refused as a write is.
+- **Also refused:** a dry run, and the commands that write a project's files without its lock: `project add --init`, `project create`, a fork and a restore. Settling the write journal waits for the next write.
+
+**What is left:** `git merge`, and so a plain `git pull`, looks over the files before it takes its lock. A write that lands between the two is overwritten, and no file shows it. With 300 files that is about 1 ms of each pull, where it was the whole checkout.
+
+Measured with a real fast-forward of 300 files, begun at a random moment from 10 ms before an edit to 40 ms after its start:
+
+| | Edits | Answered `ok` and lost |
+| --- | --- | --- |
+| Before | 300 | 75 |
+| With this change | 500 | 11 |
+
+**Cost** without a Git command at work, on Linux: an edit takes as long as before: 24.0 and 25.7 ms in two runs, against 25.8 and 23.8 ms (medians of 200, in-process, interleaved). One look at the checkout takes 0.06 ms, 0.02 ms more than before.

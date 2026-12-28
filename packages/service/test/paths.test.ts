@@ -304,3 +304,26 @@ describe("where a link out of a project leads", () => {
 		expect(saysAnotherPath({ message })).toBe(false);
 	});
 });
+
+describe("a write refused for a Git command at work (SHIP-714)", () => {
+	it("names neither the folder nor Git's lock file, a space in the path included", () => {
+		const root = "/home/dana/my projects/atlas";
+		const lock = `${root}/.git/index.lock`;
+		const error = {
+			code: "store.git_busy",
+			message: `A Git command is at work in ${root}: ${lock} has been there for 3 minutes. Nothing was changed.`,
+			hint: `Try again. If no Git command is running there, delete ${lock}, then try again.`,
+			details: { registered_path: root, lock_path: lock, lock_seconds: 180 },
+		};
+		const told = forOffLoopback({ ok: false, error });
+		expect(JSON.stringify(told)).not.toMatch(/dana|my projects|index\.lock/);
+		expect(told.error.details).toStrictEqual({
+			registered_path: "",
+			lock_path: "",
+			lock_seconds: 180,
+		});
+		expect(told.error.hint).toBe(
+			`Try again. If no Git command is running there, delete ${HIDDEN_PATH}, then try again.`,
+		);
+	});
+});

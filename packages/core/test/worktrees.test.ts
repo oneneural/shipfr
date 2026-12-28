@@ -545,7 +545,7 @@ describe("asking Git before the project lock (SHIP-401)", () => {
 		expect(t.asked).toStrictEqual(["under"]);
 
 		const u = watched();
-		u.ports.git.headMark = async () => ({ root: "/dev", state: "" });
+		u.ports.git.headMark = async () => ({ root: "/dev", state: "", lock: null, recent: false });
 		value(await u.edit());
 		expect(u.asked).toStrictEqual(["before", "under"]);
 	});

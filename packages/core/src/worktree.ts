@@ -8,6 +8,7 @@ import type {
 import { failure, success } from "./outcome.ts";
 import { isInside } from "./paths.ts";
 import type {
+	GitLock,
 	GitRead,
 	GitReader,
 	HeadMark,
@@ -17,6 +18,7 @@ import type {
 	RegistryEntry,
 	RegistryGit,
 } from "./ports.ts";
+import { PortFailure } from "./ports.ts";
 import { archivedError } from "./writable.ts";
 
 /**
@@ -125,15 +127,73 @@ type GatedProject = Registered & Pick<ProjectSummary, "state">;
 /** How many times a write asks Git before its lock, when HEAD keeps changing, before it asks under it. */
 const ASKS_BEFORE_LOCK = 3;
 
-/** What Git said about a folder before the lock, and the folder's HEAD just before Git was asked. */
+/**
+ * How long a write waits, before its lock, for a Git command at work in the checkout (SHIP-714): longer than a
+ * `git status` or `git add` usually takes. One still at work after that refuses the write as retryable.
+ */
+const GIT_PATIENCE_MS = 5000;
+
+/**
+ * What Git said about a folder before the lock, and the folder's HEAD just before Git was asked. While a Git command is
+ * at work there it isn't asked (null): the write is refused.
+ */
 interface Asked {
 	readonly folder: string;
 	readonly mark: HeadMark;
-	readonly read: GitRead;
+	readonly read: GitRead | null;
 }
 
-/** Thrown to a write's own `withGate` alone: HEAD changed since Git was asked, so nothing was decided or written. */
-class HeadMoved extends Error {}
+/**
+ * Thrown to a write's own `withGate`: a Git command came to the checkout since Git was asked, and nothing was written,
+ * so the write starts again. After the last try it is the write's refusal.
+ */
+class HeadMoved extends PortFailure {
+	constructor(folder: string) {
+		super({
+			code: "store.git_busy",
+			message: `A Git command was at work in ${folder} just then, so ShipFR can't tell which commit's files are there. Nothing was changed.`,
+			hint: "Try again in a moment.",
+			details: { registered_path: folder, lock_path: null, lock_seconds: null },
+		});
+	}
+}
+
+/** What the gate saw as it let a write through, until the write changes something (`beforeFirstChange`). */
+interface Passed {
+	readonly git: Pick<GitReader, "headMark">;
+	readonly folder: string;
+	readonly mark: HeadMark;
+	/** Whether the write may still start again: a new index alone sends it back then, and never refuses it. */
+	readonly again: boolean;
+}
+
+/** The writes under their project's lock now that changed nothing yet, by the locks they hold and the project's UID. */
+const passed = new WeakMap<ProjectLocks, Map<string, Passed>>();
+
+/**
+ * Looks at the checkout once more right before a gated write puts its first file in place or changes a claim (SHIP-714): a Git command
+ * that came since the gate let it through sends the write back to `withGate`, which waits for it and starts again. A
+ * write that has begun to change things goes on to its end. Does nothing outside `withGate`.
+ */
+export async function beforeFirstChange(locks: ProjectLocks, projectUid: string): Promise<void> {
+	const writes = passed.get(locks);
+	const seen = writes?.get(projectUid);
+	if (writes === undefined || seen === undefined) return;
+	writes.delete(projectUid);
+	const now = await seen.git.headMark(seen.folder);
+	if (
+		now === null ||
+		now.lock !== null ||
+		!sameHead(now, seen.mark) ||
+		(seen.again && now.recent)
+	) {
+		throw new HeadMoved(seen.folder);
+	}
+}
+
+function sameHead(a: HeadMark, b: HeadMark): boolean {
+	return a.root === b.root && a.state === b.state;
+}
 
 /**
  * Runs `work` under the project's lock with the gate every write passes (`gateWrite`): refused while the project is
@@ -143,6 +203,10 @@ class HeadMoved extends Error {}
  * lock only the mark of HEAD is read again, from files. The same mark means no switch came between, so the answer is as
  * good as one asked there. Another one lets go of the lock and asks Git again; when there is no mark to compare, or HEAD
  * keeps changing, Git is asked under the lock. Nothing is ever decided on an answer that may be out of date.
+ *
+ * Git changes a checkout's files first and HEAD last, so the mark also says whether a Git command is at work there
+ * (SHIP-714). It is waited for before the lock, for `GIT_PATIENCE_MS`, and never under it; then the write is refused
+ * (`store.git_busy`). `work` starts again when one came before its first change (`beforeFirstChange`).
  */
 export async function withGate<T>(
 	ports: Pick<Ports, "git" | "registry" | "locks">,
@@ -152,13 +216,26 @@ export async function withGate<T>(
 ): Promise<T> {
 	for (let left = ASKS_BEFORE_LOCK; ; left -= 1) {
 		const asked = left > 0 && project.state !== "missing" ? await askFirst(ports, project) : null;
-		const git = asked === null ? ports.git : answered(ports.git, asked);
+		const git = asked === null ? askedNow(ports.git) : answered(ports.git, asked);
 		try {
-			return await ports.locks.withProjectLock(project.uid, () =>
-				work((current = project) => gateWrite({ git, registry: ports.registry }, current)),
-			);
+			return await ports.locks.withProjectLock(project.uid, async () => {
+				try {
+					return await work(async (current = project) => {
+						const gate = await gateWrite({ git, registry: ports.registry }, current);
+						const mark = git.mark();
+						if (gate.ok && mark !== null) {
+							const writes = passed.get(ports.locks) ?? new Map<string, Passed>();
+							writes.set(project.uid, { git: ports.git, ...mark, again: left > 0 });
+							passed.set(ports.locks, writes);
+						}
+						return gate;
+					});
+				} finally {
+					passed.get(ports.locks)?.delete(project.uid);
+				}
+			});
 		} catch (error) {
-			if (!(error instanceof HeadMoved)) throw error;
+			if (!(error instanceof HeadMoved) || left <= 0) throw error;
 		}
 	}
 }
@@ -174,44 +251,115 @@ export function withWriteLock<T>(
 		const gated = await gate();
 		return gated.ok ? work(gated) : gated;
 	};
-	return dryRun
-		? run(() => gateWrite(ports, project, undefined, true))
-		: withGate(ports, project, run);
+	return dryRun ? run(() => gateDryRun(ports, project)) : withGate(ports, project, run);
 }
 
-/** Asks Git about the registered checkout, with HEAD's mark taken first; null when the mark and Git don't agree. */
+/**
+ * The gate of a dry run (SHIP-300.6), outside the project lock: refused as the write would be, a Git command at work in
+ * the checkout included (its files may be another commit's), but a home branch is not recorded.
+ */
+export async function gateDryRun(
+	ports: Pick<Ports, "git" | "registry">,
+	project: GatedProject,
+): Promise<Outcome<Diagnostic[]>> {
+	const { git, registry } = ports;
+	const looked: GateGit = {
+		inspect: (folder) => git.inspect(folder),
+		atWork: async (folder) => (await git.settled(folder, GIT_PATIENCE_MS))?.lock ?? null,
+	};
+	return gateWrite({ git: looked, registry }, project, undefined, true);
+}
+
+/**
+ * Refuses a command that writes a project's files outside `withGate` (a new project, a fork, a restore) while a Git
+ * command is at work in the work tree `folder` is in, or would be in once it is made; null when none is.
+ */
+export async function gitAtWork(
+	git: Pick<GitReader, "settled">,
+	folder: string,
+): Promise<{ readonly ok: false; readonly error: ShipfrError } | null> {
+	for (let at = folder; ; ) {
+		const mark = await git.settled(at, GIT_PATIENCE_MS);
+		if (mark !== null)
+			return mark.lock === null ? null : { ok: false, error: gitBusy(at, mark.lock) };
+		const up = at.replace(/[\\/][^\\/]*$/, "");
+		if (up === at || up === "") return null;
+		at = up;
+	}
+}
+
+/**
+ * Asks Git about the registered checkout, with HEAD's mark taken first, once no Git command is at work there; null when
+ * the mark and Git don't agree.
+ */
 async function askFirst(
 	{ git, registry }: Pick<Ports, "git" | "registry">,
 	project: Registered,
 ): Promise<Asked | null> {
 	const entry = (await registry.read()).entries.find((e) => e.uid === project.uid);
 	const folder = entry?.path ?? project.path;
-	const mark = await git.headMark(folder);
+	const mark = await git.settled(folder, GIT_PATIENCE_MS);
 	if (mark === null) return null;
+	if (mark.lock !== null) return { folder, mark, read: null };
 	const read = await git.inspect(folder);
 	// The mark is of another repository than Git found (a `.git` Git passes over, say): it proves nothing.
 	const root = read.kind === "worktree" ? read.root : read.kind === "none" ? null : mark.root;
 	return root === mark.root ? { folder, mark, read } : null;
 }
 
+/** Git as the gate asks it. */
+interface GateGit extends Pick<GitReader, "inspect"> {
+	/** The lock of a Git command at work in the folder's work tree, asked before anything else; none: it isn't looked for. */
+	atWork?(folder: string): Promise<GitLock | null>;
+}
+
+/** Git as `withGate` asks it, and the mark its answer holds for; null when there is none. */
+interface MarkedGit extends GateGit {
+	mark(): Pick<Passed, "folder" | "mark"> | null;
+}
+
 /** Git as the gate asks it under the lock: the answer from before it, while the folder's HEAD is still as it was then. */
-function answered(git: GitReader, { folder, mark, read }: Asked): Pick<GitReader, "inspect"> {
+function answered(git: GitReader, { folder, mark, read }: Asked): MarkedGit {
 	return {
-		async inspect(asked) {
+		async atWork(asked) {
 			const now = asked === folder ? await git.headMark(folder) : null;
 			// Another folder: the project was relocated meanwhile.
-			if (now === null || now.root !== mark.root || now.state !== mark.state) throw new HeadMoved();
+			if (now === null || !sameHead(now, mark)) throw new HeadMoved(folder);
+			// Waited for already, and still there.
+			if (read === null && now.lock !== null) return now.lock;
+			// One came, ended or replaced the index since: Git is asked again.
+			if (read === null || now.lock !== null || now.recent) throw new HeadMoved(folder);
+			return null;
+		},
+		async inspect() {
+			if (read === null) throw new HeadMoved(folder);
 			return read;
 		},
+		mark: () => ({ folder, mark }),
 	};
 }
 
-/** What the gate needs: Git's one question, and the registry. */
-type GatePorts = Pick<Ports, "registry"> & { readonly git: Pick<GitReader, "inspect"> };
+/** Git asked under the lock, where nothing waits: a lock file refuses at once, and a new index says nothing. */
+function askedNow(git: GitReader): MarkedGit {
+	let seen: Pick<Passed, "folder" | "mark"> | null = null;
+	return {
+		async atWork(folder) {
+			const mark = await git.headMark(folder);
+			seen = mark === null ? null : { folder, mark };
+			return mark?.lock ?? null;
+		},
+		inspect: (folder) => git.inspect(folder),
+		mark: () => seen,
+	};
+}
+
+/** What the gate needs: Git's questions, and the registry. */
+type GatePorts = Pick<Ports, "registry"> & { readonly git: GateGit };
 
 /**
  * Checks a write, claim or renewal against the registered checkout's branch, under the project lock the caller
- * holds: refused while paused (`conflict.branch_switched`) or when Git can't tell (`store.git_unavailable`). An entry
+ * holds: refused while paused (`conflict.branch_switched`), when Git can't tell (`store.git_unavailable`) or, where
+ * `git.atWork` is given, while a Git command is at work there (`store.git_busy`; a renewal writes no file). An entry
  * without a home branch whose checkout is in a repository gets one recorded first (warning
  * `project.home_branch_recorded`), unless its HEAD is detached; with `locks`, the caller doesn't hold the project lock,
  * so only that recording takes it. Reads the registry again, since a relocation may have changed the entry since the
@@ -230,6 +378,8 @@ async function guardWrite(
 	if (entry.archived_at !== undefined) {
 		return { ok: false, error: archivedError({ ...project, archived_at: entry.archived_at }) };
 	}
+	const lock = (await ports.git.atWork?.(entry.path)) ?? null;
+	if (lock !== null) return { ok: false, error: gitBusy(entry.path, lock) };
 	const current: Registered = {
 		...project,
 		path: entry.path,
@@ -305,6 +455,30 @@ async function recordHomeBranch(
 			message: `ShipFR now records ${shortBranch(read.branch)} as the home branch of ${project.path}: while that checkout is on another branch, writes and claims are paused (ADR 0008).`,
 		},
 	]);
+}
+
+/** The refusal while a Git command is at work in the checkout, or a stopped one left its lock file behind (SHIP-714). */
+function gitBusy(path: string, lock: GitLock): ShipfrError {
+	const seconds = lock.ageMs === null ? null : Math.floor(lock.ageMs / 1000);
+	const since = seconds === null ? "is there" : `has been there for ${lasting(seconds)}`;
+	return {
+		code: "store.git_busy",
+		message: `A Git command is at work in ${path}: ${lock.path} ${since}. Until it ends, the files there may be another commit's, so nothing was changed.`,
+		hint: `Try again once it has ended. If no Git command is running there, one that was stopped left the file behind: delete ${lock.path}, then try again.`,
+		details: { registered_path: path, lock_path: lock.path, lock_seconds: seconds },
+	};
+}
+
+/** `4 seconds`, `3 minutes`, `2 hours`, `5 days`: rounded down, for a person. */
+function lasting(seconds: number): string {
+	const units = [
+		["day", 86_400],
+		["hour", 3600],
+		["minute", 60],
+	] as const;
+	const [unit, size] = units.find(([, each]) => seconds >= each) ?? (["second", 1] as const);
+	const count = Math.floor(seconds / size);
+	return `${count} ${unit}${count === 1 ? "" : "s"}`;
 }
 
 /** The refusal while the registered checkout is off its home branch (null: none recorded yet, and HEAD detached). */

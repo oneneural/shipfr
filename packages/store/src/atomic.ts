@@ -146,14 +146,21 @@ export async function replaceFile(
  * name first, the linked file stays (complete) and the copy is removed.
  *
  * `prepare` runs on each temporary file once it is written, so what it sets (a modification time) is there from the
- * moment the name is.
+ * moment the name is. `beforeLink` runs once both are, right before the name appears; what it throws leaves nothing
+ * behind.
  */
 export async function createFile(
 	path: string,
 	bytes: Uint8Array,
 	ops: FileOps = nodeFileOps,
 	temps: readonly [claim: string, copy: string] = [tempPath(path), tempPath(path)],
-	prepare?: (temp: string) => Promise<void>,
+	{
+		prepare,
+		beforeLink,
+	}: {
+		readonly prepare?: (temp: string) => Promise<void>;
+		readonly beforeLink?: () => Promise<void>;
+	} = {},
 ): Promise<boolean> {
 	const written: string[] = [];
 	const write = async (temp: string): Promise<string> => {
@@ -183,6 +190,7 @@ export async function createFile(
 	};
 	try {
 		const linked = await sameFile(claim);
+		await beforeLink?.();
 		try {
 			await ops.link(claim, path);
 		} catch (error) {
@@ -231,6 +239,8 @@ export async function placeFile(
 	bytes: Uint8Array,
 	ops: FileOps,
 	temps: readonly [claim: string, copy: string],
+	/** Runs right before the name appears; what it throws leaves nothing behind. */
+	beforeLink?: () => Promise<void>,
 ): Promise<boolean> {
 	const claim = await writeTemp(temps[0], bytes, ops, undefined);
 	try {
@@ -240,6 +250,7 @@ export async function placeFile(
 		throw error;
 	}
 	try {
+		await beforeLink?.();
 		await ops.link(claim, path);
 	} catch (error) {
 		await ops.unlink(claim).catch(() => undefined);

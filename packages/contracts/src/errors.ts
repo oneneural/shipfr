@@ -115,6 +115,8 @@ export type ErrorCode =
 	| "store.runtime_invalid"
 	| "store.browser_key_invalid"
 	| "store.git_unavailable"
+	/** A Git command is at work in the registered checkout (ADR 0008): `details.lock_path` is the file that says so. */
+	| "store.git_busy"
 	| "store.index_unavailable"
 	| "io.failure"
 	| "service.unavailable"
@@ -252,6 +254,7 @@ export const ERROR_CATEGORY: Readonly<Record<ErrorCode, ErrorCategory>> = {
 	"store.runtime_invalid": "store_unavailable",
 	"store.browser_key_invalid": "store_unavailable",
 	"store.git_unavailable": "store_unavailable",
+	"store.git_busy": "store_unavailable",
 	"store.index_unavailable": "store_unavailable",
 	"io.failure": "io_failure",
 	"service.unavailable": "store_unavailable",
@@ -284,6 +287,7 @@ export function isOwnerUnchecked(error: Pick<ShipfrError, "code" | "details">): 
 /** Codes where trying the same call again later can succeed without changing anything. */
 const RETRYABLE: ReadonlySet<ErrorCode> = new Set<ErrorCode>([
 	"store.locked",
+	"store.git_busy",
 	"service.unavailable",
 	"export.changed",
 ]);

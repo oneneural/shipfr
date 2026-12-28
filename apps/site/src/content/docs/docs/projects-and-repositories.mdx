@@ -115,6 +115,9 @@ Every worktree of a registered project's repository works on the registered chec
 While it is on another branch, reads still work with a warning, but writes and claims fail with `conflict.branch_switched` (exit 4), whose hint gives the command to switch back.
 `shipfr project relocate` makes the current branch the home branch instead, or, run in another worktree, moves the queue there.
 
+**You can pull and switch branches while agents work.** A write waits up to 5 seconds for a `git pull` or `git switch` that is still changing files, then fails with `store.git_busy` (exit 6) and writes nothing: send it again when Git is done. An open commit message holds nothing up.
+If no Git command is running, one that was stopped left its lock file behind. The message names the file: delete it, and writes work again.
+
 A project outside Git works the same, and so does a machine without `git`. Why: [ADR 0008](https://github.com/oneneural/shipfr/blob/main/docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md).
 
 ## A second copy of a project

@@ -22,7 +22,7 @@ import {
 	type RenameEntryPlan,
 	reportRename,
 } from "./rename-plan.ts";
-import { decorate, withWriteLock } from "./worktree.ts";
+import { beforeFirstChange, decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectReadable, checkProjectWritable } from "./writable.ts";
 import { type DocWritePorts, invalid } from "./write-docs.ts";
 
@@ -140,6 +140,7 @@ export async function renameDoc(
 				}
 
 				const entryPlan: RenameEntryPlan = { to: plan.to };
+				await beforeFirstChange(ports.locks, current.uid);
 				const own = await ports.runtime.beginWrite({
 					projectUid: current.uid,
 					operation: "doc.rename",
@@ -235,6 +236,7 @@ async function renameInPlace(
 	const { plan, fromMount, toMount, fromRevision, moved } = planned;
 	const temp = inPlaceTemp(plan.from, fromRevision);
 	const entryPlan: RenameEntryPlan = { to: plan.to, temp };
+	await beforeFirstChange(ports.locks, project.uid);
 	const own = await ports.runtime.beginWrite({
 		projectUid: project.uid,
 		operation: "doc.rename",
