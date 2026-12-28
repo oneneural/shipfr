@@ -12,7 +12,8 @@ import {
 	shapeProblems,
 } from "../../../test/conformance.ts";
 import { loadIssueComments } from "../src/comments.ts";
-import { controlViewOf, loadControls } from "../src/controls.ts";
+import { loadControls } from "../src/control-records.ts";
+import { controlViewOf } from "../src/controls.ts";
 import { loadIssueEvidence } from "../src/evidence.ts";
 import { loadExecutions } from "../src/executions.ts";
 import { loadIssueGitLinks } from "../src/git-links.ts";
@@ -206,8 +207,18 @@ async function readsOf(
 		const view = requestViewOf(record, new Map());
 		found.set(view.file, { kind: "request", diagnostics: view.diagnostics });
 	}
-	const context = { attempts: new Map(), dispatched: new Map(), issueIds: new Map() };
-	for (const record of ok(await loadControls({ content, seals }, ROOT, owner))) {
+	const context = {
+		attempts: new Map(),
+		dispatched: new Map(),
+		fileless: new Map(),
+		issueIds: new Map(),
+	};
+	// The files alone: nothing here was given on this machine.
+	const reader = {
+		readControls: async () => ({ kind: "read", controls: [], answers: [] }) as const,
+	};
+	for (const record of ok(await loadControls({ content, seals, reader }, { ...owner, path: ROOT }))
+		.records) {
 		const view = controlViewOf(record, context);
 		found.set(view.file, { kind: "control", diagnostics: view.diagnostics });
 		if (view.ack !== null) {

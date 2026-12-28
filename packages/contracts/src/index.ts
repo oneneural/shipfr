@@ -184,6 +184,7 @@ export {
 	type ControlAuthor,
 	type ControlBlockedReason,
 	type ControlCreate,
+	type ControlFileProblem,
 	type ControlFromFile,
 	type ControlKind,
 	type ControlList,

@@ -5,32 +5,24 @@ import type {
 	Outcome,
 	ProjectDetail,
 } from "@shipfr/contracts";
-import {
-	faultOf,
-	isControlName,
-	loadRecord,
-	namesAttemptControl,
-	shownControlId,
-} from "./controls.ts";
+import { type ControlReadPorts, loadAttemptControls } from "./control-records.ts";
+import { CONTROL_FILE_PROBLEM, faultOf, shownControlId } from "./controls.ts";
 import { linkOutWarning } from "./link-out.ts";
-import type { ClaimReader, ContentReader, ReviewSeals } from "./ports.ts";
+import type { ClaimReader } from "./ports.ts";
 
 // How an agent session that is its own runner hears of a control (ADR 0030): a warning on its next call on the issue,
 // `execution.control_pending`, for each control on its live attempt that no one has answered yet. One this machine can't
-// verify is `execution.control_unverified` instead: the file's name in ShipFR's words, its own text only in `details`.
+// verify is `execution.control_unverified` instead: the file's name in ShipFR's words, its own text only in `details`. One
+// given here whose file is gone or altered is still pending, told from this machine's record alone.
 
 /**
  * The warnings about controls for a holder's call on an issue: one per control on the caller's live attempt with no
  * acknowledgement that counts, `execution.control_pending`, or `execution.control_unverified` for an unverified one.
- * Costs one runtime read and one listing of `.shipfr/controls/`, then reads only the files named for the attempt (any
- * case); none for a caller that holds no live attempt there.
+ * Costs two runtime reads and one listing of `.shipfr/controls/`, then reads only the files named for the attempt (any
+ * case), and the others only when one given here isn't among them; nothing for a caller that holds no live attempt there.
  */
 export async function controlNotices(
-	ports: {
-		readonly content: ContentReader;
-		readonly reader: ClaimReader;
-		readonly seals: Pick<ReviewSeals, "check">;
-	},
+	ports: ControlReadPorts & { readonly reader: ClaimReader },
 	project: ProjectDetail,
 	issueUid: string | null,
 	holder: unknown,
@@ -51,21 +43,15 @@ export async function controlNotices(
 			? []
 			: [linkOutWarning(project.key ?? project.path, folder.link)];
 	}
-	const names = new Set(folder.names);
-	const mine = folder.names.filter(
-		(name) => isControlName(name) && namesAttemptControl(live.id)(name),
-	);
 	const warnings: Diagnostic[] = [];
-	for (const name of mine.sort()) {
-		const record = await loadRecord(ports, project.path, project, name, names);
-		if (record === null) continue;
+	for (const record of await loadAttemptControls(ports, project, live, folder.names)) {
 		const { control } = record;
 		// Answered only by an acknowledgement that counts: one ignored (`control.ack_ignored`) leaves it unanswered.
 		if (record.ack !== null && faultOf(control, record.ack) === null) continue;
-		if (!control.valid || control.executionUid !== live.uid || control.kind === null) continue;
+		if (!control.valid || control.kind === null || record.startedAs !== null) continue;
 		if (control.unverified !== null) {
 			// The file's name was matched against the attempt's own ID, so it says nothing of the file's own.
-			const named = name.slice(0, -".md".length);
+			const named = control.name.slice(0, -".md".length);
 			warnings.push({
 				code: "execution.control_unverified",
 				severity: "warning",
@@ -84,6 +70,13 @@ export async function controlNotices(
 		const id = shownControlId(control);
 		const who = control.agent ?? control.actor ?? "someone";
 		const reason = (control.body ?? "").trim();
+		// Nothing of an altered file is said here, only that it was: its words are nobody's (ADR 0030).
+		const why =
+			control.lost === undefined
+				? reason === ""
+					? ""
+					: `: ${firstLine(reason)}`
+				: `; the file of that ${control.kind} ${CONTROL_FILE_PROBLEM[control.lost.problem]}, so ShipFR can't say why, and it counts all the same`;
 		const then =
 			control.kind === "cancel"
 				? `stop, then release with control ${id}`
@@ -91,7 +84,7 @@ export async function controlNotices(
 		warnings.push({
 			code: "execution.control_pending",
 			severity: "warning",
-			message: `${who} asked to ${control.kind} ${live.id} (${id})${reason === "" ? "" : `: ${firstLine(reason)}`}. Acknowledge ${id}: accepted, then ${then}; or refused, with a reason.`,
+			message: `${who} asked to ${control.kind} ${live.id} (${id})${why}. Acknowledge ${id}: accepted, then ${then}; or refused, with a reason.`,
 			details: {
 				id,
 				kind: control.kind,
@@ -100,6 +93,7 @@ export async function controlNotices(
 				actor: control.actor,
 				agent: control.agent,
 				via: control.via,
+				...(control.lost === undefined ? {} : { missing: control.lost.problem }),
 			},
 		});
 	}

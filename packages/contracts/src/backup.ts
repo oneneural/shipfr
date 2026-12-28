@@ -68,7 +68,7 @@ export const BACKUP_LEFT_OUT: Readonly<Record<BackupLeftOutItem, string>> = {
 		"The write journal holds writes in flight on this machine; an open entry's file is backed up as it was read.",
 	runner_checkins: "Runner check-ins are this machine's runners'.",
 	decisions:
-		"Which reviews were given on this machine (runtime.sqlite) is its own record; the review files are in the backup.",
+		"Which reviews and controls were given on this machine (runtime.sqlite) is its own record; their files are in the backup.",
 	activity: "Activity (activity.sqlite) is this machine's log of changes, kept for 90 days.",
 	search_index:
 		"The search index (index.sqlite) is rebuilt from the files on the machine that reads them.",

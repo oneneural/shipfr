@@ -19,6 +19,13 @@ import {
 	parseSource,
 } from "@shipfr/markdown";
 import {
+	answeredNow,
+	type ControlReadPorts,
+	findControl,
+	loadControls,
+	recordedIds,
+} from "./control-records.ts";
+import {
 	type AttemptFacts,
 	ackName,
 	blockedOnCreate,
@@ -28,13 +35,10 @@ import {
 	controlRunner,
 	controlViewOf,
 	faultOf,
-	findControl,
 	isAsker,
 	isControlName,
 	isOpen,
 	judge,
-	loadControls,
-	loadRecord,
 	nextControlId,
 	parseControlRef,
 	shownControlId,
@@ -79,6 +83,11 @@ interface ControlPorts {
 	readonly seals: ReviewSeals;
 	readonly runtime: RuntimeStore;
 	readonly events?: EventSink;
+}
+
+/** What reading the controls takes, from a write's ports. */
+function reading(ports: Pick<ControlPorts, "content" | "seals" | "runtime">): ControlReadPorts {
+	return { content: ports.content, seals: ports.seals, reader: ports.runtime };
 }
 
 /** How often a control name that appeared after the scan is numbered again before giving up, as for requests. */
@@ -217,7 +226,11 @@ async function createControl(
 						const id = nextControlId(
 							attempt.id,
 							listed.names,
-							await frontmatterIds(ports, current, listed.names),
+							// A number given here is never given again, also when its file is gone: a retry's ID is a dispatch key.
+							[
+								...(await frontmatterIds(ports, current, listed.names)),
+								...(await recordedIds(ports.runtime, current, issueUid)),
+							],
 						);
 						name = `${id}.md`;
 						const file = `${CONTROLS_FOLDER}/${name}`;
@@ -282,6 +295,22 @@ async function createControl(
 								issueId: issueId ?? attempt.id,
 								expectedRevision: null,
 								planned: (written) => planned(written.newRevision),
+								controlled: {
+									kind: "control",
+									control: {
+										projectUid: current.uid,
+										uid,
+										issueUid,
+										executionUid: attempt.uid,
+										id,
+										kind,
+										actor: author.value.actor,
+										agent: author.value.agent ?? null,
+										via: author.value.via,
+										createdAt,
+										startedAs: null,
+									},
+								},
 							}),
 						);
 						if (write.kind === "exists") {
@@ -379,7 +408,7 @@ export async function ackControl(
 				const current = await viewProject(ports.content, entryOf(project));
 				const writable = checkProjectWritable(current);
 				if (!writable.ok) return writable;
-				const found = await findControl(ports, current.path, current, ref.value);
+				const found = await findControl(reading(ports), current, ref.value);
 				if (!found.ok) return found;
 				const record = found.value;
 				const shownId = ref.value.kind === "id" ? ref.value.id : ref.value.uid;
@@ -457,7 +486,7 @@ export async function ackControl(
 				const settled = (revision: string): ControlAck => {
 					const view = controlViewOf(
 						{
-							control,
+							...record,
 							ack: {
 								name,
 								file,
@@ -492,18 +521,34 @@ export async function ackControl(
 						issueId: issueId ?? controlId,
 						expectedRevision: null,
 						planned: (written) => settled(written.newRevision),
+						controlled: {
+							kind: "answer",
+							answer: {
+								projectUid: current.uid,
+								uid,
+								issueUid,
+								controlUid: control.uid,
+								controlId,
+								outcome,
+								runner: runnerName.value,
+								actor: author.value.actor,
+								agent: author.value.agent ?? null,
+								via: author.value.via,
+								createdAt,
+							},
+						},
 					}),
 				);
 				if (write.kind === "exists") {
 					// Another answer won meanwhile: the name taken is the first answer winning (ADR 0030).
 					await session.discard();
-					const winner = await loadAnswered(ports, current, control.name);
+					const winner = await answeredNow(reading(ports), current, record);
 					return acknowledged(winner ?? record, controlId, context.value);
 				}
 				session.wrote();
-				const again = await loadAnswered(ports, current, control.name);
+				const again = await answeredNow(reading(ports), current, record);
 				const answer =
-					again === null
+					again?.ack == null
 						? settled(write.revision)
 						: {
 								project: refOf(current),
@@ -533,17 +578,6 @@ export async function ackControl(
 			undefined,
 		);
 	});
-}
-
-/** The control as its file and acknowledgement are now; null when it went, or the folder can't be listed. */
-async function loadAnswered(
-	ports: ControlPorts,
-	project: ProjectDetail,
-	name: string,
-): Promise<ControlRecord | null> {
-	const listed = await ports.content.listControlFiles(project.path);
-	if (listed.kind === "unreadable") return null;
-	return loadRecord(ports, project.path, project, name, new Set(listed.names));
 }
 
 /** The stale acknowledgement (ADR 0030): the control already has an acknowledgement file, the first, counted or not. */
@@ -662,9 +696,9 @@ async function openControl(
 	attempt: AttemptFacts,
 	kind: ControlKind,
 ): Promise<Outcome<{ id: string; state: string } | null>> {
-	const loaded = await loadControls(ports, project.path, project);
+	const loaded = await loadControls(reading(ports), project);
 	if (!loaded.ok) return loaded;
-	for (const record of loaded.value) {
+	for (const record of loaded.value.records) {
 		if (record.control.kind !== kind || record.control.executionUid !== attempt.uid) continue;
 		const view = controlViewOf(record, context);
 		if (isOpen(view.state)) return success({ id: view.id, state: view.state });
@@ -797,7 +831,7 @@ export async function releaseControl(
 ): Promise<Outcome<string>> {
 	const ref = parseControlRef(given);
 	if (!ref.ok) return { ...ref, error: { ...ref.error, details: { field: "control" } } };
-	const found = await findControl(ports, project.path, project, ref.value);
+	const found = await findControl(reading(ports), project, ref.value);
 	if (!found.ok) return found;
 	const shownId = ref.value.kind === "id" ? ref.value.id : ref.value.uid;
 	if (found.value === null) {

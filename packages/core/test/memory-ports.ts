@@ -41,6 +41,9 @@ import type {
 	ClaimsRead,
 	CommitRead,
 	ContentStore,
+	ControlAnswerRow,
+	ControlRow,
+	ControlsRead,
 	DecisionRecord,
 	DecisionsRead,
 	DescriptorField,
@@ -2813,12 +2816,45 @@ export class MemoryRuntime implements RuntimeStore {
 		};
 	}
 
+	/** The controls given here by UID, and the answers by theirs (ADR 0030). */
+	readonly controls = new Map<string, ControlRow>();
+	readonly answers = new Map<string, ControlAnswerRow>();
+
+	private recordControl(written: WriteEnd["controlled"]): void {
+		if (written === undefined) return;
+		if (written.kind === "control") {
+			this.controls.set(written.control.uid, structuredClone(written.control));
+		} else if (written.kind === "answer") {
+			this.answers.set(written.answer.uid, structuredClone(written.answer));
+		} else {
+			for (const [uid, row] of this.controls) {
+				if (row.projectUid !== written.projectUid || row.id !== written.id) continue;
+				if (row.kind !== "retry" || row.startedAs !== null) continue;
+				this.controls.set(uid, { ...row, startedAs: written.startedAs });
+			}
+		}
+	}
+
+	async readControls(key: { projectUid: string; issueUid?: string }): Promise<ControlsRead> {
+		this.calls.push(`read controls ${key.issueUid ?? key.projectUid}`);
+		if (this.unreadable !== undefined) return { kind: "unavailable", message: this.unreadable };
+		const mine = (row: { projectUid: string; issueUid: string }): boolean =>
+			row.projectUid === key.projectUid &&
+			(key.issueUid === undefined || row.issueUid === key.issueUid);
+		return {
+			kind: "read",
+			controls: structuredClone([...this.controls.values()].filter(mine)),
+			answers: structuredClone([...this.answers.values()].filter(mine)),
+		};
+	}
+
 	async endWrite(id: string, end: WriteEnd): Promise<void> {
 		this.calls.push(`end ${id}${end.receipt === null ? "" : " with receipt"}`);
 		if (this.failure !== undefined) throw this.failure;
 		if (this.endFailure !== undefined) throw this.endFailure;
 		if (this.writes.has(id)) {
 			for (const row of end.decided ?? []) this.decisions.set(row.uid, structuredClone(row));
+			this.recordControl(end.controlled);
 		}
 		this.writes.delete(id);
 		if (end.key === null) return;

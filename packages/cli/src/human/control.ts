@@ -2,6 +2,7 @@ import type {
 	ControlAck,
 	ControlAckView,
 	ControlCreate,
+	ControlFileProblem,
 	ControlFromFile,
 	ControlList,
 	ControlShow,
@@ -49,6 +50,20 @@ function whoText(one: {
 /** Who a file that isn't verified here names, as what it says and not as who it was. */
 function fileSays(file: ControlFromFile): string {
 	return `unknown; the file says ${whoText(readable(file))}`;
+}
+
+/** After the file's name: what became of the file of a control or an answer given here, which counts all the same. */
+function missingText(problem: ControlFileProblem | undefined): string {
+	switch (problem) {
+		case undefined:
+			return "";
+		case "missing":
+			return "  (missing here)";
+		case "altered":
+			return "  (altered)";
+		case "no_key":
+			return "  (no key here to check it)";
+	}
 }
 
 /** An unverified file's text under a line that says whose it is; none when it has none. */
@@ -100,7 +115,9 @@ function stateHint(control: ControlView): string {
 				? `Done: ${control.retried_by ?? "the next attempt"} started from it.`
 				: "Done: the attempt ended after it was asked.";
 		case "refused":
-			return "Refused by the runner; its reason is below.";
+			return control.ack?.body === null
+				? "Refused by the runner; why isn't known without the file of its answer."
+				: "Refused by the runner; its reason is below.";
 		case "withdrawn":
 			return "Withdrawn: nothing acts on it.";
 		case "blocked":
@@ -176,10 +193,15 @@ function controlLines(control: ControlView, ctx: HumanContext): string[] {
 						? "none"
 						: `${control.runner.name}${control.runner.supports ? "" : control.runner.here === false ? " (ran on another machine)" : ` (doesn't act on ${control.kind ?? "it"})`}`,
 				],
-				["Asked by", control.from_file === null ? whoText(control) : fileSays(control.from_file)],
+				[
+					"Asked by",
+					control.unverified === null || control.from_file === null
+						? whoText(control)
+						: fileSays(control.from_file),
+				],
 				["Asked at", control.created_at ?? "unknown"],
 				...(control.retried_by === null ? [] : ([["Retried by", control.retried_by]] as const)),
-				["File", control.file],
+				["File", `${control.file}${missingText(control.missing)}`],
 			],
 			style,
 		),
@@ -208,10 +230,15 @@ function ackLines(ack: ControlAckView, ctx: HumanContext): string[] {
 		`${style.bold(heading)}${ack.counts ? "" : `  ${style.warning("doesn't count")}`}`,
 		...labelled(
 			[
-				["By", ack.from_file === null ? whoText(ack) : fileSays(ack.from_file)],
+				[
+					"By",
+					ack.unverified === null || ack.from_file === null
+						? whoText(ack)
+						: fileSays(ack.from_file),
+				],
 				...(ack.runner === null ? [] : ([["Runner", ack.runner]] as const)),
 				["At", ack.created_at ?? "unknown"],
-				["File", ack.file],
+				["File", `${ack.file}${missingText(ack.missing)}`],
 			],
 			style,
 		),
@@ -253,7 +280,7 @@ function controlRows(controls: readonly ControlView[], ctx: HumanContext): strin
 			control.kind ?? "?",
 			control.blocked_reason === null ? control.state : `blocked (${control.blocked_reason})`,
 			control.runner?.name ?? "none",
-			control.from_file === null ? (control.agent ?? control.actor ?? "?") : "unknown",
+			control.unverified === null ? (control.agent ?? control.actor ?? "?") : "unknown",
 			control.created_at ?? "",
 		]),
 	]);

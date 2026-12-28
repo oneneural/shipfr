@@ -300,6 +300,8 @@ describe("acknowledgements (SHIP-335.4)", () => {
 		);
 		const text = t.control("ATL-42-e1-c1-ack.md");
 		t.content.controls.get(ROOT)?.delete("ATL-42-e1-c1-ack.md");
+		// Given elsewhere at the same moment: this machine has no record of it.
+		t.ports.runtime.answers.clear();
 		t.content.duringControlCreate = (root, name) => {
 			if (name === "ATL-42-e1-c1-ack.md") t.content.controlFile(root, name, text);
 		};

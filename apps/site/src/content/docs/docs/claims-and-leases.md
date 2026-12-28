@@ -94,6 +94,8 @@ A request you didn't make on this machine shows as **unverified**: its file came
 - **It is yours,** from your other machine or from before the upgrade: ask again here, with Cancel attempt or Retry on the issue page or the commands above.
 - **It isn't:** choose Dismiss on the issue page, or run `shipfr control ack MYP-2-e1-c1 --withdraw` in a terminal.
 
+A request you made on this machine stays until it is answered, even when a `git pull` removes or changes its file. ShipFR says that the file is missing or altered. If you don't want it any more, withdraw it on the issue page or with the same command. A retry that was started is never started again.
+
 How an execution ends with a handoff or a submit: [Review and handoffs](/docs/review-and-handoffs/).
 
 ## The context pack

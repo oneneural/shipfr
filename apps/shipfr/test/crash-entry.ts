@@ -100,6 +100,7 @@ const runtime = (store: RuntimeStore): RuntimeStore => ({
 	touchExecution: (uid, at) => store.touchExecution(uid, at),
 	placeExecution: (uid, place) => store.placeExecution(uid, place),
 	readDecisions: (key) => store.readDecisions(key),
+	readControls: (key) => store.readControls(key),
 	readRunnerCheckins: (projectUid) => store.readRunnerCheckins(projectUid),
 	checkInRunner: (projectUid, runner, instance, at) =>
 		store.checkInRunner(projectUid, runner, instance, at),

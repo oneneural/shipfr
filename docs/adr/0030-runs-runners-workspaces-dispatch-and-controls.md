@@ -1,6 +1,6 @@
 # ADR 0030: Runs: runners, workspaces, dispatch keys and controls
 
-- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-335 (calls 1 to 11 accepted as proposed, option A each). Runner and workspace built 2026-12-07 (SHIP-335.1); dispatch keys and `retry_of` built 2026-12-07 (SHIP-335.3); overlap and the worktree path built 2026-12-07 (SHIP-335.2); controls from the CLI and the service built 2026-12-07 (SHIP-335.4); MCP control tools, the pending-control warning, runner check-ins and `blocked` built 2026-12-07 (SHIP-335.5); cancel and retry from the web built 2026-12-07 (SHIP-335.6).
+- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-335 (calls 1 to 11 accepted as proposed, option A each). Runner and workspace built 2026-12-07 (SHIP-335.1); dispatch keys and `retry_of` built 2026-12-07 (SHIP-335.3); overlap and the worktree path built 2026-12-07 (SHIP-335.2); controls from the CLI and the service built 2026-12-07 (SHIP-335.4); MCP control tools, the pending-control warning, runner check-ins and `blocked` built 2026-12-07 (SHIP-335.5); cancel and retry from the web built 2026-12-07 (SHIP-335.6). Amended 2026-12-27 ([seals](#2026-12-27-a-control-counts-when-this-machine-can-verify-it-ship-708)) and 2026-12-28 ([a control outlives its file](#2026-12-28-a-control-given-here-outlives-its-file-ship-749)).
 - **Date:** 2026-12-07
 - **Task:** SHIP-335.1, in M4 (slice 5, SHIP-335); the format for SHIP-335.2 to SHIP-335.6 and catalog items SHIP-184, SHIP-186 and SHIP-187
 - **Deciders:** the maintainers
@@ -283,3 +283,31 @@ Now both are sealed with the data folder's review key, as reviews ([ADR 0026](00
 - **One that is over warns nobody.** Every control from before has no seal, and most are long done. `over` says that it would move nobody even if its writer were known, so no agent, runner or page raises it. While an attempt runs, no file from elsewhere makes a cancel of it quiet.
 - **One person, two machines:** a cancel given on one is unverified on the other. The agent's warning, `control show` and the issue page say to ask again there. Trusting another machine's key for controls is left out: a key is trusted for the reviews of one backup, by a person.
 - **At the upgrade,** a control still waiting has no seal and turns unverified, and the agent says so on its next call. A receipt proves only a keyed write, for 7 days, so it isn't used as a proof. An answer or a release that names such a control still works.
+
+## 2026-12-28: A control given here outlives its file (SHIP-749)
+
+A control and its answer are files in Git, so a pull can take them away or alter them. A person's cancel then reached nobody, and a retry that was refused or withdrawn asked again once its answer was gone.
+
+**The record.** `runtime.sqlite` keeps one row for each control ShipFR seals on this machine, and one for each acknowledgement ([data folder](../../packages/store/docs/data-folder.md#controls-given-here)): who, what, on which attempt, when, and the outcome. Not the reason. As for a decision ([ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-28-a-decision-given-here-outlives-its-file-ship-710)), the row is written in the transaction that ends the file's journal entry, so it is there exactly when the file was put in place, a killed write included.
+
+**What it does:**
+
+- **A control given here asks until it is answered here,** whatever became of its file. The list, `control show`, `execution show`, the runner's groups and the agent's warning all have it, with `missing`: `missing`, `altered`, or `no_key` when no key here can check it.
+- **An answer given here ends its control for good.** It answers the control with its UID and its ID, so dismissing a copy never ends the first.
+- **One control is asked once.** Its sealed file holds it under any name, its own name first. A second sealed file is a copy. When no sealed file is left, one ShipFR can't vouch for that has its UID or its name is that altered file, not a second control. An edited copy beside the sealed file goes by its own file's name, so dismissing it never answers the first. A renamed control's answer is also looked for under the control's own ID.
+- **A number given here is never given again,** since a retry's ID is a dispatch key.
+- **It never makes a file a person's.** An altered file's text is only in `from_file`. The agent's warning says who asked and that the file is missing or altered, and nothing from the file.
+
+**A retry starts once.** The row also keeps which attempt a start with the retry's key opened, and the retry is `done` when either the row or an attempt's file says so. So `shipfr prune`, a cleared folder or another branch can't offer it to a runner again. A start with that key, once the attempt's file is gone, is `not_found.execution` and opens nothing; only the attempt's own holder, while it runs, gets its file made again.
+
+It is recorded with the attempt's file, not with the claim before it. A start killed between the two has nothing running, so the retry is still offered, and the same key finishes it.
+
+**A person ends it.** While such a control is open it has the warning `control.missing`, which names the command that withdraws it. The answer is a new file under the control's ID; the control's own file is not put back. Once it is over, a control without a file is no longer listed, and `control show` still tells of it.
+
+**Off the home branch** ([ADR 0008](0008-worktrees-share-the-registered-checkout.md)) it still asks, without `control.missing`: that branch may not have the file. Whether it is over comes from the record: the answer, the retry's start, and the attempt's row when the attempt's file isn't there.
+
+**Without a row,** a control, an answer and a start count by their files alone, as before: those from before the upgrade, and those through an older ShipFR that uses the same data folder. So a retry an older ShipFR started is offered again if its attempt's file goes. A backup leaves the rows out, a fork starts with none, and a project added again finds its own.
+
+**When `runtime.sqlite` can't be read,** a list has the files alone and says so (`claims.unavailable`).
+
+The tables don't raise the schema version, for the reason given for the decisions.

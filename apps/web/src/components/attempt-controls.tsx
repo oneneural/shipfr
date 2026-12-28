@@ -18,6 +18,8 @@ import {
 	controlAuthorText,
 	controlStateText,
 	type IssueGate,
+	missingAnswerText,
+	missingText,
 	nextControlChange,
 	unverifiedText,
 	withdrawable,
@@ -255,6 +257,11 @@ function ControlRow({
 					{unverifiedText(control.unverified, control.kind, control.over)}
 				</p>
 			)}
+			{control.missing === undefined || control.over ? null : (
+				<p className="text-xs" data-control-missing={control.missing}>
+					{missingText(control.missing, control)}
+				</p>
+			)}
 			<FileText text={control.from_file?.text ?? null} />
 			{control.reason === null || control.reason.trim() === "" ? null : (
 				<p data-control-reason="">{control.reason}</p>
@@ -281,6 +288,7 @@ function ControlRow({
 						: `${ack.runner} (${controlAuthorText(ack)})`}
 					{ack.created_at === null ? "" : `, ${relativeTime(ack.created_at, now)}`}
 					{ack.body === null || ack.body.trim() === "" ? "" : `: ${ack.body.trim()}`}
+					{ack.missing === undefined ? "" : `. ${missingAnswerText(ack.missing)}`}
 					{ack.counts ? "" : ". It doesn't count: it doesn't follow the format."}
 				</p>
 			)}

@@ -249,6 +249,8 @@ describe("a control this machine can't verify", () => {
 		await t.start();
 		await t.cancel();
 		const sealed = t.content.controlText(ROOT, "ATL-42-e1-c1.md");
+		// Without this machine's record of it, as one from before the record is: lost-controls.test.ts has the others.
+		t.ports.runtime.controls.clear();
 		t.content.controlFile(ROOT, "ATL-42-e1-c1.md", sealed.replace("wrong folder", "right one"));
 		expect(await t.show()).toMatchObject({ state: "unverified", unverified: "bad_seal" });
 		t.content.controlFile(ROOT, "ATL-42-e1-c1.md", sealed);
