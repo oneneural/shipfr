@@ -761,6 +761,7 @@ export {
 	type McpProject,
 	type McpSetup,
 	type McpSetupInput,
+	type McpSetupKeep,
 	type McpSetupWrite,
 	type McpTools,
 	type MilestonePage,

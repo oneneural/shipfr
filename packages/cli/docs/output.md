@@ -1722,7 +1722,9 @@ Both take `--json`; `mcp doctor` takes no `--project` (exit 2), since a client's
   "client_command": ["codex", "mcp", "add", "shipfr", "--", "shipfr", "mcp", "start"],
   "local_command": null,
   "remove_command": null,
+  "local_leaves_out": [],
   "config": { "path": "/Users/dana/.codex/config.toml", "scope": "user", "state": "missing_entry", "revision": "sha256:...", "current": null },
+  "keep": null,
   "snippet": "[mcp_servers.shipfr]\ncommand = \"shipfr\"\nargs = [\"mcp\", \"start\"]\n",
   "write": {
     "change": "added", "previous_revision": "sha256:...", "revision": "sha256:...",
@@ -1734,15 +1736,19 @@ Both take `--json`; `mcp doctor` takes no `--project` (exit 2), since a client's
 
 - `config.state` is what the file held before: `absent` (no file), `missing_entry`, `same` (the same `command` and `args` and, on Windows, the variable ShipFR sets, whatever else the entry holds), `outdated` (Windows: ShipFR's entry as an older one wrote it, which `--write` renews without `--replace`) or `differs`, with `current` the entry it holds.
   `write` is null without `--write`; with it, `change` is `added`, `replaced` (`--replace`) or `unchanged` (nothing written, `lines` empty).
+- `keep` is null, or for an entry of that name with a `--read-only`, `--agent` or `--actor` that the new `args` lack: `read_only` (whether it is read-only now), `command` (`shipfr mcp setup`'s words that give it ShipFR's command and keep them) and `leaves_out` (what that can't carry).
+  `--write` without `--replace` is then `setup.entry_exists` with `keep` in its details; with `--replace`, an entry that was read-only and now writes is the warning `setup.write_access`.
+  The text shows the command that keeps the settings in place of the ones that would drop them.
 - **No answer holds text of the file**, whose other servers' settings can hold keys: `lines` is what ShipFR wrote, told from its own entry, and `kept` the names of what a replaced entry held besides (`type`, `env.API_KEY`), never a value.
   An entry that was there (`config.current`, `details.current` of `setup.entry_exists`, and `mcp doctor`'s and `doctor`'s `details`) shows ShipFR's own words, and `...` for any other.
   A file that doesn't parse is named by its line and a reason.
 - `--agent` must name a profile (`invalid_input` with `details.agents` otherwise).
   With `--read-only` the entry's `args` are `["mcp", "start", "--read-only"]`, then `--agent <name>` when given; under `SHIPFR_READ_ONLY` alone `--write` is refused ([read-only](#read-only)). In Claude Code's shared `.mcp.json`, a read-only entry makes every collaborator's agent read-only.
-  Warnings: `setup.agent_shared` (`--agent` in Claude Code's shared `.mcp.json`), `scope.no_project` (Codex set up outside a project), `mcp.client_entry_differs` (the entry's `env` has a `PATH` that leads to another `shipfr` or `node`, or a variable that can make ShipFR run other code).
+  Warnings: `setup.agent_shared` (`--agent` in Claude Code's shared `.mcp.json`), `scope.no_project` (Codex set up outside a project), `mcp.client_entry_differs` (the entry's `env` has a `PATH` that leads to another `shipfr` or `node`, or a variable that can make ShipFR run other code), `setup.write_access` (above).
   From another Git worktree, Claude Code's file is the registered checkout's and `meta.worktree` names the worktree.
   On Windows ([ADR 0036](../../../docs/adr/0036-windows-support-release-channels-and-publishing.md#the-mcp-entry-on-windows-ship-197-call-11)), Codex's entry is `cmd /c shipfr mcp start`, with `cmd` by its full path and `env` `{"NoDefaultCurrentDirectoryInExePath": "1"}` (`entry.env`, left out elsewhere), and Claude Code's `.mcp.json` keeps `shipfr mcp start` for teammates on other systems while `local_command` is Claude Code's own command for the person's local entry, `claude mcp add --env NoDefaultCurrentDirectoryInExePath=1 --scope local shipfr -- C:\Windows\System32\cmd.exe /c shipfr mcp start`; it is null elsewhere and for Codex.
   When Claude Code holds an older ShipFR's entry of that name there, `remove_command` is its command that removes it (`claude mcp remove --scope local shipfr`), to run first, and `local_command` keeps that entry's scope; it is null otherwise.
+  `local_command` also keeps the settings of the entry Claude Code has there: `--read-only`, the agent, the actor and `SHIPFR_HOME`. `local_leaves_out` names the rest (`env.API_KEY`, `args.SHIPFR_HOME` for one its command line sets, `cwd`, and `args`, `env` or `keys` for others), never a value.
   Through a repository binding, it is `.mcp.json` in the bound checkout (the folder `project bind` ran in), `meta.binding` names the route, and from another worktree the text says the file was written in the bound checkout.
   `mcp doctor`'s `project` check and `McpProject` carry `route` (`descriptor`, `worktree` or `binding`) and `binding`.
 - `mcp doctor`: `checks` (each `name`: `shipfr`, `project`, `agent`, `service`, `mcp`, `access`, `client`; `status`: `ok`, `warn`, `fail` or `skipped`; `message`, `hint`, `details`), `project` (`uid`, `key`, `name`, `path`, `state`, `workflow`, `worktree`), `protocol_version`,
@@ -1754,7 +1760,9 @@ Both take `--json`; `mcp doctor` takes no `--project` (exit 2), since a client's
   With `--agent` too, an entry that names another existing agent warns `mcp.client_entry_differs`. No output holds the entry's `env`.
   On Windows an entry starts only through `cmd /c`: one that runs `shipfr` itself warns `mcp.client_entry_differs`, its hint the local `claude mcp add` command for Claude Code (in `details.local_command`) or `mcp setup codex --write --replace`, and the `mcp` check starts `cmd /c shipfr mcp start` as the entry does.
   One through `cmd /c` that doesn't name `cmd` by its full path, or lacks the variable, warns the same code, with what renews it.
-  With `--read-only` (or `SHIPFR_READ_ONLY`) it starts `mcp start --read-only` and adds the check `access`, which passes when `server_info` says `access: "read"` and fails `mcp.handshake_failed` (`details.reason: "access"`) otherwise; with `--client`, an entry without `--read-only` warns `mcp.client_entry_differs` with the hint `shipfr mcp setup <client> --read-only --write --replace`.
+  The commands in a hint about an entry keep its `--read-only`, agent, actor and `SHIPFR_HOME`; `details.leaves_out` names what they leave out, as `local_leaves_out` does.
+  An entry in Claude Code's local or user scope is renewed there by its own commands (`details.scope`, `details.local_command`), any other by `mcp setup`.
+  With `--read-only` (or `SHIPFR_READ_ONLY`) it starts `mcp start --read-only` and adds the check `access`, which passes when `server_info` says `access: "read"` and fails `mcp.handshake_failed` (`details.reason: "access"`) otherwise; with `--client`, an entry without `--read-only` warns `mcp.client_entry_differs` with the hint `shipfr mcp setup <client> --read-only --write --replace`, or Claude Code's own commands.
   The first failed check is the error, with every check in `details.checks`; in text the checks are printed on stdout above the error.
 
 ## Service records
@@ -2085,6 +2093,8 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
 Not an error: `issue ask --wait` or `request show --wait` ran out of time with the request still `pending` ([requests](#requests)). The envelope is `ok: true` with the request as it is, and the text says it waits.
 
 ## Changes by version
+
+**Unreleased, a repair keeps an entry's settings** ([ADR 0015](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#2026-12-28-a-repair-keeps-what-the-person-set-ship-679-ship-672), [above](#setting-up-an-mcp-client)): `--actor` on `mcp setup`, `keep` and `local_leaves_out` on `McpSetup`, `keep` in the details of `setup.entry_exists`, `leaves_out` in those of the doctors' `mcp.client_entry_differs`, and the warning `setup.write_access`.
 
 **New in v0.13.0-beta.11, a create takes every field** ([ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-28-a-new-issue-takes-every-field-in-one-create-ship-4302)): `issue create --input` takes `milestone`, `blocked` with its four parts, `blocked_by`, `related` and `duplicate_of`. HTTP API 1.6, whose `createIssue` also takes `description`.
 

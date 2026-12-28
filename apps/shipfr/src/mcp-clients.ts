@@ -1,6 +1,6 @@
 import { dirname, join, resolve } from "node:path";
 import type { McpClientName, McpEntry } from "@shipfr/contracts";
-import { MCP_ENTRY_NAME, MCP_ENTRY_NAME_PATTERN } from "@shipfr/contracts";
+import { MCP_ENTRY_NAME } from "@shipfr/contracts";
 import type { McpClientRead, McpClientsAsk } from "@shipfr/core";
 import {
 	type ClientConfigFormat,
@@ -15,10 +15,8 @@ import {
 	claudeLocalCommand,
 	claudeRemoveCommand,
 	codexConfigPath,
-	mcpEntry,
 	ONLY_ON_PATH,
 	sameWindowsFolder,
-	startsThroughCmd,
 	throughCmd,
 	windowsEntry,
 } from "./mcp-entry.ts";
@@ -31,6 +29,18 @@ import {
 	namesShipfr,
 	notShipfr,
 } from "./mcp-entry-program.ts";
+import {
+	type AskedSettings,
+	carries,
+	claudeRepair,
+	commandLine,
+	type HeldEntry,
+	leftOut,
+	nameCarries,
+	type Repair,
+	setupRepair,
+	takesNothing,
+} from "./mcp-entry-repair.ts";
 
 // The one reader of the MCP clients' entries for ShipFR (ADR 0034): `shipfr doctor`'s `install/mcp` and `shipfr mcp
 // doctor`'s `client` check both call it. It reads the clients' files and never writes them.
@@ -40,6 +50,10 @@ export interface McpEntryRead extends McpClientRead {
 	readonly agent?: EntryAgent;
 	/** Windows: the scope of Claude Code's that holds an older ShipFR's entry, to be renewed there (SHIP-518). */
 	readonly older?: ClaudeOwnScope;
+	/** The hint that gives the entry found what is asked beside what it has. */
+	readonly repair?: (asked: AskedSettings) => string;
+	/** Claude Code's command for an entry of the person's own in that scope, with what is asked and what the one found has. */
+	readonly own?: (scope: ClaudeOwnScope, asked: AskedSettings) => Repair;
 }
 
 /** On Windows, the system the client runs on, only an entry through `cmd /c` starts (ADR 0036). */
@@ -201,39 +215,12 @@ export async function readMcpClient(
 	const project = folders?.reads.at(-1);
 	const at = project === undefined ? deps : { ...deps, project };
 	const found = await findEntry(at, client, places);
-	if (found?.runs === "server") {
-		const agent = entryAgent(client, found.raw, deps.env);
-		if (windows && !onlyOnPath(found)) return outdated(deps, client, found, agent);
-		return {
-			client,
-			status: "ok",
-			code: null,
-			message: `${client} has the entry ${found.name} in ${found.place.path}.`,
-			hint: null,
-			details: {
-				client,
-				path: found.place.path,
-				name: found.name,
-				entry: shownEntry(found.entry),
-			},
-			...(agent === null ? {} : { agent }),
-		};
-	}
-	if (found?.why !== undefined) return otherProgram(client, found, found.why);
-	// On Windows, an entry that starts `shipfr mcp start` elsewhere but not through cmd (ADR 0036, call 11).
-	if (found !== null && windows && startsMcpServer(startOf(found), "win32")) {
-		return needsShell(deps, client, found);
-	}
 	if (found !== null) {
-		const shown = shownEntry(found.entry);
-		const runs = [shown.command, ...shown.args].join(" ");
 		return {
-			client,
-			status: "warn",
-			code: "mcp.client_entry_differs",
-			message: `${client}'s entry ${found.name} in ${found.place.path} runs \`${runs}\`, not \`shipfr mcp start\`.`,
-			hint: `Run \`shipfr mcp setup ${client} --write --replace --name ${found.name}\` to point it at shipfr.`,
-			details: { client, path: found.place.path, name: found.name, command: shown.command },
+			...judged(deps, client, found),
+			repair: (asked) => repairOf(deps, client, found, asked).hint,
+			own: (scope, asked) =>
+				claudeRepair(heldEntry(deps, client, found), scope, ownProgram(deps, found), asked),
 		};
 	}
 	const paths = places.map((p) => p.path).filter((p, i, all) => all.indexOf(p) === i);
@@ -275,6 +262,51 @@ export async function readMcpClient(
 	};
 }
 
+/** What the doctors say of the entry found. */
+function judged(deps: McpClientsDeps, client: McpClientName, found: Found): McpEntryRead {
+	const windows = deps.platform === "win32";
+	if (found.runs === "server") {
+		const agent = entryAgent(client, found.raw, deps.env);
+		if (windows && !onlyOnPath(found)) return outdated(deps, client, found, agent);
+		return {
+			client,
+			status: "ok",
+			code: null,
+			message: `${client} has the entry ${found.name} in ${found.place.path}.`,
+			hint: null,
+			details: {
+				client,
+				path: found.place.path,
+				name: found.name,
+				entry: shownEntry(found.entry),
+			},
+			...(agent === null ? {} : { agent }),
+		};
+	}
+	if (found.why !== undefined) return otherProgram(deps, client, found, found.why);
+	// On Windows, an entry that starts `shipfr mcp start` elsewhere but not through cmd (ADR 0036, call 11).
+	if (windows && startsMcpServer(startOf(found), "win32")) {
+		return needsShell(deps, client, found);
+	}
+	const shown = shownEntry(found.entry);
+	const runs = [shown.command, ...shown.args].join(" ");
+	const { hint, ...local } = repairOf(deps, client, found, {}, "to point it at shipfr");
+	return {
+		client,
+		status: "warn",
+		code: "mcp.client_entry_differs",
+		message: `${client}'s entry ${found.name} in ${found.place.path} runs \`${runs}\`, not \`shipfr mcp start\`.`,
+		hint,
+		details: {
+			client,
+			path: found.place.path,
+			name: found.name,
+			command: shown.command,
+			...local,
+		},
+	};
+}
+
 const SHIPFR_MCP_START: McpEntry = { command: "shipfr", args: ["mcp", "start"] };
 
 /** An entry's `command` and `args` as the client starts them. Only to judge it. */
@@ -311,7 +343,12 @@ export function ownVariablesOf(why: Exclude<NotShipfr, { kind: "program" }>): {
  * file has it: the path it was compared by can hold the value of a variable. A developer's own build is one too, so
  * nothing says that it is wrong.
  */
-function otherProgram(client: McpClientName, found: Found, why: NotShipfr): McpEntryRead {
+function otherProgram(
+	deps: McpClientsDeps,
+	client: McpClientName,
+	found: Found,
+	why: NotShipfr,
+): McpEntryRead {
 	const { name, place } = found;
 	const shown = shownEntry(found.entry);
 	const runs = `\`${[shown.command, ...shown.args].join(" ")}\``;
@@ -323,14 +360,9 @@ function otherProgram(client: McpClientName, found: Found, why: NotShipfr): McpE
 			: ownVariables !== null
 				? `runs ${runs} ${ownVariables.does}`
 				: `runs ${runs}, which is neither the shipfr on your PATH nor this one`;
-	// A name from the file goes into a command only when it is one `mcp setup` takes: the command is one to paste.
-	const change = ownVariables
-		? `Take ${ownVariables.names} out of its env in ${place.path}.`
-		: !MCP_ENTRY_NAME_PATTERN.test(name)
-			? `Change it in ${place.path}.`
-			: place.scope === "local" || place.scope === "user"
-				? `Run \`${claudeRemoveCommand(name, place.scope).join(" ")}\`, then \`shipfr mcp setup ${client} --write\` for ShipFR's own.`
-				: `Run \`shipfr mcp setup ${client} --write --replace --name ${name}\` to point it at shipfr.`;
+	const { hint: change, ...local } = ownVariables
+		? { hint: `Take ${ownVariables.names} out of its env in ${place.path}.` }
+		: repairOf(deps, client, found, {}, "to point it at shipfr");
 	return {
 		client,
 		status: "warn",
@@ -343,6 +375,7 @@ function otherProgram(client: McpClientName, found: Found, why: NotShipfr): McpE
 			name,
 			command: shown.command,
 			...(why.kind === "variables" ? { code_variables: why.names } : { other_program: true }),
+			...local,
 		},
 	};
 }
@@ -353,7 +386,7 @@ function otherProgram(client: McpClientName, found: Found, why: NotShipfr): McpE
  * person's own local entry through `cmd /c`, which Claude Code uses instead. An entry in a file of their own is
  * replaced by that one.
  */
-function needsShell(deps: McpClientsDeps, client: McpClientName, found: Found): McpClientRead {
+function needsShell(deps: McpClientsDeps, client: McpClientName, found: Found): McpEntryRead {
 	const shown = shownEntry(found.entry);
 	const runs = [shown.command, ...shown.args].join(" ");
 	const message = `${client}'s entry ${found.name} in ${found.place.path} runs \`${runs}\`, which ${client} can't start on Windows: npm's shipfr.cmd needs a shell, as \`cmd /c ${runs}\` gives it.`;
@@ -363,17 +396,7 @@ function needsShell(deps: McpClientsDeps, client: McpClientName, found: Found): 
 		name: found.name,
 		command: shown.command,
 	};
-	if (client === "codex") {
-		return {
-			client,
-			status: "warn",
-			code: "mcp.client_entry_differs",
-			message,
-			hint: `Run \`shipfr mcp setup codex --write --replace --name ${found.name}\` to give it \`cmd /c\`.`,
-			details,
-		};
-	}
-	const { hint, ...local } = ownClaudeEntry(deps, found, runOf(found), "local");
+	const { hint, ...local } = repairOf(deps, client, found, {}, "to give it `cmd /c`");
 	return {
 		client,
 		status: "warn",
@@ -384,23 +407,73 @@ function needsShell(deps: McpClientsDeps, client: McpClientName, found: Found): 
 	};
 }
 
-/** How the person gets an entry of their own in Claude Code, running `run` in `into`, in place of the one found. */
-function ownClaudeEntry(
+/** The entry found, for the commands that repair it (mcp-entry-repair.ts). */
+function heldEntry(deps: McpClientsDeps, client: McpClientName, found: Found): HeldEntry {
+	return { client, name: found.name, raw: found.raw, env: deps.env, platform: deps.platform };
+}
+
+/** What an entry of the person's own runs in place of the one found: the same path to ShipFR where it can, or `shipfr`. */
+function ownProgram({ platform }: McpClientsDeps, found: Found): string {
+	const { command } = shownEntry(runOf(found));
+	const same = found.why === undefined && command === runOf(found).command;
+	return same && namesShipfr(command, platform) && carries(command, platform) ? command : "shipfr";
+}
+
+/**
+ * How the person repairs the entry found, with what is asked beside what it has. In Claude Code's own scopes, which
+ * ShipFR never writes, that is Claude Code's commands in the scope it has: `mcp setup` would write the shared file,
+ * which the person's own entry goes before. On Windows ShipFR's entry in the shared file stays for teammates on other
+ * systems, and the person gets one of their own. Any other entry is `mcp setup`'s to change.
+ */
+function repairOf(
 	deps: McpClientsDeps,
+	client: McpClientName,
 	found: Found,
-	run: McpEntry,
-	into: ClaudeOwnScope,
-): { readonly hint: string; readonly scope: string; readonly local_command: string[] } {
-	// Only what ShipFR shows: a word it hides is none of `mcp start`'s, and the command is one to paste.
-	const { command, args } = shownEntry(run);
-	const own = { command, args: args.filter((arg, i) => arg === run.args[i]) };
-	const local = claudeLocalCommand(found.name, windowsEntry(own, deps.env), into);
-	const scope = found.place.scope ?? "project";
-	const hint =
-		scope === "project"
-			? `Keep ${found.place.path} as it is for teammates on other systems, and run \`${local.join(" ")}\` here to add your own entry, which Claude Code uses instead.`
-			: `Run \`${claudeRemoveCommand(found.name, scope).join(" ")}\`, then \`${local.join(" ")}\`.`;
-	return { hint, scope, local_command: local };
+	asked: AskedSettings,
+	purpose = "",
+): {
+	readonly hint: string;
+	readonly scope?: string;
+	readonly local_command?: readonly string[];
+	readonly leaves_out?: readonly string[];
+} {
+	const { name, place } = found;
+	// A name from the file goes into a command only when it stays a name there: the command is one to paste.
+	if (!nameCarries(name)) return { hint: `Change it in ${place.path}.` };
+	const held = heldEntry(deps, client, found);
+	const line = (words: readonly string[]): string => `\`${commandLine(words, deps.platform)}\``;
+	const without = ({ leavesOut }: Repair) =>
+		leavesOut.length === 0 ? {} : { leaves_out: leavesOut };
+	const { scope } = place;
+	const shared =
+		scope === "project" &&
+		deps.platform === "win32" &&
+		found.why === undefined &&
+		startsMcp(runOf(found).args);
+	if (scope === "local" || scope === "user" || shared) {
+		const repair = claudeRepair(
+			held,
+			scope === "user" ? "user" : "local",
+			ownProgram(deps, found),
+			asked,
+		);
+		const add = line(repair.command);
+		return {
+			hint: `${
+				shared
+					? `Keep ${place.path} as it is for teammates on other systems, and run ${add} here to add your own entry, which Claude Code uses instead.`
+					: `Run ${line(claudeRemoveCommand(name, scope))}, then ${add}.`
+			}${leftOut(repair.leavesOut, client)}${takesNothing(held, asked, false)}`,
+			scope,
+			local_command: repair.command,
+			...without(repair),
+		};
+	}
+	const repair = setupRepair(held, asked);
+	return {
+		hint: `Run ${line(repair.command)}${purpose === "" ? "" : ` ${purpose}`}.${leftOut(repair.leavesOut, client)}${takesNothing(held, asked, true)}`,
+		...without(repair),
+	};
 }
 
 /**
@@ -420,36 +493,18 @@ function outdated(
 	agent: EntryAgent | null,
 ): McpEntryRead {
 	const { entry, name, place } = found;
-	const run = runOf(found);
-	const base = {
+	const { hint, ...local } = repairOf(deps, client, found, {}, "to renew it");
+	return {
 		client,
 		status: "warn",
 		code: "mcp.client_entry_differs",
 		message: `${client}'s entry ${name} in ${place.path} is an older ShipFR's: on Windows it can start a program from the project's folder, such as a shipfr.cmd there, in place of ShipFR.`,
 		...(agent === null ? {} : { agent }),
-	} as const;
-	const details = { client, path: place.path, name, command: shownEntry(entry).command };
-	if (client === "claude-code") {
+		hint,
+		details: { client, path: place.path, name, command: shownEntry(entry).command, ...local },
 		// Renewed in the scope it has; one in the shared file stays, and the person's own local one goes before it.
-		const own = place.scope === "local" || place.scope === "user" ? place.scope : undefined;
-		const { hint, ...local } = ownClaudeEntry(deps, found, run, own ?? "local");
-		return {
-			...base,
-			hint,
-			details: { ...details, ...local },
-			...(own === undefined ? {} : { older: own }),
-		};
-	}
-	// The options that give the entry's own args; any other entry than ShipFR's own needs --replace.
-	const readOnly = run.args.includes("--read-only");
-	const named = agent?.from === "args" ? agent.text : undefined;
-	const words = ["shipfr", "mcp", "setup", client];
-	if (readOnly) words.push("--read-only");
-	if (named !== undefined) words.push("--agent", named);
-	words.push("--write");
-	if (!startsThroughCmd(entry, mcpEntry(named, readOnly))) words.push("--replace");
-	if (name !== MCP_ENTRY_NAME) words.push("--name", name);
-	return { ...base, hint: `Run \`${words.join(" ")}\` to renew it.`, details };
+		...(place.scope === "local" || place.scope === "user" ? { older: place.scope } : {}),
+	};
 }
 
 /**

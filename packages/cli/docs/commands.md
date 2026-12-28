@@ -410,9 +410,9 @@ The aliases `doc edit` and `import backlog`, and `mcp start`, which MCP clients 
   Takes no `--json` or `--project` (exit 2).
   With `--read-only` (or `SHIPFR_READ_ONLY`) every call carries the service's read token, so each write tool answers `access.read_only`.
   The tools: [the MCP tools](../../mcp/docs/tools.md).
-- `shipfr mcp setup claude-code|codex [--read-only] [--write] [--replace] [--name NAME] [--agent NAME]`: prints the client's own command and the entry for its file (Claude Code's project `.mcp.json`, Codex's `config.toml`); `--write` adds the entry and keeps every other byte, and a second run changes nothing.
+- `shipfr mcp setup claude-code|codex [--read-only] [--write] [--replace] [--name NAME] [--agent NAME] [--actor NAME]`: prints the client's own command and the entry for its file (Claude Code's project `.mcp.json`, Codex's `config.toml`); `--write` adds the entry and keeps every other byte, and a second run changes nothing.
   `--read-only` puts `--read-only` in the entry's `args`; under `SHIPFR_READ_ONLY` alone `--write` is refused.
-  An entry of that name running something else is exit 4 unless `--replace`; a file it can't parse is exit 5 and never written ([setting up a client](output.md#setting-up-an-mcp-client), [the docs](https://shipfr.dev/docs/connect-an-agent/)).
+  An entry of that name running something else is exit 4 unless `--replace`, with the command that keeps its `--read-only`, `--agent` and `--actor`; a file it can't parse is exit 5 and never written ([setting up a client](output.md#setting-up-an-mcp-client), [the docs](https://shipfr.dev/docs/connect-an-agent/)).
 - `shipfr mcp doctor [--read-only] [--client claude-code|codex] [--agent NAME]`: in the folder a client starts the server in: `shipfr` on `PATH`, the project, the service, `shipfr mcp start` from `PATH` with its handshake, tools and `server_info`, with `--read-only` that the server says `access: "read"`, and with `--client` that client's entry (read only): that it is there and the agent profile it starts under exists, and with `--read-only`, that it starts the server with `--read-only`.
   One line per check; the first failed check is the error, with its fix and exit code.
 

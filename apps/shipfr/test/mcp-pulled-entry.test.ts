@@ -249,7 +249,7 @@ describe("an entry that a pull brought and that starts the repository's own prog
 			expect(said.message).toContain(`entry shipfr in ${join(at.clone, ".mcp.json")} runs `);
 			expect(said.message).toContain(command);
 			expect(said.message).toContain("neither the shipfr on your PATH nor this one");
-			expect(said.hint).toContain("shipfr mcp setup claude-code --write --replace --name shipfr");
+			expect(said.hint).toContain("shipfr mcp setup claude-code --write --replace");
 			// The path it was compared by can hold a variable's value, so only the file's text is said.
 			const own = said.message.slice(said.message.indexOf(" runs ")) + said.hint;
 			expect(own).not.toContain(at.clone);
@@ -407,7 +407,7 @@ describe("an entry that a pull brought and that starts the repository's own prog
 			]) {
 				expect(said).toMatchObject({ status: "warn", code: "mcp.client_entry_differs" });
 				expect(said.message).toContain(`runs \`${command} mcp start\``);
-				expect(said.hint).toContain("shipfr mcp setup codex --write --replace --name shipfr");
+				expect(said.hint).toContain("shipfr mcp setup codex --write --replace");
 			}
 		}
 		// Codex starts it in the folder of its `cwd`, which this reader doesn't follow: then a relative path is no proof.

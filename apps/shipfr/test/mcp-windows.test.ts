@@ -276,7 +276,7 @@ describe("mcp doctor's client check on Windows", () => {
 		claudeFiles(user, { user: { command: "shipfr", args: [...START, "--read-only"] } });
 		expect(await readClaude("win32", user)).toMatchObject({
 			code: "mcp.client_entry_differs",
-			hint: `Run \`claude mcp remove --scope user shipfr\`, then \`${LOCAL_LINE} mcp start --read-only\`.`,
+			hint: `Run \`claude mcp remove --scope user shipfr\`, then \`${LOCAL_LINE.replace("--scope local", "--scope user")} mcp start --read-only\`.`,
 		});
 	});
 
@@ -315,13 +315,13 @@ describe("mcp doctor's client check on Windows", () => {
 		expect(await readCodex("win32", at, cmd)).toMatchObject({ status: "ok" });
 		expect(await readCodex("win32", at, plain)).toMatchObject({
 			code: "mcp.client_entry_differs",
-			hint: "Run `shipfr mcp setup codex --write --replace --name shipfr` to give it `cmd /c`.",
+			hint: "Run `shipfr mcp setup codex --write --replace` to give it `cmd /c`.",
 		});
 		// On macOS and Linux it is the other way round.
 		expect(await readCodex("linux", at, plain)).toMatchObject({ status: "ok" });
 		expect(await readCodex("linux", at, cmd)).toMatchObject({
 			code: "mcp.client_entry_differs",
-			hint: "Run `shipfr mcp setup codex --write --replace --name shipfr` to point it at shipfr.",
+			hint: "Run `shipfr mcp setup codex --write --replace` to point it at shipfr.",
 		});
 	});
 
@@ -408,7 +408,7 @@ describe("mcp doctor's client check on Windows", () => {
 		claudeFiles(at, { shared: { command: "shipfr.cmd", args: START } });
 		expect(await readClaude("linux", at)).toMatchObject({
 			code: "mcp.client_entry_differs",
-			hint: "Run `shipfr mcp setup claude-code --write --replace --name shipfr` to point it at shipfr.",
+			hint: "Run `shipfr mcp setup claude-code --write --replace` to point it at shipfr.",
 		});
 		// Another tool's .cmd is not ShipFR's.
 		writeFileSync(

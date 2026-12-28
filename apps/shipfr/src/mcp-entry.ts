@@ -12,9 +12,10 @@ export type ClaudeOwnScope = "local" | "user";
 
 /**
  * The entry ShipFR's MCP server is started by: `shipfr mcp start`, then `--read-only` for a read-only server (ADR 0035:
- * the flag, never the variable, so an older ShipFR refuses the entry instead of writing), then `--agent <name>`.
+ * the flag, never the variable, so an older ShipFR refuses the entry instead of writing), then `--agent <name>` and
+ * `--actor <name>`.
  */
-export function mcpEntry(agent: string | undefined, readOnly: boolean): McpEntry {
+export function mcpEntry(agent: string | undefined, readOnly: boolean, actor?: string): McpEntry {
 	return {
 		command: "shipfr",
 		args: [
@@ -22,6 +23,7 @@ export function mcpEntry(agent: string | undefined, readOnly: boolean): McpEntry
 			"start",
 			...(readOnly ? ["--read-only"] : []),
 			...(agent === undefined ? [] : ["--agent", agent]),
+			...(actor === undefined ? [] : ["--actor", actor]),
 		],
 	};
 }

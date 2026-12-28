@@ -9,20 +9,53 @@ const CLIENT_LABEL: Readonly<Record<McpClientName, string>> = {
 	codex: "Codex",
 };
 
-/** A command's words as a person types them, quoting any word a shell would split. A Windows path is left as it is: cmd
- * keeps single quotes, and PowerShell needs none. */
-function shellLine(words: readonly string[]): string {
+/** A command's words as a person types them, quoting any word a shell would split: in sh, or in Windows' cmd and
+ * PowerShell, which both read double quotes (`mcp setup` lets no word in that either would read otherwise). */
+function shellLine(words: readonly string[], windows: boolean): string {
+	const bare = windows ? /^[\w.:\\/-][\w.:\\/=@-]*$/ : /^[\w@%+:,./-][\w@%+=:,./-]*$/;
 	return words
-		.map((word) =>
-			/^(?:[A-Za-z0-9_@%+=:,./-]+|[A-Za-z]:\\[\w.\\/-]+)$/.test(word)
-				? word
-				: `'${word.replaceAll("'", "'\\''")}'`,
-		)
+		.map((word) => {
+			if (bare.test(word)) return word;
+			return windows ? `"${word}"` : `'${word.replaceAll("'", "'\\''")}'`;
+		})
 		.join(" ");
+}
+
+type Line = (words: readonly string[]) => string;
+
+/** What the names that stand for several things say. */
+const OTHERS: ReadonlyMap<string, string> = new Map([
+	["args", "other words of its args"],
+	["env", "other variables of its env"],
+	["keys", "other keys of it"],
+]);
+
+/** The agent profile and the data folder: whose work it is and on which data, so not to be missed at the next start. */
+const NEEDED = /^(?:--agent|(?:env|args)\.(?:SHIPFR_AGENT|SHIPFR_HOME|SHIPFR_PROJECTS_HOME))$/i;
+
+/** What a command of `mcp setup`'s leaves out of the entry it renews, named and never shown. */
+function leavesOut(names: readonly string[], indent: string, label: string): string[] {
+	const said = (some: readonly string[]): string =>
+		printable(some.map((name) => OTHERS.get(name) ?? name)).join(", ");
+	const needed = names.filter((name) => NEEDED.test(name));
+	const rest = names.filter((name) => !NEEDED.test(name));
+	return [
+		...(needed.length === 0
+			? []
+			: [
+					`${indent}It leaves out, to add by hand before you start ${label} again: ${said(needed)}`,
+				]),
+		...(rest.length === 0
+			? []
+			: [`${indent}It leaves out, for you to set again if you need it: ${said(rest)}`]),
+	];
 }
 
 export function mcpSetup(setup: McpSetup, ctx: HumanContext): string {
 	const { style } = ctx;
+	// Only on Windows is there a command for Claude Code's own scope, or a variable in ShipFR's entry (ADR 0036).
+	const onWindows = setup.local_command !== null || setup.entry.env !== undefined;
+	const line = (words: readonly string[]): string => shellLine(words, onWindows);
 	const label = CLIENT_LABEL[setup.client];
 	const path = tilde(setup.config.path, ctx.home);
 	const where =
@@ -32,7 +65,7 @@ export function mcpSetup(setup: McpSetup, ctx: HumanContext): string {
 	if (setup.write !== null) {
 		const { change, lines, kept } = setup.write;
 		if (change === "unchanged") {
-			return `${path} already has the MCP server ${setup.name} running ${shellLine([setup.entry.command, ...setup.entry.args])}. Nothing changed.\n${windows(setup)}${next(setup, ctx)}`;
+			return `${path} already has the MCP server ${setup.name} running ${line([setup.entry.command, ...setup.entry.args])}. Nothing changed.\n${windows(setup, line)}${next(setup, ctx)}`;
 		}
 		const verb = change === "added" ? "Added" : "Replaced the command and args of";
 		const moved =
@@ -41,41 +74,65 @@ export function mcpSetup(setup: McpSetup, ctx: HumanContext): string {
 				: ctx.binding !== undefined && path !== tilde(`${ctx.binding.root}/.mcp.json`, ctx.home)
 					? `${style.dim(`Written in the bound checkout, not this worktree: commit .mcp.json for worktrees to have it.`)}\n`
 					: "";
-		return `${style.ok(verb)} the MCP server ${setup.name} in ${path}:\n${indent(lines.join("\n"))}\n${keeps(kept)}${moved}${windows(setup)}${next(setup, ctx)}`;
+		return `${style.ok(verb)} the MCP server ${setup.name} in ${path}:\n${indent(lines.join("\n"))}\n${keeps(kept)}${moved}${windows(setup, line)}${next(setup, ctx)}`;
 	}
+	const { keep } = setup;
 	const now: Record<McpSetup["config"]["state"], string> = {
 		absent: "no file yet",
 		missing_entry: `no server named ${setup.name}`,
 		same: `the same entry: ${setup.name} is set up`,
 		outdated: `${setup.name} as an older ShipFR wrote it, which --write renews`,
-		differs: `another server named ${setup.name}${setup.config.current === null ? "" : `, running ${shellLine([setup.config.current.command, ...setup.config.current.args])}`}`,
+		differs: `${keep === null ? "another server" : "an entry"} named ${setup.name}${setup.config.current === null ? "" : `, running ${line([setup.config.current.command, ...setup.config.current.args])}`}`,
 	};
 	const readOnly = setup.entry.args.includes("--read-only");
+	const adds =
+		keep === null
+			? [
+					`${style.bold(`Set up ${label}`)} to start ShipFR's ${readOnly ? "read-only " : ""}MCP server, either way:`,
+					"",
+					`  ${label}'s own command:`,
+					`    ${line(setup.client_command)}`,
+					"",
+					"  Or let ShipFR add it:",
+					`    ${line(setupCommand(setup))}`,
+				]
+			: [
+					`${style.bold(`${label} already has an entry named ${setup.name}`)}${keep.read_only ? ", and it is read-only" : ""}. To give it ShipFR's command and keep its settings:`,
+					"",
+					`    ${line(keep.command)}`,
+					...leavesOut(keep.leaves_out, "    ", label),
+					"",
+					`  Or change it in ${path} yourself. --replace without those options drops them${keep.read_only ? ": without --read-only its agent can write" : ""}.`,
+				];
 	const lines = [
-		`${style.bold(`Set up ${label}`)} to start ShipFR's ${readOnly ? "read-only " : ""}MCP server, either way:`,
-		"",
-		`  ${label}'s own command:`,
-		`    ${shellLine(setup.client_command)}`,
-		"",
-		"  Or let ShipFR add it:",
-		`    shipfr mcp setup ${setup.client}${readOnly ? " --read-only" : ""}${setup.name === "shipfr" ? "" : ` --name ${setup.name}`}${setup.entry.args.includes("--agent") ? ` --agent ${setup.entry.args.at(-1)}` : ""} --write${setup.config.state === "differs" ? " --replace" : ""}`,
+		...adds,
 		"",
 		...(setup.local_command === null
 			? []
 			: [
-					...own(setup, [
+					...own(setup, line, [
 						"On Windows, also add your own entry here, which Claude Code starts instead; the shared",
-						`file keeps ${shellLine([setup.entry.command, ...setup.entry.args])} for teammates on other systems:`,
+						`file keeps ${keep === null ? line([setup.entry.command, ...setup.entry.args]) : "its entry"} for teammates on other systems:`,
 					]).map((line) => `  ${line}`),
 					"",
 				]),
 		`File: ${path} (${where})`,
 		`Now:  ${now[setup.config.state]}`,
-		"",
-		"--write adds:",
-		indent(setup.snippet.replace(/\n$/, "")),
+		...(keep === null ? ["", "--write adds:", indent(setup.snippet.replace(/\n$/, ""))] : []),
 	];
 	return `${lines.join("\n")}\n`;
+}
+
+/** `shipfr mcp setup` with the options asked, and what writes the entry. */
+function setupCommand(setup: McpSetup): string[] {
+	const { args } = setup.entry;
+	return [
+		...["shipfr", "mcp", "setup", setup.client],
+		...args.slice(args.indexOf("start") + 1),
+		"--write",
+		...(setup.config.state === "differs" ? ["--replace"] : []),
+		...(setup.name === "shipfr" ? [] : ["--name", setup.name]),
+	];
 }
 
 /** What a replaced entry held besides, by name: a value there can be a key. */
@@ -84,26 +141,32 @@ function keeps(kept: readonly string[]): string {
 }
 
 /** On Windows, what to run for the person's own entry in Claude Code, which the shared file can't be (ADR 0036). */
-function windows(setup: McpSetup): string {
+function windows(setup: McpSetup, line: Line): string {
 	if (setup.local_command === null) return "";
 	const lead =
 		"On Windows, Claude Code can't start that entry: add your own here, which it starts instead:";
-	return `${own(setup, [lead]).join("\n")}\n`;
+	return `${own(setup, line, [lead]).join("\n")}\n`;
 }
 
 /** The commands, under `lead`; or, over an older ShipFR's entry, the two that renew it. */
-function own(setup: McpSetup, lead: readonly string[]): string[] {
-	const add = `    ${shellLine(setup.local_command ?? [])}`;
+function own(setup: McpSetup, line: Line, lead: readonly string[]): string[] {
+	const add = `    ${line(setup.local_command ?? [])}`;
 	if (setup.remove_command !== null) {
 		return [
 			"On Windows, your own entry in Claude Code is an older ShipFR's: it can start a program from the",
 			"project's folder in place of ShipFR. Renew it with these two commands, here:",
-			`    ${shellLine(setup.remove_command)}`,
+			`    ${line(setup.remove_command)}`,
 			add,
+			...leavesOut(setup.local_leaves_out, "    ", CLIENT_LABEL[setup.client]),
 		];
 	}
-	const remove = shellLine(["claude", "mcp", "remove", "--scope", "local", setup.name]);
-	return [...lead, add, `If you have one there already, first run ${remove}`];
+	const remove = line(["claude", "mcp", "remove", "--scope", "local", setup.name]);
+	return [
+		...lead,
+		add,
+		...leavesOut(setup.local_leaves_out, "    ", CLIENT_LABEL[setup.client]),
+		`If you have one there already, first run ${remove}`,
+	];
 }
 
 /** What to do after setting up: check it. */

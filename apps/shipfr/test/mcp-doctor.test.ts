@@ -419,7 +419,7 @@ describe("mcp doctor --client", () => {
 		const differs = await mcpDoctor({ ...base, env }, { client: "codex" });
 		expect(differs).toMatchObject({ ok: true, warnings: [{ code: "mcp.client_entry_differs" }] });
 		expect(differs.ok && differs.value.checks.at(-1)?.hint).toBe(
-			"Don't let codex start it unless it is a ShipFR of your own, such as a checkout's build. Run `shipfr mcp setup codex --write --replace --name shipfr` to point it at shipfr.",
+			"Don't let codex start it unless it is a ShipFR of your own, such as a checkout's build. Run `shipfr mcp setup codex --write --replace` to point it at shipfr.",
 		);
 		writeFileSync(
 			join(codexHome, "config.toml"),

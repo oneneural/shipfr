@@ -57,6 +57,8 @@ describe("shipfr mcp setup claude-code", () => {
 			],
 			local_command: WINDOWS ? CLAUDE_LOCAL : null,
 			remove_command: null,
+			local_leaves_out: [],
+			keep: null,
 			config: {
 				path: join(atlas, ".mcp.json"),
 				scope: "project",

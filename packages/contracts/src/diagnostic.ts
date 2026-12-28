@@ -221,6 +221,8 @@ export type DiagnosticCode =
 	| "index.bypassed"
 	| "index.rebuilt"
 	| "setup.agent_shared"
+	/** `mcp setup --write --replace` took `--read-only` from a client's entry: its agent can write now. */
+	| "setup.write_access"
 	| "mcp.path_mismatch"
 	| "mcp.client_not_configured"
 	| "mcp.client_entry_differs"
