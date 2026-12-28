@@ -72,6 +72,7 @@ The service suites (`service-*.test.ts`) start real services from the built bina
 - the service and an in-process CLI racing one edit (`service-locks`);
 - a service of another version (`older-service`): a real service whose record is rewritten to say another release;
 - a released agent session replayed across a restart (`old-session`), from `test/fixtures/sessions/`, recorded with `pnpm release:upgrade <tarball> --record`;
+- a session or command whose Node or ShipFR folder is removed while it runs (`upgraded-away`): each version is an entry file of its own that loads this build, so its folder can go;
 - the test teardown stopping a start that no lock names yet (`service-teardown`).
 
 `service-stop.test.ts` checks that `service stop` waits for the process to exit.

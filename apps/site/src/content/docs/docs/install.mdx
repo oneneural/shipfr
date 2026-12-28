@@ -155,6 +155,8 @@ Then restart those agent sessions, and open the web app again with `shipfr open`
 From 0.13.0-beta.5 on, agents keep working through an upgrade:
 
 - A session goes on with the newer service, claim and all.
+- For a session started on a version after 0.13.0-beta.11, that holds even when the upgrade removed the Node or the ShipFR folder it runs from, as Homebrew, mise, nvm, fnm and pnpm can. When the service has to start again, the session starts the ShipFR you have installed now.
+- If such a session can't find that one, its next call says what is gone. Run `shipfr service start` in a new terminal, and the session goes on. Expect this with nvm, and with fnm or mise when the old version's folder was on the `PATH`: the session still has the old `PATH`.
 - A new session, `shipfr open` or `shipfr service start` replaces the older service once no agent holds a claim. Until then everything works through the older one, and ShipFR says it is older.
 - An open web app page stays as it is, with what you typed in it, and goes on with the newer service at the same address. Reload it when it says ShipFR was updated: it asks first if anything is unsaved.
 - ShipFR leaves a service you run yourself, in a terminal or with a program such as systemd: restart it where it runs.

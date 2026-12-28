@@ -7,6 +7,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - Fixed: the commands that `shipfr doctor`, `shipfr mcp doctor` and `shipfr mcp setup` give to repair an agent's entry keep what you set on it: read-only, the agent profile, the actor and the data folder. Before, following one could let a read-only agent write. What a command leaves out is named. If you repaired a read-only entry with an earlier version, run `shipfr mcp doctor --read-only --client <client>` to see whether it still is.
 - `shipfr mcp setup` takes `--actor <name>`, and says when `--replace` would let a read-only agent write.
 - Fixed: a `git pull` that changes the agent or the actor in the file of an attempt running on your computer no longer lets another agent take it over, or stops yours from resuming and reporting. Your computer's own record decides, and `shipfr issue show` and `shipfr execution show` warn when the file says something else.
+- Fixed: an agent session that is open while an upgrade removes its Node or its ShipFR folder, as Homebrew, mise, nvm, fnm and pnpm can, goes on with the ShipFR you have installed now and keeps its claim. Before, its ShipFR tools crashed or failed on every call. If it can't find the installed one, it says what is gone and to run `shipfr service start` in a new terminal.
 
 ## 0.13.0-beta.11 (2026-12-28)
 

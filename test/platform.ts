@@ -103,6 +103,10 @@ export const PLATFORM_AREAS: readonly {
 			"apps/shipfr/test/service-set-older.test.ts",
 			"apps/shipfr/test/idle-stop-race.test.ts",
 			"apps/shipfr/test/service-network.test.ts",
+			"apps/shipfr/test/upgraded-away.test.ts",
+			"apps/shipfr/test/upgraded-away-none.test.ts",
+			"apps/shipfr/test/upgraded-away-versions.test.ts",
+			"packages/store/test/installed-shipfr.test.ts",
 		],
 	},
 	{

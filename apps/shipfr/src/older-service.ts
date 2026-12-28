@@ -59,6 +59,8 @@ export type KeptOlder =
 	| { readonly why: "command" }
 	/** A read-only connection, whose token can't stop a service (ADR 0035). */
 	| { readonly why: "read_only" }
+	/** This process's own files are gone, so it might not be able to start another (SHIP-685). */
+	| { readonly why: "upgraded_away" }
 	/** Its record says no API version: agent sessions of its release refuse any other release's service. */
 	| { readonly why: "earlier_release" }
 	/** Not one ShipFR started in the background: a terminal or a supervisor runs it. */
@@ -81,6 +83,8 @@ function whyKept(kept: KeptOlder): string {
 			return "";
 		case "read_only":
 			return "This read-only connection can't restart it.";
+		case "upgraded_away":
+			return "The ShipFR that asked was upgraded or removed since it started, so it doesn't restart the service.";
 		case "earlier_release":
 			return "ShipFR doesn't restart it by itself, because agent sessions of that version would be cut off.";
 		case "not_ours":
@@ -105,6 +109,8 @@ function howToRestart(kept: KeptOlder): string {
 			return "Restart it where it runs: its terminal, or the program that started it.";
 		case "claims":
 			return "It restarts by itself once no claim is live and an agent, `shipfr open` or `shipfr service start` needs it; to change it now, run `shipfr service stop`, then `shipfr service start`.";
+		case "upgraded_away":
+			return "To change it, update ShipFR, then run `shipfr service stop` and `shipfr service start` in a new terminal.";
 		case "came_back":
 			return "Install this version again if you meant to keep it.";
 		default:

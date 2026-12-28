@@ -467,6 +467,7 @@ export function main(io: AppIo): Promise<number> {
 			version: VERSION,
 			env: io.env,
 			pid: io.pid ?? 0,
+			cwd: io.cwd,
 			platform: io.platform,
 			serving: createServing(io, logs.service, serviceStatus),
 			log: logs.service,
