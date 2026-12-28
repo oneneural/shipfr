@@ -9,6 +9,8 @@ import { browser, js, shows } from "./web-harness.ts";
 
 const gone = `${at("[data-new-issue-dialog]")} === null`;
 const asks = `${at("[data-unsaved-leave]")} !== null`;
+/** The question is there and its Keep editing has the focus: Enter answers it from then on. */
+const asked = `${asks} && ${inField("[data-unsaved-stay]")}`;
 const title = `${at(inForm("[data-new-title]"))}?.value`;
 
 describe.skipIf(browser === null)("leaving the full create form", () => {
@@ -23,8 +25,7 @@ describe.skipIf(browser === null)("leaving the full create form", () => {
 			() => page.click(`${FORM} >> text=Cancel`),
 		]) {
 			await leave();
-			await shows(page, asks);
-			await shows(page, inField("[data-unsaved-stay]"));
+			await shows(page, asked);
 			await page.keyboard.press("Enter");
 			await shows(page, `!(${asks})`);
 			expect(await js(page, title)).toBe("Half done");
@@ -66,7 +67,7 @@ describe.skipIf(browser === null)("leaving the full create form", () => {
 		await page.keyboard.type("Half done");
 		expect(await asksOn(page, "location.reload()")).toBe("beforeunload");
 		await js(page, "history.back()");
-		await shows(page, asks);
+		await shows(page, asked);
 		await page.keyboard.press("Enter");
 		await shows(page, `!(${asks})`);
 		expect(await js(page, title)).toBe("Half done");
