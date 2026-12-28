@@ -3,8 +3,9 @@ import { createServer, type Server } from "node:http";
 import { extname, join, normalize, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { brotliCompressSync, gzipSync, zstdCompressSync } from "node:zlib";
-import { type Browser, chromium, type Page } from "playwright-core";
+import type { Browser, Page } from "playwright-core";
 import { afterAll } from "vitest";
+import { launchChrome } from "../../../test/chrome.ts";
 import { bindTestPort } from "../../../test/ports.ts";
 
 // The site's browser tests (`*.e2e.test.ts`) drive the installed Google Chrome with playwright-core (no browser
@@ -147,22 +148,7 @@ function closeServer(server: Server): Promise<void> {
 	);
 }
 
-async function launch(): Promise<Browser | string> {
-	const path = process.env.SHIPFR_TEST_CHROME;
-	try {
-		return await chromium.launch(
-			path === undefined
-				? { channel: "chrome", headless: true }
-				: { executablePath: path, headless: true },
-		);
-	} catch (error) {
-		const reason = `Chrome could not start: ${(error as Error).message.split("\n")[0]}`;
-		if (process.env.CI !== undefined) throw new Error(`${reason} (CI needs the browser tests)`);
-		return reason;
-	}
-}
-
-const chrome = await launch();
+const chrome = await launchChrome();
 if (typeof chrome === "string")
 	process.stderr.write(`Skipping the site's browser tests. ${chrome}\n`);
 

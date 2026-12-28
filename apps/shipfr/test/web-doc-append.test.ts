@@ -116,7 +116,9 @@ describe.skipIf(browser === null)("appending under a heading in the browser (SHI
 			await page.keyboard.type(step.text);
 			await page.keyboard.press("ControlOrMeta+Enter");
 			await shows(page, popoverGone);
-			await expect.poll(() => readFileSync(guide, "utf8")).toBe(step.after);
+			await expect
+				.poll(() => readFileSync(guide, "utf8"), { message: "the append in the file" })
+				.toBe(step.after);
 			await shows(
 				page,
 				`document.querySelector("[data-doc-body]").textContent.includes(${JSON.stringify(step.text.trim())})`,

@@ -177,7 +177,9 @@ describe.skipIf(browser === null)(
 			await shows(page, `!location.pathname.endsWith("ATL-42")`);
 			await page.waitForSelector(FIELD);
 			release();
-			await expect.poll(() => bodies(atlas)).toStrictEqual(["First.\n", "Second.\n"]);
+			await expect
+				.poll(() => bodies(atlas), { message: "both comments in the files" })
+				.toStrictEqual(["First.\n", "Second.\n"]);
 			expect(await js(page, HELD)).toBe("");
 			await page.keyboard.press("k");
 			await shows(page, `${COUNT} === "2" && ${HELD} === ""`);
@@ -259,7 +261,9 @@ describe.skipIf(browser === null)(
 			renameSync(path, renamed);
 			writeFileSync(renamed, text);
 			await send(page);
-			await expect.poll(() => bodies(atlas)).toStrictEqual(["Still yours.\n"]);
+			await expect
+				.poll(() => bodies(atlas), { message: "the comment in a file" })
+				.toStrictEqual(["Still yours.\n"]);
 			expect(as("dana", ["issue", "comments", "ATL-420"]).stdout).toContain("Still yours.");
 			expect(readFileSync(renamed, "utf8")).toBe(text);
 		});

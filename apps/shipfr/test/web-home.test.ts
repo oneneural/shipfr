@@ -181,7 +181,7 @@ describe.skipIf(browser === null)("Home and My work (SHIP-299.4)", () => {
 		calls.length = 0;
 		const row = page.locator('[data-section="attention"] [data-row="ATL-9"]');
 		await row.hover();
-		await expect.poll(() => calls).toHaveLength(1);
+		await expect.poll(() => calls, { message: "the read ahead on hover" }).toHaveLength(1);
 		expect(calls[0]).toMatch(/^listIssues /);
 		// Another row of the project, by the keyboard: read already.
 		await page.locator('[data-section="ready"] [data-row="ATL-43"]').focus();

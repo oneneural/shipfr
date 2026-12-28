@@ -5,7 +5,7 @@ import type { InlineConfig } from "vitest/node";
 import { platformFiles } from "./test/platform.ts";
 import { TimedSequencer } from "./test/shards.ts";
 import { SkipReport } from "./test/skips.ts";
-import { PROCESS_TIMEOUT, WINDOWS_TEST_TIMEOUT } from "./test/timeouts.ts";
+import { POLL_MS, processProject, WINDOWS_TEST_TIMEOUT } from "./test/timeouts.ts";
 import { testWorkers } from "./test/workers.ts";
 
 const here = (path: string): string => fileURLToPath(new URL(path, import.meta.url));
@@ -52,10 +52,10 @@ const fileEvents = {
 	},
 } as const;
 
-// Every test of the app starts processes (the binary, the service, Chrome), so its tests and hooks get the process
-// allowance; the packages keep Vitest's defaults and mark their own process tests (test/timeouts.ts). The site's
-// project is its own config file, apps/site/vitest.config.ts, which runs its tests in Astro's Vite setup.
-const processes = { testTimeout: PROCESS_TIMEOUT, hookTimeout: PROCESS_TIMEOUT };
+// Every test of the app starts processes (the binary, the service, Chrome), so its projects take `processProject`: the
+// process allowance for tests and hooks, and an arrival check's limit for `expect.poll`. The packages keep Vitest's
+// defaults and mark their own process tests (test/timeouts.ts). The site's project is its own config file,
+// apps/site/vitest.config.ts, which runs its tests in Astro's Vite setup.
 
 // SHIPFR_TEST_WORKERS caps the run's workers on a shared machine (test/workers.ts).
 const maxWorkers = testWorkers();
@@ -95,6 +95,7 @@ export default defineConfig({
 		...windows,
 		...maxWorkers,
 		...reporters,
+		expect: { poll: { timeout: POLL_MS } },
 		// At the end of the run: fails it, naming the test, if a ShipFR service it started still runs (SHIP-280), or if a
 		// test reached the real ShipFR home, which the setup file refuses in every worker (SHIP-282.3). Then: the run's
 		// one compile cache for the processes tests start (SHIP-389), and the folder for Windows' stand-in programs
@@ -122,7 +123,7 @@ export default defineConfig({
 							...configDefaults.exclude,
 							...(name in fileEvents ? fileEvents[name as keyof typeof fileEvents].files : []),
 						],
-						...(name === "shipfr" ? processes : {}),
+						...(name === "shipfr" ? processProject : {}),
 					},
 				})),
 			...(platform ? [] : [here("apps/site/vitest.config.ts")]),
@@ -134,7 +135,7 @@ export default defineConfig({
 					include: included(projects[package_ as keyof typeof fileEvents], files),
 					fileParallelism: false,
 					sequence: { groupOrder: index + 1 },
-					...(package_ === "shipfr" ? processes : {}),
+					...(package_ === "shipfr" ? processProject : {}),
 				},
 			})),
 		],

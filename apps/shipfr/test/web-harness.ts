@@ -2,9 +2,10 @@ import { spawn } from "node:child_process";
 import { createCipheriv, createDecipheriv, randomBytes } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { type Browser, type BrowserContext, chromium, type Page } from "playwright-core";
+import type { Browser, BrowserContext, Page } from "playwright-core";
 import { afterAll, expect } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
+import { launchChrome } from "../../../test/chrome.ts";
 import { ARRIVAL_MS, diagnosed, type Witness } from "../../../test/file-events.ts";
 import { bin, droppedMs, liveChange, liveMs, type Machine } from "./service-harness.ts";
 
@@ -12,22 +13,7 @@ import { bin, droppedMs, liveChange, liveMs, type Machine } from "./service-harn
 // against the built binary and web build; a Chrome elsewhere can be named with SHIPFR_TEST_CHROME. In CI (`CI` set)
 // a missing Chrome fails the run; on a machine without Chrome the suites are skipped with the reason.
 
-async function launch(args: string[] = []): Promise<Browser | string> {
-	const path = process.env.SHIPFR_TEST_CHROME;
-	try {
-		return await chromium.launch(
-			path === undefined
-				? { channel: "chrome", headless: true, args }
-				: { executablePath: path, headless: true, args },
-		);
-	} catch (error) {
-		const reason = `Chrome could not start: ${(error as Error).message.split("\n")[0]}`;
-		if (process.env.CI !== undefined) throw new Error(`${reason} (CI needs the browser tests)`);
-		return reason;
-	}
-}
-
-const chrome = await launch();
+const chrome = await launchChrome();
 if (typeof chrome === "string") process.stderr.write(`Skipping the browser tests. ${chrome}\n`);
 
 /** The test file's Chrome, or null when there is none here (the suite is then skipped). */
@@ -42,7 +28,7 @@ afterAll(async () => {
  * lighter tree the DevTools protocol turns on leaves out what `content-visibility` skips, which a screen reader gets.
  */
 export async function screenReaderBrowser(): Promise<Browser> {
-	const started = await launch(["--force-renderer-accessibility"]);
+	const started = await launchChrome(["--force-renderer-accessibility"]);
 	if (typeof started === "string") throw new Error(started);
 	return started;
 }
