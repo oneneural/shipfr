@@ -28,10 +28,10 @@ export function entryAgent(
 	env: Env,
 ): EntryAgent | null {
 	const started = asStarted(client, entry, env);
-	const flag = agentFlag(strings(started.args));
+	const flag = startOptions(strings(started.args)).agent;
 	if (flag !== undefined) {
 		const written = strings(entry.args)[flag.at] ?? "";
-		return { name: flag.name, text: written.replace(/^--agent=/, ""), from: "args" };
+		return { name: flag.value, text: written.replace(/^--agent=/, ""), from: "args" };
 	}
 	const own = agentVariable(started.env);
 	if (own !== undefined) {
@@ -43,7 +43,8 @@ export function entryAgent(
 	return name === undefined || name === "" ? null : { name, text: name, from: "client" };
 }
 
-function strings(args: unknown): string[] {
+/** An entry's `args` as words; none when it isn't a list. */
+export function strings(args: unknown): string[] {
 	return Array.isArray(args) ? args.map((arg) => String(arg)) : [];
 }
 
@@ -53,26 +54,53 @@ function agentVariable(env: unknown): string | undefined {
 		: undefined;
 }
 
+/** An option's value, and which of the args holds it. */
+interface OptionValue {
+	readonly value: string;
+	readonly at: number;
+}
+
+/** What an entry's args ask of `mcp start`. */
+export interface StartOptions {
+	readonly agent?: OptionValue;
+	readonly actor?: OptionValue;
+	/** `--read-only` anywhere but as another option's value: the CLI takes it before `mcp` too. */
+	readonly readOnly: boolean;
+	/** Whether a word after `mcp start` is none of these: `mcp start` refuses it, or it is newer than this ShipFR. */
+	readonly others: boolean;
+}
+
+/** `--read-only` as a word, alone or in a command line given as one word (`sh -c "shipfr mcp start --read-only"`). */
+export const READ_ONLY_WORD: RegExp = /(?:^|\s)--read-only(?![\w-])/;
+
 /**
- * The last `--agent` after `mcp start`, as the CLI reads it, and which of the args holds its name: another option's
- * value and what follows `--` don't count.
+ * The options after `mcp start`, as the CLI reads them: of two alike the last one counts, and neither another option's
+ * value nor what follows `--` is one. A `--read-only` where the CLI would refuse it still counts: when in doubt, an
+ * entry is one that only reads.
  */
-function agentFlag(
-	args: readonly string[],
-): { readonly name: string; readonly at: number } | undefined {
+export function startOptions(args: readonly string[]): StartOptions {
 	const start = args.findIndex((arg, i) => arg === "mcp" && args[i + 1] === "start");
-	if (start === -1) return undefined;
-	let found: { name: string; at: number } | undefined;
-	for (let at = start + 2; at < args.length && args[at] !== "--"; at += 1) {
+	const first = start === -1 ? args.length : start + 2;
+	let readOnly = args.slice(0, first).some((arg) => READ_ONLY_WORD.test(arg));
+	let others = false;
+	const found: { agent?: OptionValue; actor?: OptionValue } = {};
+	for (let at = first; at < args.length; at += 1) {
 		const arg = args[at] ?? "";
-		if (arg.startsWith("--agent=")) found = { name: arg.slice("--agent=".length), at };
-		else if (arg === "--agent" || arg === "--actor") {
-			at += 1;
-			const name = args[at];
-			if (arg === "--agent") found = name === undefined ? undefined : { name, at };
+		if (arg === "--") {
+			others = true;
+			readOnly ||= args.slice(at).some((word) => READ_ONLY_WORD.test(word));
+			break;
 		}
+		const [, name, joined] = /^--(agent|actor)(?:=(.*))?$/s.exec(arg) ?? [];
+		if (name === "agent" || name === "actor") {
+			if (joined === undefined) at += 1;
+			const value = joined ?? args[at];
+			if (value === undefined) delete found[name];
+			else found[name] = { value, at };
+		} else if (READ_ONLY_WORD.test(arg)) readOnly = true;
+		else others = true;
 	}
-	return found;
+	return { ...found, readOnly, others };
 }
 
 /** Whether Codex's `env_vars` lists the variable: by its name, or as a table with that `name`. */

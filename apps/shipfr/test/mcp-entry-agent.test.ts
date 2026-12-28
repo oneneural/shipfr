@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { entryAgent } from "../src/mcp-entry-agent.ts";
+import { entryAgent, startOptions } from "../src/mcp-entry-agent.ts";
 
 // SHIP-402: the agent profile `shipfr mcp start` works under when a client starts an entry, by each client's rules.
 
@@ -85,5 +85,26 @@ describe("the agent an MCP client's entry starts under", () => {
 			entryAgent("claude-code", { ...start(), env: { SHIPFR_AGENT: ref("ME:-") } }, {}),
 		).toBeNull();
 		expect(entryAgent("codex", start("--agent", ref("ME")), { ME: "x" })?.name).toBe(ref("ME"));
+	});
+});
+
+describe("whether an MCP client's entry is read-only", () => {
+	it("is by --read-only anywhere the CLI takes it, and when in doubt, but not as another option's value", () => {
+		const reads = [
+			["mcp", "start", "--read-only"],
+			["--read-only", "mcp", "start"],
+			["mcp", "start", "--agent", "a", "--read-only"],
+			["mcp", "start", "--read-only=1"],
+			["mcp", "start", "--", "--read-only"],
+			["-c", "shipfr mcp start --read-only"],
+		];
+		const writes = [
+			["mcp", "start"],
+			["mcp", "start", "--actor", "--read-only"],
+			["mcp", "start", "--agent=--read-only"],
+			["mcp", "start", "--read-only-ish"],
+		];
+		expect(reads.filter((args) => !startOptions(args).readOnly)).toStrictEqual([]);
+		expect(writes.filter((args) => startOptions(args).readOnly)).toStrictEqual([]);
 	});
 });

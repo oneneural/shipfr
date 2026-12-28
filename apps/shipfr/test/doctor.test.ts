@@ -455,7 +455,7 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 			status: "warn",
 			code: "mcp.client_entry_differs",
 		});
-		expect(differs.fix).toContain("`shipfr mcp setup claude-code --write --replace --name shipfr`");
+		expect(differs.fix).toContain("`shipfr mcp setup claude-code --write --replace`");
 		pasted(m, differs.fix, atlas);
 		if (WINDOWS) {
 			// The shared file now runs `shipfr mcp start`, as teammates on other systems need; this machine needs its own

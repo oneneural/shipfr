@@ -18,6 +18,7 @@ export function registerMcp(cli: Runner, program: Command): void {
 		)
 		.argument("<client>", `the client: ${MCP_CLIENTS.join(" or ")}`)
 		.option("--agent <name>", "start the server with --agent <name> (an agent profile)")
+		.option("--actor <name>", "start the server with --actor <name>: who its claims are shown as")
 		.option("--name <name>", "the entry's name (default: shipfr)")
 		.option("--write", "add the entry to the client's file, keeping everything else in it")
 		.option("--replace", "with --write: give an entry of that name ShipFR's command and args")
@@ -26,6 +27,7 @@ export function registerMcp(cli: Runner, program: Command): void {
 			const options = command.optsWithGlobals<{
 				project?: string;
 				agent?: string;
+				actor?: string;
 				name?: string;
 				write?: true;
 				replace?: true;
@@ -51,6 +53,7 @@ export function registerMcp(cli: Runner, program: Command): void {
 				client,
 				...(options.name === undefined ? {} : { name: options.name }),
 				...(options.agent === undefined ? {} : { agent: options.agent }),
+				...(options.actor === undefined ? {} : { actor: options.actor }),
 				...(cli.readOnly === null ? {} : { read_only: true }),
 				...(options.write === true ? { write: true } : {}),
 				...(options.replace === true ? { replace: true } : {}),

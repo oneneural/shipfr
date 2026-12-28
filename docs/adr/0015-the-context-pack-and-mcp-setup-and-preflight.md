@@ -954,3 +954,22 @@ A `.mcp.json` comes with the repository, so its text is another person's. This c
 | List the options of `NODE_OPTIONS` that load code | A new option of Node's that loads code would pass | Rejected: the list is of the harmless ones |
 | Take any path outside the project | Keeps those quiet, but a path in another checkout, or a link, passes | Rejected |
 | Run the program and ask its version | Runs what the doctor should warn about | Rejected |
+
+## 2026-12-28: A repair keeps what the person set (SHIP-679, SHIP-672)
+
+The doctors and `mcp setup` print commands that repair a client's entry. Whoever follows one keeps the entry's access, its agent profile, its actor and its data folder. A hint never gives an agent more access than it had.
+
+- **One function builds them all** from the entry as it was read (`apps/shipfr/src/mcp-entry-repair.ts`).
+- **Read-only** is `--read-only` in the `args`, or `SHIPFR_READ_ONLY` in the `env`. When it isn't clear whether the client would take the flag, the entry counts as read-only. The value of another option doesn't count.
+- **Through `mcp setup`,** which keeps the `env`, the command carries what the `args` hold: `--read-only`, `--agent` and the new `--actor`.
+- **Through `claude mcp remove` and `claude mcp add`,** which keep nothing, it carries the settings from the `env` too: `SHIPFR_AGENT`, `SHIPFR_ACTOR` and `SHIPFR_READ_ONLY` as the options, `SHIPFR_HOME` and `SHIPFR_PROJECTS_HOME` as `--env`. An entry in Claude Code's local or user scope is renewed in that scope on every system: the shared `.mcp.json` would lose its `env`.
+- **What a command leaves out is named beside it,** a variable without its value. An agent profile or a data folder is to be added by hand before the client starts again.
+- **Another program that only has ShipFR's name** hands nothing over: its `--read-only` or `--agent` may mean something else. The hint names it and says that the new entry can write. An entry is meant for ShipFR when its command is a `shipfr`, or its line names one before `mcp start`, as `npx -y shipfr mcp start` does.
+- **A word of the file goes into a command only if it stays one word there,** in sh, or in both cmd and PowerShell. A control character, a backtick or a leading `-` keeps it out, and on Windows `$ " % ^ & | < >` too, since cmd runs the entry. The words are quoted for the machine's shells.
+- **`mcp setup --write` over an entry with such options** is `setup.entry_exists`, as before, and now says that the entry is read-only, gives the command that keeps its settings (`details.keep`) and says what `--replace` drops. `--replace` does what was asked, and warns `setup.write_access` when a read-only entry now writes.
+
+| Option | Trade-off | Outcome |
+| --- | --- | --- |
+| **Refuse, and give the command that keeps the settings** | One more command to run | **Chosen** |
+| `--replace` keeps the entry's options by itself | Nothing is lost, but no command of ShipFR's could then make an entry write again | Rejected |
+| Name the lost settings and carry none | Short, but a person who follows the hint without reading it still gives write access | Rejected |

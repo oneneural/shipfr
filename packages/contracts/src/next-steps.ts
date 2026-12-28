@@ -185,7 +185,8 @@ export const NEXT_STEPS: Readonly<Record<ErrorCode, string>> = {
 	"setup.config_invalid": "Fix the file, or move it aside and run the command again.",
 	"setup.config_unsupported":
 		"Add the entry with the client's own command, shown by `shipfr mcp setup`.",
-	"setup.entry_exists": "Add `--replace` to give it ShipFR's command, or choose another `--name`.",
+	"setup.entry_exists":
+		"See the entry with `shipfr mcp setup`; `--replace` gives it ShipFR's command, or choose another `--name`.",
 	"mcp.not_on_path":
 		"Put `shipfr` on your PATH, then check the connection with `shipfr mcp doctor`.",
 	"mcp.handshake_failed": "Run `shipfr mcp doctor` in the project's folder and fix what it lists.",

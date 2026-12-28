@@ -4,6 +4,9 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## Unreleased
 
+- Fixed: the commands that `shipfr doctor`, `shipfr mcp doctor` and `shipfr mcp setup` give to repair an agent's entry keep what you set on it: read-only, the agent profile, the actor and the data folder. Before, following one could let a read-only agent write. What a command leaves out is named. If you repaired a read-only entry with an earlier version, run `shipfr mcp doctor --read-only --client <client>` to see whether it still is.
+- `shipfr mcp setup` takes `--actor <name>`, and says when `--replace` would let a read-only agent write.
+
 ## 0.13.0-beta.11 (2026-12-28)
 
 **You can now write a whole issue in the web app:** every field, the acceptance criteria, the plan, the notes and the summary. You can also create one with everything in it.

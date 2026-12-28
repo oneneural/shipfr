@@ -113,6 +113,8 @@ export interface McpSetupInput {
 	/** The entry's name: `shipfr` when left out. */
 	readonly name?: string;
 	readonly agent?: string;
+	/** Who the server's claims are shown as: `mcp start --actor <name>`. */
+	readonly actor?: string;
 	/** The entry starts a read-only server: `mcp start --read-only` (ADR 0035). */
 	readonly read_only?: boolean;
 	/** Writes the entry; without it nothing is written. */
@@ -139,6 +141,11 @@ export interface McpSetup {
 	 * before `local_command`, which then keeps that entry's scope. Null otherwise.
 	 */
 	readonly remove_command: readonly string[] | null;
+	/**
+	 * What `local_command` leaves out of the entry Claude Code has now, which it otherwise renews with its settings:
+	 * `env.API_KEY`, `args.SHIPFR_HOME` (set in its command line), `cwd`, `--agent`, and `args`, `env` or `keys` for others it doesn't name. Never a value.
+	 */
+	readonly local_leaves_out: readonly string[];
 	readonly config: {
 		/** The file `--write` edits, absolute. */
 		readonly path: string;
@@ -152,10 +159,24 @@ export interface McpSetup {
 		 */
 		readonly current: McpEntry | null;
 	};
+	/**
+	 * When the file's entry of that name has an option that `entry` lacks (`--read-only`, `--agent` or `--actor`): how to
+	 * give it ShipFR's command and keep them. Null when a write takes nothing of the kind away.
+	 */
+	readonly keep: McpSetupKeep | null;
 	/** The text `--write` adds to the file. */
 	readonly snippet: string;
 	/** What `--write` did; null without it. */
 	readonly write: McpSetupWrite | null;
+}
+
+/** An entry's own settings, and `shipfr mcp setup`'s command that keeps them. */
+export interface McpSetupKeep {
+	/** Whether the entry is read-only now: `--replace` without `--read-only` lets its agent write. */
+	readonly read_only: boolean;
+	readonly command: readonly string[];
+	/** What the command can't carry: `--agent`, `--actor`, or `args` for other words. Never a value. */
+	readonly leaves_out: readonly string[];
 }
 
 export interface McpSetupWrite {

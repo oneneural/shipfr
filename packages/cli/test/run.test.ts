@@ -3605,6 +3605,8 @@ describe("mcp setup and mcp doctor", () => {
 		client_command: ["codex", "mcp", "add", "shipfr", "--", "shipfr", "mcp", "start"],
 		local_command: null,
 		remove_command: null,
+		local_leaves_out: [],
+		keep: null,
 		config: {
 			path: "/home/dana/.codex/config.toml",
 			scope: "user",
@@ -3679,7 +3681,7 @@ describe("mcp setup and mcp doctor", () => {
 		expect(result.stdout).toContain('  args = ["mcp", "start"]');
 	});
 
-	it("passes --write, --replace, --name, --agent and --project, and prints the lines it added", async () => {
+	it("passes --write, --replace, --name, --agent, --actor and --project, and prints the lines it added", async () => {
 		const seen: unknown[] = [];
 		const written: McpSetup = {
 			...setupResult,
@@ -3702,6 +3704,8 @@ describe("mcp setup and mcp doctor", () => {
 				"x",
 				"--agent",
 				"ship-cl",
+				"--actor",
+				"Jane Doe",
 				"--project",
 				"ATL",
 			],
@@ -3714,6 +3718,7 @@ describe("mcp setup and mcp doctor", () => {
 				client: "codex",
 				name: "x",
 				agent: "ship-cl",
+				actor: "Jane Doe",
 				write: true,
 				replace: true,
 			},
@@ -3760,6 +3765,8 @@ describe("mcp setup and mcp doctor", () => {
 				"start",
 			],
 			remove_command: null,
+			local_leaves_out: [],
+			keep: null,
 			config: {
 				path: "/home/dana/dev/atlas/.mcp.json",
 				scope: "project",
@@ -3830,6 +3837,57 @@ describe("mcp setup and mcp doctor", () => {
 			"Now:  shipfr as an older ShipFR wrote it, which --write renews\n",
 		);
 		expect(result.stdout).toContain("    shipfr mcp setup codex --write\n");
+	});
+
+	it("prints the command that keeps an entry's settings, quoted for the machine's shells, and names what it leaves out", async () => {
+		const current = { command: "shipfr", args: ["mcp", "start", "--read-only", "..."] };
+		const command = ["shipfr", "mcp", "setup", "codex", "--read-only", "--actor", "Jane O'Doe"];
+		const held: McpSetup = {
+			...setupResult,
+			config: { ...setupResult.config, state: "differs", current },
+			keep: { read_only: true, command: [...command, "--write"], leaves_out: ["args"] },
+		};
+		const windows = {
+			...held,
+			entry: { ...held.entry, env: { NoDefaultCurrentDirectoryInExePath: "1" } },
+		};
+		for (const [setup, actor] of [
+			[held, "'Jane O'\\''Doe'"],
+			[windows, '"Jane O\'Doe"'],
+		] as const) {
+			const { stdout } = await run(["mcp", "setup", "codex"], fakeApi(ok(null)), {
+				mcp: control({ setup: ok(setup) }),
+			});
+			expect(stdout).toContain("Codex already has an entry named shipfr, and it is read-only.");
+			expect(stdout).toContain(
+				`    shipfr mcp setup codex --read-only --actor ${actor} --write\n    It leaves out, for you to set again if you need it: other words of its args\n`,
+			);
+			expect(stdout).toContain("drops them: without --read-only its agent can write.");
+			// Neither command of the two that would drop them.
+			expect(stdout).not.toContain("codex mcp add");
+			expect(stdout).not.toContain("codex --write");
+		}
+	});
+
+	it("shows the entry there without quotes that nothing needs, on Windows too", async () => {
+		const args = ["...", "shipfr@latest", "mcp", "start"];
+		const elsewhere: McpSetup = {
+			...setupResult,
+			config: {
+				...setupResult.config,
+				state: "differs",
+				current: { command: "./tools/shipfr", args },
+			},
+		};
+		const env = { NoDefaultCurrentDirectoryInExePath: "1" };
+		for (const setup of [elsewhere, { ...elsewhere, entry: { ...elsewhere.entry, env } }]) {
+			const { stdout } = await run(["mcp", "setup", "codex"], fakeApi(ok(null)), {
+				mcp: control({ setup: ok(setup) }),
+			});
+			expect(stdout).toContain(
+				"another server named shipfr, running ./tools/shipfr ... shipfr@latest mcp start\n",
+			);
+		}
 	});
 
 	it("answers --json with the setup envelope", async () => {

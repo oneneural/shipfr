@@ -365,7 +365,7 @@ function mcpCheck(clients: readonly McpClientRead[], shell: FixShell): HealthChe
 			"warn",
 			"mcp.client_entry_differs",
 			differs.message,
-			`${differs.hint ?? `Run \`shipfr mcp setup ${differs.client} --write --replace\`.`} Then run \`shipfr mcp doctor --client ${differs.client}\` to test a live connection.`,
+			`${differs.hint ?? `Run \`shipfr mcp setup ${differs.client}\` to see it.`} Then run \`shipfr mcp doctor --client ${differs.client}\` to test a live connection.`,
 			details,
 		);
 	}

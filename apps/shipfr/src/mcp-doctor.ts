@@ -573,16 +573,11 @@ async function clientCheck(
 	}
 	if (read.status === "ok" && input.read_only === true) {
 		if (!(entry?.args ?? []).includes("--read-only")) {
-			const named = name === undefined || name === MCP_ENTRY_NAME ? "" : ` --name ${name}`;
-			// Claude Code's entry on Windows is the person's own local one, which ShipFR never writes (ADR 0036).
-			const local = (deps.platform ?? osPlatform()) === "win32" && client === "claude-code";
 			return warned(
 				"client",
 				"mcp.client_entry_differs",
 				`${client}'s entry ${name ?? MCP_ENTRY_NAME} in ${path ?? "its file"} starts shipfr mcp start without --read-only, so its agent can write.`,
-				local
-					? `Run \`shipfr mcp setup claude-code --read-only${named}\`: it prints Claude Code's command for a read-only local entry.`
-					: `Run \`shipfr mcp setup ${client} --read-only --write --replace${named}\`.`,
+				read.repair?.({ read_only: true }) ?? `Add --read-only to it in ${path ?? "its file"}.`,
 				{ ...read.details, read_only: false },
 			);
 		}
