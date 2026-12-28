@@ -133,10 +133,11 @@ async function review(
 		);
 	}
 	const scope = scopeOf(io.cwd, options.project);
-	const shown = await io.api.listReviews({ scope, ref });
-	if (!shown.ok) return cli.fail(command, shown.error);
-	const list = shown.value;
-	const name = list.issue.id ?? list.issue.uid ?? ref;
+	const read = await io.api.listReviews({ scope, ref });
+	if (!read.ok) return cli.fail(command, read.error);
+	const list = read.value;
+	const shown = human.readable(list);
+	const name = shown.issue.id ?? shown.issue.uid ?? human.plain(ref);
 	if (list.plan === null) {
 		return cli.fail(command, {
 			code: "invalid_input",
@@ -145,11 +146,11 @@ async function review(
 			details: { field: "plan" },
 		});
 	}
-	io.stdout.write(human.planShow(human.readable(list), false, cli.ctx));
-	if (list.diff?.lines.some((line) => line.op !== " ")) {
-		io.stdout.write(`\n${human.planDiffText(human.readable(list.diff), cli.ctx)}`);
+	io.stdout.write(human.planShow(shown, false, cli.ctx));
+	if (shown.diff?.lines.some((line) => line.op !== " ")) {
+		io.stdout.write(`\n${human.planDiffText(shown.diff, cli.ctx)}`);
 	}
-	const missing = human.missingText(human.readable(list));
+	const missing = human.missingText(shown);
 	if (missing !== "") io.stdout.write(`\n${missing}`);
 	const verb = decision === "approved" ? "Approve" : "Request changes to";
 	io.stdout.write(

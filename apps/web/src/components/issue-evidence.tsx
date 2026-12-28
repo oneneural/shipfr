@@ -7,6 +7,7 @@ import type {
 	EvidenceSummary,
 	IssueEvidence,
 } from "@shipfr/contracts";
+import { visibleText } from "@shipfr/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle } from "lucide-react";
 import { type ReactElement, useId, useState } from "react";
@@ -139,7 +140,7 @@ function CriterionRow({ criterion }: { criterion: CriterionEvidence }): ReactEle
 							criterion.removed && "text-muted-foreground line-through",
 						)}
 					>
-						{criterion.text}
+						{visibleText(criterion.text)}
 					</span>
 				)}
 				{criterion.text === null ? null : (
@@ -215,7 +216,9 @@ function RecordLine({ record }: { record: EvidenceSummary }): ReactElement {
 			</span>
 			<span>{provenanceWord(record)}</span>
 			<span className="text-muted-foreground">{record.actor ?? "unknown"}</span>
-			{record.source === null ? null : <span className="min-w-0 break-words">{record.source}</span>}
+			{record.source === null ? null : (
+				<span className="min-w-0 break-words">{visibleText(record.source)}</span>
+			)}
 			{record.created_at === null ? null : (
 				<time
 					dateTime={record.created_at}
@@ -351,7 +354,7 @@ function ObservationForm({
 							className="translate-y-0.5 accent-status-done"
 						/>
 						<span className="font-mono text-[12px] text-muted-foreground">{criterion.id}</span>
-						<span className="min-w-0 break-words">{criterion.text}</span>
+						<span className="min-w-0 break-words">{visibleText(criterion.text ?? "")}</span>
 					</label>
 				))}
 			</fieldset>

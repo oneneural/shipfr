@@ -18,6 +18,16 @@ Render-only: the file stays plain Markdown that reads the same in any editor, an
 - **Copying code.** Every code block has a Copy button (top right, shown on hover and on focus, so Tab reaches it); it copies the block's text and shows a check for a second.
 - **Heading anchors.** Each heading gets GitHub's slug as its ID, prefixed `md-` so a heading can never take an ID the app or the browser's globals use (`## Set up` is `md-set-up`; repeats get `-1`, `-2`), and a link icon after its text, shown on hover and focus, that scrolls the heading into view in whichever pane holds it. In an issue the URL doesn't change; in a document the icon is a link to the section's page and puts it in the URL ([below](#documents)).
 
+## What a plan holds and the page doesn't draw
+
+Markdown draws no link definition, no footnote nobody names and no link's title, and a plan's approval counts for those lines too ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-29-what-is-approved-is-seen-first-ship-565)).
+So the plan's review lists them above Approve, each with its line in the file. Nothing is added when there are none.
+
+- **How** (`leftOutOf` in `src/left-out.ts`): every node the page draws covers its place in the source, and a line with a word outside those places is listed. A syntax nobody thought of is therefore listed, not missed.
+- **Listed too:** a drawn picture's alternative text, the words after a code block's language, cells beyond a table's header, a line with characters that can't be seen, a folded `<details>`, and a diagram, whose Source button shows its text.
+- **Not listed:** a link's address (it shows on hover), list numbers, a code block's language, and a footnote's name of one or two words.
+- **Characters that can't be seen** show as `\uXXXX` in that list, in the plan's changes since its approval, in a request and in evidence (`visibleText` in `@shipfr/contracts`).
+
 ## What never is
 
 - **No HTML from the file.** Raw HTML (`<script>`, `<img onerror>`, `<iframe>`, `<style>`, attributes) is shown as text; the one exception is the exact `<details>` shape above, which becomes elements the app builds, never the file's. There is no rehype-raw and no `dangerouslySetInnerHTML` anywhere in the app; a diagram's SVG is inserted as nodes after the app has cleaned it ([below](#diagrams)).

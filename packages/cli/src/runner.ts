@@ -9,6 +9,7 @@ import {
 	type Outcome,
 	type ShipfrError,
 	type SuccessEnvelope,
+	visibleText,
 	withNextStep,
 } from "@shipfr/contracts";
 import { EXIT_CODE, EXIT_OK } from "./exit-codes.ts";
@@ -16,6 +17,7 @@ import * as human from "./human.ts";
 import type { CliIo } from "./io.ts";
 import { type ReadOnlyBy, readOnlyFromEnv } from "./read-only.ts";
 import { createStyle } from "./style.ts";
+import { inColour } from "./terminal.ts";
 
 /**
  * What every command module shares for one run: the process's values, how output is rendered, the command the run
@@ -36,16 +38,18 @@ export interface Runner {
 	readOnly: ReadOnlyBy;
 	/** The hint a usage error gives: the help of the command the arguments reach (ADR 0034). */
 	helpHint: () => string;
-	/** Prints an outcome as an envelope (--json) or as text, and sets the exit code from its error category. */
 	/**
-	 * Prints a result: its envelope, or its text, made from a copy in which each value is one line (`readable`).
-	 * `written` hands the renderer the value itself: for a command that prints a file's text exactly as it is.
+	 * Prints an outcome as an envelope (--json) or as text, and sets the exit code from its error category. The text is
+	 * made from a copy in which each value is one line (`readable`), unless `as` hands the renderer the value itself:
+	 * - `written`: the text is a file's own, for a program that reads it. A pipe gets it byte for byte; at a terminal
+	 *   whatever acts there or can't be seen is escaped, a colour like ShipFR's own included.
+	 * - `laid_out`: the renderer makes its own readable copy.
 	 */
 	report<T>(
 		command: CommandName,
 		outcome: Outcome<T>,
 		render: (value: T, here: human.HumanContext) => string,
-		written?: "written",
+		as?: "written" | "laid_out",
 	): void;
 	fail(command: CommandName, error: ShipfrError): void;
 	usage(message: string): void;
@@ -76,7 +80,7 @@ export interface Runner {
 
 /** The runner for one run of `runCli`; `json` is whether it prints envelopes. */
 export function createRunner(io: CliIo, json: boolean): Runner {
-	const colour = !json && io.stdout.isTTY === true && (io.env.NO_COLOR ?? "") === "";
+	const colour = inColour(io, json);
 	const width = !json && io.stdout.isTTY === true ? io.stdout.columns : undefined;
 	const timeZone = io.env.TZ;
 	const ctx: human.HumanContext = {
@@ -97,7 +101,7 @@ export function createRunner(io: CliIo, json: boolean): Runner {
 			command: CommandName,
 			outcome: Outcome<T>,
 			render: (value: T, here: human.HumanContext) => string,
-			written?: "written",
+			as?: "written" | "laid_out",
 		): void {
 			cli.ran = command;
 			if (outcome.ok) {
@@ -116,14 +120,17 @@ export function createRunner(io: CliIo, json: boolean): Runner {
 					};
 					io.stdout.write(`${JSON.stringify(envelope, null, 2)}\n`);
 				} else {
-					io.stdout.write(
-						render(written === undefined ? human.readable(outcome.value) : outcome.value, {
-							...ctx,
-							...(outcome.worktree === undefined ? {} : { worktree: outcome.worktree }),
-							...(outcome.binding === undefined ? {} : { binding: outcome.binding }),
-							...(outcome.checkout === undefined ? {} : { checkout: outcome.checkout }),
-						}),
-					);
+					const text = render(as === undefined ? human.readable(outcome.value) : outcome.value, {
+						...ctx,
+						...(outcome.worktree === undefined
+							? {}
+							: { worktree: human.readable(outcome.worktree) }),
+						...(outcome.binding === undefined ? {} : { binding: human.readable(outcome.binding) }),
+						...(outcome.checkout === undefined
+							? {}
+							: { checkout: human.readable(outcome.checkout) }),
+					});
+					io.stdout.write(as === "written" && io.stdout.isTTY === true ? visibleText(text) : text);
 					if (outcome.warnings.length > 0) io.stderr.write(human.warnings(outcome.warnings, ctx));
 				}
 				cli.exitCode = EXIT_OK;

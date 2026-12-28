@@ -9,6 +9,7 @@ import {
 	type RequestView,
 	requestIsFor,
 	resolvedRecently,
+	visibleText,
 	type WorkflowState,
 } from "@shipfr/contracts";
 import type { ProjectIssues, UnavailableProject } from "./home.ts";
@@ -143,8 +144,9 @@ export function preview(body: string | null, lines = 2): string {
  * asked over MCP says so, since it can ask under the person's own name.
  */
 export function askedBy(request: Pick<RequestView, "actor" | "agent" | "via">): string {
-	const who = request.actor ?? "Someone";
-	if (request.agent !== null) return request.agent === who ? who : `${who} · ${request.agent}`;
+	const who = visibleText(request.actor ?? "Someone");
+	const agent = request.agent === null ? null : visibleText(request.agent);
+	if (agent !== null) return agent === who ? who : `${who} · ${agent}`;
 	return request.via?.startsWith("mcp") ? `${who} through MCP` : who;
 }
 

@@ -8,6 +8,7 @@ import type {
 	RequestView,
 	WithdrawRequestInput,
 } from "@shipfr/contracts";
+import { visibleText } from "@shipfr/contracts";
 import { useQueryClient } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import { AlertTriangle, CircleHelp, Ellipsis, ListChecks } from "lucide-react";
@@ -112,7 +113,9 @@ export function RequestCard({
 	const queryClient = useQueryClient();
 	const [step, setStep] = useState<Step>({ kind: "idle" });
 	const draftKey = `${project.uid} ${request.uid ?? request.id}`;
-	const title = request.title ?? request.id;
+	// What a person answers is what the request holds: whatever can't be seen in its texts shows as an escape.
+	const title = visibleText(request.title ?? request.id);
+	const context = visibleText(request.body ?? "").trim();
 	const [answer, setAnswer] = useDraft(draftKey, `Answer to ${title}`);
 	const [reason, setReason] = useDraft(`${draftKey} withdraw`, `Reason to withdraw ${title}`);
 	const [sending, setSending] = useState(false);
@@ -285,7 +288,10 @@ export function RequestCard({
 	};
 
 	const chosen = step.kind === "chosen" ? step.option : null;
-	const chosenLabel = request.options.find((option) => option.key === chosen)?.label ?? chosen;
+	const chosenOption = request.options.find((option) => option.key === chosen);
+	const chosenLabel = visibleText(chosenOption?.label ?? chosen ?? "");
+	// The inbox shows a request's first lines until its answer begins, then all it says.
+	const whole = !showIssue || chosen !== null || answer.trim() !== "";
 	/** On the issue's own page, waiting: a card under the title (SHIP-433.2). */
 	const asks = pending && !showIssue;
 	const indent = asks ? "" : "ml-7";
@@ -377,19 +383,18 @@ export function RequestCard({
 							)}
 						</p>
 						<h3 id={titleId} className={asks ? "font-semibold" : "font-medium"}>
-							{request.title ?? request.id}
+							{title}
 						</h3>
-						{request.body === null || request.body.trim() === "" ? null : (
+						{context === "" ? null : (
 							<p
 								data-request-preview=""
-								// The issue's own page has the whole question; the inbox its first lines.
 								className={cn(
 									"text-muted-foreground",
-									showIssue ? "line-clamp-2" : "whitespace-pre-wrap break-words",
+									whole ? "whitespace-pre-wrap break-words" : "line-clamp-2",
 								)}
-								title={showIssue ? request.body : undefined}
+								title={whole ? undefined : context}
 							>
-								{showIssue ? preview(request.body) : request.body.trim()}
+								{whole ? context : preview(context)}
 							</p>
 						)}
 						{asks ? null : (
@@ -442,7 +447,7 @@ export function RequestCard({
 						<Menu>
 							<MenuTrigger
 								data-request-menu=""
-								aria-label={`More actions for ${request.title ?? request.id}`}
+								aria-label={`More actions for ${title}`}
 								className="flex size-7 shrink-0 items-center justify-center rounded-sm text-muted-foreground outline-none hover:bg-muted hover:text-foreground focus-visible:outline-2 focus-visible:outline-solid focus-visible:outline-ring"
 							>
 								<Ellipsis className="size-4" strokeWidth={1.5} aria-hidden="true" />
@@ -520,15 +525,23 @@ export function RequestCard({
 									variant={chosen === option.key ? "default" : "outline"}
 									aria-pressed={chosen === option.key}
 									data-request-option={option.key}
-									title={option.description ?? undefined}
+									title={option.description === null ? undefined : visibleText(option.description)}
 									disabled={sending}
 									onClick={() => choose(option.key)}
 								>
-									{option.label}
+									{visibleText(option.label)}
 									{numbered && index < 9 ? <Kbd aria-hidden="true">{index + 1}</Kbd> : null}
 								</Button>
 							))}
 						</fieldset>
+						{chosenOption?.description == null ? null : (
+							<p
+								data-request-option-description=""
+								className="basis-full whitespace-pre-wrap break-words text-muted-foreground"
+							>
+								{visibleText(chosenOption.description)}
+							</p>
+						)}
 						{chosen === null ? null : (
 							<>
 								<Button
@@ -555,7 +568,7 @@ export function RequestCard({
 						}}
 					>
 						<label htmlFor={answerId} className="sr-only">
-							Answer {request.title ?? request.id}
+							Answer {title}
 						</label>
 						<textarea
 							id={answerId}
@@ -662,11 +675,11 @@ function Resolution({ request, now }: { request: RequestView; now: number }): Re
 			</p>
 			{what === null || what === "" ? null : (
 				<p data-request-answered="" className="whitespace-pre-wrap">
-					{what}
+					{visibleText(what)}
 				</p>
 			)}
 			{request.state === "answered" && resolution.option !== null && resolution.body !== null ? (
-				<p className="whitespace-pre-wrap text-muted-foreground">{resolution.body}</p>
+				<p className="whitespace-pre-wrap text-muted-foreground">{visibleText(resolution.body)}</p>
 			) : null}
 			{resolution.request_changed ? (
 				<p data-request-changed="" className="text-xs">

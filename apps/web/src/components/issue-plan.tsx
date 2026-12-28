@@ -8,6 +8,7 @@ import type {
 	ReviewPlanInput,
 	ReviewView,
 } from "@shipfr/contracts";
+import { visibleText } from "@shipfr/contracts";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import { AlertTriangle } from "lucide-react";
 import { type ReactElement, useId, useState } from "react";
@@ -15,6 +16,7 @@ import { issueQuery, NO_FOLDER, reviewsQuery, service } from "../api.ts";
 import { newKey } from "../edits.ts";
 import { useHeldSubject } from "../form-revision.ts";
 import { fullTime, shortTime } from "../issues.ts";
+import type { LeftOutLine, LeftOutWhy } from "../left-out.ts";
 import { cn } from "../lib/cn.ts";
 import { fixOf } from "../settings.ts";
 import { statusLabel, useStates } from "../statuses.ts";
@@ -61,6 +63,8 @@ export function IssuePlanReview({
 	projectUid,
 	issueRef,
 	plan,
+	leftOut,
+	bodyLine,
 	reviews,
 	unreadable,
 	writable,
@@ -69,6 +73,10 @@ export function IssuePlanReview({
 	/** The issue as the URL names it: the key its reads are cached under. */
 	issueRef: string;
 	plan: IssuePlan | null;
+	/** What the plan holds and the page above doesn't draw. */
+	leftOut: readonly LeftOutLine[];
+	/** The file's line the issue's body starts on. */
+	bodyLine: number;
 	reviews: IssueReviews;
 	/** Why `.shipfr/reviews/` can't be read, when it can't. */
 	unreadable: string | undefined;
@@ -185,6 +193,7 @@ export function IssuePlanReview({
 				</p>
 			) : writable ? (
 				<div className="flex flex-col gap-2">
+					<LeftOut lines={leftOut} from={bodyLine} />
 					{asking === null ? (
 						<div className="flex flex-wrap items-center gap-2">
 							<Button size="sm" data-plan-approve="" onClick={() => ask("approved")}>
@@ -295,7 +304,7 @@ export function IssuePlanReview({
 									<span className="sr-only">
 										{line.op === "+" ? "Added: " : line.op === "-" ? "Removed: " : ""}
 									</span>
-									{line.text}
+									{visibleText(line.text)}
 								</span>
 							))}
 						</pre>
@@ -310,6 +319,53 @@ export function IssuePlanReview({
 				</ol>
 			)}
 		</section>
+	);
+}
+
+/** Why a line is listed, said beside it; one that isn't drawn is what the list's heading says. */
+const LEFT_OUT_WHY: Readonly<Record<LeftOutWhy, string | null>> = {
+	undrawn: null,
+	unseen: "holds characters that can't be seen",
+	folded: "starts a part that is folded above",
+	diagram: "starts a diagram: its Source button shows its text",
+};
+
+/**
+ * What the plan holds and the page doesn't draw, above the buttons that decide on it: each line as the file has it.
+ * Nothing when the page draws it whole.
+ */
+function LeftOut({
+	lines,
+	from,
+}: {
+	lines: readonly LeftOutLine[];
+	/** The file's line the body starts on. */
+	from: number;
+}): ReactElement | null {
+	const id = useId();
+	if (lines.length === 0) return null;
+	return (
+		<div
+			data-plan-left-out=""
+			className="flex flex-col gap-1.5 rounded-sm border px-3 py-2 text-sm"
+		>
+			<p id={id}>Not seen above, and part of this plan:</p>
+			<ul aria-labelledby={id} className="flex flex-col gap-1">
+				{lines.map(({ line, text, why }) => (
+					<li key={line} data-left-out-line={from + line} className="flex items-baseline gap-3">
+						<span className="shrink-0 text-muted-foreground text-xs tabular-nums">
+							Line {from + line}
+						</span>
+						<span className="min-w-0">
+							<code className="whitespace-pre-wrap break-words font-mono text-[12px]">{text}</code>
+							{LEFT_OUT_WHY[why] === null ? null : (
+								<span className="block text-muted-foreground text-xs">{LEFT_OUT_WHY[why]}</span>
+							)}
+						</span>
+					</li>
+				))}
+			</ul>
+		</div>
 	);
 }
 
@@ -386,7 +442,9 @@ function ReviewRow({ review }: { review: ReviewView }): ReactElement {
 				)}
 				<span className="font-mono text-[12px] text-muted-foreground">{review.id}</span>
 			</span>
-			{review.reason === null ? null : <span className="break-words">{review.reason}</span>}
+			{review.reason === null ? null : (
+				<span className="break-words">{visibleText(review.reason)}</span>
+			)}
 			{skipped.length === 0 ? null : (
 				<div data-review-skipped="" className="flex flex-col gap-0.5 text-muted-foreground">
 					<span>Skipped</span>

@@ -11,13 +11,18 @@ import { type IssueParts, type PartLines, startsIn } from "../issue-sections.ts"
  * raw HTML beyond the exact `<details>` shapes below, so every other tag stays text (apps/web/docs/markdown.md).
  */
 
+interface MdPoint {
+	line: number;
+	offset?: number;
+}
+
 /** As much of an mdast node as these plugins read and write. */
 export interface MdNode {
 	type: string;
 	value?: string;
 	depth?: number;
 	checked?: boolean | null;
-	position?: { start: { line: number } };
+	position?: { start: MdPoint; end?: MdPoint };
 	children?: MdNode[];
 	data?: { hName?: string; hProperties?: Record<string, unknown> };
 }
@@ -313,6 +318,8 @@ export function groupDetails() {
 			if (current !== undefined && html !== null && DETAILS_CLOSE.test(html)) {
 				open.pop();
 				current.node.children = current.body;
+				if (current.node.position !== undefined && child.position?.end !== undefined)
+					current.node.position = { start: current.node.position.start, end: child.position.end };
 				target().push(current.node);
 				continue;
 			}

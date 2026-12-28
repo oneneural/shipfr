@@ -457,9 +457,24 @@ describe("issue_ask's requestState on 2026-07-28", () => {
 });
 
 describe("the form", () => {
+	it("shows the person what can't be seen in a request, and keeps the option's key", () => {
+		const asked = requestView("decision");
+		const form = requestForm({
+			...asked,
+			title: "Drop\u200b it?",
+			body: "Now\u202e.\nनमस्ते क्\u200dष",
+			options: [{ key: "1d", label: "One\u00ad day", description: null }],
+		});
+		expect(form.message).toContain("Drop\\u200b it?\n\nNow\\u202e.\nनमस्ते क्\u200dष");
+		expect(JSON.stringify(form.requestedSchema)).toContain(
+			JSON.stringify([{ const: "1d", title: "One\\u00ad day" }]),
+		);
+	});
+
 	it("keeps a long context short, and reads only a known option or some text", () => {
 		const long = { ...requestView("question"), body: "x".repeat(3000) };
 		expect(requestForm(long).message.length).toBeLessThan(2200);
+		expect(requestForm(long).message).toContain("`shipfr request show ATL-42-q1` shows them all.");
 		const decision = requestView("decision");
 		expect(answerOf(decision, { option: "1d" })).toStrictEqual({ option: "1d" });
 		expect(answerOf(decision, { option: "1d", note: " " })).toStrictEqual({ option: "1d" });
