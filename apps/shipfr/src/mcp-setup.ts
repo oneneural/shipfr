@@ -28,7 +28,7 @@ import {
 	claudeCodeFolders,
 	type McpEntryRead,
 	ownVariablesOf,
-	readMcpClient,
+	readMcpEntries,
 } from "./mcp-clients.ts";
 import {
 	type ClaudeOwnScope,
@@ -168,17 +168,24 @@ export async function mcpSetup(
 				checkout: binding === undefined ? "registered" : "bound",
 			});
 			const cwd = input.scope.cwd ?? root;
-			const read = await readMcpClient({ ...deps, cwd }, client, folders);
-			if (read.details.name === name) {
-				older = read.older ?? null;
-				own = read.own;
-			}
+			// The entry of the name asked, whatever others the client starts.
+			const reads = await readMcpEntries({ ...deps, cwd }, client, folders);
+			const read = reads.find(({ details }) => details.name === name);
+			older = read?.older ?? null;
+			own = read?.own;
 		}
 		if (input.agent !== undefined) {
 			warnings.push({
 				code: "setup.agent_shared",
 				severity: "warning",
 				message: `.mcp.json is shared through the project's repository, and another person may have no ${input.agent} profile. Set SHIPFR_AGENT in your own launcher instead to keep the file the same for everyone.`,
+			});
+		}
+		if (input.actor !== undefined) {
+			warnings.push({
+				code: "setup.agent_shared",
+				severity: "warning",
+				message: `.mcp.json is shared through the project's repository, so everyone's agent there would work as ${input.actor}: their claims and notes would show that name. Set SHIPFR_ACTOR in your own launcher instead to keep the file the same for everyone.`,
 			});
 		}
 	} else {

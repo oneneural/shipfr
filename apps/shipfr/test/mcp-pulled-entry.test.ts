@@ -171,8 +171,9 @@ async function clientCheck(
 	const checks = (
 		outcome.ok ? outcome.value.checks : outcome.error.details?.checks
 	) as McpDoctor["checks"];
-	const found = checks.at(-1);
-	if (found?.name !== "client") throw new Error(JSON.stringify(outcome));
+	// Of several entries the worst comes first.
+	const found = checks.find((c) => c.name === "client");
+	if (found === undefined) throw new Error(JSON.stringify(outcome));
 	return {
 		status: found.status,
 		code: (found.details.code as string | undefined) ?? null,

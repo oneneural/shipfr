@@ -973,3 +973,27 @@ The doctors and `mcp setup` print commands that repair a client's entry. Whoever
 | **Refuse, and give the command that keeps the settings** | One more command to run | **Chosen** |
 | `--replace` keeps the entry's options by itself | Nothing is lost, but no command of ShipFR's could then make an entry write again | Rejected |
 | Name the lost settings and carry none | Short, but a person who follows the hint without reading it still gives write access | Rejected |
+
+## 2026-12-28: The doctors answer for every entry the client starts (SHIP-680, SHIP-702)
+
+"Ready" and "read-only" speak for the whole client, so the doctors judge every ShipFR entry that it would start.
+
+- **Of each name, the first in the client's own order,** whatever it is. It is judged even when it can't start and a later one could: the client never reaches the later one. Entries of different names are all started, so all are judged.
+- **`mcp doctor --client` gives one `client` check for each entry,** the worst first, so a script that reads the first one gets the careful answer. `shipfr doctor` gives the worst for each client.
+- **The last line** says "Ready" only when each entry starts ShipFR's server, and "read-only" only when none can write. An entry with `--read-only` as another option's value, or after `--`, doesn't start: `mcp start` refuses it.
+- **Codex's files,** as codex-cli 0.179.0 read them when it was tried in a temporary home:
+  - Strongest first: `/etc/codex/managed_config.toml`, `.codex/config.toml` from the working folder up to the project's root, the person's `config.toml`, `/etc/codex/config.toml`. On Windows the machine's folder is taken to be `%ProgramData%\OpenAI\Codex`, which wasn't tried.
+  - They are merged key by key, a list as a whole. A project's file that sets only `args` takes the person's `--read-only` away.
+  - A project's file counts only when its folder, the project's root or a linked worktree's main checkout is `trusted` in the files that aren't a project's. The nearest one that says anything decides.
+  - The root is the nearest folder with one of `project_root_markers`, else `.git`; with none it is the working folder.
+- **A project not decided on** is judged both ways: as Codex starts it now, and as it would once the person trusts it. Codex asks when it starts, so the doctor says first what a yes would start.
+- **A project's Codex file is a stranger's.** It is read only as a regular file of at most 1 MiB, never through a link. One that isn't read, or that Codex can't use, warns and is never "Ready". A parse error is given by its line, without the text.
+- **A repair fits the file.** `mcp setup codex` writes the person's own file, so for a part that a project's file sets, the hint names that file and what to change.
+- **`mcp setup claude-code --actor`** warns `setup.agent_shared`, as `--agent` does: the file is everyone's.
+
+| Option | Trade-off | Outcome |
+| --- | --- | --- |
+| **One check for each entry** | A script that expected one `client` check can see more | **Chosen**: each has its own hint, and the shape of a check stays |
+| One check with a list of entries inside | One line for each client, but the text and every script need to look inside | Rejected |
+| Ask Codex itself (`codex mcp list`) | Always as Codex reads them, but it runs a program and needs Codex on the `PATH` | Rejected |
+| Follow a link in the project | Reads what Codex reads, but can read any file of the person's | Rejected |

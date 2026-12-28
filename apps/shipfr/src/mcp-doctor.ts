@@ -27,7 +27,9 @@ import {
 	type ClaudeCodeFolders,
 	claudeCodeFolders,
 	type McpEntryRead,
-	readMcpClient,
+	readMcpEntries,
+	sentence,
+	severity,
 } from "./mcp-clients.ts";
 import { windowsEntry } from "./mcp-entry.ts";
 import type { EntryAgent } from "./mcp-entry-agent.ts";
@@ -46,6 +48,8 @@ export interface McpDoctorDeps {
 	/** How long the handshake may take, and how long a closed server has to exit. */
 	readonly handshakeMs?: number;
 	readonly exitMs?: number;
+	/** The folder of the machine's own Codex files; the system's when left out. */
+	readonly codexSystem?: string;
 	/** The system the client runs on; this one's when left out. Windows starts the entry through `cmd /c` (ADR 0036). */
 	readonly platform?: NodeJS.Platform;
 }
@@ -211,7 +215,7 @@ export async function mcpDoctor(
 	}
 
 	// client: only with --client; read-only.
-	if (input.client === "codex") ran.push(await clientCheck(deps, "codex", null, input));
+	if (input.client === "codex") ran.push(...(await clientChecks(deps, "codex", null, input)));
 	else if (input.client === "claude-code") {
 		if (project.value === null) skip("client", "project");
 		else {
@@ -224,7 +228,7 @@ export async function mcpDoctor(
 						: (project.bound ?? project.value.path),
 				checkout: project.value.binding === null ? "registered" : "bound",
 			});
-			ran.push(await clientCheck(deps, "claude-code", folders, input));
+			ran.push(...(await clientChecks(deps, "claude-code", folders, input)));
 		}
 	}
 
@@ -540,47 +544,71 @@ async function closeServer(
 }
 
 /**
- * Read-only: the client's entry for ShipFR, judged by the one reader `shipfr doctor` uses too (ADR 0034). An entry
- * whose agent profile doesn't exist fails, as `mcp start` refuses it (SHIP-402). With `--read-only`, an entry that
- * starts the server without it warns (ADR 0035), and with `--agent`, one that names another agent.
+ * Read-only: every entry for ShipFR that the client starts (SHIP-680), each its own `client` check, judged by the one
+ * reader `shipfr doctor` uses too (ADR 0034). The worst comes first, so whoever reads one check reads that one.
  */
-async function clientCheck(
+async function clientChecks(
 	deps: McpDoctorDeps,
 	client: McpClientName,
 	folders: ClaudeCodeFolders | null,
 	input: McpDoctorInput,
-): Promise<Ran> {
-	const read = await readMcpClient(
+): Promise<Ran[]> {
+	const reads = await readMcpEntries(
 		{
 			home: deps.home,
 			env: deps.env,
 			platform: deps.platform ?? osPlatform(),
 			cwd: deps.cwd,
 			...(deps.entry === undefined ? {} : { entry: deps.entry }),
+			...(deps.codexSystem === undefined ? {} : { codexSystem: deps.codexSystem }),
 		},
 		client,
 		folders,
 	);
-	const { name, path, entry } = read.details as {
-		name?: string;
-		path?: string;
-		entry?: { readonly args?: readonly string[] };
-	};
+	const ran = await Promise.all(reads.map((read) => clientCheck(deps, read, input)));
+	const rank = ({ check }: Ran): number => severity(check.status, check.details);
+	return ran.sort((a, b) => rank(a) - rank(b));
+}
+
+/**
+ * One entry's check. An entry whose agent profile doesn't exist fails, as `mcp start` refuses it (SHIP-402). With
+ * `--read-only`, an entry that starts the server without it warns (ADR 0035), and with `--agent`, one that names
+ * another agent.
+ */
+async function clientCheck(
+	deps: McpDoctorDeps,
+	read: McpEntryRead,
+	input: McpDoctorInput,
+): Promise<Ran> {
+	const { client } = read;
+	const { name, path } = read.details as { name?: string; path?: string };
+	const subject =
+		read.subject ?? `${client}'s entry ${name ?? MCP_ENTRY_NAME} in ${path ?? "its file"}`;
 	const { agent } = read;
 	if (agent !== undefined) {
 		const refused = await agentRefused(deps, read, agent);
 		if (refused !== null) return refused;
 	}
-	if (read.status === "ok" && input.read_only === true) {
-		if (!(entry?.args ?? []).includes("--read-only")) {
-			return warned(
-				"client",
-				"mcp.client_entry_differs",
-				`${client}'s entry ${name ?? MCP_ENTRY_NAME} in ${path ?? "its file"} starts shipfr mcp start without --read-only, so its agent can write.`,
-				read.repair?.({ read_only: true }) ?? `Add --read-only to it in ${path ?? "its file"}.`,
-				{ ...read.details, read_only: false },
-			);
-		}
+	if (input.read_only === true && read.access === "refused") {
+		return warned(
+			"client",
+			"mcp.client_entry_differs",
+			sentence(
+				`${subject} has --read-only as another option's value or after --, where mcp start refuses it, so it doesn't start.`,
+			),
+			read.repair?.({ read_only: true }) ?? `Change it in ${path ?? "its file"}.`,
+			{ ...read.details, starts: false },
+		);
+	}
+	if (input.read_only === true && read.access === "write") {
+		const without = "starts shipfr mcp start without --read-only, so its agent can write.";
+		return warned(
+			"client",
+			"mcp.client_entry_differs",
+			read.status === "ok" ? sentence(`${subject} ${without}`) : `${read.message} It ${without}`,
+			read.repair?.({ read_only: true }) ?? `Add --read-only to it in ${path ?? "its file"}.`,
+			{ ...read.details, read_only: false },
+		);
 	}
 	// The entry's own agent, not one it inherits: that one is this shell's, which `--agent` stood in for.
 	if (
@@ -593,7 +621,7 @@ async function clientCheck(
 			"client",
 			"mcp.client_entry_differs",
 			`${startsWith(read, agent)}, not the ${input.agent} this doctor checked.`,
-			`Run the doctor without --agent, or change it in ${path ?? "its file"}.`,
+			`Run the doctor without --agent, or change it in ${read.agentFile ?? path ?? "its file"}.`,
 			{ ...read.details, agent: agent.text },
 		);
 	}
@@ -629,7 +657,7 @@ async function agentRefused(
 			hint: "Run `shipfr agent list` to see why.",
 		});
 	}
-	const change = `${agent.from === "client" ? "set SHIPFR_AGENT" : `change it in ${read.details.path}`} to one from \`shipfr agent list\`.`;
+	const change = `${agent.from === "client" ? "set SHIPFR_AGENT" : `change it in ${read.agentFile ?? read.details.path}`} to one from \`shipfr agent list\`.`;
 	return failure("client", {
 		code: "invalid_input",
 		message: `${startsWith(read, agent)}, which names no agent profile, so mcp start would refuse it.`,
@@ -642,12 +670,16 @@ async function agentRefused(
 }
 
 /** The entry and its agent, as the person finds them in the file: the flag, or the variable and where it is set. */
-function startsWith({ client, details }: McpEntryRead, { text, from }: EntryAgent): string {
+function startsWith(
+	{ client, details, subject }: McpEntryRead,
+	{ text, from }: EntryAgent,
+): string {
 	const agent =
 		from === "args"
 			? `--agent ${text}`
 			: `SHIPFR_AGENT=${text} ${from === "env" ? "in its env" : "from this shell"}`;
-	return `${client}'s entry ${details.name} in ${details.path} starts the server with ${agent}`;
+	const entry = subject ?? `${client}'s entry ${details.name} in ${details.path}`;
+	return sentence(`${entry} starts the server with ${agent}`);
 }
 
 function definedOnly(env: Readonly<Record<string, string | undefined>>): Record<string, string> {

@@ -94,7 +94,7 @@ You can run the client's own command instead, if you prefer.
 - **A file ShipFR can't parse** is left as it is (`setup.config_invalid`, exit 5). So is an entry it can't add or change as a whole (`setup.config_unsupported`, exit 5): use the client's own command then.
 - **Claude Code:** ShipFR never writes `~/.claude.json`, which Claude Code rewrites while it runs. From another Git worktree, setup writes `.mcp.json` in the registered checkout; commit it for worktrees to have it.
 - **Codex** starts the server in its working folder (where you run it, or `-C <folder>`), so one entry serves every project. Codex asks you to trust the repository root when you start it in a linked worktree of a repository it doesn't trust yet.
-- **`--actor <name>`** adds `--actor <name>` to the entry's `args`: who the agent's claims are shown as. `SHIPFR_ACTOR` in the entry's `env` does the same.
+- **`--actor <name>`** adds `--actor <name>` to the entry's `args`: who the agent's claims are shown as. `SHIPFR_ACTOR` in the entry's `env` does the same. In Claude Code's shared `.mcp.json` setup warns (`setup.agent_shared`): everyone's agent there would work under that name. Set `SHIPFR_ACTOR` in your own launcher instead.
 - **`--agent <name>`** adds `--agent <name>` to the entry's `args`; the profile must exist (`shipfr agent add`). In Claude Code's shared `.mcp.json` setup warns (`setup.agent_shared`): another person may have no such profile. Set `SHIPFR_AGENT` in your own launcher instead: `mcp start` reads it when the entry names no `--agent`.
 
 `--json` prints the setup envelope (`mcp.setup`): the entry, the client's command, the file and its state (`absent`, `missing_entry`, `same`, `outdated` or `differs`), the snippet and, with `--write`, the change (`added`, `replaced` or `unchanged`), the file's revisions, the lines added and the names of what a replaced entry kept.
@@ -212,7 +212,7 @@ A profile is a label, not proof ([ADR 0014](https://github.com/oneneural/shipfr/
 ## When the doctor fails
 
 The doctor starts `shipfr mcp start` from `PATH`, as the client would, and talks to it with the MCP SDK's client.
-Without `--client` it checks `shipfr`, the project, the service and `mcp start`; with `--client claude-code` or `--client codex` it also checks the client has the entry, and that the agent profile the entry starts under exists. With `--agent <name>`, or `SHIPFR_AGENT` set, it checks that agent profile too.
+Without `--client` it checks `shipfr`, the project, the service and `mcp start`; with `--client claude-code` or `--client codex` it also checks every ShipFR entry the client would start, one line for each and the worst first, and that the agent profile an entry starts under exists. With `--agent <name>`, or `SHIPFR_AGENT` set, it checks that agent profile too.
 The first failed check is the command's error, with its fix:
 
 | Fails with | When | Fix |
@@ -230,7 +230,7 @@ The commands in a warning about an entry keep what you had set on it: `--read-on
 Warnings don't fail the doctor:
 
 - A `shipfr` on `PATH` that isn't the one you ran (`mcp.path_mismatch`). A wrapper script that runs this one, as some package and version managers install, counts as this one.
-- With `--client`, no entry for ShipFR (`mcp.client_not_configured`), or ShipFR's entry running something other than `shipfr mcp start` (`mcp.client_entry_differs`). When that is another program, or a variable that can make ShipFR run other code, `mcp doctor` ends with "Not ready". With `--read-only --client`, an entry without `--read-only` warns `mcp.client_entry_differs` too, naming the command that adds it. With `--agent --client`, so does an entry that names another agent than the one you passed.
+- With `--client`, no entry for ShipFR (`mcp.client_not_configured`), or ShipFR's entry running something other than `shipfr mcp start` (`mcp.client_entry_differs`). When that is another program, a variable that can make ShipFR run other code, or an entry that can't start ShipFR, `mcp doctor` ends with "Not ready". With `--read-only --client`, an entry without `--read-only` warns `mcp.client_entry_differs` too, naming what adds it, and the last line says that its agent can write: "read-only" stands there only when every entry is. With `--agent --client`, so does an entry that names another agent than the one you passed.
 - On Windows, with `--client`, an entry that runs `shipfr` without `cmd /c` warns `mcp.client_entry_differs`, naming the command that adds your own entry. So does one an older ShipFR wrote, which could start a program from the project's folder in place of ShipFR. The doctor itself starts `cmd /c shipfr mcp start` as the entry does.
 
 What the doctor looks at:
@@ -239,9 +239,14 @@ What the doctor looks at:
 - **The entry's `env`** can make ShipFR run other code, so the same warning names, without its value, a variable that loads some: `NODE_OPTIONS` with anything but a memory limit, source maps or fewer warnings, `NODE_PATH`, `NODE_COMPILE_CACHE`, `OPENSSL_CONF`, `LD_PRELOAD`, `DYLD_INSERT_LIBRARIES`, `BASH_ENV`, `ENV` and others of their kind. A `PATH` there is fine when it leads to the same `shipfr` and `node` as yours and adds no folder of the project's. Take the variable out unless you set it yourself.
 - **Other servers,** such as another tool's `backlog mcp start`, are left alone: the doctor never suggests replacing them.
 - **For Claude Code** the doctor reads `.mcp.json` in the folder it runs in and each folder above it up to the root of its work tree: the project folder, the Git worktree, or the bound repository's checkout or worktree when the project lives in the ShipFR home. It also reads, never writes, `~/.claude.json` for entries added with `claude mcp add` without `--scope project`. In a worktree whose `.mcp.json` is missing while the checkout setup wrote it in has the entry, the warning says so: commit the file and bring it into the worktree.
-- **An entry in more than one scope:** when the local scope, `.mcp.json` and the user scope hold an entry of the same name, the doctor checks the one Claude Code uses, in that order.
+- **An entry in more than one scope:** when the local scope, `.mcp.json` and the user scope hold an entry of the same name, the doctor checks the one Claude Code uses, in that order, also when that one can't start and a later one could. Entries of different names are all started, so each is checked.
+- **For Codex** the doctor reads your own `config.toml` and, in a project that you trust in Codex, each `.codex/config.toml` from the folder it runs in up to the project's root. Codex puts an entry together from them, the nearest file first, so a file that a pull brings can change your own entry: the doctor checks the result and names each file.
+  - **Before you have trusted the project,** it also checks what Codex would start once you do. A file in a project marked untrusted is left out, and the doctor says so.
+  - **`shipfr mcp setup codex` writes only your own file.** For an entry in a project's file, the doctor says what to change there instead.
+  - **A project's file that is a link, isn't a regular file, is over 1 MiB or isn't valid TOML** warns, and nothing is called ready.
+  - **The machine's own files** in `/etc/codex` (`config.toml`, `managed_config.toml`) are read too. An entry with `enabled = false` is never started, so it isn't checked.
 - **The entry's agent profile** is the `--agent` in its `args`, else `SHIPFR_AGENT` in its `env`, else the `SHIPFR_AGENT` the client passes on: Claude Code passes on its whole environment, Codex only what the entry's `env_vars` lists. `${VAR}` and `${VAR:-default}` in Claude Code's entry are read as it expands them, with this shell's values, and shown as the file has them: the doctor never prints the value.
-- **What it can't see:** the `PATH` and environment of a client started some other way (from the Dock, or by another launcher).
+- **What it can't see:** the `PATH` and environment of a client started some other way (from the Dock, or by another launcher), and what you give Codex as you start it, with `--profile` or `-c`.
 
 Inside a session, an agent calls the MCP tool `server_info` to see the same from its side: ShipFR's version, the protocol agreed, its session, the folder, the project its calls use (or `project_problem` with the fix), its `access` (`read` or `write`) and the tools.
 

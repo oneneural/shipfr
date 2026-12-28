@@ -3997,6 +3997,50 @@ describe("mcp setup and mcp doctor", () => {
 		);
 	});
 
+	it("doctor says ready and read-only only when each of the client's entries is (SHIP-680)", async () => {
+		const access: McpCheck = { ...checks[0], name: "access", status: "ok" } as McpCheck;
+		const entry = (status: McpCheck["status"], details: McpCheck["details"]): McpCheck => ({
+			name: "client",
+			status,
+			message: "An entry.",
+			hint: null,
+			details: { client: "codex", ...details },
+		});
+		const last = async (...clients: McpCheck[]): Promise<string> => {
+			const doctor: Outcome<McpDoctor> = {
+				ok: true,
+				value: {
+					checks: [...checks, access, ...clients],
+					project: null,
+					protocol_version: "2025-11-25",
+					protocol_versions: ["2025-11-25"],
+					tools: { count: 22, names: [] },
+				},
+				warnings: [],
+			};
+			const args = ["mcp", "doctor", "--read-only", "--client", "codex"];
+			const { stdout } = await run(args, fakeApi(ok(null)), { mcp: control({ doctor }) });
+			return stdout.trimEnd().split("\n").at(-1) ?? "";
+		};
+		const fine = entry("ok", {});
+		const ready = "Ready: a client started here gets ShipFR's 22 tools over MCP 2025-11-25";
+		expect(await last(fine, fine)).toBe(`${ready}, read-only.`);
+		const writes = entry("warn", { read_only: false });
+		for (const clients of [[writes, fine], [fine, writes], [writes]]) {
+			expect(await last(...clients)).toBe(`${ready}, but its agent can write.`);
+		}
+		const works = "Not ready: ShipFR's MCP server works here, but";
+		expect(await last(entry("warn", { starts: false }), fine)).toBe(
+			`${works} Codex has an entry that doesn't start it.`,
+		);
+		expect(await last(fine, entry("warn", { starts: false, unread: true }))).toBe(
+			`${works} ShipFR couldn't read all that Codex starts.`,
+		);
+		expect(await last(writes, entry("warn", { other_program: true }))).toBe(
+			`${works} Codex would start another program in its place.`,
+		);
+	});
+
 	it("doctor shows every check above the first failure, and exits with its category's code", async () => {
 		const failed: McpCheck[] = [
 			checks[0] as McpCheck,

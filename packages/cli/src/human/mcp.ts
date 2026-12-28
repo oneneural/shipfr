@@ -201,21 +201,31 @@ export function mcpChecks(given: readonly McpCheck[], ctx: HumanContext): string
 		.join("\n")}\n`;
 }
 
+/** Every check, then what a client started here gets: "ready" and "read-only" only when each of its entries is so. */
 export function mcpDoctor(doctor: McpDoctor, ctx: HumanContext): string {
+	const { style } = ctx;
 	const project = doctor.project === null ? "" : ` for ${doctor.project.key ?? doctor.project.uid}`;
-	const readOnly = doctor.checks.some((c) => c.name === "access" && c.status === "ok")
-		? ", read-only"
-		: "";
 	const checks = mcpChecks(doctor.checks, ctx);
-	// The client's entry starts another program than the one that answered here, or other code in it (SHIP-678).
-	const client = doctor.checks.find((c) => c.name === "client")?.details ?? {};
-	if (client.other_program === true || client.code_variables !== undefined) {
-		const label = CLIENT_LABEL[client.client as McpClientName];
-		const but =
-			client.other_program === true
-				? `${label} would start another program in its place`
-				: `${label}'s entry can make it run other code`;
-		return `${checks}${ctx.style.warning("Not ready:")} ShipFR's MCP server works here, but ${but}.\n`;
+	const entries = doctor.checks.filter((c) => c.name === "client").map((c) => c.details);
+	const label = CLIENT_LABEL[entries[0]?.client as McpClientName];
+	// The client's entry starts another program than the one that answered here, or other code in it (SHIP-678), or
+	// doesn't start (SHIP-680).
+	const but = entries.some((entry) => entry.other_program === true)
+		? `${label} would start another program in its place`
+		: entries.some((entry) => entry.code_variables !== undefined)
+			? `${label}'s entry can make it run other code`
+			: entries.some((entry) => entry.unread === true)
+				? `ShipFR couldn't read all that ${label} starts`
+				: entries.some((entry) => entry.starts === false)
+					? `${label} has an entry that doesn't start it`
+					: null;
+	if (but !== null) {
+		return `${checks}${style.warning("Not ready:")} ShipFR's MCP server works here, but ${but}.\n`;
 	}
-	return `${checks}${ctx.style.ok("Ready:")} a client started here gets ShipFR's ${doctor.tools.count} tools${project} over MCP ${doctor.protocol_version ?? ""}${readOnly}.\n`;
+	const access = !doctor.checks.some((c) => c.name === "access" && c.status === "ok")
+		? ""
+		: entries.some((entry) => entry.read_only === false)
+			? ", but its agent can write"
+			: ", read-only";
+	return `${checks}${style.ok("Ready:")} a client started here gets ShipFR's ${doctor.tools.count} tools${project} over MCP ${doctor.protocol_version ?? ""}${access}.\n`;
 }
