@@ -13,6 +13,7 @@ import {
 	SITE_MANIFEST_VERSION,
 	SITE_SEARCH_TEXT_MAX,
 	type SiteAllowedSecret,
+	type SiteAllowedSecretAt,
 	type SiteComment,
 	type SiteDocumentPage,
 	type SiteExport,
@@ -23,6 +24,7 @@ import {
 	type SiteIssueQuery,
 	type SiteLeftOut,
 	type SiteLeftOutKind,
+	type SiteLeftOutWhy,
 	type SiteListed,
 	type SiteManifest,
 	type SiteManifestFile,
@@ -44,8 +46,7 @@ import { compare, digestOf, inShipfrFolder } from "./export-archive.ts";
 import { failure, success } from "./outcome.ts";
 import type { MachinePaths, ShipfrFilesReader, SitePorts, SiteSink } from "./ports.ts";
 import { resolveAddress } from "./relative-address.ts";
-import { detailsOf } from "./secret-writes.ts";
-import { findSecrets } from "./secrets.ts";
+import { checkSiteSecrets, type SiteSource } from "./site-secrets.ts";
 import { checkProjectReadable } from "./writable.ts";
 
 /**
@@ -210,10 +211,6 @@ async function writeSite(
 		docs.push({ show: shown.value, page });
 	}
 
-	// Secrets before anything is rendered (ADR 0034, call 12): a page that would hold one refuses the export.
-	const secrets = await checkSecrets(reads, site.files, project, issues, docs, input.allow_secret);
-	if (!secrets.ok) return secrets;
-
 	const context = linkContext(project, everyIssue.value.issues, everyDoc.value, issues, docs);
 	const assets = new Map<string, Asset>();
 	const states = issues[0]?.show.states ?? [];
@@ -225,26 +222,32 @@ async function writeSite(
 	sitePages.push(
 		indexPage(project, title, selection, issues, docs, states, searchEntries(issues, docs)),
 	);
-	// Every text a page shows, from whatever file it came (a milestone's or an epic's title, a view, the site's
-	// title, the search index), is checked too: the files above name the line, this names the page and its field.
-	const shown = checkPageTexts(
-		sitePages,
-		reads.credentials,
-		input.allow_secret,
-		secrets.value.allowed,
-		secrets.value.warnings,
-	);
-	if (!shown.ok) return shown;
-
 	const renderer = await site.renderer();
 	const rendered = await renderer.render(sitePages);
+	// Secrets before anything is written (ADR 0034, call 12): in the files, in every field of a page from whatever file
+	// it came (a milestone's title, the site's own, the search index), and in the pages as a reader sees them.
+	const secrets = checkSiteSecrets(
+		await sourcesOf(site.files, project, issues, docs),
+		sitePages,
+		rendered,
+		reads.credentials,
+		input.allow_secret,
+	);
+	if (!secrets.ok) return secrets;
+
 	const files = new Map<string, Uint8Array>();
-	const leftOut = new Map<string, { kind: SiteLeftOutKind; target: string; from: Set<string> }>();
+	const leftOut = new Map<
+		string,
+		{ kind: SiteLeftOutKind; target: string; excluded: boolean; from: Set<string> }
+	>();
 	for (const page of rendered) {
 		files.set(page.path, encoder.encode(page.html));
 		for (const item of page.left_out) {
-			const key = `${item.kind}\n${item.target}`;
-			const entry = leftOut.get(key) ?? { ...item, from: new Set<string>() };
+			// Two pages can write one address and mean two files, of which one is excluded.
+			const excluded =
+				item.kind === "image" && context.excludedImages.has(`${page.path}\n${item.target}`);
+			const key = `${item.kind}\n${excluded}\n${item.target}`;
+			const entry = leftOut.get(key) ?? { ...item, excluded, from: new Set<string>() };
 			entry.from.add(page.path);
 			leftOut.set(key, entry);
 		}
@@ -254,9 +257,21 @@ async function writeSite(
 	const listed: SiteManifestFile[] = [...files]
 		.map(([path, bytes]) => ({ path, size: bytes.length, sha256: digestOf(bytes) }))
 		.sort((a, b) => compare(a.path, b.path));
-	const left: SiteLeftOut[] = [...leftOut.values()]
-		.map(({ kind, target, from }) => ({ target, kind, from: [...from].sort(compare) }))
-		.sort((a, b) => compare(a.kind, b.kind) || compare(a.target, b.target));
+	const left: SiteLeftOutWhy[] = [...leftOut.values()]
+		.map(({ kind, target, excluded, from }) => ({
+			target,
+			kind,
+			from: [...from].sort(compare),
+			...(excluded ? { reason: "excluded" as const } : {}),
+		}))
+		.sort(
+			(a, b) =>
+				compare(a.kind, b.kind) ||
+				compare(a.target, b.target) ||
+				compare(a.reason ?? "", b.reason ?? ""),
+		);
+	// The manifest is published with the site: no reader learns from it which line or file holds a secret, or that a name
+	// is one the project keeps out. The command's answer tells the person who ran it.
 	const manifest: SiteManifest = {
 		shipfr_site: SITE_MANIFEST_VERSION,
 		shipfr_version: site.version,
@@ -281,8 +296,8 @@ async function writeSite(
 			})),
 		].sort((a, b) => compare(a.path, b.path)),
 		files: listed,
-		left_out: left,
-		allowed_secrets: secrets.value.allowed,
+		left_out: publicLeftOut(left),
+		allowed_secrets: publicSecrets(secrets.value.allowed),
 	};
 	const manifestBytes = encoder.encode(`${JSON.stringify(manifest, null, 2)}\n`);
 
@@ -438,120 +453,51 @@ function pickDocs(
 	return success([...picked].sort(compare));
 }
 
-/**
- * Looks for a secret in every selected file (ADR 0033's detector): the issue files, their comments' files and the
- * documents. Refused with `content.secret` unless `allow`, which names each in `allowed_secrets` and warns.
- */
-async function checkSecrets(
-	reads: SiteReads,
+/** What the manifest lists of the left out: each target once, with no reason; `left` is sorted. */
+function publicLeftOut(left: readonly SiteLeftOutWhy[]): SiteLeftOut[] {
+	const merged = new Map<string, SiteLeftOut>();
+	for (const { target, kind, from } of left) {
+		const key = `${kind}\n${target}`;
+		const pages = new Set([...(merged.get(key)?.from ?? []), ...from]);
+		merged.set(key, { target, kind, from: [...pages].sort(compare) });
+	}
+	return [...merged.values()];
+}
+
+/** What the manifest lists of the allowed secrets: each page and kind once; `allowed` is sorted. */
+function publicSecrets(allowed: readonly SiteAllowedSecretAt[]): SiteAllowedSecret[] {
+	return [
+		...new Map(
+			allowed.map(({ path, pattern }) => [`${path}\n${pattern}`, { path, pattern }]),
+		).values(),
+	];
+}
+
+/** The project files the pages show, each as text, for the secret check: the issues', their comments' and the documents. */
+async function sourcesOf(
 	files: ShipfrFilesReader,
 	project: ProjectDetail,
 	issues: readonly ReadIssue[],
 	docs: readonly ReadDoc[],
-	allow: boolean | undefined,
-): Promise<Outcome<{ readonly allowed: SiteAllowedSecret[]; readonly warnings: Diagnostic[] }>> {
-	const allowed: SiteAllowedSecret[] = [];
-	const warnings: Diagnostic[] = [];
-	const check = (page: string, path: string, text: string): Outcome<never> | null => {
-		const [first] = findSecrets(text, reads.credentials);
-		if (first === undefined) return null;
-		const details = detailsOf(path, text, first, reads.credentials);
-		if (allow !== true) {
-			return failure(
-				"content.secret",
-				`${path} holds a secret (${first.pattern}, line ${first.line}), so no site was written.`,
-				{
-					hint: "Leave it out of the selection, remove the secret, or give --allow-secret if it is meant to be shared.",
-					details: { ...details },
-				},
-			);
-		}
-		if (!allowed.some((each) => each.path === page && each.pattern === first.pattern)) {
-			allowed.push({ path: page, pattern: first.pattern });
-			warnings.push({
-				code: "content.secret_allowed",
-				severity: "warning",
-				message: `${page} holds a secret from ${path} (${first.pattern}, line ${first.line}), written because of --allow-secret.`,
-				line: first.line,
-				details,
-			});
-		}
-		return null;
-	};
-	const read = async (path: string): Promise<string | null> => {
+): Promise<SiteSource[]> {
+	const sources: SiteSource[] = [];
+	const read = async (page: string, path: string, body: string | null): Promise<void> => {
 		const got = await files.readShipfrFile(project.path, path, Number.MAX_SAFE_INTEGER);
-		return got.kind === "read" ? decoder.decode(got.bytes) : null;
+		sources.push({
+			page,
+			path,
+			text: got.kind === "read" ? decoder.decode(got.bytes) : (body ?? ""),
+		});
 	};
 	for (const issue of issues) {
-		const text = await read(issue.show.issue.file);
-		const refused = check(issue.page, issue.show.issue.file, text ?? issue.show.issue.body ?? "");
-		if (refused !== null) return refused;
-		for (const comment of issue.comments) {
-			const body = await read(comment.file);
-			const found = check(issue.page, comment.file, body ?? comment.body ?? "");
-			if (found !== null) return found;
-		}
+		await read(issue.page, issue.show.issue.file, issue.show.issue.body);
+		for (const comment of issue.comments) await read(issue.page, comment.file, comment.body);
 	}
-	for (const doc of docs) {
-		const { frontmatter_source, body, path } = doc.show.document;
-		const refused = check(doc.page, path, `${frontmatter_source ?? ""}${body}`);
-		if (refused !== null) return refused;
+	for (const { page, show } of docs) {
+		const { frontmatter_source, body, path } = show.document;
+		sources.push({ page, path, text: `${frontmatter_source ?? ""}${body}` });
 	}
-	return success({ allowed, warnings });
-}
-
-/**
- * Every string of every page, by its field (`milestone`, `children.0.title`, `search.2.text`): a secret in one is
- * `content.secret` naming the page and the field, unless `allow` writes it, listed once per page and pattern.
- */
-function checkPageTexts(
-	pages: readonly SitePage[],
-	credentials: readonly string[],
-	allow: boolean | undefined,
-	allowed: SiteAllowedSecret[],
-	warnings: Diagnostic[],
-): Outcome<null> {
-	for (const page of pages) {
-		const texts: [string, string][] = [];
-		const walk = (value: unknown, field: string): void => {
-			if (typeof value === "string") texts.push([field, value]);
-			else if (Array.isArray(value)) {
-				for (const [i, each] of value.entries()) walk(each, `${field}.${i}`);
-			} else if (value !== null && typeof value === "object") {
-				for (const [key, each] of Object.entries(value)) {
-					walk(each, field === "" ? key : `${field}.${key}`);
-				}
-			}
-		};
-		walk(page, "");
-		for (const [field, text] of texts) {
-			const [first] = findSecrets(text, credentials);
-			if (first === undefined) continue;
-			const details = { path: page.path, field, pattern: first.pattern, line: first.line };
-			if (allow !== true) {
-				return failure(
-					"content.secret",
-					`${page.path} would show a secret in its ${field} (${first.pattern}), so no site was written.`,
-					{
-						hint: "Leave it out of the selection, remove the secret, or give --allow-secret if it is meant to be shared.",
-						details,
-					},
-				);
-			}
-			if (allowed.some((each) => each.path === page.path && each.pattern === first.pattern))
-				continue;
-			allowed.push({ path: page.path, pattern: first.pattern });
-			warnings.push({
-				code: "content.secret_allowed",
-				severity: "warning",
-				message: `${page.path} shows a secret in its ${field} (${first.pattern}), written because of --allow-secret.`,
-				line: first.line,
-				details,
-			});
-		}
-	}
-	allowed.sort((a, b) => compare(a.path, b.path) || compare(a.pattern, b.pattern));
-	return success(null);
+	return sources;
 }
 
 /** What every page's links are decided from. */
@@ -574,6 +520,8 @@ interface LinkContext {
 	>;
 	readonly records: ReadonlyMap<string, string>;
 	readonly wiki: ReturnType<typeof wikiIndex>;
+	/** `<page>\n<address>` of each image the exclusions leave out, noted as the pages' links are decided. */
+	readonly excludedImages: Set<string>;
 }
 
 function linkContext(
@@ -611,6 +559,7 @@ function linkContext(
 		),
 		records,
 		wiki: wikiIndex(allDocs.map((doc) => ({ path: doc.path, id: doc.id }))),
+		excludedImages: new Set(),
 	};
 }
 
@@ -685,7 +634,8 @@ async function pageLinks(
 		if (link.kind === "image") {
 			if (images.has(link.url)) continue;
 			const image = await copyImage(reads, assets, link.url, document);
-			if (image !== null) {
+			if (image === "excluded") context.excludedImages.add(`${page}\n${link.url}`);
+			else if (image !== null) {
 				images.set(link.url, {
 					src: relativeHref(page, image.path),
 					width: image.file.width,
@@ -718,18 +668,21 @@ async function pageLinks(
 	};
 }
 
-/** Copies a local image the rules allow into `assets/`, once; null for any other (shown as its alt text). */
+/**
+ * Copies a local image the rules allow into `assets/`, once; null for any other (shown as its alt text), or `excluded`
+ * for one the exclusions leave out, its mount's among them.
+ */
 async function copyImage(
 	reads: SiteReads,
 	assets: Map<string, Asset>,
 	src: string,
 	document: string | null,
-): Promise<Asset | null> {
+): Promise<Asset | "excluded" | null> {
 	const address = src.trim();
 	if (address === "" || /^[a-z][a-z0-9+.-]*:/i.test(address) || address.startsWith("//"))
 		return null;
 	const read = await reads.readImage(src, document);
-	if (!read.ok) return null;
+	if (!read.ok) return read.error.details?.reason === "excluded" ? "excluded" : null;
 	const path = `assets/${read.value.path}`;
 	const known = assets.get(path);
 	if (known !== undefined) return known;

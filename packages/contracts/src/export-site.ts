@@ -52,10 +52,32 @@ export interface SiteLeftOut {
 	readonly from: readonly string[];
 }
 
-/** A page written with a secret in it, because the export said `--allow-secret`. */
+/** `SiteLeftOut` as the command answers it, with why: never in the manifest, which is published with the site. */
+export interface SiteLeftOutWhy extends SiteLeftOut {
+	/** For an image the exclusions leave out: its mount's, or `.shipfr`, a hidden folder and `node_modules`. */
+	readonly reason?: "excluded";
+}
+
+/** A kind of secret a page was written with, because the export said `--allow-secret`. */
 export interface SiteAllowedSecret {
+	/** The page, relative to the site's folder. */
 	readonly path: string;
 	readonly pattern: SecretPattern;
+}
+
+/**
+ * A secret a page was written with, as the command answers it: where it is, never its value. The manifest has only its
+ * page and kind (`SiteAllowedSecret`), since it is published with the site.
+ */
+export interface SiteAllowedSecretAt extends SiteAllowedSecret {
+	/** The part of `source` that holds it (`body`, or a frontmatter key); the page's own field when `source` is null. */
+	readonly field: string;
+	/** Its 1-based line in `source`; in the page's field when `source` is null. */
+	readonly line: number;
+	/** The project file it is from, relative to the project root; null when no selected file writes it. */
+	readonly source: string | null;
+	/** How many of this kind the line holds, when more than one. */
+	readonly count?: number;
 }
 
 /** The issue filters of a selection, as given; each key only when given. */
@@ -100,7 +122,7 @@ export interface SiteManifest {
 	readonly files: readonly SiteManifestFile[];
 	/** Sorted by kind, then target. */
 	readonly left_out: readonly SiteLeftOut[];
-	/** Sorted by path, then pattern. */
+	/** Every kind of secret of every page, each once, sorted by path, then pattern. */
 	readonly allowed_secrets: readonly SiteAllowedSecret[];
 }
 
@@ -129,7 +151,7 @@ export interface ExportSiteInput {
 	readonly decisions?: boolean;
 	/** Shows each issue's comments on its page. */
 	readonly comments?: boolean;
-	/** Writes a page that holds a secret, named in the manifest's `allowed_secrets`, with a warning. */
+	/** Writes the pages that hold a secret, each secret named in the answer's `allowed_secrets`, with a warning. */
 	readonly allow_secret?: boolean;
 }
 
@@ -146,8 +168,9 @@ export interface SiteExport {
 	readonly files: number;
 	/** Their bytes added up. */
 	readonly bytes: number;
-	readonly left_out: readonly SiteLeftOut[];
-	readonly allowed_secrets: readonly SiteAllowedSecret[];
+	readonly left_out: readonly SiteLeftOutWhy[];
+	/** Every secret of every page, sorted by path, pattern, source and line. */
+	readonly allowed_secrets: readonly SiteAllowedSecretAt[];
 }
 
 /**

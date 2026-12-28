@@ -168,7 +168,7 @@ describe("shipfr export site", () => {
 
 		const allowed = await m.run(["export", "site", ...p, "--docs", "docs", "--allow-secret"]);
 		expect(allowed.code, allowed.stderr).toBe(0);
-		expect(success<SiteExport>(allowed).data.allowed_secrets).toEqual([
+		expect(success<SiteExport>(allowed).data.allowed_secrets).toMatchObject([
 			{ path: "docs/docs/keys.html", pattern: "github_token" },
 			{ path: "index.html", pattern: "github_token" },
 		]);

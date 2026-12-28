@@ -1,6 +1,6 @@
 # ADR 0025: A project exports as a zip of its files with a manifest
 
-- **Status:** Accepted, 2026-12-06, with the coordinator's go on the plan's ten calls (2026-12-06). Amended 2026-12-08 by ADR 0033 ([export limits are settings](#2026-12-08-export-limits-are-settings-adr-0033)). Amended 2026-12-09 by ADR 0034 ([Static sites](#2026-12-09-static-sites-adr-0034)).
+- **Status:** Accepted, 2026-12-06, with the coordinator's go on the plan's ten calls (2026-12-06). Amended 2026-12-08 by ADR 0033 ([export limits are settings](#2026-12-08-export-limits-are-settings-adr-0033)). Amended 2026-12-09 by ADR 0034 ([Static sites](#2026-12-09-static-sites-adr-0034)). Amended 2026-12-28 by SHIP-586 ([A picture a mount excludes is skipped](#2026-12-28-a-picture-a-mount-excludes-is-skipped-ship-586)).
 - **Date:** 2026-12-06
 - **Task:** SHIP-315.2, in M3 (the portable content export of the product brief, sections 14.10 and 21.4)
 - **Deciders:** the maintainers
@@ -163,3 +163,11 @@ For the next tasks:
 ## 2026-12-09: Static sites (ADR 0034)
 
 [ADR 0034](0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#a-read-only-static-site-ship-202-calls-10-11-12) adds `shipfr export site` to the `export` group: selected issues, documents and decisions as a folder of read-only HTML pages with working links and local search, and its own manifest, `shipfr-site.json`. It keeps this record's rules: the CLI's process only, no route or tool, never replacing a file, `export.changed` for a change during the export, and no clock. It is for reading; the archive and the backup move a project.
+
+## 2026-12-28: A picture a mount excludes is skipped (SHIP-586)
+
+[ADR 0010](0010-documents-are-mounted-in-place-and-linked-by-path.md#2026-12-28-a-mounts-exclusions-hold-for-every-picture-that-leaves-the-project-ship-586) makes a mount's exclusions hold for a picture an issue's body names.
+
+- `skipped` lists each such picture that is there, once, with the new `reason` `excluded`.
+- One that only a comment or another record names is listed too, though the archive never carried those records' pictures.
+- A file that no record shows is not listed, as before. The manifest stays version 1.

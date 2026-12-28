@@ -838,6 +838,7 @@ A backup is this archive plus that state, restored with a report of what it kept
 
 The archive also carries the images an issue's body shows from inside the project folder, by the same rules as a mount's images, so an issue's pictures travel too.
 One outside the project folder, through a link or not, is listed as skipped.
+So is one in a folder that its mount excludes ([`--exclude`](/docs/docs-and-decisions/#mount-your-docs)), also when only a comment shows it: it never goes into an archive or a backup.
 
 ## Share a read-only site
 
@@ -854,5 +855,6 @@ The first writes finished work and decisions, in `<project folder>-site` in the 
 - **You choose what is in it.** With no selection it refuses, naming the flags; nothing is shared by accident. Comments are in only with `--comments`.
 - **It works with no server and makes no request.** Links between pages work from `file://`, `index.html` searches every page by ID, title and text, and light and dark follow the reader's system.
 - **A link to something left out** is plain text titled "Not in this snapshot", never a broken link; `shipfr-site.json` lists each one, and every page and file with its SHA-256.
-- **A secret stops it.** A page holding an API key, a token or a private key is refused with `content.secret`, naming the file and line; `--allow-secret` writes it anyway and says so.
+- **A secret stops it.** A page holding an API key, a token or a private key is refused with `content.secret`, naming every secret by its file, kind and line, never its value. Read the whole list before you use `--allow-secret`: it writes them all and names each again. `shipfr-site.json` goes online with the site, so it says only which kinds each page holds.
+- **What you exclude stays out.** A picture in a folder its mount excludes is left out, also when an issue or a comment shows it, and the command names it.
 - **It never replaces a folder** and writes nothing in the project. The same selection gives the same bytes, so two sites can be diffed.

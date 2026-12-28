@@ -61,7 +61,7 @@ export interface LinkAuditInput {
 	/** Pass 1's files, the Markdown ones with their bytes. */
 	readonly files: readonly Planned[];
 	readonly skipped: readonly ExportSkipped[];
-	/** The images issue bodies name, as pass 1 found them. */
+	/** The images issue bodies name, and those left out that another record names, as pass 1 found them. */
 	readonly images: readonly BodyImage[];
 	/** The body and wiki links of the documents and issues, as `listDocLinks` checked them. */
 	readonly docLinks: readonly DocLink[];
@@ -216,6 +216,10 @@ export async function auditLinks(
 			case "too_large":
 				add({ kind: "image", from, to, at_source: "resolved" }, "too_large");
 				break;
+			case "left_out":
+				// It is there, and the board shows it: only the backup is without it.
+				add({ kind: "image", from, to, at_source: "resolved" }, "skipped");
+				break;
 			case "symlink":
 			case "outside_root":
 				add({ kind: "image", from, to, at_source: "unresolved" }, image.outcome);
@@ -245,7 +249,13 @@ export async function auditLinks(
 			const reason = skipped.get(to);
 			if (reason !== undefined) {
 				add(
-					{ kind: "image", from, to, at_source: reason === "symlink" ? "unresolved" : "resolved" },
+					{
+						kind: "image",
+						from,
+						to,
+						// A document's own mount refuses an excluded image, on the board too.
+						at_source: reason === "symlink" || reason === "excluded" ? "unresolved" : "resolved",
+					},
 					reason === "too_large" ? "too_large" : reason === "symlink" ? "symlink" : "skipped",
 				);
 			} else {

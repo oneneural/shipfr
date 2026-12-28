@@ -16,8 +16,8 @@ import {
 } from "@shipfr/contracts";
 import { parseSource, readLinks, revisionOf } from "@shipfr/markdown";
 import { backupNameProblem } from "./backup-names.ts";
-import { collectDocuments, resolveMounts } from "./docs.ts";
-import { exclusionsOf } from "./exclusions.ts";
+import { collectDocuments, keptOutOf, resolveMounts } from "./docs.ts";
+import { type Exclusions, exclusionsOf } from "./exclusions.ts";
 import { isImageName } from "./images.ts";
 import { contentLimits } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
@@ -82,9 +82,9 @@ export interface Planned extends ExportManifestFile {
 	readonly bytes: Uint8Array | null;
 }
 
-/** What became of an image an issue body names (ADR 0032's amendment of ADR 0025). */
+/** What became of an image an issue body names (ADR 0032's amendment of ADR 0025), or another record's `left_out`. */
 export interface BodyImage {
-	/** The issue file, relative to the project root. */
+	/** The issue file, or the other record's, relative to the project root. */
 	readonly from: string;
 	/** The address as written. */
 	readonly address: string;
@@ -92,7 +92,8 @@ export interface BodyImage {
 	readonly path: string | null;
 	/**
 	 * `taken` (in the archive), `already` (in it through a mount), `too_large` and `symlink` (skipped), `outside_root`,
-	 * `missing`, `excluded` (`.shipfr`, a hidden folder or `node_modules`) or `not_image`.
+	 * `missing`, `excluded` (`.shipfr`, a hidden folder or `node_modules`), `left_out` (skipped: its mount's exclusions)
+	 * or `not_image`.
 	 */
 	readonly outcome:
 		| "taken"
@@ -102,6 +103,7 @@ export interface BodyImage {
 		| "outside_root"
 		| "missing"
 		| "excluded"
+		| "left_out"
 		| "not_image";
 }
 
@@ -112,7 +114,7 @@ interface Survey {
 	readonly gone: readonly string[];
 	/** Folders the archive holds even when empty: the folder mounts'. */
 	readonly mountFolders: readonly string[];
-	/** Each local image an issue body names, and what became of it. */
+	/** Each local image an issue body names, and what became of it; and each another record names that is left out. */
 	readonly images: readonly BodyImage[];
 }
 
@@ -401,8 +403,9 @@ async function surveyFiles(
 	const skipped: ExportSkipped[] = [];
 	const gone: string[] = [];
 	const seen = new Set<string>();
-	/** The issue files read in pass 1, for the images their bodies name. */
-	const issues: { readonly path: string; readonly bytes: Uint8Array }[] = [];
+	/** The records read in pass 1 whose text may name an image; only an issue's own images are taken. */
+	const naming: { readonly path: string; readonly bytes: Uint8Array; readonly takes: boolean }[] =
+		[];
 	const kept = (path: string, bytes: Uint8Array): Uint8Array | null =>
 		keep && /\.(md|markdown)$/i.test(path) ? bytes : null;
 
@@ -440,7 +443,9 @@ async function surveyFiles(
 			else skipped.push({ path: entry.path, reason: read.reason });
 			continue;
 		}
-		if (role === "issue") issues.push({ path: entry.path, bytes: read.bytes });
+		if (entry.path.endsWith(".md") && mayNameImage(read.bytes)) {
+			naming.push({ path: entry.path, bytes: read.bytes, takes: role === "issue" });
+		}
 		files.push(
 			planned(
 				entry.path,
@@ -513,26 +518,34 @@ async function surveyFiles(
 		}
 		for (const image of before?.images ?? []) {
 			if (image.path === null || seen.has(image.path)) continue;
-			if (image.outcome === "too_large" || image.outcome === "symlink") {
+			if (image.outcome === "too_large") {
 				seen.add(image.path);
-				skipped.push(
-					image.outcome === "too_large"
-						? tooLarge(image.path, "image_bytes")
-						: { path: image.path, reason: image.outcome },
-				);
+				skipped.push(tooLarge(image.path, "image_bytes"));
+			} else if (image.outcome === "symlink" || image.outcome === "left_out") {
+				seen.add(image.path);
+				skipped.push({
+					path: image.path,
+					reason: image.outcome === "symlink" ? "symlink" : "excluded",
+				});
 			}
 		}
 		return { files, skipped, gone, mountFolders, images: before?.images ?? [] };
 	}
 
 	const images: BodyImage[] = [];
-	for (const issue of issues) {
-		for (const address of bodyImageAddresses(issue.bytes)) {
-			const found = await bodyImage(content, project, seen, address);
-			images.push({ from: issue.path, address, ...found.image });
+	const keptOut = await keptOutOf(content, project);
+	/** The images left out so far: another record that names one is told so too. */
+	const leftOut = new Set<string>();
+	for (const record of naming) {
+		const survey = { seen, leftOut, keptOut, takes: record.takes };
+		for (const address of bodyImageAddresses(record.bytes)) {
+			const found = await bodyImage(content, project, survey, address);
+			if (found === null) continue;
+			images.push({ from: record.path, address, ...found.image });
 			if (found.take === null) continue;
 			seen.add(found.take.path);
 			if (found.take.kind === "skipped") {
+				if (found.take.reason === "excluded") leftOut.add(found.take.path);
 				skipped.push(
 					found.take.reason === "too_large"
 						? tooLarge(found.take.path, "image_bytes")
@@ -548,7 +561,15 @@ async function surveyFiles(
 	return { files, skipped, gone, mountFolders, images };
 }
 
-/** The image addresses an issue's body writes, each once, in order (`![alt](address)`). */
+/** Whether a record's bytes hold `![`, which every image in Markdown starts with: one without is never parsed. */
+function mayNameImage(bytes: Uint8Array): boolean {
+	for (let at = bytes.indexOf(0x21); at !== -1; at = bytes.indexOf(0x21, at + 1)) {
+		if (bytes[at + 1] === 0x5b) return true;
+	}
+	return false;
+}
+
+/** The image addresses a record's body writes, each once, in order (`![alt](address)`). */
 function bodyImageAddresses(bytes: Uint8Array): string[] {
 	const parsed = parseSource(bytes);
 	if (!parsed.ok || parsed.body === null) return [];
@@ -564,27 +585,39 @@ function bodyImageAddresses(bytes: Uint8Array): string[] {
 
 type BodyImageTake =
 	| { readonly kind: "file"; readonly path: string; readonly file: Planned }
-	| { readonly kind: "skipped"; readonly path: string; readonly reason: "too_large" | "symlink" }
+	| {
+			readonly kind: "skipped";
+			readonly path: string;
+			readonly reason: "too_large" | "symlink" | "excluded";
+	  }
 	| { readonly kind: "gone"; readonly path: string };
 
 /**
  * Finds one image an issue body names as `images.ts` resolves it: against the project root, inside it, outside the
  * default exclusions, named as an image, never through a link, at most `limits.image_bytes`; read and hashed when it is
- * not in the archive yet. An address with a scheme is no local image.
+ * not in the archive yet. An address with a scheme is no local image. One that its mounts keep out (`keptOutOf`, by the
+ * path written, the path listed and where the file really is) is skipped as `excluded`.
+ *
+ * Another record's image (`takes` false: a comment's, a milestone's) is never carried: null, unless it is kept out, so
+ * the person is told of that one too.
  */
 async function bodyImage(
 	content: ContentReader,
 	project: ProjectDetail,
-	seen: ReadonlySet<string>,
+	survey: {
+		readonly seen: ReadonlySet<string>;
+		readonly leftOut: ReadonlySet<string>;
+		readonly keptOut: Exclusions;
+		readonly takes: boolean;
+	},
 	address: string,
 ): Promise<{
 	readonly image: Pick<BodyImage, "path" | "outcome">;
 	readonly take: BodyImageTake | null;
-}> {
-	const none = (outcome: BodyImage["outcome"], path: string | null = null) => ({
-		image: { path, outcome },
-		take: null,
-	});
+} | null> {
+	const { seen, leftOut, keptOut, takes } = survey;
+	const none = (outcome: BodyImage["outcome"], path: string | null = null) =>
+		takes || outcome === "left_out" ? { image: { path, outcome }, take: null } : null;
 	const resolved = resolveAddress(address, "");
 	if (!resolved.ok) {
 		return resolved.reason === "outside_root" || isAbsoluteAddress(address)
@@ -595,14 +628,18 @@ async function bodyImage(
 	const exclusions = exclusionsOf([]);
 	if (exclusions.excludes(path)) return none("excluded", path);
 	if (!isImageName(path)) return none("not_image", path);
+	if (leftOut.has(path)) return none("left_out", path);
 	if (seen.has(path)) return none("already", path);
-	const located = await content.locateDocument(project.path, ".", path, (rel) =>
-		exclusions.excludes(rel),
-	);
+	let kept = keptOut.excludes(path);
+	const located = await content.locateDocument(project.path, ".", path, (rel) => {
+		kept ||= keptOut.excludes(rel);
+		return exclusions.excludes(rel);
+	});
 	if (located.kind === "refused") {
 		if (located.reason === "missing") return none("missing", path);
 		if (located.reason === "excluded") return none("excluded", path);
 		if (located.reason === "outside_root") return none("outside_root", path);
+		if (!takes) return null;
 		return {
 			image: { path, outcome: "symlink" },
 			take: { kind: "skipped", path, reason: "symlink" },
@@ -612,7 +649,15 @@ async function bodyImage(
 	const listed = located.file.path;
 	if (exclusions.excludes(listed)) return none("excluded", listed);
 	if (!isImageName(listed)) return none("not_image", listed);
+	if (leftOut.has(listed)) return none("left_out", listed);
 	if (seen.has(listed)) return none("already", listed);
+	if (kept || keptOut.excludes(listed)) {
+		return {
+			image: { path: listed, outcome: "left_out" },
+			take: { kind: "skipped", path: listed, reason: "excluded" },
+		};
+	}
+	if (!takes) return null;
 	const max = contentLimits(content).image_bytes;
 	if (located.file.size > max) {
 		return {

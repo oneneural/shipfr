@@ -111,6 +111,10 @@ function fakeRenderer(during?: () => void): SiteRenderer {
 						page.links.addresses,
 						page.links.wiki,
 					];
+					const text = page.body ?? "";
+					for (const [, src = ""] of text.matchAll(/!\[[^\]]*\]\(([^)]*)\)/g)) {
+						if (!Object.hasOwn(page.links.images, src)) left.push({ kind: "image", target: src });
+					}
 					for (const map of maps) {
 						for (const target of Object.values(map)) {
 							if (target.kind === "left_out")
@@ -270,6 +274,7 @@ describe("export site", () => {
 				kind: "document",
 				from: ["docs/docs/guide.html", "issues/ATL-1.html"],
 			},
+			{ target: "https://example.com/a.png", kind: "image", from: ["issues/ATL-1.html"] },
 			{ target: "ATL-2", kind: "issue", from: ["issues/ATL-1.html"] },
 		]);
 
@@ -451,7 +456,9 @@ describe("export site", () => {
 			{ path: "docs/docs/notes.html", pattern: "github_token" },
 			{ path: "index.html", pattern: "github_token" },
 		];
-		expect(value(allowed).allowed_secrets).toEqual(both);
+		// The answer says where each is; the manifest, published with the site, only the page and the kind.
+		const at = { field: "body", line: 3, source: "docs/notes.md" };
+		expect(value(allowed).allowed_secrets).toEqual(both.map((each) => ({ ...each, ...at })));
 		expect((allowed.ok ? allowed.warnings : []).map((warning) => warning.code)).toEqual([
 			"content.secret_allowed",
 			"content.secret_allowed",
@@ -486,9 +493,78 @@ describe("export site", () => {
 			issues: ["ATL-1"],
 			allow_secret: true,
 		});
+		// No selected file writes it: the answer names the page's field.
 		expect(value(allowed).allowed_secrets).toEqual([
-			{ path: "issues/ATL-1.html", pattern: "github_token" },
+			{
+				path: "issues/ATL-1.html",
+				pattern: "github_token",
+				field: "milestone",
+				line: 1,
+				source: null,
+			},
 		]);
+	});
+
+	it("names a secret two issues show from one milestone one time in the refusal, and each page when allowed", async () => {
+		const { api, content, scope } = atlas();
+		const token = `ghp_${"A1b2C3d4E5f6G7h8I9j0K1l2M3n4O5p6Q7r8"}`;
+		content.milestone(
+			ROOT,
+			"m-1-launch.md",
+			`---\nschema_version: 1\nuid: "${uid(500)}"\nid: "m-1"\nproject_uid: "${ATLAS_UID}"\ntitle: "Launch ${token}"\nstatus: open\n---\n`,
+		);
+		const filed = { milestone_uid: `"${uid(500)}"` };
+		content.issue(ROOT, "ATL-1-sign-in.md", issue(1, "One.\n", filed));
+		content.issue(ROOT, "ATL-2-later.md", issue(2, "Two.\n", filed));
+		const ask = { scope, output: OUT, issues: ["ATL-1", "ATL-2"] };
+		const refused = await api.exportSite(ask);
+		expect(refused.ok ? null : refused.error.message).toBe(
+			"issues/ATL-1.html would show a secret in its milestone (github_token), so no site was written.",
+		);
+		const allowed = value(await api.exportSite({ ...ask, allow_secret: true }));
+		expect(allowed.allowed_secrets.map((each) => [each.path, each.field])).toEqual([
+			["issues/ATL-1.html", "milestone"],
+			["issues/ATL-2.html", "milestone"],
+		]);
+	});
+
+	it("leaves out an excluded picture of an issue, telling why in the answer and not in the manifest", async () => {
+		const { api, content, sites, scope } = atlas();
+		content.descriptor(
+			ROOT,
+			descriptorText(ATLAS_UID, "ATL", "Atlas", [
+				"documentation:",
+				"  - key: docs",
+				"    path: docs",
+				"    exclude:",
+				"      - private",
+				"  - key: shown",
+				"    path: docs/private/shown",
+			]),
+		);
+		content
+			.document(ROOT, "docs/private/pay.png", PNG)
+			.document(ROOT, "docs/private/shown/ok.png", PNG)
+			.issue(
+				ROOT,
+				"ATL-1-sign-in.md",
+				issue(1, "![a](docs/private/pay.png) ![b](docs/private/shown/ok.png)\n"),
+			);
+		const result = value(await api.exportSite({ scope, output: OUT, issues: ["ATL-1"] }));
+		// One mount leaves the second out and another holds it: it goes out, as its documents do.
+		expect([...sites.files.keys()].filter((path) => path.startsWith("assets/"))).toEqual([
+			"assets/docs/private/shown/ok.png",
+		]);
+		const left = {
+			target: "docs/private/pay.png",
+			kind: "image",
+			from: ["issues/ATL-1.html"],
+		};
+		expect(result.left_out).toEqual([{ ...left, reason: "excluded" }]);
+		expect(manifestOf(sites).left_out).toEqual([left]);
+		// The board still shows it to its owner.
+		const shown = await api.showImage({ scope, src: "docs/private/pay.png" });
+		expect(shown.ok).toBe(true);
 	});
 
 	it("names a parent, child or blocker outside the selection by its ID alone (review r1)", async () => {

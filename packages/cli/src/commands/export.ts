@@ -152,7 +152,7 @@ export function registerExport(cli: Runner, program: Command): void {
 		.option("--comments", "show each issue's comments on its page")
 		.option(
 			"--allow-secret",
-			"write a page that holds a secret (a token or key the detector finds), naming it in the manifest",
+			"write the pages that hold a secret (a token or key the detector finds), naming each secret by its file, kind and line",
 		)
 		.action(async (_options: unknown, command: Command) => {
 			cli.ran = "export.site";
@@ -191,6 +191,9 @@ export function registerExport(cli: Runner, program: Command): void {
 				...(options.allowSecret === true ? { allow_secret: true } : {}),
 			});
 			if (!outcome.ok) return cli.fail("export.site", outcome.error);
-			cli.report("export.site", outcome, (value, here) => human.siteExport(value, here));
+			const said = cli.json
+				? outcome
+				: { ...outcome, warnings: human.siteWarnings(outcome.warnings) };
+			cli.report("export.site", said, (value, here) => human.siteExport(value, here));
 		});
 }

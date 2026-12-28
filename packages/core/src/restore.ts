@@ -1031,6 +1031,14 @@ async function answerOf(
 	const { seen } = done;
 	const missing = new Set(seen.missing);
 	const hereFiles = checked.files.filter((file) => !missing.has(file.path));
+	// A picture its mounts keep out of the backup was left out by the person's choice: `not_carried` names it with why,
+	// and it is no link this restore lost.
+	const keptOut = new Set(
+		checked.content.skipped.filter((file) => file.reason === "excluded").map((file) => file.path),
+	);
+	const carriedLinks = manifest.links.filter(
+		(link) => link.kind !== "image" || typeof link.to !== "string" || !keptOut.has(link.to),
+	);
 	const links = done.checksOnly
 		? resolveOnTarget([], {
 				here: holdingOf([], new Map()),
@@ -1038,11 +1046,11 @@ async function answerOf(
 				bound: done.bound,
 				other: new Map(),
 			})
-		: resolveOnTarget(manifest.links, {
+		: resolveOnTarget(carriedLinks, {
 				here: holdingOf(hereFiles, seen.identities),
 				carried: holdingOf(checked.files, checked.identities),
 				bound: done.bound,
-				other: await readOtherProjects(ports, uid, manifest.links),
+				other: await readOtherProjects(ports, uid, carriedLinks),
 			});
 	const identity =
 		done.project === null || done.checksOnly
