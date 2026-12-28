@@ -5,7 +5,7 @@ import type { Browser, Page } from "playwright-core";
 import { describe, expect, it } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { machine } from "./harness.ts";
-import { shipfr, startService } from "./service-harness.ts";
+import { revisionNow, shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows } from "./web-harness.ts";
 
 // SHIP-330.4: a document's lifecycle in the rail (ADR 0027). Type, status, owner and supersession are picked or typed
@@ -109,7 +109,9 @@ describe.skipIf(browser === null)("a document's lifecycle in the browser (SHIP-3
 		);
 		const body = join(m.root, "body.md");
 		writeFileSync(body, "# Plain\n\nChanged.\n");
-		expect(shipfr(["doc", "update", "docs/plain.md", "--body-file", body], atlas, m).code).toBe(0);
+		const read = revisionNow("doc", "docs/plain.md", atlas, m);
+		const update = ["doc", "update", "docs/plain.md", "--body-file", body];
+		expect(shipfr([...update, "--expected-revision", read], atlas, m).code).toBe(0);
 		await shows(
 			page,
 			`document.querySelector("[data-review-state]").dataset.reviewState === "changed"`,

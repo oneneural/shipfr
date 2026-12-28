@@ -4673,6 +4673,29 @@ describe("shipfr doc", () => {
 			],
 			["updateDoc", { scope, path: "docs/a.md", expected_revision: "sha256:abc", body: "New\n" }],
 		]);
+		// A new body without the revision read is refused before the body, or anything else, is read.
+		const blind = await run(
+			[
+				"doc",
+				"update",
+				"docs/it's.md",
+				"--project=ATL",
+				"--title",
+				"x".repeat(81),
+				"--body-file",
+				"-",
+			],
+			api,
+		);
+		expect(blind.code).toBe(2);
+		expect(blind.stderr).toContain(
+			"Setting the whole body replaces text you must have read, so it needs the revision you read (expected_revision). Nothing was written.",
+		);
+		expect(blind.stderr).toContain("`shipfr doc show 'docs/it'\\''s.md' --project ATL`");
+		expect(blind.stderr).toContain(
+			"`shipfr doc update 'docs/it'\\''s.md' --project=ATL --title '…' --body-file - --expected-revision <revision>`",
+		);
+		expect(calls).toHaveLength(4);
 		const none = await run(["doc", "update", "docs/a.md"], api);
 		expect(none.code).toBe(2);
 		expect(none.stderr).toContain("doc update needs a change");
@@ -4932,7 +4955,11 @@ describe("shipfr doc", () => {
 			api,
 		);
 		expect(cleared.code).toBe(0);
-		const reviewed = await run(["doc", "review", "docs/spec.md", "--idempotency-key", "k-r"], api);
+		const reviewed = await run(["doc", "review", "docs/spec.md", "--idempotency-key", "k-r"], api, {
+			tty: true,
+			stdinTTY: true,
+			readLine: async () => "yes",
+		});
 		expect(reviewed.code).toBe(0);
 		const json = await run(
 			["doc", "review", "docs/spec.md", "--expected-revision", "sha256:abc", "--json"],

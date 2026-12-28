@@ -12,7 +12,7 @@ import type {
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { main } from "../src/compose.ts";
-import { machine } from "./harness.ts";
+import { machine, revisionIn } from "./harness.ts";
 import { bin, startService } from "./service-harness.ts";
 
 // SHIP-333.2 (ADR 0029): an agent asks a person over MCP and learns the answer on the same connection, without being
@@ -208,9 +208,10 @@ describe("the CLI's --wait (ADR 0029)", () => {
 		expect((await m.run(["request", "show", "ATL-42-q1", "--wait", "3601"], atlas)).code).toBe(2);
 		expect((await m.run(["request", "show", "ATL-42-q1", "--wait", "soon"], atlas)).code).toBe(2);
 
+		const read = await revisionIn(m, "request", "ATL-42-q1", atlas);
 		const answer = await m.runWith(
 			{ SHIPFR_ACTOR: "jo" },
-			["request", "answer", "ATL-42-q1", "--text", "Yes."],
+			["request", "answer", "ATL-42-q1", "--text", "Yes.", "--expected-revision", read],
 			atlas,
 		);
 		expect(answer.code, answer.stderr).toBe(0);

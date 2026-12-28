@@ -20,7 +20,14 @@ export * from "./human/evidence.ts";
 export * from "./human/execution.ts";
 export * from "./human/export.ts";
 export * from "./human/feedback.ts";
-export { commandPath, failure, type HumanContext, tilde, warnings } from "./human/format.ts";
+export {
+	commandPath,
+	failure,
+	type HumanContext,
+	shWord,
+	tilde,
+	warnings,
+} from "./human/format.ts";
 export * from "./human/git-link.ts";
 export * from "./human/home.ts";
 export * from "./human/import.ts";

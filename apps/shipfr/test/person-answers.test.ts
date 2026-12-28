@@ -239,7 +239,8 @@ describe("an agent's own routes to a person's request stay shut", () => {
 			expect(mcp.error.hint).toContain(`\`shipfr request answer ${request.id}\` in a terminal`);
 		}
 
-		const answer = ["request", "answer", request.id, "--text", "A"];
+		const named = ["--expected-revision", request.revision ?? ""];
+		const answer = ["request", "answer", request.id, "--text", "A", ...named];
 		// Without a terminal: under the asker's name, with --json and without; and under another name.
 		const own = await m.runWith({ SHIPFR_ACTOR: actor }, [...answer, "--json"], atlas);
 		expect(failed(own).error.code).toBe("request.own_request");

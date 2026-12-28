@@ -404,3 +404,7 @@ Found the answer in the design notes.
 - **Line endings alone are no change (SHIP-579).** Git for Windows checks files out with CRLF by default. The request is unchanged when its bytes, with every line ending as LF or every one as CRLF, have `request_revision`. A file with both kinds when it was answered, converted since, still reads as changed.
 - **Nothing written changes:** the files, `request_revision` and the seal stay, so an answer given before this counts as it did. Answering still compares the exact bytes (`conflict.stale_revision`).
 - **Not shown: what the option said then.** The resolution holds the option's key and the request's revision, not its text. Git's history has the file as it was.
+
+## 2026-12-28: An answer from the CLI names the revision that was read (SHIP-716)
+
+Off a terminal, `request answer` and `request withdraw` read the request's revision themselves and sent it as the one the answerer was shown, so an option changed in between was recorded as chosen. They now take `--expected-revision` and are refused without it. In a terminal they still show the request, and send the revision shown. The rule and the refusal are in [ADR 0017](0017-subtasks-milestones-decisions-writable-documents-and-the-backlog-import.md#2026-12-28-the-cli-never-fills-in-the-revision-of-a-text-that-must-have-been-read-ship-716).

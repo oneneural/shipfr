@@ -56,7 +56,16 @@ shipfr doc update decision-1 --status accepted
 ```
 
 `doc create --series decision` makes the next `decision-<n>`, proposed. Read a record by its ID. `doc list --series decision --status proposed` filters.
-`doc update` is refused if the file changed since it was read.
+
+## Replace a document's text
+
+```sh
+shipfr doc show docs/guide.md
+shipfr doc update docs/guide.md --body-file guide.md --expected-revision sha256:…
+```
+
+A new body replaces text you must have read, so it needs `--expected-revision`, the revision `doc show` prints beside the path. If somebody saved the document since, the update is refused and their text stays: read it again, then send yours with the new revision.
+A change of keys alone, such as `--status`, and `doc append` need no revision.
 
 ## A document's lifecycle
 
@@ -69,7 +78,7 @@ shipfr doc archive docs/old-spec.md
 ```
 
 - `doc update --clear owner` removes a key. A document without frontmatter gets one only when you set one of these keys.
-- `doc review` records a review today. `doc show` then says "changed since review" after a body edit.
+- `doc review` records that you read the document, today. In a terminal it asks you to confirm; a script or an agent gives `--expected-revision`, the revision it read. `doc show` then says "changed since review" after a body edit.
 - `doc archive` writes today's date in `archived_at`, and the file stays put. `doc list --archived` shows it, and search ranks it last. `doc unarchive` clears it.
 
 ## Link docs to issues

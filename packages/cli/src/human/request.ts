@@ -186,7 +186,7 @@ function requestLines(request: RequestView, ctx: HumanContext): string[] {
 		lines.push(
 			style.dim(
 				request.answer_by === "anyone"
-					? `Waiting for an answer: shipfr request answer ${request.id}`
+					? `Waiting for an answer: shipfr request answer ${request.id} ${request.kind === "decision" ? "--option <key>" : "--text <answer>"}${request.revision === null ? "" : ` --expected-revision ${request.revision}`}`
 					: `Waiting for a person's answer: in the web inbox, or shipfr request answer ${request.id} in a terminal`,
 			),
 		);
@@ -300,7 +300,7 @@ export function inbox(
 		lines.push(
 			"",
 			style.dim(
-				"Answer with `shipfr request answer <id>`, or open the inbox in the web (`shipfr open`).",
+				"Answer with `shipfr request answer <id>` in a terminal, or open the inbox in the web (`shipfr open`).",
 			),
 		);
 	}

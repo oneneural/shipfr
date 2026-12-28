@@ -1,6 +1,7 @@
 import { LIST_PAGE_MAX, type UpdateDocInput } from "@shipfr/contracts";
 import type { Command } from "commander";
 import * as human from "../human.ts";
+import { confirmed, inTerminal, revisionNeeded } from "../revision-read.ts";
 import { byActor, collect, keyedHint, keyOf, type Runner, scopeOf } from "../runner.ts";
 import { readBody } from "./issue-input.ts";
 
@@ -162,7 +163,10 @@ export function registerDoc(cli: Runner, program: Command): void {
 		.description(
 			"replace a document's body (its frontmatter is kept) or set its record and lifecycle keys, by path or record ID",
 		)
-		.option("--body-file <path>", "the new body, from a file, or - for standard input")
+		.option(
+			"--body-file <path>",
+			"the new body, from a file, or - for standard input; needs --expected-revision",
+		)
 		.option("--title <title>", "set the frontmatter title")
 		.option("--type <type>", "set the document's type, such as spec, guide or runbook")
 		.option("--status <status>", "set the frontmatter status, such as draft or accepted")
@@ -180,7 +184,7 @@ export function registerDoc(cli: Runner, program: Command): void {
 		)
 		.option(
 			"--expected-revision <revision>",
-			"write only if the document still has this revision (default: the one ShipFR reads first)",
+			"write only if the document still has this revision: the one you read (default, without --body-file: the one ShipFR reads first)",
 		)
 		.option(
 			"--idempotency-key <key>",
@@ -218,8 +222,13 @@ export function registerDoc(cli: Runner, program: Command): void {
 				// A review is cleared with false: both its keys go (ADR 0027).
 				(fields as Record<string, null | false>)[field] = field === "review" ? false : null;
 			}
+			let expected = options.expectedRevision;
 			let body: string | undefined;
 			if (options.bodyFile !== undefined) {
+				// A whole body replaces text the caller must have read, so its revision is never filled in here.
+				if (expected === undefined) {
+					return revisionNeeded(cli, "doc.update", path, options.project);
+				}
 				const read = await readBody(cli.io, `doc update ${path}`, options.bodyFile);
 				if (!read.ok) return cli.fail("doc.update", read.error);
 				body = read.body;
@@ -230,9 +239,8 @@ export function registerDoc(cli: Runner, program: Command): void {
 				);
 			}
 			const scope = scopeOf(cli.io.cwd, options.project);
-			let expected = options.expectedRevision;
 			if (expected === undefined) {
-				// Without one, the revision is the one read now: a change made after this read is still refused.
+				// Keys alone: the revision is the one read now, and a change made after this read is still refused.
 				const shown = await cli.io.api.showDoc({ scope, path });
 				if (!shown.ok) return cli.report("doc.update", shown, () => "");
 				expected = shown.value.document.revision;
@@ -346,7 +354,8 @@ export function registerDoc(cli: Runner, program: Command): void {
 			cli.report("doc.rename", outcome, (value, here) => human.docRename(value, here));
 		});
 
-	// `doc review`, `doc archive` and `doc unarchive` are `doc update` with one lifecycle change (ADR 0027).
+	// `doc review`, `doc archive` and `doc unarchive` are `doc update` with one lifecycle change (ADR 0027). A review
+	// says that its document was read, so it names the revision read, or a person confirms it in a terminal.
 	const lifecycleCommand = (
 		name: "review" | "archive" | "unarchive",
 		description: string,
@@ -358,7 +367,9 @@ export function registerDoc(cli: Runner, program: Command): void {
 			.description(description)
 			.option(
 				"--expected-revision <revision>",
-				"write only if the document still has this revision (default: the one ShipFR reads first)",
+				name === "review"
+					? "the revision you read; needed unless you confirm the review in a terminal"
+					: "write only if the document still has this revision (default: the one ShipFR reads first)",
 			)
 			.option(
 				"--idempotency-key <key>",
@@ -374,8 +385,22 @@ export function registerDoc(cli: Runner, program: Command): void {
 				const scope = scopeOf(cli.io.cwd, options.project);
 				let expected = options.expectedRevision;
 				if (expected === undefined) {
+					if (name === "review" && !inTerminal(cli)) {
+						return revisionNeeded(cli, "doc.review", path, options.project);
+					}
 					const shown = await cli.io.api.showDoc({ scope, path });
 					if (!shown.ok) return cli.report(ran, shown, () => "");
+					if (
+						name === "review" &&
+						!(await confirmed(
+							cli,
+							ran,
+							human.docToReview(human.readable(shown.value.document), cli.ctx),
+							"Record that you have read it as it is now?",
+						))
+					) {
+						return;
+					}
 					expected = shown.value.document.revision;
 				}
 				const outcome = await cli.io.api.updateDoc({

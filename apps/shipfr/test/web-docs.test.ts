@@ -4,7 +4,7 @@ import type { Envelope, WebOpen } from "@shipfr/contracts";
 import type { Browser, Page, Request } from "playwright-core";
 import { describe, expect, it } from "vitest";
 import { machine } from "./harness.ts";
-import { type Machine, shipfr, startService } from "./service-harness.ts";
+import { type Machine, revisionNow, shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows } from "./web-harness.ts";
 
 // SHIP-13.5: a project's docs in a real browser (web-harness.ts), against the built binary and web build. Docs in the
@@ -261,9 +261,9 @@ describe.skipIf(browser === null)("docs in a browser (SHIP-13.5)", () => {
 		// Live: a document updated through ShipFR to link here shows under Linked from without a reload.
 		const bodyFile = join(m.home, "format-body.md");
 		writeFileSync(bodyFile, "# Import format\n\nSee [recovery](guides/recovery.md).\n");
-		expect(
-			shipfr(["doc", "update", "docs/format.md", "--body-file", bodyFile], atlas, m).code,
-		).toBe(0);
+		const read = revisionNow("doc", "docs/format.md", atlas, m);
+		const update = ["doc", "update", "docs/format.md", "--body-file", bodyFile];
+		expect(shipfr([...update, "--expected-revision", read], atlas, m).code).toBe(0);
 		await shows(page, `document.querySelector('[data-linked-from-doc="docs/format.md"]') !== null`);
 	});
 

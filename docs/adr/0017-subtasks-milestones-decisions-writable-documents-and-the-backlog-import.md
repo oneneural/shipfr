@@ -169,7 +169,7 @@ ShipFR writes documents in M2.1. This amends ADR 0010's "never written in M1".
 - **Where:** the path passes ADR 0010's [path rules](0010-documents-are-mounted-in-place-and-linked-by-path.md#path-rules) and must be a `.md` or `.markdown` file inside a mount that is writable, matched by no exclusion. Missing folders inside the mount, and the mount's own folder, are created ([ADR 0016](0016-the-shipfr-home-and-repository-bindings.md) call 4). Nothing is ever created outside a mount, and a path whose real location leaves its mount through a symbolic link is refused.
 - **Which mounts:** every mount, unless it says `editable: false` ([call 1](#calls-made-in-this-draft)). `editable` takes `true` or `false`; any other value is the warning `documentation.invalid_mount` and the mount is read-only. `doc mount --read-only` writes `editable: false`.
 - **Safely, as an issue write:** under the project lock, through the write journal, written to a temporary file in the same folder (hidden, so mounts and the watcher ignore it), synced and renamed. A create links the new file so it never overwrites one.
-- **Guarded by the revision.** An update needs the revision the caller read: MCP and HTTP require it, and the CLI takes `--expected-revision` and otherwise uses the revision it reads itself. A document changed since then, by ShipFR or anything else, is refused with `conflict.stale_revision`, and nothing is written. Keyed writes repeat as other writes do (`--idempotency-key`).
+- **Guarded by the revision.** An update needs the revision the caller read: MCP and HTTP require it, and the CLI takes `--expected-revision` and otherwise uses the revision it reads itself (for a new body, not since [2026-12-28](#2026-12-28-the-cli-never-fills-in-the-revision-of-a-text-that-must-have-been-read-ship-716)). A document changed since then, by ShipFR or anything else, is refused with `conflict.stale_revision`, and nothing is written. Keyed writes repeat as other writes do (`--idempotency-key`).
 - **Frontmatter is only spliced.** Setting a key on a document without frontmatter, or with frontmatter ShipFR can't read, is refused (`edit.refused`, with a hint to edit by hand): ShipFR still never adds or "fixes" a document's frontmatter on its own. A create with `--series` writes a new file, so it writes the frontmatter it needs.
 - **The size limit** for reads (SHIP-13.2) also limits a write.
 - **Documents of the registered checkout.** As documents are read from the registered checkout (ADR 0008), they are written there. An agent in another worktree of a repo-local project writes to the registered checkout's working tree, not to its own branch. A home project has no worktrees.
@@ -928,3 +928,19 @@ The "Set a section" row above no longer holds as written: a set replaced every l
 - **Every other line keeps its bytes,** its line ending with it, and the blank lines around the text stay as they are. So a set over a text right under its heading adds no blank line there.
 - **A section without text,** or none at all, is written as before.
 - **Unchanged:** the revision a set needs, what is refused, the answer's shape, and a set of the same text, which writes nothing. The plan's revision is still the one of its text in the file, so an approval ends when the text changes and only then.
+
+## 2026-12-28: The CLI never fills in the revision of a text that must have been read (SHIP-716)
+
+"Guarded by the revision" above let the CLI read the revision itself, a moment before the write, and send it as the one the caller read. The check then always passed: `doc update --body-file` replaced what somebody had saved since the caller read the document. [ADR 0035](0035-read-only-agents-and-a-versioned-http-api.md#a-guard-on-every-write-ship-194-call-9) had ended that for an issue's, milestone's, epic's, cycle's, release's and view's body. Now it holds for every command that speaks for a text its caller has read:
+
+| Command | Off a terminal, or with `--json` | In a terminal |
+| --- | --- | --- |
+| `doc update --body-file`, with or without keys | Needs `--expected-revision` | Needs `--expected-revision` |
+| `doc review` | Needs `--expected-revision` | The same, or a typed yes after the document's title, path and last change are shown |
+| `request answer`, `request withdraw` | Need `--expected-revision`, the API's `request_revision` | The request is shown, and a typed yes sends the revision shown |
+
+- **The refusal** is `invalid_input` with `details.reason: "revision_required"`, as an issue's body gives, before anything is read or written. Its hint gives the show command and the same command with the option, and never the revision: nobody can paste one of a text they haven't read.
+- **A review is the same fault.** It records the body's revision as read, and hides the "changed since review" that an edit in between should show.
+- **In a terminal a revision given for a request is checked against the one shown.** Another is refused as stale, and nothing is asked.
+- **Unchanged:** a change of keys alone, `doc archive`, `doc unarchive` and `doc append`, which splice and so lose no text, read the revision when none is given. The API, MCP, HTTP and the file format asked for the revision before and are as they were, so a session of an older release goes on as it did.
+- **A script that sent no revision** is refused with exit 2 and told what to add. Filling it in with a warning was the alternative: the text would be gone by the time anybody read the warning.
