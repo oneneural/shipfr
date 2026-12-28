@@ -52,6 +52,7 @@ shipfr issue submit MYP-2 --summary "Shared trips open by link" --revision 4f2a9
 
 Submit moves the issue to review, records the summary and the source revision on its execution, ends the execution and releases the claim, in one step.
 A refused submit lists every reason and writes nothing. `--check` asks first. `--keep-claim` keeps the claim for review fixes. Over MCP it is `issue_submit`.
+If a submit was killed partway, send the same one again: it is finished once.
 
 ## Review the work
 
