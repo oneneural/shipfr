@@ -16,9 +16,10 @@ import type { Envelope } from "@shipfr/contracts";
 import type { ServiceRecord } from "@shipfr/store";
 import { afterEach, expect } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
+import { processesNow } from "../../../test/services.ts";
 import { shipfrShim } from "../../../test/shipfr-shim.ts";
 import { machine } from "./harness.ts";
-import { bin, ranAs, serviceFiles, shipfr, track } from "./service-harness.ts";
+import { alive, bin, ranAs, serviceFiles, shipfr, track, until } from "./service-harness.ts";
 
 // What the tests of SHIP-685 share (`upgraded-away*.test.ts`). An upgrade can remove the Node, or ShipFR's own folder,
 // that an open session runs from. Every version here is an entry file of its own that loads this build's binary, so its
@@ -31,8 +32,27 @@ export const notWindows = windows ? "Windows runs no script by its first line" :
 export const onlyWindows = windows ? undefined : "only Windows keeps a running program's file";
 
 const clients: Client[] = [];
+const machines: M[] = [];
+// Runs before harness.ts removes the machines, since that file is loaded first. Its own teardown knows a service by its
+// entry in this checkout, and these have theirs in the machine's folder. A session that closes can start one more, to
+// release its claim.
 afterEach(async () => {
 	for (const client of clients.splice(0)) await client.close().catch(() => undefined);
+	const roots = machines.splice(0).map(({ root }) => root.toLowerCase());
+	const left = (): number[] =>
+		processesNow()
+			.filter(({ command }) => command.includes(" service start --foreground"))
+			.filter(({ command }) => roots.some((root) => command.toLowerCase().includes(root)))
+			.map(({ pid }) => pid);
+	for (const pid of left()) {
+		try {
+			process.kill(pid, "SIGKILL");
+		} catch {
+			// It exited just now.
+		}
+		await until(() => !alive(pid));
+	}
+	expect(left(), "services of the test's machines still running").toStrictEqual([]);
 });
 
 /** The file every version's entry adds its name to as it starts, with the command it was given. */
@@ -130,6 +150,7 @@ function stop(m: M): void {
 /** A machine with a registered project. */
 export function prepared(): { m: M; project: string } {
 	const m = machine();
+	machines.push(m);
 	const project = m.project("atlas");
 	expect(shipfr(["project", "add"], project, m).code).toBe(0);
 	return { m, project };

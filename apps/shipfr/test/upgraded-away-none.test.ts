@@ -31,8 +31,8 @@ describe("an open session that finds no ShipFR to start", () => {
 		const node = ownNode(m);
 		const { client, entry } = await worked(m, project, { node, path: [later] });
 		rmSync(dirname(entry), { recursive: true });
-		// Windows keeps a running program's file, and lets its folder be renamed.
-		if (windows) renameSync(dirname(node), join(m.root, "node-moved"));
+		// Windows keeps a running program's file and its folder, and lets only the file be renamed.
+		if (windows) renameSync(node, join(m.root, "node-moved.exe"));
 		else rmSync(dirname(node), { recursive: true });
 		for (let time = 0; time < 2; time += 1) {
 			const shown = await call(client, "project_show");
