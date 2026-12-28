@@ -1806,6 +1806,7 @@ Both take `--json`; `mcp doctor` takes no `--project` (exit 2), since a client's
   An older service it leaves running is `already_running` with a `service.version_mismatch` warning that says why and what changes it ([the rule](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-26-a-service-of-another-version-ship-421)).
 - `shipfr` in the status of `service start` and `service status` is the version and API version of the `shipfr` you ran. Where the service's version differs, text shows both: `Version  0.13.0 (this shipfr is 0.14.0)`.
 - `service stop` (`ServiceStop`): `outcome` (`stopped` or `not_running`), the `pid` and `address` it stopped (null when none), and `removed_stale` (files a stopped service left were removed).
+  Warning `service.stop_not_marked`: the service stopped, but ShipFR couldn't note the stop in the data folder (a full disk, a folder that refuses it), so a start that was under way may bring it back.
 - `service set` (`service.set`, `ServiceSet`): `previous` and `settings` (each `{ port, network }`) and `restart_needed`, true when a running service listens otherwise than the new settings say.
   `--port auto` sets `port` back to null. Warnings: `service.restart_needed` (stop it, and the next start uses them), `service.port_not_set` (`network` on with no port: the address changes at every start).
   At least one of `--port`, `--network` and `--no-network`, and a port from 1 to 65535 or `auto`, or exit 2.
@@ -2105,6 +2106,7 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
   The hint says what changes it: usually `shipfr service stop`, and the next call starts this version.
   For other CLI commands it is a warning, as it is on an answer from an older service: a command that service lacks or would answer wrongly (`import backlog-md` before API 1.4), or any with another API major, runs in-process.
 - `service.start_failed` (`io_failure`): `service start`, `open`, MCP or the [read-only](#read-only) CLI: the service couldn't start (its port is taken, the data folder can't be written); `details.log_tail` has the log's last lines.
+  `details.reason` is `stopped` when `shipfr service stop` was run while it was starting, and `folder_removed` when its folder in the data folder was removed meanwhile: the start gave up, and the next one starts as ever.
   A taken port has `details.reason: "port_in_use"`, `port` and `host`: the service never moves to another port.
   A port the system refuses (EACCES) has `details.reason: "port_reserved"`, `port` and `host`: on Windows the message names its excluded port ranges and the hint how to list them, elsewhere ports below 1024.
   When an upgrade removed the Node or the ShipFR that this process runs from, the installed `shipfr` on its PATH is started instead. With none there, `details.reason` is `"program_gone"` and `details.missing` lists the files that are gone; a `shipfr` that was found and not started is named in the message, with why.
@@ -2120,6 +2122,8 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
 Not an error: `issue ask --wait` or `request show --wait` ran out of time with the request still `pending` ([requests](#requests)). The envelope is `ok: true` with the request as it is, and the text says it waits.
 
 ## Changes by version
+
+**Unreleased, a stop calls off the starts under way** ([ADR 0004](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-29-a-stop-calls-off-the-starts-under-way-ship-757), [above](#exit-6)): `details.reason` `stopped` and `folder_removed` on `service.start_failed`, and the warning `service.stop_not_marked` on `service stop`. `API_VERSION` stays `1.6`.
 
 **Unreleased, a session outlives an upgrade that removed its files** ([ADR 0004](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-28-a-session-whose-own-files-are-gone-ship-685), [above](#exit-6)): `details.reason` `program_gone` with `details.missing` on `service.start_failed`, and `installed_version` on `service.version_mismatch`. `API_VERSION` stays `1.6`.
 

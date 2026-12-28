@@ -397,6 +397,7 @@ The aliases `doc edit` and `import backlog`, and `mcp start`, which MCP clients 
   A running service uses them once it restarts (warning `service.restart_needed`); `--network` with no port warns `service.port_not_set` ([service records](output.md#service-records)).
 - `shipfr service status`: whether the service runs: status, address, its network addresses, the saved settings (when any is set), pid, version, start time and uptime, requests answered and the data folder; not running exits 0, shows the saved settings and says whether a stopped service left files behind.
 - `shipfr service stop`: asks the service to stop and waits until it has; not running is exit 0, and files a stopped service left are removed.
+  It also calls off a start in the background that is still under way, so none brings the service back afterwards ([the rule](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-29-a-stop-calls-off-the-starts-under-way-ship-757)). One you ask for after the stop starts as ever.
 - `shipfr open [--no-browser]`: opens ShipFR in your browser on the project you are in (or `--project`; the workspace outside one): starts the service if none runs and opens its address. There is no sign-in ([ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)).
   `--no-browser` prints the address instead. When the service listens on the network, it also prints the same page at each network address, for a browser on another machine.
   When no browser starts, it prints the link with a `browser.open_failed` warning and exits 0.

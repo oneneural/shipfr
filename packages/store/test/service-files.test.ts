@@ -5,6 +5,7 @@ import {
 	mkdirSync,
 	readdirSync,
 	readFileSync,
+	rmSync,
 	statSync,
 	symlinkSync,
 	utimesSync,
@@ -21,6 +22,7 @@ import {
 	createLiveCredentials,
 	createServiceFiles,
 	HANDOVER_MS,
+	NO_STOP,
 	nodeFolderGuard,
 	type ServiceFilesState,
 	type ServiceHandover,
@@ -282,6 +284,93 @@ describe("the service files", () => {
 		await expect(posix.claim(lockOf("s3"))).rejects.toMatchObject({
 			error: { code: "io.failure", details: { errno: "EPERM" } },
 		});
+	});
+
+	// SHIP-757: a stop calls off every start that is under way, and a start in the background never makes its folder.
+	it("mark each stop as another one, and write nothing without a service folder", async () => {
+		const data = join(tempFolder(), "data");
+		const files = createServiceFiles(data);
+		expect([await files.stopMark(), await files.markStop()]).toStrictEqual([null, true]);
+		expect(existsSync(data)).toBe(false);
+		mkdirSync(files.folder, { recursive: true });
+		const marks = [await files.stopMark()];
+		for (let stop = 0; stop < 2; stop += 1) {
+			expect(await files.markStop()).toBe(true);
+			marks.push(await files.stopMark());
+			expect(await files.stopMark()).toBe(marks.at(-1));
+		}
+		expect(marks[0]).toBe(NO_STOP);
+		expect(new Set(marks).size).toBe(3);
+		expect(readdirSync(files.folder)).toStrictEqual(["stop.json"]);
+		await expectPrivate(join(files.folder, "stop.json"), 0o600, nodeFolderGuard.read);
+	});
+
+	it("give a start in the background the lock only while nothing called it off", async () => {
+		const files = createServiceFiles(join(tempFolder(), "data"));
+		mkdirSync(files.folder, { recursive: true });
+		expect(await files.claim(lockOf("s1"), NO_STOP)).toStrictEqual({ claimed: true });
+		await files.releaseLock("s1");
+		await files.markStop();
+		const off = { claimed: false, holder: null, calledOff: "stopped" };
+		expect(await files.claim(lockOf("s2"), NO_STOP)).toStrictEqual(off);
+		const mark = (await files.stopMark()) ?? "";
+		// One in the foreground reads no mark, and one that began after the stop has read this one.
+		for (const after of [undefined, mark]) {
+			expect(await files.claim(lockOf("s3"), after)).toStrictEqual({ claimed: true });
+			await files.releaseLock("s3");
+		}
+		await files.markStop();
+		expect(await files.claim(lockOf("s4"), mark)).toStrictEqual(off);
+		expect(existsSync(files.lockPath)).toBe(false);
+		rmSync(files.dataFolder, { recursive: true });
+		expect(await files.claim(lockOf("s5"), mark)).toMatchObject({ calledOff: "folder_removed" });
+		expect(existsSync(files.dataFolder)).toBe(false);
+	});
+
+	it("take the lock back when the stop, or the folder's removal, comes just as it is made", async () => {
+		const at = (meanwhile: (data: string) => Promise<unknown>) => {
+			const data = join(tempFolder(), "data");
+			const files = createServiceFiles(data, {
+				fileOps: {
+					...nodeFileOps,
+					open: async (path, flags, mode) => {
+						if (path.endsWith("service.lock")) await meanwhile(data);
+						return nodeFileOps.open(path, flags, mode);
+					},
+				},
+			});
+			mkdirSync(files.folder, { recursive: true });
+			return files;
+		};
+		const stopped = at((data) => createServiceFiles(data).markStop());
+		expect(await stopped.claim(lockOf("s1"), NO_STOP)).toMatchObject({ calledOff: "stopped" });
+		expect(readdirSync(stopped.folder)).toStrictEqual(["stop.json"]);
+		const removed = at(async (data) => rmSync(data, { recursive: true }));
+		expect(await removed.claim(lockOf("s1"), NO_STOP)).toMatchObject({
+			calledOff: "folder_removed",
+		});
+		expect(existsSync(removed.dataFolder)).toBe(false);
+	});
+
+	it("start on with a stop mark that can't be read, and say when one can't be written", async () => {
+		const files = createServiceFiles(join(tempFolder(), "data"));
+		const path = join(files.folder, "stop.json");
+		mkdirSync(path, { recursive: true });
+		const mark = (await files.stopMark()) ?? "";
+		expect(await files.markStop()).toBe(false);
+		expect(await files.claim(lockOf("s1"), mark)).toStrictEqual({ claimed: true });
+		await files.releaseLock("s1");
+		rmSync(path, { recursive: true });
+		for (const text of ["", "{", '{"stop":7}']) {
+			writeFileSync(path, text);
+			expect(await files.stopMark()).toBe(mark);
+		}
+		expect(await files.markStop()).toBe(true);
+		expect(await files.claim(lockOf("s2"), mark)).toMatchObject({ calledOff: "stopped" });
+		const full = createServiceFiles(files.dataFolder, { fileOps: failing("writeFile") });
+		const last = await files.stopMark();
+		expect(await full.markStop()).toBe(false);
+		expect(await files.stopMark()).toBe(last);
 	});
 
 	it("break a lock whose holder on this host is gone", async () => {

@@ -114,6 +114,7 @@ export const PLATFORM_AREAS: readonly {
 			"apps/shipfr/test/service-stop.test.ts",
 			"apps/shipfr/test/service-teardown.test.ts",
 			"apps/shipfr/test/service-set-older.test.ts",
+			"apps/shipfr/test/late-start.test.ts",
 			"apps/shipfr/test/idle-stop-race.test.ts",
 			"apps/shipfr/test/service-network.test.ts",
 			"apps/shipfr/test/upgraded-away.test.ts",

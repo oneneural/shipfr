@@ -580,6 +580,7 @@ Every step an agent takes is attributable to a named agent profile ([ADR 0014](.
 Every call goes through the one local service, never in-process, so any number of agents share one write authority ([architecture](../../../ARCHITECTURE.md)).
 The one exception is `health_check` with no service of this version running: it runs in this server's process and starts nothing, since it only reads ([ADR 0034](../../../docs/adr/0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#surfaces)).
 `mcp start` starts the service when none runs, at once in the background and again on any call that finds none (after `service stop`, a crash or the idle exit).
+A `service stop` while it is still starting calls that start off: a call that waited for it is `service.start_failed` with `details.reason: "stopped"` and wasn't sent, and the next call starts the service again.
 A call that never reached the service is sent once more after the start.
 One that was sent and lost its answer (a reset, a 30 s timeout) may have been applied: with an `idempotency_key` it is sent once more (starting the service again if it is gone), and the key makes it apply at most once; without one it is `service.unavailable` and never sent again.
 `issue_claim` (with or without `start`), `issue_renew` and `issue_release` are sent once more the same way: a repeat by the same holder changes nothing more.

@@ -462,6 +462,7 @@ Everything else (the token, the browser's routes, the headers, the body limit, a
 - **Start:** take `service/service.lock` (O_EXCL), listen, settle the writes a killed process left open in any project ([the write journal](../../store/docs/data-folder.md#the-write-journal)), start watching every registered project (and read each one's files and mounted documents once, as the baseline),
   then write the record.
   So a record always has a listener behind it until the stop begins, and a running service is already watching.
+  A start in the background gives up at the lock when `shipfr service stop` was run after it began, or when its folder was removed ([ADR 0004](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-29-a-stop-calls-off-the-starts-under-way-ship-757)).
 - **Stop** (on `POST /v1/service/stop`, SIGTERM, SIGINT or the idle timer): remove the record, stop watching, send `stopped` to every event stream and end it, wait for the calls in flight to answer (up to 60 s), stop taking connections, close, release the lock.
   The log gets one line, `stopped: <why>`, and one before it, `stopping: waiting for <n> call(s) in flight`, when the stop has calls to wait for.
   `shipfr service stop` answers once the process has exited.

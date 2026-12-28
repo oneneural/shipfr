@@ -104,10 +104,12 @@ export {
 	type RuntimeStoreOptions,
 } from "./runtime-store.ts";
 export {
+	type CalledOff,
 	createLiveCredentials,
 	createServiceFiles,
 	type ExaminedServiceFiles,
 	HANDOVER_MS,
+	NO_STOP,
 	type ServiceClaim,
 	type ServiceFiles,
 	type ServiceFilesState,

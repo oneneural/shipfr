@@ -5,7 +5,12 @@ import {
 	API_VERSION_HEADER,
 	SERVICE_STATUS_ROUTE,
 } from "@shipfr/contracts";
-import type { ServiceFiles, ServiceFilesState, ServiceRecord } from "@shipfr/store";
+import {
+	NO_STOP,
+	type ServiceFiles,
+	type ServiceFilesState,
+	type ServiceRecord,
+} from "@shipfr/store";
 import { describe, expect, it } from "vitest";
 import { mcpApi } from "../src/mcp-api.ts";
 import type { KeptOlder } from "../src/older-service.ts";
@@ -26,6 +31,9 @@ function record(session: string, port: number): ServiceRecord {
 		version: VERSION,
 	};
 }
+
+/** A service folder in which nobody has asked for a stop, for the files a test fakes. */
+const noStop = { stopMark: async () => NO_STOP, calledOff: async () => null };
 
 const reset = (): Error => new TypeError("fetch failed", { cause: { code: "ECONNRESET" } });
 const answer = (outcome: Outcome<unknown>): Response =>
@@ -54,7 +62,7 @@ function dyingService(dyingProbes: number): {
 		lockBroken: false,
 		lockStarting: false,
 	});
-	const files = { read: async () => state() } as unknown as ServiceFiles;
+	const files = { ...noStop, read: async () => state() } as unknown as ServiceFiles;
 	const control = {
 		start: async (): Promise<Outcome<ServiceStart>> => {
 			started = true;
@@ -166,6 +174,7 @@ describe("mcpApi and a stopping service", () => {
 		let refused = false;
 		const sent: string[] = [];
 		const files = {
+			...noStop,
 			read: async (): Promise<ServiceFilesState> => {
 				// The record stays for two more reads after the refusal, as when the stop is just beginning.
 				if (refused && current === old && ++readsWhileStopping > 2) current = null;
@@ -227,6 +236,58 @@ describe("mcpApi and a stopping service", () => {
 	});
 });
 
+describe("mcpApi and a start that a stop called off (SHIP-757)", () => {
+	it("starts one of its own for a call made after the stop, and shares it with the calls beside it", async () => {
+		const fresh = record("new", 4391);
+		let current: ServiceRecord | null = null;
+		let mark = "none";
+		const ends: ((outcome: Outcome<ServiceStart>) => void)[] = [];
+		const calledOff: Outcome<never> = {
+			ok: false,
+			error: { code: "service.start_failed", message: "Stopped.", details: { reason: "stopped" } },
+		};
+		const api = mcpApi({
+			files: {
+				read: async () => ({ record: current, lock: current, lockDead: false }),
+				stopMark: async () => mark,
+				calledOff: async (after: string | null) => (after === mark ? null : "stopped"),
+			} as unknown as ServiceFiles,
+			version: VERSION,
+			control: {
+				start: () => new Promise((end) => ends.push(end)),
+			} as unknown as LocalServiceControl,
+			askedBy: "a test",
+			log: () => undefined,
+			fetch: (async () => answer({ ok: true, value: null, warnings: [] })) as typeof fetch,
+		});
+		const started = async (count: number) => {
+			while (ends.length < count) await new Promise((resolve) => setImmediate(resolve));
+			// A start too many would have been asked for by now.
+			for (let turn = 0; turn < 5; turn += 1) await new Promise((resolve) => setImmediate(resolve));
+			expect(ends).toHaveLength(count);
+		};
+		const input = { scope: { cwd: "/dev/atlas" } };
+		const session = api.ensure();
+		const before = api.api.listIssues(input);
+		await started(1);
+		mark = "a-stop";
+		const after = [api.api.listIssues(input), api.api.listDocs(input)];
+		await started(2);
+		// The first ends while the second still runs, which later calls go on to share.
+		ends[0]?.(calledOff);
+		expect([await session, await before]).toStrictEqual([calledOff, calledOff]);
+		const late = api.api.listIssues(input);
+		await started(2);
+		current = fresh;
+		ends[1]?.({
+			ok: true,
+			value: { outcome: "started", status: { address: fresh.address, pid: fresh.pid } },
+			warnings: [],
+		} as unknown as Outcome<ServiceStart>);
+		for (const outcome of await Promise.all([...after, late])) expect(outcome.ok).toBe(true);
+	});
+});
+
 describe("mcpApi's health_check (ADR 0034)", () => {
 	const report = (ran_in: string) => ({ ok: true, value: { ran_in }, warnings: [] }) as never;
 	const input = { scope: { cwd: "/dev/atlas" } };
@@ -242,7 +303,7 @@ describe("mcpApi's health_check (ADR 0034)", () => {
 			lockStarting: false,
 		});
 		const api = mcpApi({
-			files: { read: async () => state() } as unknown as ServiceFiles,
+			files: { ...noStop, read: async () => state() } as unknown as ServiceFiles,
 			version: VERSION,
 			control: {
 				start: async () => {
@@ -295,7 +356,7 @@ describe("mcpApi and an older service (SHIP-421)", () => {
 		let starts = 0;
 		const state = () => ({ record: current, lock: current, lockDead: false });
 		const api = mcpApi({
-			files: { read: async () => state() } as unknown as ServiceFiles,
+			files: { ...noStop, read: async () => state() } as unknown as ServiceFiles,
 			version: VERSION,
 			control: {
 				start: async () => {
