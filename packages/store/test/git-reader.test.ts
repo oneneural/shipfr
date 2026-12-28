@@ -1,5 +1,13 @@
 import { spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+	chmodSync,
+	mkdirSync,
+	realpathSync,
+	rmSync,
+	symlinkSync,
+	utimesSync,
+	writeFileSync,
+} from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
 import { describe, expect, it } from "vitest";
@@ -172,14 +180,81 @@ describe("asking Git where a folder is", spawns, () => {
 		const mark = await s.reader.headMark(repo);
 		s.commit(repo);
 		s.git(join(s.root, "wt"), "switch", "-q", "-c", "feat-2");
-		expect(await s.reader.headMark(repo)).toStrictEqual(mark);
+		// The commit replaced the index just now, so only what tells HEAD is compared.
+		expect((await s.reader.headMark(repo))?.state).toBe(mark?.state);
+		expect((await s.reader.headMark(repo))?.root).toBe(mark?.root);
+	});
+
+	it("tells a Git command at work by its lock file, in the main and in a linked work tree (SHIP-714)", async () => {
+		const s = scratch();
+		const repo = s.repo("repo");
+		s.commit(repo);
+		const wt = join(s.root, "wt");
+		s.git(repo, "worktree", "add", "-q", wt, "-b", "feat");
+		const past = new Date(Date.now() - 60_000);
+		const future = new Date(Date.now() + 3_600_000);
+		for (const [folder, dir, other] of [
+			[repo, join(repo, ".git"), wt],
+			[wt, join(repo, ".git", "worktrees", "wt"), repo],
+		] as const) {
+			const lock = async (at: string) => (await s.reader.headMark(at))?.lock;
+			for (const name of ["index.lock", "HEAD.lock"]) {
+				const path = join(dir, name);
+				expect(await lock(folder)).toBeNull();
+				writeFileSync(path, "");
+				expect(await lock(folder)).toMatchObject({ path, ageMs: expect.any(Number) });
+				expect(await lock(other)).toBeNull();
+				utimesSync(path, past, past);
+				expect((await lock(folder))?.ageMs).toBeGreaterThanOrEqual(59_000);
+				// A time in the future: the lock is there, and nobody can say for how long.
+				utimesSync(path, future, future);
+				expect(await lock(folder)).toStrictEqual({ path, ageMs: null });
+				rmSync(path);
+			}
+			// A filled index.lock is a commit's that waits for its message, once it no longer changes.
+			const path = join(dir, "index.lock");
+			writeFileSync(path, "DIRC");
+			expect(await lock(folder)).toMatchObject({ path });
+			for (const time of [past, future]) {
+				utimesSync(path, time, time);
+				expect(await lock(folder)).toBeNull();
+			}
+			rmSync(path);
+		}
+	});
+
+	it("waits for a lock to go, never for one older than its patience, nor for an index from the future (SHIP-714)", async () => {
+		const s = scratch();
+		const repo = s.repo("repo");
+		s.commit(repo);
+		// The commit's index is a moment old: waited out, and no lock.
+		expect(await s.reader.settled(repo, 60_000)).toMatchObject({ lock: null, recent: false });
+		const ahead = new Date(Date.now() + 3_600_000);
+		utimesSync(join(repo, ".git", "index"), ahead, ahead);
+		expect(await s.reader.settled(repo, 60_000)).toMatchObject({ lock: null, recent: false });
+		const lock = join(repo, ".git", "index.lock");
+		writeFileSync(lock, "");
+		const waiting = s.reader.settled(repo, 60_000);
+		rmSync(lock);
+		expect(await waiting).toMatchObject({ lock: null });
+		writeFileSync(lock, "");
+		expect(await s.reader.settled(repo, 30)).toMatchObject({ lock: { path: lock } });
+		const past = new Date(Date.now() - 120_000);
+		utimesSync(lock, past, past);
+		expect(await s.reader.settled(repo, 60_000)).toMatchObject({ lock: { path: lock } });
+		rmSync(lock);
 	});
 
 	it("gives a mark without a work tree outside Git, and none where the files can't say", async () => {
 		const s = scratch();
 		const plain = join(s.root, "plain");
 		mkdirSync(plain);
-		expect(await s.reader.headMark(plain)).toStrictEqual({ root: null, state: "" });
+		expect(await s.reader.headMark(plain)).toStrictEqual({
+			root: null,
+			state: "",
+			lock: null,
+			recent: false,
+		});
 		expect(await s.reader.headMark(join(s.root, "gone"))).toBeNull();
 		mkdirSync(join(plain, ".git"));
 		expect(await s.reader.headMark(plain)).toBeNull();

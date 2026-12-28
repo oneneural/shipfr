@@ -27,6 +27,7 @@ import { DESCRIPTOR_FILE, summarize } from "./project-view.ts";
 import { checkWrittenText, policyOf } from "./secret-writes.ts";
 import { wholeSeconds } from "./time.ts";
 import { isSingleLine } from "./values.ts";
+import { gitAtWork } from "./worktree.ts";
 
 /**
  * ADR 0034: a copy of a registered project, attached as another checkout of it or forked into a new project, and
@@ -288,6 +289,8 @@ export async function forkCopy(
 			details: { field: "name" },
 		});
 	}
+	const busy = await gitAtWork(ports.git, root);
+	if (busy !== null) return busy;
 	// Under the copy's UID's lock, which a second fork or an attach of the same folder takes too, so the revision is
 	// checked and the descriptor written with no other change between (ADR 0034).
 	return ports.locks.withProjectLock(project.uid, () =>

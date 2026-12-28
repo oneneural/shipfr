@@ -227,7 +227,9 @@ export function createFileContentStore({
 				ops: disk,
 				beforeRename: async () => {
 					latest = await revisionNow(disk, path);
-					return latest === replace.expectedRevision;
+					if (latest !== replace.expectedRevision) return false;
+					await journal?.ready?.();
+					return true;
 				},
 			});
 		} catch (error) {
@@ -272,17 +274,15 @@ export function createFileContentStore({
 			if (errorCode(error) !== "EEXIST") throw ioFailure("create", folder, error);
 		}
 		try {
-			return (await createFile(
-				path,
-				bytes,
-				disk,
-				temps,
-				at === null ? undefined : (temp) => disk.lutimes(temp, at, at),
-			))
+			return (await createFile(path, bytes, disk, temps, {
+				...(at === null ? {} : { prepare: (temp) => disk.lutimes(temp, at, at) }),
+				beforeLink: async () => journal?.ready?.(),
+			}))
 				? { kind: "created", revision }
 				: { kind: "exists" };
 		} catch (error) {
 			if (madeFolder) await disk.rmdir(folder).catch(() => undefined);
+			if (error instanceof PortFailure) throw error;
 			throw ioFailure("write", path, error);
 		}
 	}
@@ -349,7 +349,7 @@ export function createFileContentStore({
 		for (const review of reviews) {
 			let fits: boolean;
 			try {
-				fits = await placeReview(disk, review);
+				fits = await placeReview(disk, review, journal);
 			} catch (error) {
 				await unplace();
 				throw error;
@@ -371,7 +371,9 @@ export function createFileContentStore({
 				// The lock keeps ShipFR writers out, but not an editor: look once more just before the rename.
 				beforeRename: async () => {
 					latest = await revisionNow(disk, path);
-					return latest === edit.expectedRevision;
+					if (latest !== edit.expectedRevision) return false;
+					await journal?.ready?.();
+					return true;
 				},
 			});
 		} catch (error) {
@@ -422,7 +424,11 @@ export function createFileContentStore({
 	}
 
 	/** Links a review into place (`placeFile`), making its folder when missing; false when the name is taken. */
-	async function placeReview(disk: ProjectFiles, review: PlannedReview): Promise<boolean> {
+	async function placeReview(
+		disk: ProjectFiles,
+		review: PlannedReview,
+		journal: WriteJournal | undefined,
+	): Promise<boolean> {
 		let madeFolder = false;
 		try {
 			madeFolder = (await disk.mkdir(review.folder)) === undefined;
@@ -430,11 +436,14 @@ export function createFileContentStore({
 			if (errorCode(error) !== "EEXIST") throw ioFailure("create", review.folder, error);
 		}
 		try {
-			const placed = await placeFile(review.path, review.bytes, disk, review.temps);
+			const placed = await placeFile(review.path, review.bytes, disk, review.temps, async () =>
+				journal?.ready?.(),
+			);
 			if (!placed && madeFolder) await disk.rmdir(review.folder).catch(() => undefined);
 			return placed;
 		} catch (error) {
 			if (madeFolder) await disk.rmdir(review.folder).catch(() => undefined);
+			if (error instanceof PortFailure) throw error;
 			throw ioFailure("write", review.path, error);
 		}
 	}
@@ -934,7 +943,9 @@ export function createFileContentStore({
 					// The lock keeps ShipFR writers out, but not an editor: look once more just before the rename.
 					beforeRename: async () => {
 						latest = await revisionNow(disk, path);
-						return latest === append.expectedRevision;
+						if (latest !== append.expectedRevision) return false;
+						await journal?.ready?.();
+						return true;
 					},
 				});
 			} catch (error) {
@@ -1086,6 +1097,7 @@ export function createFileContentStore({
 				// A removal leaves no text: nothing for the secret check (ADR 0033).
 				text: { path, before: null, after: new Uint8Array() },
 			});
+			await journal.ready?.();
 			try {
 				await disk.rename(at, temp);
 			} catch (error) {
@@ -1237,7 +1249,9 @@ export function createFileContentStore({
 						"leads out of its mount through a symbolic link that appeared meanwhile",
 					);
 				}
-				return (await createFile(path, bytes, disk, temps))
+				return (await createFile(path, bytes, disk, temps, {
+					beforeLink: async () => journal?.ready?.(),
+				}))
 					? { kind: "created", revision }
 					: { kind: "exists" };
 			} catch (error) {
@@ -1297,7 +1311,9 @@ export function createFileContentStore({
 					// The lock keeps ShipFR writers out, but not an editor: look once more just before the rename.
 					beforeRename: async () => {
 						latest = await revisionNow(disk, path);
-						return latest === edit.expectedRevision;
+						if (latest !== edit.expectedRevision) return false;
+						await journal?.ready?.();
+						return true;
 					},
 				});
 			} catch (error) {
@@ -1496,7 +1512,9 @@ export function createFileContentStore({
 					ops: disk,
 					beforeRename: async () => {
 						latest = await revisionNow(disk, path);
-						return latest === edit.expectedRevision;
+						if (latest !== edit.expectedRevision) return false;
+						await journal?.ready?.();
+						return true;
 					},
 				});
 			} catch (error) {
@@ -1725,7 +1743,9 @@ export function createFileContentStore({
 					ops: disk,
 					beforeRename: async () => {
 						latest = await revisionNow(disk, path);
-						return latest === edit.expectedRevision;
+						if (latest !== edit.expectedRevision) return false;
+						await journal?.ready?.();
+						return true;
 					},
 				});
 			} catch (error) {

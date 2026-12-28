@@ -172,6 +172,8 @@ export const NEXT_STEPS: Readonly<Record<ErrorCode, string>> = {
 		"Run `shipfr doctor`: it checks the runtime store and says how to fix it.",
 	"store.browser_key_invalid":
 		"Remove the browser key file the message names; ShipFR makes a new one.",
+	"store.git_busy":
+		"Run the same command again once the Git command there has ended. If none is running, delete the lock file the message names.",
 	"store.git_unavailable": "Install Git, or check that `git` runs in this folder.",
 	"store.index_unavailable": "Rebuild the search index with `shipfr index rebuild`.",
 	"io.failure":

@@ -70,17 +70,20 @@ import type {
 	ExecutionRecord,
 	IdGenerator,
 	Ports,
+	ProjectLocks,
 	ReviewSeals,
 	RuntimeStore,
 	SourceRead,
 } from "./ports.ts";
 import { askingExecutions } from "./requests.ts";
 import { wholeSeconds } from "./time.ts";
+import { beforeFirstChange } from "./worktree.ts";
 
 /** What writing executions needs: the files, the runtime store, the clock, new UIDs, and whom to tell. */
 export interface ExecutionPorts {
 	readonly content: ContentStore;
 	readonly runtime: RuntimeStore;
+	readonly locks: ProjectLocks;
 	readonly clock: Clock;
 	readonly ids: IdGenerator;
 	readonly events?: EventSink;
@@ -303,6 +306,8 @@ async function openExecution(
 		if (live !== null) return live;
 	}
 
+	// A renewal can run again, so the look is left for the file; a claim is granted once.
+	if (how.operation === "claim") await beforeFirstChange(ports.locks, project.uid);
 	const applied = await claimWithExecutions(ports, project, how.operation, asked, target, start);
 	if (!applied.ok) return applied;
 	const { claim, executions } = applied.value;
@@ -504,6 +509,8 @@ async function claimOnce(
 			const { claim, execution } = opened.value;
 			return success(execution === null ? claim : { ...claim, execution }, opened.warnings);
 		}
+		// Without a session it writes no file: a renewal, or a release the gate refused.
+		if (session !== null) await beforeFirstChange(ports.locks, project.uid);
 		const applied = await claimWithExecutions(ports, project, operation, asked, target, null);
 		if (!applied.ok) return applied;
 		const { claim, executions } = applied.value;

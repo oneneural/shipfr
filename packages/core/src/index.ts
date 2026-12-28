@@ -103,6 +103,7 @@ export type {
 	FieldsEdit,
 	FolderNow,
 	FolderUnreadable,
+	GitLock,
 	GitRead,
 	GitReader,
 	HeadMark,

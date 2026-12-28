@@ -70,6 +70,7 @@ import type {
 	FieldEdit,
 	FieldsEdit,
 	FolderNow,
+	GitLock,
 	GitRead,
 	GitReader,
 	HeadMark,
@@ -598,6 +599,7 @@ export class MemoryContent implements ContentStore {
 		this.plans.push(plan);
 		await journal?.begin(plan);
 		if (this.failAfterBegin !== undefined) throw this.failAfterBegin;
+		await journal?.ready?.();
 	}
 
 	async settleWrite(
@@ -2544,9 +2546,23 @@ export class MemoryGit implements GitReader {
 	async headMark(folder: string): Promise<HeadMark | null> {
 		if (this.unmarked) return null;
 		const tree = this.treeOf(folder);
-		return tree === undefined
-			? { root: null, state: "" }
-			: { root: tree.root, state: JSON.stringify([tree.commonDir, tree.branch, tree.head]) };
+		if (tree === undefined) return { root: null, state: "", lock: null, recent: false };
+		const state = JSON.stringify([tree.commonDir, tree.branch, tree.head]);
+		return { root: tree.root, state, lock: this.lock, recent: this.recent };
+	}
+
+	/** Set by a test: the lock of a Git command at work in every work tree, and whether an index was replaced just now. */
+	lock: GitLock | null = null;
+	recent = false;
+	/** Runs when somebody waits for Git, with the patience: a test ends its Git command there, or leaves it at work. */
+	onWait: (patienceMs: number) => void = () => undefined;
+
+	async settled(folder: string, patienceMs: number): Promise<HeadMark | null> {
+		const mark = await this.headMark(folder);
+		if (mark === null || (mark.lock === null && !mark.recent)) return mark;
+		this.onWait(patienceMs);
+		this.recent = false;
+		return this.headMark(folder);
 	}
 
 	async inspect(folder: string): Promise<GitRead> {

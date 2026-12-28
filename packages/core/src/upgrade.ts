@@ -27,7 +27,7 @@ import type {
 } from "./ports.ts";
 import { DESCRIPTOR_FILE, entryOf, viewProject } from "./project-view.ts";
 import { type FileOwner, upgradeErrors } from "./upgrade-rules.ts";
-import { decorate, gateWrite, withWriteLock } from "./worktree.ts";
+import { decorate, gateDryRun, withWriteLock } from "./worktree.ts";
 import { archivedError, unavailableError } from "./writable.ts";
 
 // `shipfr project upgrade` (ADR 0032, "Format upgrades", calls 8 and 9): each file's `schema_version` is read, the steps
@@ -121,7 +121,7 @@ export async function upgradeProject(
 
 	if (ask.mode === "dry_run") {
 		// Refused as the write would be (a paused project, ADR 0008), without the lock or recording a home branch.
-		const gate = await gateWrite(ports, project, undefined, true);
+		const gate = await gateDryRun(ports, project);
 		if (!gate.ok) return gate;
 		// The journal as it is, read only: a file another write left blocked is left, as apply will leave it.
 		const entries = await ports.runtime.peekInterruptedWrites(project.uid);
@@ -220,6 +220,7 @@ function apply(
 			});
 			let begun = false;
 			const tracked = {
+				...journal,
 				begin: async (plan: Parameters<typeof journal.begin>[0]): Promise<void> => {
 					await journal.begin(plan);
 					begun = true;

@@ -15,6 +15,7 @@ import { DESCRIPTOR_FILE } from "./project-view.ts";
 import { checkNewFile } from "./secret-writes.ts";
 import { wholeSeconds } from "./time.ts";
 import { isProjectKey, isSingleLine } from "./values.ts";
+import { gitAtWork } from "./worktree.ts";
 
 // `shipfr project create` (ADR 0016): a project folder in the home, with its knowledge beside it, registered.
 
@@ -70,6 +71,8 @@ export async function createProject(
 	if (description !== undefined) text.push(`description: ${description}`);
 	checkNewFile(ports, DESCRIPTOR_FILE, [...text, "---"]);
 
+	const busy = await gitAtWork(ports.git, root);
+	if (busy !== null) return busy;
 	const inside = [...HOME_MOUNTS, ".shipfr"];
 	if ((await ports.home.makeProjectFolder(location.path, folder, inside)) === "exists") {
 		return folderExists(root);

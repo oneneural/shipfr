@@ -1700,6 +1700,7 @@ function onceEach(git: GitReader): GitReader {
 			return read;
 		},
 		headMark: (folder) => git.headMark(folder),
+		settled: (folder, patienceMs) => git.settled(folder, patienceMs),
 		origin: (folder) => git.origin(folder),
 		checkout: (folder, base) => git.checkout(folder, base),
 		commit: (folder, commit) => git.commit(folder, commit),
