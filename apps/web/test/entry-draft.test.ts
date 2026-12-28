@@ -1,6 +1,6 @@
 import type { CommentAdd, Outcome } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
-import { entryDraft, entryKey, sendEntry, typeEntry } from "../src/entry-draft.ts";
+import { entryDraft, entryKey, holdEntry, sendEntry, typeEntry } from "../src/entry-draft.ts";
 import { holdUnsaved, lostAt, unsavedNow } from "../src/unsaved.ts";
 
 // SHIP-428: a comment being written, over a service held in memory: what is typed is kept until it landed, and one
@@ -85,6 +85,27 @@ describe("a comment being written (SHIP-428)", () => {
 		expect(one.held()).toBeNull();
 		expect(two.held()).toBe("For two.");
 	});
+
+	it.each(["comment", "note"] as const)(
+		"a %s whose issue is gone is still asked about when its send is refused after that",
+		async (kind) => {
+			const on = open(kind);
+			on.type("On nothing.");
+			let refuse = (_: unknown): void => undefined;
+			on.next.push(() => new Promise((resolve) => (refuse = resolve)));
+			const sending = on.send();
+			holdEntry(on.issue, "On nothing.", true);
+			refuse(refusal("not_found.issue"));
+			await sending;
+			expect(on.draft()).toMatchObject({ text: "On nothing.", sending: false });
+			expect(lostAt("/my-work").map(({ text }) => text)).toStrictEqual(["On nothing."]);
+			on.type("On nothing at all.");
+			expect(lostAt("/my-work").map(({ text }) => text)).toStrictEqual(["On nothing at all."]);
+			// The issue is back: the text stays wherever the person goes.
+			holdEntry(on.issue, "On nothing at all.", false);
+			expect(lostAt("/my-work")).toStrictEqual([]);
+		},
+	);
 
 	it("is written once, put in the thread, and leaves the field empty", async () => {
 		const c = open();

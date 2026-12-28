@@ -51,6 +51,8 @@ interface Attempt {
 
 const drafts = keyedStore<EntryDraft>(EMPTY);
 const lost = new Map<string, Attempt>();
+/** The entries whose issue is gone, so leaving its page drops them. */
+const leaving = new Set<string>();
 /** When each field's last entry landed (`Date.now()`). */
 const landedAt = new Map<string, number>();
 
@@ -73,7 +75,8 @@ function change(entry: EntrySubject, next: Partial<EntryDraft>): void {
 	const key = keyOf(entry);
 	const draft = { ...entryDraft(key), ...next };
 	drafts.set(key, draft);
-	holdEntry(entry, draft.text, false);
+	// Its issue may be gone before the answer to its send is here: leaving goes on asking.
+	holdEntry(entry, draft.text, leaving.has(key));
 }
 
 /**
@@ -81,8 +84,11 @@ function change(entry: EntrySubject, next: Partial<EntryDraft>): void {
  * `leaves` when it doesn't, because its issue is gone and no page shows it again.
  */
 export function holdEntry(entry: EntrySubject, text: string, leaves: boolean): void {
+	const key = keyOf(entry);
+	if (leaves) leaving.add(key);
+	else leaving.delete(key);
 	const typed = typedIn(entryName(entry), text);
-	holdUnsaved(keyOf(entry), typed === null || leaves ? typed : { ...typed, staysAt: everywhere });
+	holdUnsaved(key, typed === null || leaves ? typed : { ...typed, staysAt: everywhere });
 }
 
 export function typeEntry(entry: EntrySubject, text: string): void {
