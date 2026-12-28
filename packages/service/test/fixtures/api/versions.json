@@ -31,6 +31,7 @@
   },
   {
     "version": "1.6",
-    "sha256": "30a1603006c3884498ae5b4c66ec37f60b2acf0aeba3bba7be2c39ae68bdf17f"
+    "sha256": "30a1603006c3884498ae5b4c66ec37f60b2acf0aeba3bba7be2c39ae68bdf17f",
+    "fixture": "d7032ece64bc1d927e9bb55e3bf5f6cdaaba8e92a840307dd77b5ad81157654b"
   }
 ]

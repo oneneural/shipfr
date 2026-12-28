@@ -2086,6 +2086,8 @@ Not an error: `issue ask --wait` or `request show --wait` ran out of time with t
 
 ## Changes by version
 
+**New in v0.13.0-beta.11, a create takes every field** ([ADR 0020](../../../docs/adr/0020-browser-writes.md#2026-12-28-a-new-issue-takes-every-field-in-one-create-ship-4302)): `issue create --input` takes `milestone`, `blocked` with its four parts, `blocked_by`, `related` and `duplicate_of`. HTTP API 1.6, whose `createIssue` also takes `description`.
+
 **New in v0.13.0-beta.10, controls this machine can verify** ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md#2026-12-27-a-control-counts-when-this-machine-can-verify-it-ship-708), [above](#controls)): the state `unverified`, `unverified` and `from_file` on `ControlView` and `ControlAckView`, `runner.here`, the group `unverified` on `RunnerControls`, the warning `execution.control_unverified` and the note `control.unverified`. HTTP API 1.5.
 
 **New in v0.13.0-beta.9, what a client's entry really starts** ([ADR 0015](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#2026-12-27-an-entry-is-shipfrs-when-it-leads-to-shipfr-ship-678-ship-681)): `other_program` and `code_variables` in the `details` of the doctors' `mcp.client_entry_differs`, and the same warning from `mcp setup`. `mcp doctor` ends with `Not ready:` for both, and shows a variable in an entry as `${NAME}`. `API_VERSION` stays `1.4`.
