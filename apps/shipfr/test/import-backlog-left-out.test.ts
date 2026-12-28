@@ -458,8 +458,13 @@ describe("shipfr import backlog-md --completed", () => {
 			"completed/task-1 - D.md": task("TASK-1", "Done").replace("Text of", `Token ${key} of`),
 		});
 		const before = snapshot(shop);
-		const refused = failed(await m.run([...applyArgs(await dryRun(m)), "--json"]));
+		const said = failed(await m.run([...ADD, "--dry-run", "--json"]));
+		const allowed = success<BacklogImportReport>(
+			await m.run([...ADD, "--dry-run", "--allow-secret", "--json"]),
+		).data;
+		const refused = failed(await m.run([...applyArgs(allowed), "--json"]));
 		expect(refused.error.code).toBe("content.secret");
+		expect(refused.error).toStrictEqual(said.error);
 		expect(JSON.stringify(refused)).not.toContain(key);
 		put("completed/task-1 - D.md", "---\nid: [\n---\n");
 		const run = failed(await m.run([...ADD, "--dry-run", "--json"]));

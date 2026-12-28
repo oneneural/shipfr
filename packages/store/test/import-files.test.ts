@@ -203,4 +203,51 @@ describe("the import's files on disk", () => {
 		expect(existsSync(join(root, "docs", "guides"))).toBe(false);
 		expect(existsSync(join(root, "docs"))).toBe(true);
 	});
+
+	it("goes on past a path it can't take back, and names it", async () => {
+		const root = project();
+		mkdirSync(join(root, "docs"));
+		const store = createFileContentStore();
+		const one = bytes("---\nid: one\n---\n");
+		await store.createIssueFile(root, "SHIP-1-a.md", { bytes: one });
+		await store.createDocument(root, { mount: "docs", path: "docs/a.md" }, { bytes: one });
+		const revision = revisionOf(one);
+		const kept = await store.discardFiles(
+			root,
+			[
+				{ path: ".shipfr/issues/SHIP-1-a.md", revision },
+				{ path: "docs/x\\y.md", revision },
+				{ path: "../outside.md", revision },
+				{ path: "docs/a.md", revision },
+			],
+			[".shipfr/issues"],
+		);
+		expect(kept).toStrictEqual([]);
+		expect(existsSync(join(root, ".shipfr", "issues", "SHIP-1-a.md"))).toBe(false);
+		expect(existsSync(join(root, "docs", "a.md"))).toBe(false);
+	});
+
+	it("says why no document can be made in a folder as making one does, and makes nothing", async () => {
+		const root = project();
+		mkdirSync(join(root, "docs"));
+		writeFileSync(join(root, "docs", "file"), "x");
+		const store = createFileContentStore();
+		const body = { bytes: bytes("x\n") };
+		for (const [path, reason] of [
+			["docs/file/a.md", "not_folder"],
+			["docs/file/deep/a.md", "not_folder"],
+			["docs/new/deep/a.md", null],
+			["docs/a.md", null],
+		] as const) {
+			const target = { mount: "docs", path };
+			expect(await store.documentFolder(root, target), path).toBe(reason);
+			expect(existsSync(join(root, "docs", "new")), path).toBe(false);
+			if (reason !== null) {
+				expect(await store.createDocument(root, target, body)).toStrictEqual({
+					kind: "refused",
+					reason,
+				});
+			}
+		}
+	});
 });

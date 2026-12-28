@@ -55,6 +55,7 @@ shipfr project reset-claims --actor dana
 
 `claim list` shows the project's live claims with holder, agent and lease end; `--all` shows every registered project's.
 `project reset-claims` ends every live claim in the project at once. Agents that held one must claim again.
+It is also the way out when a command says that ShipFR's record of claims on this machine holds something it can't read: it takes that out, for this project only, and names it with what is lost. Your files, reviews and decisions stay.
 
 ## Executions
 

@@ -25,7 +25,7 @@ const DATE = /^(\d{4})-(\d{2})-(\d{2})$/;
 const wrongType = (expected: string): ValueProblem => ({ code: "validation.wrong_type", expected });
 const badValue = (expected: string): ValueProblem => ({ code: "validation.bad_value", expected });
 
-const isUid = (value: string): boolean => UID.test(value);
+export const isUid = (value: string): boolean => UID.test(value);
 export const isProjectKey = (value: string): boolean => PROJECT_KEY.test(value);
 
 /** One line with something on it (contracts' rule, which the environment's runner check shares). */

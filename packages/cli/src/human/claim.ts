@@ -1,4 +1,10 @@
-import type { ClaimsReset, IssueClaim, LiveClaimList, NextIssue } from "@shipfr/contracts";
+import type {
+	ClaimsReset,
+	IssueClaim,
+	LiveClaimList,
+	NextIssue,
+	RemovedClaimState,
+} from "@shipfr/contracts";
 import { executionChangeLine } from "./execution.ts";
 import {
 	columns,
@@ -101,8 +107,21 @@ export function nextIssue(
 	].join("\n")}\n`;
 }
 
+/** What was taken out, and what is lost with it. */
+function removedLine({ kind, uid, why, id, file, dispatch_key }: RemovedClaimState): string {
+	if (kind === "epoch") return `the project's claim epoch: ${why}`;
+	if (kind === "claim") {
+		return `the claim of issue ${uid ?? ""}: ${why}; its next claim starts at generation 1`;
+	}
+	return `the attempt ${id ?? uid ?? ""} (${file ?? "no file"}): ${why}; whether it runs or how it ended is known from its file alone${
+		dispatch_key === undefined
+			? ""
+			: `, and so is its dispatch key ${dispatch_key}: keep the file, or a start with that key starts a second attempt`
+	}`;
+}
+
 export function claimsReset(
-	{ project, epoch, ended, reset_at }: ClaimsReset,
+	{ project, epoch, ended, reset_at, removed = [] }: ClaimsReset,
 	ctx: HumanContext,
 ): string {
 	const { style } = ctx;
@@ -121,6 +140,13 @@ export function claimsReset(
 			],
 			style,
 		),
+		...(removed.length === 0
+			? []
+			: [
+					style.bold("Taken out of the runtime store, which couldn't read it"),
+					...removed.map((each) => `  ${removedLine(each)}`),
+					"The issues, the attempts' files, the reviews and the controls stay as they are.",
+				]),
 		"Agents that held one claim it again before changing an issue's status.",
 	].join("\n")}\n`;
 }

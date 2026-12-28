@@ -1,4 +1,5 @@
 import { createHash } from "node:crypto";
+import { createZipWriter, openZipFile } from "@shipfr/store";
 
 // Crafting a backup a restore is given (restore.test.ts, restore-names.test.ts): its entries by name, changed in place.
 
@@ -32,4 +33,32 @@ export function listFile(
 	const manifest = jsonOf(entries.get("shipfr-backup/backup.json"));
 	entries.set("shipfr-backup/backup.json", bytesOf({ ...manifest, content_revision: revision }));
 	entries.set(`atlas/${path}`, bytes);
+}
+
+/** Rewrites a backup's entries as a crafted one would, keeping their order; answers the new file's path. */
+export async function craft(
+	backup: string,
+	out: string,
+	change: (entries: Map<string, Uint8Array | null>) => void,
+): Promise<string> {
+	const archive = await openZipFile(backup, { maxTopFolders: 2, collisions: "list" });
+	const entries = new Map<string, Uint8Array | null>();
+	try {
+		for (const entry of archive.entries) {
+			entries.set(
+				entry.path,
+				entry.kind === "folder" ? null : await archive.read(entry, entry.size),
+			);
+		}
+	} finally {
+		await archive.close();
+	}
+	change(entries);
+	const opened = await createZipWriter().open(out, { private: true });
+	if (opened.kind !== "opened") throw new Error(`${out} exists`);
+	for (const [path, bytes] of entries) {
+		await opened.sink.add({ path, bytes, modifiedAt: "2026-11-29T12:00:00Z" });
+	}
+	if ((await opened.sink.commit()).kind !== "written") throw new Error(`${out} exists`);
+	return out;
 }

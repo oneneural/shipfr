@@ -30,10 +30,10 @@ import {
 	type SourceProblem,
 	type SourceRecord,
 } from "./backlog-source.ts";
+import { fileName } from "./import-documents.ts";
 import {
 	type BundleEntry,
 	type FieldRow,
-	fileName,
 	type GeneratedWorkflow,
 	type ImportMapping,
 	lossyMessage,

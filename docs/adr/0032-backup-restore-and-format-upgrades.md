@@ -497,3 +497,13 @@ A backup's content part is the archive's, so it follows [ADR 0025's amendment](0
 
 - **The link audit** lists each record that shows it, a comment too, as an `image` link that resolved on the source and leaves the backup (`why: skipped`), so `shipfr doctor` doesn't call it a link to nowhere.
 - **A restore** names it under `not_carried` with why (`excluded`), never as a link it lost: `--verify` passes without it.
+
+## 2026-12-29: Step 1 reads the rows as the store will (SHIP-587)
+
+Step 1 checked the runtime rows by a list of its own, which was shorter than the store's rules. A backup changed by hand could be restored as fine and then stop every claim of its project, and hide the claims of every other.
+
+- **The store is asked.** It puts the rows into an empty database in memory, with the code that imports them, and reads them back with the code every claim uses. Each row it refuses is named, in the dry run too. A second list in core was the alternative, and it would drift again.
+- **Counters have an upper bound,** 2^52. An epoch or a generation at the end of the whole numbers reads back once and then can't move on.
+- **The manifests are checked whole:** `skipped`, `left_out` and the project's UID.
+- **A descriptor that `project add` refuses is a warning,** not a refusal. `backup create` backs up a project with the descriptor it has, and that backup must come back.
+- **The way out** of a store that holds such a row is `project reset-claims`: it takes out what the store can't read of that project, and names it. The error's hint names the command.

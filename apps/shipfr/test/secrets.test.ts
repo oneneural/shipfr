@@ -215,12 +215,15 @@ describe("an import that would write a secret", () => {
 		appendFileSync(join(source, "docs", "doc-1 - Product-roadmap.md"), `\n${PRIVATE_KEY_BLOCK}\n`);
 		const atlas = join(m.home, "ShipFR", "atlas");
 		const importing = ["import", "backlog", "backlog", "--project", "ATL"];
+		const before = snapshot(atlas);
+		// The dry run says it first, as the import would; allowed, it gives the revision to import.
+		const said = failed(await m.run([...importing, "--dry-run", "--json"]));
 		const dry = success<{ source: { revision: string } }>(
-			await m.run([...importing, "--dry-run", "--json"]),
+			await m.run([...importing, "--dry-run", "--allow-secret", "--json"]),
 		).data;
 		const apply = [...importing, "--apply", "--source-revision", dry.source.revision];
-		const before = snapshot(atlas);
 		const refused = failed(await m.run([...apply, "--json"]));
+		expect(refused.error).toStrictEqual(said.error);
 		expect(refused.error.code).toBe("content.secret");
 		const files = (refused.error.details as { files: { path: string; pattern: string }[] }).files;
 		expect(files.map((file) => file.pattern).sort()).toStrictEqual(["github_token", "private_key"]);

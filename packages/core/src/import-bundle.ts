@@ -28,17 +28,19 @@ import {
 	revisionOf,
 } from "@shipfr/markdown";
 import { type ParsedBundle, readCheckedBundle } from "./bundle-check.ts";
+import { windowsNameProblem } from "./doc-paths.ts";
 import {
 	alreadyImported,
 	applyPlan,
 	ImportStop,
 	type OriginPlace,
+	plannedSecrets,
 	refusedDescriptor,
 	replaceDescriptor,
 	restoreDescriptor,
 	short,
 } from "./import-apply.ts";
-import { readTarget, refusedPlan } from "./import-backlog.ts";
+import { askDocuments, readTarget, refusedPlan, type SecretReaders } from "./import-backlog.ts";
 import {
 	type FileReader,
 	type FileTarget,
@@ -69,6 +71,7 @@ import { defaultSplit, markdownTable } from "./import-markdown.ts";
 import {
 	type BundleEntry,
 	type GeneratedWorkflow,
+	generatedWorkflowName,
 	type ImportMapping,
 	type ImportPlan,
 	type ImportTarget,
@@ -93,6 +96,7 @@ import { wholeSeconds } from "./time.ts";
 import { isIssueType } from "./values.ts";
 import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectReadable, checkProjectWritable } from "./writable.ts";
+import { windowsRefusal } from "./write-docs.ts";
 
 /**
  * `shipfr import bundle <bundle>` (ADR 0019, SHIP-293.5): a converter's bundle into a project, through the config file
@@ -101,7 +105,7 @@ import { checkProjectReadable, checkProjectWritable } from "./writable.ts";
  * the config file.
  */
 
-interface BundleReaders {
+interface BundleReaders extends SecretReaders {
 	readonly content: ContentReader;
 	readonly bundle: BundleReader;
 	/** The import's start time, for an issue without `created_at`, until an origin records one. */
@@ -311,8 +315,12 @@ function initContent(
  */
 function generates(config: ImportConfig, target: ImportTarget): boolean {
 	if (config.workflow !== "generate") return false;
-	const written = `${(target.project.key ?? "").toLowerCase()}.md`;
-	return !(config.origin !== null && target.workflow.setting === written);
+	// `<key>.md` is also what an earlier ShipFR wrote for a key Windows keeps for a device.
+	const written = [
+		generatedWorkflowName(target.project.key),
+		`${(target.project.key ?? "").toLowerCase()}.md`,
+	];
+	return !(config.origin !== null && written.includes(target.workflow.setting ?? ""));
 }
 
 /** What a config leaves undecided or doesn't place, what it maps that the bundle no longer holds, and what it gets wrong. */
@@ -1155,6 +1163,16 @@ export async function initBundleImport(
 						}),
 					);
 				}
+				// Only a file this makes: one already there keeps its name (ADR 0036).
+				const windows = windowsNameProblem(name.value);
+				if (windows !== null) {
+					return windowsRefusal(
+						`${path} can't be created`,
+						windows,
+						path,
+						"Give the import another name with `--name <name>`.",
+					);
+				}
 				let parsed: ParsedBundle;
 				let file: InitContent["file"];
 				if ("parsed" in source.value) parsed = source.value.parsed;
@@ -1452,7 +1470,8 @@ async function planBundle(
 		startedAt,
 		fromFile,
 	);
-	const plan = planBundleImport(bundle, bundleTarget);
+	const asked = await askDocuments(readers.content, bundle, bundleTarget);
+	const plan = planBundleImport(bundle, asked);
 	const report: BundleImportReport = {
 		...plan.report,
 		config: { ...configFile, undecided: [], unmapped: [] },
@@ -1465,7 +1484,7 @@ async function planBundle(
 		config,
 		file: configFile,
 		name: name.value,
-		target: bundleTarget,
+		target: asked,
 		startedAt,
 	});
 }
@@ -1488,6 +1507,7 @@ export async function bundleDryRun(
 	return (
 		refusedPlan<BundleImportReport>(report) ??
 		alreadyImported(project, `this ${words.noun}`, `${words.command} --verify`, config.origin) ??
+		(await plannedSecrets(readers, project, plan, config.origin)) ??
 		success(report, plan.warnings)
 	);
 }

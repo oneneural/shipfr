@@ -17,16 +17,28 @@ import {
 	type SourceRecord,
 } from "./backlog-source.ts";
 import { readRecords } from "./docs.ts";
-import { type ImportPlan, type ImportTarget, planBundleImport } from "./import-plan.ts";
+import { placeDocuments } from "./import-documents.ts";
+import {
+	generatedWorkflowName,
+	type ImportPlan,
+	type ImportTarget,
+	planBundleImport,
+	type ReadBundle,
+	type ReportSource,
+} from "./import-plan.ts";
 import { loadIssues } from "./issues.ts";
+import { documentBytes } from "./limits.ts";
 import { LINK_OUT_WAYS_ON, saysLinkOut } from "./link-out.ts";
 import { loadMilestones } from "./milestones.ts";
 import { failure, success } from "./outcome.ts";
-import type { BacklogFolderRead, BacklogReader, ContentReader } from "./ports.ts";
+import type { BacklogFolderRead, BacklogReader, ContentReader, Ports } from "./ports.ts";
 import { readWorkflow } from "./workflow.ts";
 import { checkProjectReadable } from "./writable.ts";
 
-export interface ImportReaders {
+/** What a dry run needs to say of a secret what the import would (ADR 0033): the call's policy and live credentials. */
+export type SecretReaders = Pick<Ports, "secrets" | "credentials">;
+
+export interface ImportReaders extends SecretReaders {
 	readonly content: ContentReader;
 	readonly backlog: BacklogReader;
 }
@@ -56,7 +68,9 @@ export async function planImport(
 ): Promise<Outcome<PlannedImport>> {
 	const read = await readImport(readers, project, input, cwd);
 	if (!read.ok) return read;
-	return success({ ...planBundleImport(read.value.read.bundle, read.value.target), ...read.value });
+	const { bundle } = read.value.read;
+	const target = await askDocuments(readers.content, bundle, read.value.target);
+	return success({ ...planBundleImport(bundle, target), ...read.value, target });
 }
 
 /** Reads what a plan is made from: the source, through the `backlog-md` reader, and the project. Writes nothing. */
@@ -99,6 +113,19 @@ export async function readImport(
 	});
 }
 
+/** The target with every document of the bundle asked for (`placeDocuments`), for a plan that is imported or shown. */
+export async function askDocuments<S extends ReportSource>(
+	content: ContentReader,
+	bundle: ReadBundle<S>,
+	target: ImportTarget,
+): Promise<ImportTarget> {
+	return {
+		...target,
+		placed: await placeDocuments(content, bundle, target),
+		documentMax: documentBytes(content),
+	};
+}
+
 /** What the project holds now, as the planner needs it. */
 export async function readTarget(
 	content: ContentReader,
@@ -130,7 +157,7 @@ export async function readTarget(
 			});
 		}
 	}
-	const workflowName = `${(project.key ?? "").toLowerCase()}.md`;
+	const workflowName = generatedWorkflowName(project.key);
 	const workflowRead = await content.readWorkflowFile(project.path, workflowName);
 	return success({
 		project,

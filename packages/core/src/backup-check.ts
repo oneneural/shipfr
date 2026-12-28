@@ -9,6 +9,7 @@ import {
 	type BackupManifest,
 	type BackupRow,
 	type BackupRuntime,
+	type Diagnostic,
 	EXPORT_FILE_MAX_BYTES,
 	EXPORT_MANIFEST_NAME,
 	EXPORT_MANIFEST_VERSION,
@@ -24,10 +25,11 @@ import { compare, digestOf, shipfrRole } from "./export-archive.ts";
 import { isImageName } from "./images.ts";
 import { isBackupLink } from "./link-audit.ts";
 import { failure, success } from "./outcome.ts";
-import type { BackupArchive, BackupArchiveEntry } from "./ports.ts";
+import type { BackupArchive, BackupArchiveEntry, BackupRowsImporter, RefusedRow } from "./ports.ts";
 import { isRepositoryKey } from "./repositories.ts";
 import { type FileIdentity, identityOf } from "./restore-report.ts";
-import { AGENT_NAME, isProjectKey, isSingleLine } from "./values.ts";
+import { validateDescriptor } from "./validate-descriptor.ts";
+import { AGENT_NAME, isProjectKey, isSingleLine, isUid } from "./values.ts";
 
 // A restore's step 1 (ADR 0032): the backup read and checked before anything is written. The zip reader (SHIP-345.2)
 // has already refused an unsafe or damaged zip; this checks what the zip holds against its two manifests: every file
@@ -66,7 +68,15 @@ export interface CheckedBackup {
 	 */
 	readonly identities: ReadonlyMap<string, FileIdentity>;
 	/** The project's key and name as its descriptor gives them, the ones shown: never backup.json's own text. */
-	readonly descriptor: { readonly key: string | null; readonly name: string | null };
+	readonly descriptor: {
+		readonly key: string | null;
+		readonly name: string | null;
+		/**
+		 * Why `project add` would refuse the descriptor; none when it wouldn't. Said, never refused: `backup create` backs
+		 * a project up with the descriptor it has.
+		 */
+		readonly errors: readonly Diagnostic[];
+	};
 }
 
 type Reason =
@@ -108,12 +118,14 @@ export function invalidBackup<T>(
 
 /**
  * Reads and checks every entry of an opened backup (ADR 0032, step 1), holding one file's bytes at a time. Writes
- * nothing. `runtimeSchema` is this machine's store's: a newer `runtime_schema` is refused.
+ * nothing. `store` is this machine's runtime store: a newer `runtime_schema` is refused, and so is a row it couldn't
+ * read back.
  */
 export async function checkBackup(
 	archive: BackupArchive,
-	runtimeSchema: number,
+	store: Pick<BackupRowsImporter, "schema" | "refusedRows">,
 ): Promise<Outcome<CheckedBackup>> {
+	const runtimeSchema = store.schema;
 	const name = archive.path;
 	const bad = <T>(
 		reason: Reason,
@@ -247,6 +259,24 @@ export async function checkBackup(
 			runtimePath,
 			"claim_epoch",
 			`its ${runtimePath} holds a claim of an epoch past the project's (${epoch}), which no ShipFR grants`,
+		);
+	}
+
+	// Every row as the store would hold and read it: one it can't read back would stop each claim after the restore.
+	const refused = await store.refusedRows(manifest.project.uid, {
+		claimEpochs: runtime.claim_epochs,
+		claims: runtime.claims,
+		executions: runtime.executions,
+	});
+	if (refused.length > 0) {
+		const named = refused.slice(0, ROWS_NAMED).map(rowSaid).join("; ");
+		const more = refused.length > ROWS_NAMED ? `; and ${refused.length - ROWS_NAMED} more` : "";
+		return bad(
+			"no_manifest",
+			runtimePath,
+			"runtime_rows",
+			`its ${runtimePath} holds ${refused.length === 1 ? "a row" : `${refused.length} rows`} no ShipFR writes: ${named}${more}`,
+			{ rows: refused },
 		);
 	}
 
@@ -391,6 +421,17 @@ export async function checkBackup(
 	});
 }
 
+/** The most rows a refusal names; `details.rows` has every one. */
+const ROWS_NAMED = 10;
+
+function rowSaid({ table, uid, why }: RefusedRow): string {
+	const row =
+		table === "claim_epochs"
+			? "the claim epoch"
+			: `the ${table === "claims" ? "claim of issue" : "execution"} ${uid === null ? "without a UID" : JSON.stringify(uid)}`;
+	return `${row} (${why})`;
+}
+
 function parseJson(bytes: Uint8Array): unknown {
 	try {
 		return JSON.parse(decoder.decode(bytes));
@@ -447,7 +488,7 @@ function asManifest(data: unknown): BackupManifest | null {
 		typeof data.content_revision !== "string" ||
 		!isObject(project) ||
 		typeof project.uid !== "string" ||
-		project.uid === "" ||
+		!isUid(project.uid) ||
 		!nullableString(project.key ?? null) ||
 		!nullableString(project.name ?? null) ||
 		!isObject(runtime) ||
@@ -472,6 +513,8 @@ function asManifest(data: unknown): BackupManifest | null {
 				nullableString(seal.id ?? null) &&
 				typeof seal.seal === "string",
 		) ||
+		(data.left_out !== undefined &&
+			(!Array.isArray(data.left_out) || !data.left_out.every(isLeftOut))) ||
 		// Each link as the audit writes one: its text reaches the restore report (SHIP-345.5).
 		(data.links !== undefined && (!Array.isArray(data.links) || !data.links.every(isBackupLink)))
 	) {
@@ -484,6 +527,21 @@ function asManifest(data: unknown): BackupManifest | null {
 	};
 }
 
+/** What a manifest says it leaves out, and why. */
+function isLeftOut(item: unknown): boolean {
+	return (
+		isObject(item) &&
+		typeof item.what === "string" &&
+		typeof item.why === "string" &&
+		(item.issue === undefined || typeof item.issue === "string")
+	);
+}
+
+/** A file the export found and didn't take, and why. */
+function isSkipped(file: unknown): boolean {
+	return isObject(file) && typeof file.path === "string" && typeof file.reason === "string";
+}
+
 /** shipfr-export.json, when its keys are as ADR 0025 writes them; null otherwise. */
 function asContent(data: unknown): ExportManifest | null {
 	if (
@@ -493,13 +551,15 @@ function asContent(data: unknown): ExportManifest | null {
 	) {
 		return null;
 	}
-	const { project, files } = data;
+	const { project, files, skipped } = data;
 	if (
 		typeof data.root !== "string" ||
 		typeof data.revision !== "string" ||
 		!isObject(project) ||
 		typeof project.uid !== "string" ||
-		!Array.isArray(files)
+		!Array.isArray(files) ||
+		!Array.isArray(skipped) ||
+		!skipped.every(isSkipped)
 	) {
 		return null;
 	}
@@ -636,5 +696,6 @@ function descriptorOf(
 	return {
 		key: typeof key === "string" && isProjectKey(key) ? key : null,
 		name: typeof name === "string" && isSingleLine(name) ? name : null,
+		errors: validateDescriptor(source).diagnostics.filter((d) => d.severity === "error"),
 	};
 }

@@ -40,11 +40,12 @@ import {
 	trimBlankLines,
 } from "@shipfr/markdown";
 import { viewComment } from "./comments.ts";
-import { slugOf } from "./create-issue.ts";
 import { hidesAdded, newIssueBody, readCriteria } from "./criteria.ts";
-import { joinPath } from "./doc-paths.ts";
+import { windowsNameProblem } from "./doc-paths.ts";
 import { ownedUids } from "./forks.ts";
+import { documentPaths, fileName, mountKeyOf, type PlacedDocument } from "./import-documents.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
+import { limitExceededError } from "./limits.ts";
 import { checkMilestoneSet, type MilestoneFile, viewMilestone } from "./milestones.ts";
 import { nameUid } from "./name-uid.ts";
 import { parseRecordId, readRecordKeys } from "./record-ids.ts";
@@ -136,6 +137,13 @@ export interface ImportTarget {
 		readonly paths: ReadonlySet<string>;
 		readonly ids: ReadonlyMap<string, readonly string[]>;
 	};
+	/**
+	 * Where the bundle's documents go and what `doc create` says of each place (`placeDocuments`), asked before a plan
+	 * that is imported or shown; without it a plan only gives each its path.
+	 */
+	readonly placed?: ReadonlyMap<BundleDocument, PlacedDocument>;
+	/** `limits.document_bytes`: a planned document over it is refused; any size without it. */
+	readonly documentMax?: number;
 	/** Every comment file: its path and its UID when it has one (SHIP-293.3: a project in use). */
 	readonly comments: readonly { readonly path: string; readonly uid: string | null }[];
 	/** Whether `.shipfr/workflows/<name>` already exists, for the name the import would write. */
@@ -306,6 +314,13 @@ export interface ReadBundle<S extends ReportSource = BacklogImportSource> {
 }
 
 const WORKFLOWS_FOLDER = ".shipfr/workflows";
+
+/** The file an import writes a project's workflow into: `<key>.md`, or `<key>-workflow.md` for a key such as `CON`. */
+export function generatedWorkflowName(key: string | null): string {
+	const name = (key ?? "").toLowerCase();
+	return windowsNameProblem(`${name}.md`) === null ? `${name}.md` : `${name}-workflow.md`;
+}
+
 /** A readable key the import keeps the number of: a prefix, `-`, a number, then any `.number`. */
 export const NUMBERED_KEY = /^([A-Za-z][A-Za-z0-9]*)-([1-9][0-9]*(?:\.[1-9][0-9]*)*)$/;
 const MILESTONE_ID = /^m-(0|[1-9][0-9]*)$/;
@@ -341,6 +356,8 @@ const LOSSY_MESSAGES: Readonly<Record<ImportLossyItem, string>> = {
 		"The project key differs from task_prefix: the key is replaced, the original ID kept in the extension.",
 	renumbered:
 		"A source key that doesn't fit the project takes its next number; the key stays in the extension.",
+	document_name:
+		"A document without a path whose ID can't be a file's name gets a plain name made from it; the ID stays in the extension.",
 	text_body: "A plain-text body is written as the Markdown body as it is.",
 	relation_extension:
 		"A relation type the config keeps in the extension links nothing; its targets stay in extensions.<namespace>.relations.",
@@ -384,6 +401,7 @@ const LOSSY_ORDER: readonly ImportLossyItem[] = [
 	"draft",
 	"id_key",
 	"renumbered",
+	"document_name",
 	"text_body",
 	"relation_extension",
 	"attachment_link",
@@ -528,7 +546,7 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 		const generated = mapping.generate(configured, project);
 		states = [...generated.states];
 		if (generated.bytes !== null) {
-			const name = `${projectKey.toLowerCase()}.md`;
+			const name = generatedWorkflowName(projectKey);
 			workflowSetting = name;
 			workflowFile = {
 				record: null,
@@ -703,18 +721,12 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 	}
 
 	// Documents: in the mount the path's first segment names, as `<path>`, the body as given.
-	const documentPath = new Map<BundleDocument, string>();
-	for (const { record } of documents) {
-		const [mountKey = "docs", ...rest] = (
-			record.path ?? `docs/${fileName(record.series_id ?? record.id, record.title)}`
-		).split("/");
-		const mount = project.documentation.find((m) => m.key === mountKey) ?? null;
-		const inside = rest.join("/");
-		documentPath.set(
-			record,
-			mount === null ? `${mountKey}/${inside}` : joinPath(mount.path, inside),
-		);
-	}
+	const placed: ReadonlyMap<BundleDocument, Omit<PlacedDocument, "problems">> = target.placed ??
+	documentPaths(
+		documents.map((e) => e.record),
+		target,
+	);
+	const documentPath = new Map([...placed].map(([record, { path }]) => [record, path]));
 	// A record ID another document of the project has takes the next free number of its series; the path stays.
 	const documentIds = new Map<BundleDocument, string>();
 	{
@@ -764,16 +776,24 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 		const sourceId = record.series_id ?? record.id;
 		const id = documentIds.get(record) ?? sourceId;
 		const path = documentPath.get(record) as string;
-		const [mountKey = "docs"] = (record.path ?? "docs").split("/");
+		const mountKey = mountKeyOf(record);
 		const mount = project.documentation.find((m) => m.key === mountKey) ?? null;
+		const renamed = placed.get(record)?.renamed === true;
 		const entry = plan(record, facts, id, null, path);
 		if (id !== sourceId) entry.lossy.add("renumbered");
+		if (renamed) entry.lossy.add("document_name");
 		entry.status = record.status ?? null;
 		entry.modifiedAt = record.updated_at ?? null;
 		if (mount === null) entry.diagnostics.push(noMount(mountKey, project));
+		entry.diagnostics.push(...(target.placed?.get(record)?.problems ?? []));
 		entry.diagnostics.push(...(facts.after ?? []));
 		notes(facts, {});
-		const ext = extensionOf(facts, record.fields, id === sourceId ? {} : { [names.key]: sourceId });
+		// An ID the file's name no longer says stays in the extension.
+		const ext = extensionOf(
+			facts,
+			record.fields,
+			id === sourceId && !renamed ? {} : { [names.key]: sourceId },
+		);
 		// The record ID a document keeps: the one it is planned at when that has a record ID's form (`series_id`, a
 		// renumbered one, or a source `id` such as `decision-1`); a source ID such as a path names the file only.
 		const recordId = parseRecordId(id) === null ? null : id;
@@ -1283,6 +1303,24 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 				);
 				break;
 			case "document":
+				// One an earlier import wrote is there, whatever its size.
+				if (
+					target.documentMax !== undefined &&
+					entry.bytes.length > target.documentMax &&
+					!(target.hasOrigin && target.documents.paths.has(entry.path))
+				) {
+					const { code, message, hint } = limitExceededError(
+						"document_bytes",
+						target.documentMax,
+						entry.bytes.length,
+						entry.path,
+					);
+					entry.diagnostics.push({
+						code: code as "limit.exceeded",
+						severity: "error",
+						message: `${message}${hint === undefined ? "" : ` ${hint}`}`,
+					});
+				}
 				for (const warning of readRecordKeys(read.data).diagnostics) {
 					warnings.push({ ...warning, message: `${entry.path}: ${warning.message}` });
 				}
@@ -1429,6 +1467,13 @@ export function planBundleImport<S extends ReportSource = BacklogImportSource>(
 					? message
 					: `${message} Not finished by their status: ${open.join(", ")}.`,
 			records,
+			...(item !== "document_name"
+				? {}
+				: {
+						values: ordered.flatMap((entry) =>
+							entry.lossy.has(item) ? [`${entry.record?.id ?? ""} as ${entry.path}`] : [],
+						),
+					}),
 		});
 	}
 	lossy.push(...source.configLossy);
@@ -1568,12 +1613,6 @@ function extensionOf(
 		ext[name] = value as NestedValue;
 	}
 	return ext;
-}
-
-/** `<id>-<slug>.md`, or `<id>.md` when the title gives no slug (ADR 0001 File names). */
-export function fileName(id: string, title: string): string {
-	const slug = slugOf(title);
-	return slug === "" ? `${id}.md` : `${id}-${slug}.md`;
 }
 
 /** Builds a planned file's bytes; a value `formatNewFile` can't write refuses the record instead of the run. */

@@ -571,3 +571,8 @@ On a slow Windows machine the owner's own calls were refused as another user's: 
 - **No way in.** Someone who makes the check slow is refused each time: one more try is one more check, never a pass. The answer says nothing of whose ShipFR it is.
 - **The log** says how long it took and which tool: `owner: check failed after 2003 ms: tasklist took too long (netstat 1810 ms, tasklist 190 ms)`, once per cause. The cause is ShipFR's own words or an error's code, never an error's message, which can hold a command line.
 - **The 2 s stay.** The retry gives the check 2 s more, and a longer limit would make every caller wait longer behind a tool that hangs. Asking both Windows tools at once doesn't work: `tasklist` needs the process `netstat` finds.
+
+## 2026-12-29: An import's document over the limit is refused before anything is written (SHIP-583)
+
+A document over `document_bytes` stopped the import part-way, which was then undone, after a dry run that said nothing.
+It is now a refused record with `limit.exceeded`, in the dry run and the import alike, as `import markdown` already had it. So the import answers `import.records_invalid` (exit 5, as before), and `details.invalid` names every such document.

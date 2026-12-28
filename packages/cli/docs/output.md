@@ -1389,6 +1389,8 @@ Other fields (`--title`, `--priority`, labels and the rest) stay open to anyone.
 `project reset-claims` ends every live claim in the project at once by moving its claim epoch on, for a person who knows the agents that held them are gone.
 `--actor` names who did it.
 ShipFR does the same by itself when it recovers a write that was killed mid-way, since the process that held a claim may be the one that died.
+When this machine's runtime store holds a claim, epoch or attempt of the project that ShipFR can't read (`store.runtime_invalid`), this takes it out.
+`removed`, there only then, lists each: `kind` (`claim`, `epoch`, `execution`), `uid`, `why`, and for an attempt `id`, `file` and `dispatch_key` when it had one. That key is then known from the attempt's file alone, so keep the file: without it, a start with the key starts a second attempt.
 
 ```json
 { "project": { "uid": "019b...", "key": "ATL", ... }, "epoch": 2, "ended": 2, "reset_at": "2026-12-02T10:40:00.000Z" }

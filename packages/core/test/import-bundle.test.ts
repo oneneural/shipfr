@@ -1482,6 +1482,50 @@ describe("the import", () => {
 	});
 });
 
+describe("the workflow of a project whose key is a name Windows keeps", () => {
+	const con = (workflow?: string) =>
+		setup({
+			config: CONFIG_TEXT.replace('  "Won\'t do": canceled\n', "").replace(
+				"---\nMapping",
+				"workflow: generate\n---\nMapping",
+			),
+			bundle: bundleText(
+				RECORDS.filter((r) => (r as { id?: string }).id !== "t-4"),
+				{ ...HEADER, statuses: HEADER.statuses.slice(0, 3) },
+			),
+			extra: (content) => {
+				content.descriptor(
+					ROOT,
+					descriptorText(ENG_UID, "CON", "Engine", [
+						...(workflow === undefined ? [] : [`workflow: ${workflow}`]),
+						"documentation:",
+						"  - key: docs",
+						"    path: docs",
+					]),
+				);
+			},
+		});
+
+	it("is a file every system holds", async () => {
+		const { api, content } = con();
+		expect(value(await apply(api)).workflow).toBe(".shipfr/workflows/con-workflow.md");
+		expect([...(content.workflows.get(ROOT)?.keys() ?? [])]).toStrictEqual(["con-workflow.md"]);
+		expect(value(await verify(api)).equal).toBe(true);
+	});
+
+	it("is found by --verify under the name an earlier version gave it", async () => {
+		const { api, content } = con();
+		value(await apply(api));
+		const files = content.workflows.get(ROOT) as Map<string, Uint8Array | string>;
+		files.set("con.md", files.get("con-workflow.md") as Uint8Array);
+		files.delete("con-workflow.md");
+		const descriptor = decoder.decode(content.descriptors.get(ROOT));
+		expect(descriptor).toContain("workflow: con-workflow.md");
+		content.descriptor(ROOT, descriptor.replace("con-workflow.md", "con.md"));
+		expect(value(await verify(api)).equal).toBe(true);
+	});
+});
+
 describe("in a fork (ADR 0034)", () => {
 	const FORK_UID = "019b3fa1-2ce8-7000-8000-0000000000f1";
 

@@ -26,13 +26,12 @@ import type {
 	ReviewList,
 	SearchResult,
 } from "@shipfr/contracts";
-import { createZipWriter, openZipFile } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { main } from "../src/compose.ts";
 import { diedAt } from "./crash-point.ts";
 import { failed, machine, type Run, revisionIn, snapshot, success } from "./harness.ts";
-import { bytesOf, jsonOf, listFile, sha } from "./restore-craft.ts";
+import { bytesOf, craft, jsonOf, listFile, sha } from "./restore-craft.ts";
 import { bin, serviceFiles, shipfr, startService } from "./service-harness.ts";
 import { tilded } from "./tilde.ts";
 
@@ -721,34 +720,6 @@ describe("a backup that can't be restored", () => {
 		expect(failed(missing).error.code).toBe("invalid_input");
 	});
 });
-
-/** Rewrites a backup's entries as a crafted one would, keeping their order; answers the new file's path. */
-async function craft(
-	backup: string,
-	out: string,
-	change: (entries: Map<string, Uint8Array | null>) => void,
-): Promise<string> {
-	const archive = await openZipFile(backup, { maxTopFolders: 2, collisions: "list" });
-	const entries = new Map<string, Uint8Array | null>();
-	try {
-		for (const entry of archive.entries) {
-			entries.set(
-				entry.path,
-				entry.kind === "folder" ? null : await archive.read(entry, entry.size),
-			);
-		}
-	} finally {
-		await archive.close();
-	}
-	change(entries);
-	const opened = await createZipWriter().open(out, { private: true });
-	if (opened.kind !== "opened") throw new Error(`${out} exists`);
-	for (const [path, bytes] of entries) {
-		await opened.sink.add({ path, bytes, modifiedAt: "2026-11-29T12:00:00Z" });
-	}
-	if ((await opened.sink.commit()).kind !== "written") throw new Error(`${out} exists`);
-	return out;
-}
 
 describe("a crafted backup (review r1)", () => {
 	it("never restores a Git folder or a file backup create doesn't write (1)", async () => {

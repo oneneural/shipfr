@@ -542,3 +542,14 @@ Section 3's second built-in readers: `shipfr import csv <file>` and `shipfr impo
 ## 2026-12-09: The markdown reader (ADR 0034)
 
 [ADR 0034](0034-first-run-help-doctor-settings-copied-projects-markdown-import-and-static-sites.md#generic-markdown-import-ship-232-call-9) adds section 3's last generic reader, `shipfr import markdown <path>`: a folder of Markdown files or one file, split into issues by file, by heading or by task-list item (`split`, `heading_level`), with frontmatter or section keys mapped by `keys` onto the CSV reader's targets. It runs on this record's pipeline, config file and level 1 check unchanged. Named sources keep decision-48's rule: built when a pilot asks, each from its own export file.
+
+## 2026-12-29: A bundle's documents go where `doc create` makes one (SHIP-583)
+
+The planner took a document's `path` as given. So a bundle could write a file that `doc create` refuses, such as `.mcp.json` in a project whose root is a mount, and one path the store refuses stopped an import after a clean dry run.
+
+- **One set of rules.** The plan asks for every document what `doc create` asks, through the same functions, before anything is written. Every refused path is a refused record, in the dry run and the import alike.
+- **A read-only mount refuses an import too.** `editable: false` is the person's word, and an import has no way past it. The message says how to take it off, or to name another mount.
+- **A document without a `path` whose ID can't be a file's name** gets a plain name made from the ID, listed as the lossy item `document_name`, and its ID is kept in the extension. Refusing it was the alternative: every wiki whose IDs are web addresses would need a new converter.
+- **An earlier import still verifies.** A document at the path the earlier rule gave it, and a workflow at `<key>.md`, are found there.
+- **The dry run names secrets,** as the import does.
+- **`import check`** names the paths no project takes, since it knows no project.

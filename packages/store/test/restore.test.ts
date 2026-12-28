@@ -516,6 +516,127 @@ describe("a restore's runtime import, against a crafted backup (review r1)", () 
 	});
 });
 
+describe("rows the store couldn't read back", () => {
+	const HUGE = 2 ** 52 + 1;
+
+	it("passes what a store wrote", async () => {
+		expect(await open(tempFolder()).refusedRows(PROJECT, await sourceRows())).toStrictEqual([]);
+	});
+
+	it("names every one before an import, and makes no store", async () => {
+		const rows = await sourceRows();
+		const [first, second] = rows.claims;
+		const data = tempFolder();
+		const refused = await open(data).refusedRows(PROJECT, {
+			claimEpochs: rows.claimEpochs.map((row) => ({ ...row, epoch: HUGE })),
+			claims: [
+				{ ...first, generation: 2 ** 60 },
+				{ ...second, actor: null },
+			],
+			executions: rows.executions.map((row) => ({ ...row, outcome: "exploded" })),
+		});
+		expect(refused).toStrictEqual([
+			{ table: "claims", uid: second?.issue_uid, why: expect.stringContaining("claims.actor") },
+			{ table: "claim_epochs", uid: null, why: `its epoch is ${HUGE}` },
+			{ table: "claims", uid: first?.issue_uid, why: `its generation is ${2n ** 60n}` },
+			{ table: "executions", uid: issue(901), why: 'its outcome is "exploded"' },
+		]);
+		expect(existsSync(join(data, RUNTIME_FILE))).toBe(false);
+	});
+
+	it.each([
+		["a generation of 0", { generation: 0 }],
+		["a negative generation", { generation: -5 }],
+		["a generation it couldn't count on from", { generation: Number.MAX_SAFE_INTEGER }],
+		["a lease past what a number holds", { lease_ms: 2 ** 62 }],
+		["an unknown state", { state: "stolen" }],
+	])("refuses a claim with %s", async (_name, change) => {
+		const rows = await sourceRows();
+		const claims = rows.claims.map((row, i) => (i === 0 ? { ...row, ...change } : row));
+		const refused = await open(tempFolder()).refusedRows(PROJECT, { ...rows, claims });
+		expect(refused).toMatchObject([{ table: "claims", uid: claims[0]?.issue_uid }]);
+	});
+
+	it("refuses one claim given twice", async () => {
+		const rows = await sourceRows();
+		const claims = [...rows.claims, ...rows.claims.slice(0, 1)];
+		const refused = await open(tempFolder()).refusedRows(PROJECT, { ...rows, claims });
+		expect(refused).toMatchObject([{ table: "claims", uid: claims[0]?.issue_uid }]);
+	});
+});
+
+describe("a store that holds rows it can't read", () => {
+	/** PROJECT's rows and one claim of OTHER, then `sql` run on the file as a restore of before the check would leave it. */
+	async function damaged(sql: string) {
+		const data = tempFolder();
+		const writer = open(data);
+		await writer.importBackupRows(PROJECT, await sourceRows(), { at: AT, by: "restore" });
+		await writer.updateClaim({ projectUid: OTHER, issueUid: issue(2) }, TOKEN, keep(record()));
+		writer.close();
+		const db = new DatabaseSync(join(data, RUNTIME_FILE));
+		expect(db.prepare(sql).run().changes).toBeGreaterThan(0);
+		db.close();
+		return { data, store: open(data) };
+	}
+	const ask = { reason: "reset", by: "dana", at: AT } as const;
+
+	it.each([
+		["claim_epochs", `UPDATE claim_epochs SET epoch = ${2n ** 53n}`, null],
+		[
+			"claims",
+			`UPDATE claims SET generation = ${2n ** 60n} WHERE issue_uid = '${issue(1)}'`,
+			issue(1),
+		],
+		["executions", "UPDATE executions SET outcome = 'exploded'", issue(901)],
+	])(
+		"names the row in %s with the way out, and mends that project alone",
+		async (table, sql, uid) => {
+			const { data, store } = await damaged(sql);
+			const key = { projectUid: PROJECT, issueUid: issue(1) };
+			const failure = await store.updateClaim(key, TOKEN, keep(record())).then(
+				() => null,
+				(error: unknown) => error,
+			);
+			expect((failure as PortFailure).error).toMatchObject({
+				code: "store.runtime_invalid",
+				message: expect.stringContaining(`of project ${PROJECT}`),
+				hint: expect.stringContaining(`\`shipfr project reset-claims --project ${PROJECT}\``),
+			});
+			await expect(store.rotateEpoch(OTHER, ask)).resolves.toMatchObject({ epoch: 2 });
+
+			const mended = await store.rotateEpoch(PROJECT, { ...ask, mend: true });
+			expect(mended.removed).toMatchObject([{ table, uid }]);
+			expect(count(data, "claims", OTHER)).toBe(1);
+			expect(count(data, "claims")).toBe(table === "claims" ? 1 : 2);
+			expect(count(data, "executions")).toBe(table === "executions" ? 0 : 1);
+			await store.updateClaim(key, TOKEN, keep(record({ generation: 2, epoch: mended.epoch })));
+			expect(await store.readClaim(key)).toMatchObject({ kind: "read", epoch: mended.epoch });
+			expect((await store.rotateEpoch(PROJECT, { ...ask, mend: true })).removed).toStrictEqual([]);
+		},
+	);
+
+	it("names the dispatch key that goes with an attempt, and leaves the start", async () => {
+		const { data, store } = await damaged("UPDATE executions SET outcome = 'exploded'");
+		const db = new DatabaseSync(join(data, RUNTIME_FILE));
+		db.prepare(
+			"INSERT INTO execution_starts (project_uid, uid, actor, via, dispatch_key) VALUES (?, ?, 'dana', 'cli', 'nightly-1')",
+		).run(PROJECT, issue(901));
+		db.close();
+		const { removed } = await store.rotateEpoch(PROJECT, { ...ask, mend: true });
+		expect(removed).toStrictEqual([
+			{
+				table: "executions",
+				uid: issue(901),
+				why: 'its outcome is "exploded"',
+				id: "ATL-1-e1",
+				file: "ATL-1-e1.md",
+				dispatchKey: "nightly-1",
+			},
+		]);
+		expect(count(data, "execution_starts")).toBe(1);
+	});
+});
+
 describe("a restore's target, against another run (review r1, 7)", () => {
 	it("never renames over an empty folder made after the check", async () => {
 		const home = tempFolder();

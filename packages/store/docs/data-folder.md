@@ -459,6 +459,8 @@ after the journal is settled and before the file is touched (`readFence`), and c
   `keep` names claims to take along to the new epoch (issue UID and when the write began): only one held in the epoch before, with its lease running and granted no later than that, moves, and it isn't counted ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#2026-12-28-an-attempt-ends-where-it-runs-ship-747-ship-570)).
   It runs when settling the journal found a write that was open (its process died mid-way), before that write is settled, and on `project reset-claims`; both under the project lock.
   A clean stop, an idle exit or a clock step never rotates it.
+  `mend` (`project reset-claims`) first takes out the project's claim, epoch and execution rows that the store can't read back, in the same transaction, and answers each with why, and an execution's dispatch key. The project's decisions, controls and starts stay.
+- **A row the store can't read** (`refusedIn`: `epochOf`, `claimOf` or `executionOf` refuses it, or a counter isn't a whole number from 1 to 2^52) stops a call with `store.runtime_invalid`. The message names the row and its project, and the hint `project reset-claims --project <uid>`.
 - **v3 to v4** adds the column (every existing claim at epoch 1), the two tables, and a `claim_holders` row for each existing claim's holder. A read of a v3 file still works read-only: every claim there is epoch 1.
 
 ### Executions
@@ -694,7 +696,7 @@ For [the import](../../core/docs/import.md#the-import), core plans every byte an
   `readDescriptorBytes` gives the bytes core starts from.
 - **`setModifiedTimes(root, [{ path, at }])`** sets each file's access and modification times with `lutimes`, so a link that replaced a file is never followed; a file that is gone is skipped.
 - **`discardFiles(root, files, folders)`** undoes a failed run: newest first, each file is removed only while it is a regular file with the revision the run wrote; then each folder the run made is removed when empty, deepest first.
-  It returns what it had to leave (a file changed meanwhile, a folder that holds something).
+  It goes file by file: one it can't take back stops none of the others. It returns what it had to leave (a file changed meanwhile, a folder that holds something).
 
 ## The service's files
 
@@ -928,6 +930,7 @@ It reads the zip subset the writer makes, and what `zip` and Python's `zipfile` 
   - `commit()` syncs the folders and renames the temporary folder to the target. Anything at the target just before the rename, even an empty folder, and a rename that would replace a folder holding files (`ENOTEMPTY`, `EEXIST`) or a file, answer `exists` and remove the temporary folder.
   - `clearLeftovers(target)` removes only folders named exactly `.<name>.restore-<8 hex>` beside the target, which an earlier killed run left.
   - `withTargetLock(target, work)` holds `locks/restore-<16 hex>.lock` (the SHA-256 of the target's path) while `work` runs, waiting up to 30 s for another restore of that target; a dead holder's lock is taken over, as every lock is.
+- **`refusedRows(projectUid, rows)`** on the runtime store says which of a backup's rows it couldn't hold or read back, before a restore writes anything: it inserts them into an empty database in memory as `importBackupRows` does, and reads them with the readers every call uses, so there is no second list of rules.
 - **`importBackupRows(projectUid, rows, rotation)`** on the runtime store runs in one `BEGIN IMMEDIATE` transaction: it inserts the backup's epoch row, claims and executions only when the store has no claim, execution or epoch row of the project, using the columns this store has, then moves the project's claim epoch on by one with `reason: reset` and `rotated_by`. A row it can't insert rolls everything back as `restore.invalid_backup` (problem `runtime_rows`). `schema` is the store's version, which a backup's `runtime_schema` may not exceed.
   A claim's `holder` is written empty (no token matches it) and an execution's `worktree_path` and `common_dir` null, whatever the rows hold, and the epoch moves past the highest imported claim's too, so none is live. `takenExecutions(projectUid, uids)` names the UIDs the store holds for another project, which an import would collide with; core refuses them before writing anything.
 
