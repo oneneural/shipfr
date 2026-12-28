@@ -226,7 +226,8 @@ The package npm gets: its name, `@oneneural/shipfr`, the repository URL trusted 
 
 ### `scripts/release-tag.ts`
 
-Checks a tag against the version. In the Release workflow it also writes the release's kind: a pre-release for `-pre.<n>`, latest for the beta's `-beta.<n>`. `compareVersions` orders two versions, for `npm-publish.ts`.
+Checks a tag against the version, and that the commit checked out is on `origin/main` as last fetched; without the history to tell, it fails and says so. A maintainer runs it before making the tag, and the Release workflow before anything else ([tag the merge commit](../../../docs/releasing.md#2-tag-the-merge-commit)).
+In the Release workflow it also writes the release's kind: a pre-release for `-pre.<n>`, latest for the beta's `-beta.<n>`. `compareVersions` orders two versions, for `npm-publish.ts`.
 
 ### `scripts/npm-publish.ts`
 

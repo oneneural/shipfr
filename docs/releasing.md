@@ -57,11 +57,25 @@ A version without a pre-release part (`1.0.0`) needs the maintainers' agreement 
 
 ### 2. Tag the merge commit
 
+From a clone of the repository, on any branch and with nothing uncommitted. `<number>` is the release's pull request:
+
 ```bash
-git switch main && git pull --ff-only
-node apps/shipfr/scripts/release-tag.ts v<version>   # checks the tag against the version
-git tag v<version>
+git fetch origin main &&
+commit="$(gh pr view <number> --repo oneneural/shipfr --json mergeCommit --jq .mergeCommit.oid)" &&
+git switch --detach "$commit" &&
+node apps/shipfr/scripts/release-tag.ts v<version> &&
+git tag v<version> "$commit" &&
 git push origin v<version>
+```
+
+Each command runs only if the one before it worked, so a failure pushes no tag.
+`release-tag.ts` checks that the tag matches the version and that the commit is on `origin/main`.
+It tags the commit the pull request merged as, by its ID, so it needs no local `main`: that one may be checked out in another worktree or hold a commit that was never pushed.
+A pull request that isn't merged has no such commit, and `git switch` stops with `invalid reference`.
+
+Then watch the run:
+
+```bash
 gh run list --repo oneneural/shipfr --workflow release.yml --limit 1
 gh run watch <run-id> --repo oneneural/shipfr --exit-status
 ```
@@ -70,7 +84,7 @@ gh run watch <run-id> --repo oneneural/shipfr --exit-status
 
 `.github/workflows/release.yml` runs on the tag:
 
-1. **The tag.** It checks the tag is exactly `v` plus the version.
+1. **The tag.** It checks the tag is exactly `v` plus the version, and that its commit is on `main` (`release-tag.ts`, as before the tag). `main` may have moved on since. Nothing is installed before this passes.
 2. **The checks.** It runs CI's `check.yml` on the toolchain Node: it builds (the web app and the site too), packs, typechecks, lints, runs every test in 10 shards, checks the Info-ZIP test passed, and smoke-tests the tarball on Ubuntu on the toolchain Node and the [oldest supported Node](#smoke-test-on-the-oldest-supported-node).
 3. **The other systems.** Then it smoke-tests that tarball on Windows on both Nodes, and on macOS on the toolchain Node.
 4. **The GitHub Release.** Only once every job has passed, it creates the release `v<version>` with `shipfr-<version>.tgz` and `shipfr-<version>.tgz.sha256`, with notes from the merged pull requests: a pre-release for `-pre.<n>`, marked latest for `-beta.<n>`.
@@ -251,6 +265,10 @@ Projects and ShipFR's data folder are untouched by either. A machine that instal
 A pushed `v*` tag can't be moved or deleted ([the rules](#who-can-release)), so a version whose tag can't become a release is skipped: its fix ships as the next one.
 
 - **The tag doesn't match the version:** the first step fails and no release is made. Tag the merge commit with its own version. The number tagged by mistake is spent: when the versions reach it, skip it.
+- **The tag's commit isn't on `main`:** the first step fails, naming the commit, and no release is made. The version is spent: get the change into `main` through a pull request that sets the next version, and tag that one's merge commit.
+  The same line before the tag is made costs nothing: check the pull request's number, and that it merged into `main`.
+- **It can't tell whether the commit is on `main`:** the history is missing. On your machine, run `git fetch origin main`, with `--unshallow` in a shallow clone, and try again.
+  In the workflow, `gh run rerun <run-id> --failed` if the checkout went wrong; otherwise its checkout no longer fetches the whole history (`fetch-depth: 0`), so fix that in a pull request and release the next version.
 - **A local check or the smoke test fails:** don't tag. Fix it in a pull request and run the checks again.
 - **A step of the Release workflow fails:** no release is made. `gh run view <run-id> --log-failed` shows why, and the test report and smoke logs are the run's artifacts ([what runs where](#what-runs-where)).
   If nothing in the code is wrong (a runner that died, say), `gh run rerun <run-id> --failed`. Otherwise fix it in a pull request and release the next version.
@@ -266,7 +284,7 @@ A pushed `v*` tag can't be moved or deleted ([the rules](#who-can-release)), so 
 | --- | --- | --- |
 | Your machine | Before every pull request and every tag | `pnpm check`, `pnpm release:pack` and `pnpm release:smoke`, one at a time |
 | CI (`.github/workflows/ci.yml`) | On every pull request and push to `main`, and by hand | Linux: `check.yml` (`pnpm check`'s steps, the tests in 10 shards, the Info-ZIP check, the pack, and the smoke test on Ubuntu beside the tests). Windows and macOS: the platform suite (`test/platform.ts`) in 3 and 2 shards, on a push to `main`, and on a pull request only with its label ([below](#windows-and-macos-on-a-pull-request)) |
-| Release (`.github/workflows/release.yml`) | On a `v*` tag | The tag check, then the same `check.yml` as CI, with its Ubuntu smoke test on the toolchain and the minimum Node. Windows: the smoke test of that tarball on both Nodes; macOS: on the toolchain Node. Then the GitHub Release, and the publish of that tarball to npm ([publish to npm](#publish-to-npm)) |
+| Release (`.github/workflows/release.yml`) | On a `v*` tag | The check of the tag and its commit, then the same `check.yml` as CI, with its Ubuntu smoke test on the toolchain and the minimum Node. Windows: the smoke test of that tarball on both Nodes; macOS: on the toolchain Node. Then the GitHub Release, and the publish of that tarball to npm ([publish to npm](#publish-to-npm)) |
 
 A public repo's standard runners cost nothing. To run CI by hand on a branch, a maintainer picks the platforms (Linux alone by default), and for Windows and macOS the suite: `platform`, `full` (every test) or test files ([run the tests on Windows](#run-the-tests-on-windows)):
 
