@@ -164,7 +164,9 @@ const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout
 /**
  * Ends the noted process and waits up to `ms` for it to be gone; does nothing once it has ended, whoever has its id. With
  * `ask` it gets SIGTERM and `ms` first (a service then removes its record and lock), and SIGKILL only if it still runs.
- * `seen`: the caller has just read it in the process list, which on Windows isn't read again for it.
+ * `seen`: the caller has just read it in the process list, which on Windows isn't read again for it. When that list can't
+ * be read, nobody can tell whose id it is, and the process is left alone: the run's end check finds a service left behind.
+ * `list` and `platform` fake it.
  */
 export async function end(
 	target: Noted,
@@ -172,11 +174,23 @@ export async function end(
 		ask = false,
 		seen = false,
 		ms = 5_000,
-	}: { readonly ask?: boolean; readonly seen?: boolean; readonly ms?: number } = {},
+		platform = process.platform,
+		list = processesNow,
+	}: {
+		readonly ask?: boolean;
+		readonly seen?: boolean;
+		readonly ms?: number;
+		readonly platform?: NodeJS.Platform;
+		readonly list?: () => Listed[];
+	} = {},
 ): Promise<void> {
 	let known = seen;
 	for (const signal of ask ? (["SIGTERM", "SIGKILL"] as const) : (["SIGKILL"] as const)) {
-		if (!known && !stillRuns(target)) return;
+		try {
+			if (!known && !stillRuns(target, { platform, list })) return;
+		} catch {
+			return;
+		}
 		known = false;
 		try {
 			process.kill(target.pid, signal);

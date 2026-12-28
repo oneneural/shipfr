@@ -45,15 +45,18 @@ afterEach(() => {
 	for (const child of children.splice(0)) child.kill("SIGKILL");
 });
 
-/** Runs `script` in a node process, in `cwd`, until it ends or the test does. */
+/**
+ * Runs `script` in a node process, in `cwd`, until it ends or the test does. It is up when this resolves: `spawn` comes
+ * before it has loaded, and on Windows before it holds its folder.
+ */
 async function run(script: string, cwd?: string): Promise<ChildProcess & { pid: number }> {
-	const child = spawn(process.execPath, ["-e", script], {
+	const child = spawn(process.execPath, ["-e", `console.log("up"); ${script}`], {
 		cwd,
 		env: childEnv({}),
-		stdio: "ignore",
+		stdio: ["ignore", "pipe", "ignore"],
 	});
 	children.push(child);
-	await once(child, "spawn");
+	await once(child.stdout, "data");
 	return child as ChildProcess & { pid: number };
 }
 const FOREVER = "setInterval(() => {}, 1000)";
@@ -88,6 +91,15 @@ describe("a process a test noted by its id (SHIP-739, SHIP-748)", () => {
 		// Not known, or in no listing: nothing is ended on a guess.
 		expect(stillRuns(note, listed(null))).toBe(false);
 		expect(stillRuns(note, { platform: "win32", list: () => [] })).toBe(false);
+	});
+
+	it("is left alone when Windows' process list can't be read, faked here", async () => {
+		const child = await run(FOREVER);
+		const list = (): Listed[] => {
+			throw new Error("PowerShell didn't answer");
+		};
+		await end(noted(child.pid), { platform: "win32", list });
+		expect(alive(child.pid)).toBe(true);
 	});
 
 	it("is never NO_PROCESS, which no system gives out", async () => {
@@ -211,19 +223,18 @@ describe("removing a temporary folder (SHIP-745)", () => {
 
 	const why = process.platform === "win32" ? undefined : "only Windows keeps a folder in use";
 	it.skipIf(why !== undefined)(
-		skipped("removes one a program runs in once that has ended, and fails while it runs", why),
+		skipped("fails while a program runs in it, and waits for one that is ending", why),
 		async () => {
-			const root = machine().root;
-			const [brief, kept] = [join(root, "brief"), join(root, "kept")];
-			for (const folder of [brief, kept]) mkdirSync(folder);
-			await run("setTimeout(() => {}, 700)", brief);
-			await removeFolder(brief);
-			expect(existsSync(brief)).toBe(false);
-			const holder = await run(FOREVER, kept);
-			await expect(removeFolder(kept, { ms: 500 })).rejects.toThrow(/EPERM|EBUSY|EACCES/);
+			const folder = join(machine().root, "held");
+			mkdirSync(folder);
+			const holder = await run(FOREVER, folder);
+			await expect(removeFolder(folder, { ms: 500 })).rejects.toThrow(/EPERM|EBUSY|EACCES/);
+			// Its first try, made at once, finds the folder held.
+			const removed = removeFolder(folder);
+			expect(existsSync(folder)).toBe(true);
 			await end(noted(holder.pid));
-			await removeFolder(kept);
-			expect(existsSync(kept)).toBe(false);
+			await removed;
+			expect(existsSync(folder)).toBe(false);
 		},
 	);
 });
