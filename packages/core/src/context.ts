@@ -1196,8 +1196,9 @@ async function lastHandoff(
 			execution: id,
 			entry: `Handoff ${entry.n ?? ""}`.trim(),
 			state: summary?.state ?? "orphaned",
-			agent: file.agent,
-			actor: file.actor,
+			// Who runs it, as every list says it: this computer's record when it has one (ADR 0014).
+			agent: summary === null ? file.agent : summary.agent,
+			actor: summary === null ? file.actor : summary.actor,
 			via: file.via,
 			runner: file.runner,
 			workspace: latestWorkspace(file),
