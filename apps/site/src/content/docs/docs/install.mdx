@@ -197,8 +197,12 @@ Every file ShipFR writes there is listed in [the data folder](https://github.com
 
 Two environment variables move them:
 
-- `SHIPFR_HOME` moves the data folder, for example to a temporary folder while you try ShipFR.
+- `SHIPFR_HOME`, an absolute path, moves the data folder, for example to a temporary folder while you try ShipFR.
 - `SHIPFR_PROJECTS_HOME`, an absolute path, moves the ShipFR home where new projects are made.
+
+ShipFR refuses a `SHIPFR_HOME` that isn't an absolute path, and writes nothing: a relative one would put your claims and keys into whatever folder a command runs in. Your shell expands `~`, but an MCP entry's `env`, a systemd unit, a `.env` file and Windows' cmd don't: write the path out there, such as `/Users/dana/shipfr-data` or `D:\shipfr-data`. If files like ShipFR's own are in such a folder, the message names it. If you ran ShipFR there like this before, they are yours: set `SHIPFR_HOME` to that path to go on with them. If they came with a repository you cloned, don't use them: somebody else can know their keys.
+
+An empty `HOME`, as a cron line or a CI step can have, counts as not set: ShipFR uses your account's own home folder. Versions up to 0.13.0-beta.12 kept their data in the current folder then, in `.local/share/shipfr` on Linux. If you find that folder in a repository, don't commit it: it holds claims and keys.
 
 `SHIPFR_HOME` is the data folder, not the home where projects live. To try ShipFR without touching your own projects, point both somewhere new in one shell:
 

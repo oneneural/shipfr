@@ -186,8 +186,9 @@ export function registerService(cli: Runner, program: Command): void {
 			const named = runnerFromEnvironment(cli.io.env);
 			if (!named.ok) return cli.usage(named.message);
 			const runner = named.runner;
-			// The profile is looked up before anything is served (ADR 0014): an unknown one is a usage error.
-			if (agent !== undefined) {
+			// The profile is looked up before anything is served (ADR 0014): an unknown one is a usage error. With no data
+			// folder it can't be: the server starts, and each of its tools says why nothing works (`refused`).
+			if (agent !== undefined && cli.io.refused === undefined) {
 				const found = await cli.io.api.showAgent({ name: agent });
 				if (!found.ok) {
 					if (found.error.code !== "not_found.agent") return cli.fail(cli.ran, found.error);

@@ -51,6 +51,15 @@ export function refusingApi<T extends object = ShipfrApi>(): T {
 	});
 }
 
+/** An API (or service control, or token store) that answers every call with one error: nothing can work here. */
+export function failingApi<T extends object>(error: ShipfrError): T {
+	return new Proxy({} as T, {
+		// Not a thenable, as above.
+		get: (_target, property) =>
+			property === "then" ? undefined : async (): Promise<Outcome<never>> => ({ ok: false, error }),
+	});
+}
+
 /** A write the CLI makes in its own process (`command` as typed, such as `backup restore`), refused under read-only. */
 export function refusedHere(command: string): ShipfrError {
 	return {

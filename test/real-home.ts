@@ -10,7 +10,8 @@ import { removeFolder } from "./temp.ts";
 //   file in it), so that any of them on a path in the real ~/ShipFR is refused and logged with the test that made it.
 //   Resolving the home always lists it, so a test that resolves the real home is caught however it got there. It also
 //   refuses a node process started with an environment not from childEnv (child-env.ts): on Windows that process
-//   would take its home from the runner's USERPROFILE, not the test's HOME (SHIP-364.20).
+//   would take its home from the runner's USERPROFILE, not the test's HOME (SHIP-364.20). And one with an empty HOME
+//   and no stand-in for the account's home, which ShipFR would take from the system (SHIP-646).
 // - `setup` here, a Vitest globalSetup, fails the run at its end, naming each test the log holds.
 
 /** The variable naming the run's log of refused paths, set by `setup` and read by the workers. */
@@ -38,7 +39,7 @@ export function setup(): () => Promise<void> {
 				),
 			];
 			throw new Error(
-				`Tests reached the real ShipFR home ${REAL_HOME}, or started node with an environment not from childEnv, which on Windows finds the runner's own profile; every test uses a temporary HOME (apps/shipfr test/harness.ts, test/child-env.ts):\n${named.join("\n")}`,
+				`Tests reached the real ShipFR home ${REAL_HOME}, or started node with an environment not from childEnv, which on Windows finds the runner's own profile, or with an empty HOME, which finds the account's; every test uses a temporary HOME (apps/shipfr test/harness.ts, test/child-env.ts):\n${named.join("\n")}`,
 			);
 		} finally {
 			await removeFolder(folder);

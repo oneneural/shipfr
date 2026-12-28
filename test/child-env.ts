@@ -97,12 +97,24 @@ function variable(
 	return key === undefined ? undefined : parent[key];
 }
 
+/**
+ * Whether ShipFR started with `env` would ask the system for this account's home, which is the real one (SHIP-646):
+ * its HOME is empty, and the stand-in, account-home-preload.ts, isn't loaded with a home of its own.
+ */
+function emptyHome(env: Readonly<Record<string, unknown>>): boolean {
+	if (env.HOME !== "" && env.USERPROFILE !== "") return false;
+	return (
+		typeof env.SHIPFR_TEST_ACCOUNT_HOME !== "string" ||
+		!String(env.NODE_OPTIONS).includes("/account-home-preload.ts")
+	);
+}
+
 /** The child_process functions a test starts a process through, each with where its options are. */
 export const STARTS = ["spawn", "spawnSync", "execFile", "execFileSync", "fork"] as const;
 
 /**
- * Why a call of child_process's `call` with `args` breaks the rule above (what it starts, and why not), or null when it
- * keeps it: it starts node
+ * Why a call of child_process's `call` with `args` breaks the rules above (what it starts, and why not), or null when it
+ * keeps them: it starts node
  * (`fork` always does; the others when the program is `execPath`, or `node` by name) with an environment of its own that
  * childEnv didn't make. A process that inherits the worker's environment, or a program other than node (Git, a shell,
  * PowerShell), is left alone.
@@ -116,11 +128,16 @@ export function unmarkedChild(
 	const options = Array.isArray(second) ? third : second;
 	if (typeof options !== "object" || options === null) return null;
 	const env = (options as { env?: unknown }).env;
-	if (typeof env !== "object" || env === null || fromChildEnv(env)) return null;
+	if (typeof env !== "object" || env === null) return null;
+	const homeless = emptyHome(env as Readonly<Record<string, unknown>>);
+	if (fromChildEnv(env) && !homeless) return null;
 	const node =
 		call === "fork" ||
 		(typeof program === "string" &&
 			(program === execPath || /^node(\.exe)?$/i.test(win32.basename(program))));
 	if (!node) return null;
+	if (homeless) {
+		return `${String(program)} with an empty HOME and without account-home-preload.ts (apps/shipfr/test): ShipFR would use the real home of the account that runs the tests`;
+	}
 	return `${String(program)} with an environment not from childEnv (test/child-env.ts): on Windows it would find the runner's own profile`;
 }

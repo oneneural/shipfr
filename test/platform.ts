@@ -53,6 +53,7 @@ export const PLATFORM_AREAS: readonly {
 		area: "paths",
 		files: [
 			"packages/store/test/data-folder.test.ts",
+			"apps/shipfr/test/absolute-data-folder.test.ts",
 			"packages/store/test/home.test.ts",
 			"packages/store/test/registry.test.ts",
 			"packages/store/test/documents.test.ts",

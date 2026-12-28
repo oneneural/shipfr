@@ -6,10 +6,19 @@ ShipFR keeps machine-local state in one user data folder. Project files never ho
 
 | Platform | Folder |
 | --- | --- |
-| Any, when `SHIPFR_HOME` is set and not empty | `$SHIPFR_HOME` |
+| Any, when `SHIPFR_HOME` is set and not empty | `$SHIPFR_HOME`, an absolute path |
 | macOS | `~/Library/Application Support/shipfr` |
 | Linux and other Unix | `$XDG_DATA_HOME/shipfr` when it is absolute, otherwise `~/.local/share/shipfr` |
 | Windows | `%LOCALAPPDATA%\shipfr` |
+
+It is always an absolute path, since it holds claim tokens and the key that seals reviews: one that depends on the folder a command runs in can be in a repository.
+`resolveDataFolder` (`src/data-folder.ts`) decides it, asked once by each process before anything is made:
+
+- **A `SHIPFR_HOME` that isn't an absolute path** is `invalid_input` for every command, the service and each tool of an MCP session, and nothing is written. ShipFR expands no `~`, and neither does an MCP entry's `env`, a systemd unit or a `.env` file. Help and `--version` still work.
+- **Absolute** is one place whatever the working folder. On macOS, Linux and WSL it starts with `/`, so `C:\data` isn't one there. On Windows it is a drive's folder (`C:\data`) or a share's (`\\server\share`): `C:data`, `\data` and `/data` depend on the current drive.
+- **Data that such a value leads to** is named in the hint, when files like ShipFR's own are in that folder: `SHIPFR_HOME` set to the path it names goes on with it. ShipFR can't know whose they are, since a repository can bring such a folder with a key that somebody else knows, so the hint says to use them only if you ran ShipFR there like this before. Files that others can read aren't named (macOS and Linux): ShipFR makes its own 0600, and a clone usually doesn't. It says when the folder is in a Git repository. Only that folder and the names of three files are looked at, and no link is followed.
+- **An empty `HOME`** (`USERPROFILE` on Windows) counts as not set, so `~` is the account's own home, as the system has it. A command run in a folder where an earlier version kept its data for an empty `HOME` says so on stderr, in the same words, except with `--json`.
+- **No home at all,** as for a container's user with no passwd entry, or a relative one, is `invalid_input` too, unless an absolute `SHIPFR_HOME` or `XDG_DATA_HOME` says where the data is. So is a relative `LOCALAPPDATA`.
 
 macOS, Linux and, from 0.13.0-beta.2, Windows 10 and 11 on x64 are supported; Windows on ARM is untested ([ADR 0036](../../../docs/adr/0036-windows-support-release-channels-and-publishing.md#the-support-claim-ship-197)).
 A data folder or project on a network drive, a FAT32 or exFAT volume or in a OneDrive folder is not supported: FAT32 and exFAT have no hard links, which a new file is made with ([creating an issue file](#creating-an-issue-file)), a network drive may not report a file's changes, and OneDrive may leave a placeholder where a file was.
@@ -761,7 +770,7 @@ Every `shipfr` process, a command, the service or the MCP server, starts by turn
 - **A new version:** the first run of a version whose folder doesn't exist yet creates it and then removes the other versions' folders under `compile/` (only folders, and nothing else of the cache root), so an upgrade never reads the old version's cache and the cache stays one version's.
   A second install of another version that runs while this one's folder exists leaves it alone; when the two alternate after an upgrade, each first start of a new folder costs one uncached start.
 - **Stale or damaged:** Node checks each entry against the hash and size of the code it loads and the entry's own checksum; an entry that doesn't match (a rebuild under the same version, a cut-short or corrupt file) is ignored and rewritten at exit, through a temporary file and a rename, so a reader never sees half an entry.
-- **Missing or unwritable:** a missing folder is created on the first run; one that can't be created or written (a read-only cache folder, no home) leaves the command uncached.
+- **Missing or unwritable:** a missing folder is created on the first run; one that can't be created or written (a read-only cache folder), or that wouldn't be an absolute path (no home, or a relative one), leaves the command uncached.
 - **Silent:** whatever the cache's state, a command prints the same output and exits with the same code, `--json` included; nothing about the cache reaches stdout or stderr, and nothing in it is ever the user's data, so deleting it is always safe.
 
 ## Asking Git

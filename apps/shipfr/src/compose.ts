@@ -1,10 +1,10 @@
 import { randomUUIDv7 } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { chmod, link, lstat, open, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, join, resolve } from "node:path";
+import { basename, dirname, join, parse, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
-import { type Browser, type InputStream, type OutputStream, runCli } from "@shipfr/cli";
+import { type Browser, failingApi, type InputStream, type OutputStream, runCli } from "@shipfr/cli";
 import type {
 	HealthRanIn,
 	ImageReader,
@@ -14,6 +14,7 @@ import type {
 	ServiceControl,
 	ServiceStatus,
 	ShipfrApi,
+	ShipfrError,
 	SiteRenderer,
 } from "@shipfr/contracts";
 import {
@@ -82,6 +83,7 @@ import {
 	type FileRuntimeStore,
 	findShipfr,
 	type HolderTokens,
+	leftByEmptyHome,
 	resolveDataFolder,
 	watchProjectFolders,
 } from "@shipfr/store";
@@ -213,7 +215,10 @@ function realPorts(
 	readonly retention: RetentionSource;
 	readonly close: () => void;
 } {
-	const dataFolder = resolveDataFolder(io);
+	const located = resolveDataFolder(io);
+	// `main` asked first and refused it in words; this is for a caller of its own, such as a test.
+	if (!located.ok) throw new PortFailure(located.error);
+	const dataFolder = located.value;
 	const diagnosticsFiles = createDiagnosticsFiles(dataFolder);
 	const runtime: FileRuntimeStore = createFileRuntimeStore(dataFolder);
 	// The limits in config.json (ADR 0033), read again whenever the file changes: every reader and writer keeps them.
@@ -423,10 +428,19 @@ export function createServing(
  * in-process otherwise. `shipfr service start --foreground` returns once the service answers; the process then
  * keeps serving until the service stops.
  */
-export function main(io: AppIo): Promise<number> {
-	const stdout = dropOnceClosed(io.stdout);
-	const stderr = dropOnceClosed(io.stderr);
-	const dataFolder = resolveDataFolder(io);
+export function main(given: AppIo): Promise<number> {
+	const stdout = dropOnceClosed(given.stdout);
+	const stderr = dropOnceClosed(given.stderr);
+	// Every log line goes through the funnel (ADR 0033): the service's to its log, MCP's to its client's stderr.
+	const logs = given.logs ?? createLogFunnel((text) => stderr.write(text));
+	// Asked once, before anything is made: everything below gets this folder, always an absolute path (SHIP-653).
+	const located = resolveDataFolder(given);
+	if (!located.ok) return refusedRun(given, stdout, stderr, logs, located.error);
+	const dataFolder = located.value;
+	// With no home at all, the root stands for it, as Docker has it: never the working folder.
+	const io = given.home === "" ? { ...given, home: parse(dataFolder).root } : given;
+	const left = leftByEmptyHome(given);
+	if (left !== null && logs.mode !== "cli") logs.line(logs.mode, left);
 	const files = createServiceFiles(dataFolder);
 	// The service's status, for diagnostics: asked of the service control made below, the same in either path.
 	let control: ServiceControl | undefined;
@@ -458,8 +472,6 @@ export function main(io: AppIo): Promise<number> {
 			version: VERSION,
 		},
 	});
-	// Every log line goes through the funnel (ADR 0033): the service's to its log, MCP's to its client's stderr.
-	const logs = io.logs ?? createLogFunnel((text) => stderr.write(text));
 	// Read-only (ADR 0035), the control sends the read token, never the token, even to see that the service answers.
 	const makeControl = (readOnly: boolean): LocalServiceControl =>
 		createServiceControl({
@@ -506,17 +518,8 @@ export function main(io: AppIo): Promise<number> {
 		checkHealth: (input) => inProcess.checkHealth(input),
 	};
 	const run = runCli({
-		...io,
-		homes: homesOf(nonEmpty(io.env.HOME) ?? io.home),
-		stdout,
-		// The service's stderr is its log: an `error:` line from a failed serve goes through the funnel (ADR 0033).
-		stderr: logs.mode === "service" ? funnelledOutput(logs.service) : stderr,
-		stderrIsLog: logs.mode !== "cli",
-		stdin: inputOf(io.stdin),
-		readFile: async (path) => new Uint8Array(await readFile(resolve(io.cwd, path))),
-		writeFile: (path, bytes) => writeWhole(resolve(io.cwd, path), bytes),
-		writeNewFile: (path, bytes, options) =>
-			writeNew(resolve(io.cwd, path), bytes, options?.shared === true),
+		...processIo(io, stdout, stderr, logs),
+		...(left === null || logs.mode !== "cli" ? {} : { notice: left }),
 		exportArchive: ({ output, ...input }) =>
 			inProcess.exportArchive({
 				...input,
@@ -605,14 +608,73 @@ export function main(io: AppIo): Promise<number> {
 					input,
 				),
 		}),
-		browser: io.browser ?? systemBrowser(io.platform, io.env),
-		// What `shipfr feedback` fills its form in with (SHIP-366).
-		...(io.node === undefined ? {} : { host: { platform: io.platform, node: io.node } }),
-		holders: heldTokens(createHolderTokens(resolveDataFolder(io)), logs.hold),
-		version: VERSION,
+		holders: heldTokens(createHolderTokens(dataFolder), logs.hold),
 	});
 	// The command has finished with this process's runtime store (a service started here has its own).
 	return run.finally(ports.close);
+}
+
+/** What a run takes from its process, whether or not it has a data folder. */
+function processIo(io: AppIo, stdout: OutputStream, stderr: OutputStream, logs: LogFunnel) {
+	return {
+		...io,
+		homes: homesOf(nonEmpty(io.env.HOME) ?? io.home),
+		stdout,
+		// The service's stderr is its log: an `error:` line from a failed serve goes through the funnel (ADR 0033).
+		stderr: logs.mode === "service" ? funnelledOutput(logs.service) : stderr,
+		stderrIsLog: logs.mode !== "cli",
+		stdin: inputOf(io.stdin),
+		readFile: async (path: string) => new Uint8Array(await readFile(resolve(io.cwd, path))),
+		writeFile: (path: string, bytes: Uint8Array) => writeWhole(resolve(io.cwd, path), bytes),
+		writeNewFile: (path: string, bytes: Uint8Array, options?: { readonly shared?: boolean }) =>
+			writeNew(resolve(io.cwd, path), bytes, options?.shared === true),
+		browser: io.browser ?? systemBrowser(io.platform, io.env),
+		// What `shipfr feedback` fills its form in with (SHIP-366).
+		...(io.node === undefined ? {} : { host: { platform: io.platform, node: io.node } }),
+		version: VERSION,
+	};
+}
+
+/**
+ * A run whose data folder is refused (SHIP-653): help, the version and usage errors as always, and every call answers
+ * with the reason. Nothing is made or written. `mcp start` serves too, since a client shows of a server that exits only
+ * that it failed: each tool then gives the reason and how to fix it.
+ */
+function refusedRun(
+	io: AppIo,
+	stdout: OutputStream,
+	stderr: OutputStream,
+	logs: LogFunnel,
+	error: ShipfrError,
+): Promise<number> {
+	const refuse = async (): Promise<Outcome<never>> => ({ ok: false, error });
+	const api = failingApi<ShipfrApi>(error);
+	const service = failingApi<LocalServiceControl>(error);
+	return runCli({
+		...processIo(io, stdout, stderr, logs),
+		refused: error,
+		api,
+		readOnlyApi: api,
+		service,
+		readOnlyService: service,
+		holders: failingApi<HolderTokens>(error),
+		exportArchive: refuse,
+		exportSite: refuse,
+		writeBackup: refuse,
+		restoreBackupInto: refuse,
+		trustBackupKey: refuse,
+		checkProject: refuse,
+		mcp: createMcpControl({
+			cwd: io.cwd,
+			version: VERSION,
+			api: () => ({ api, ensure: refuse, serviceVersion: async () => null }),
+			log: logs.mcp,
+			...(io.stdio === undefined ? {} : { stdio: io.stdio }),
+			...(io.onShutdownSignal === undefined ? {} : { onShutdownSignal: io.onShutdownSignal }),
+			setup: refuse,
+			doctor: refuse,
+		}),
+	});
 }
 
 /** The CLI's holder tokens, each handed to the log funnel as it is read, so no log line shows it (ADR 0033). */

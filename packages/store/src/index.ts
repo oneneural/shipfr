@@ -41,7 +41,12 @@ export {
 	writeClientEntry,
 } from "./client-config.ts";
 export { type ContentStoreOptions, createFileContentStore } from "./content-store.ts";
-export { type DataFolderInput, resolveDataFolder } from "./data-folder.ts";
+export {
+	type DataFolderInput,
+	isAbsolutePath,
+	leftByEmptyHome,
+	resolveDataFolder,
+} from "./data-folder.ts";
 export {
 	createDiagnosticsFiles,
 	DIAGNOSTICS_DATA_FILES,

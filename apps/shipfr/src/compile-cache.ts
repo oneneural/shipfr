@@ -1,5 +1,6 @@
 import fs from "node:fs";
 import nodeModule from "node:module";
+import os from "node:os";
 import path from "node:path";
 
 // Node's compile cache for everything the entry imports after it (SHIP-148.4, the data folder doc's "The compile
@@ -17,9 +18,40 @@ export interface CompileCacheInput {
 
 /**
  * The platform's cache folder for shipfr's compiled code, none when Node's own variables decide: the person turned the
- * cache off (`NODE_DISABLE_COMPILE_CACHE`, set to anything) or chose its folder (`NODE_COMPILE_CACHE`).
+ * cache off (`NODE_DISABLE_COMPILE_CACHE`, set to anything) or chose its folder (`NODE_COMPILE_CACHE`). None either when
+ * it would depend on the working folder, which can be a repository: with no home, or a relative one (SHIP-646).
  */
-export function compileCacheFolder({
+export function compileCacheFolder(input: Omit<CompileCacheInput, "version">): string | undefined {
+	const folder = platformFolder(input);
+	return folder !== undefined && isAbsolutePath(folder, input.platform) ? folder : undefined;
+}
+
+/** The store's rule of the same name (data-folder.ts), which this file can't import; one test holds both to a table. */
+export function isAbsolutePath(path: string, platform: NodeJS.Platform): boolean {
+	return platform === "win32"
+		? /^(?:[A-Za-z]:[\\/]|[\\/]{2}[^\\/])/.test(path)
+		: path.startsWith("/");
+}
+
+/**
+ * The user's home folder: `os.homedir()`, but an empty HOME (USERPROFILE on Windows) counts as not set, so it is the
+ * account's own (SHIP-646). Empty when the system knows none, as for a container's user with no passwd entry.
+ */
+export function homeFolder(
+	env: CompileCacheInput["env"],
+	platform: NodeJS.Platform,
+	system: Pick<typeof os, "homedir" | "userInfo"> = os,
+): string {
+	try {
+		return env[platform === "win32" ? "USERPROFILE" : "HOME"] === ""
+			? system.userInfo().homedir
+			: system.homedir();
+	} catch {
+		return "";
+	}
+}
+
+function platformFolder({
 	env,
 	platform,
 	home,

@@ -9,8 +9,9 @@ import {
 } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
+import { isAbsolutePath as storesRule } from "@shipfr/store";
 import { describe, expect, it } from "vitest";
-import { compileCacheFolder } from "../src/compile-cache.ts";
+import { compileCacheFolder, homeFolder, isAbsolutePath } from "../src/compile-cache.ts";
 import { machine, VERSION } from "./harness.ts";
 import { shipfr } from "./service-harness.ts";
 
@@ -35,6 +36,59 @@ describe("the compile cache's folder", () => {
 		expect(at({ XDG_CACHE_HOME: "cache" })).toBe("/home/dana/.cache/shipfr/compile");
 		expect(at({ XDG_CACHE_HOME: "" })).toBe("/home/dana/.cache/shipfr/compile");
 		expect(at({ SHIPFR_HOME: "/srv/shipfr" })).toBe("/home/dana/.cache/shipfr/compile");
+	});
+
+	it("is none when it would hang on the folder a command runs in", () => {
+		const none = (home: string, platform: NodeJS.Platform, env = {}) =>
+			compileCacheFolder({ env, platform, home });
+		expect(none("", "linux")).toBeUndefined();
+		expect(none("rel", "linux")).toBeUndefined();
+		expect(none("", "darwin")).toBeUndefined();
+		expect(none("", "win32")).toBeUndefined();
+		expect(none("C:\\Users\\dana", "win32", { LOCALAPPDATA: "Local" })).toBeUndefined();
+		expect(none("", "linux", { XDG_CACHE_HOME: "/var/cache" })).toBe("/var/cache/shipfr/compile");
+	});
+
+	it("calls the same paths absolute as the store's data folder does", () => {
+		const paths = [
+			"/x",
+			"//x/y",
+			"C:\\x",
+			"c:/x",
+			"\\\\s\\x",
+			"\\\\?\\C:\\x",
+			"C:x",
+			"C:",
+			"\\x",
+			"~/x",
+			"x",
+			"",
+		];
+		for (const platform of ["linux", "darwin", "win32"] as const) {
+			for (const path of paths) {
+				expect([path, isAbsolutePath(path, platform)]).toStrictEqual([
+					path,
+					storesRule(path, platform),
+				]);
+			}
+		}
+	});
+
+	it("takes the account's own home for an empty HOME, and none where the system knows none", () => {
+		const system = {
+			homedir: () => "/from/env",
+			userInfo: () => ({ homedir: "/home/dana" }),
+		} as unknown as Parameters<typeof homeFolder>[2];
+		expect(homeFolder({ HOME: "/from/env" }, "linux", system)).toBe("/from/env");
+		expect(homeFolder({ HOME: "" }, "linux", system)).toBe("/home/dana");
+		expect(homeFolder({ USERPROFILE: "" }, "win32", system)).toBe("/home/dana");
+		expect(homeFolder({ HOME: "" }, "win32", system)).toBe("/from/env");
+		const none = (): never => {
+			throw new Error("ENOENT");
+		};
+		const unknown = { homedir: none, userInfo: none };
+		expect(homeFolder({}, "linux", unknown)).toBe("");
+		expect(homeFolder({ HOME: "" }, "linux", unknown)).toBe("");
 	});
 
 	it("is none when Node's own variables decide", () => {

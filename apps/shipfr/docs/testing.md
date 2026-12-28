@@ -209,6 +209,7 @@ Every test's HOME is new, so with ShipFR's own cache folder each test's first ru
 A test of the cache itself names `NODE_COMPILE_CACHE` or `NODE_DISABLE_COMPILE_CACHE`, even as undefined, and keeps ShipFR's own folder (`compile-cache.test.ts`).
 
 The run holds tests to it: the setup file every worker loads (`test/real-home-guard.ts`) refuses a node process started with an environment `childEnv` didn't make, on every system, and the run fails at its end naming the test.
+It also refuses one with an empty `HOME`, for which ShipFR asks the system for the account's home, the real one: such a test loads `apps/shipfr/test/account-home-preload.ts` and names a home of its own in `SHIPFR_TEST_ACCOUNT_HOME`.
 `childEnv` marks what it makes, and a copy with more variables (`{ ...childEnv(…), SHIPFR_ACTOR: "dana" }`) keeps the mark.
 An environment built by hand (`{ PATH, HOME }`) has no USERPROFILE, so on Windows the process found the runner's own profile: a restore through MCP went into the runner's own `~\ShipFR` (MCP's stdio transport adds the runner's USERPROFILE), and on a person's Windows machine it would go into theirs.
 A preload a process loads through `--import` is a file URL (`new URL("./network-guard.ts", import.meta.url).href`): Node on Windows takes no `D:\` path there.

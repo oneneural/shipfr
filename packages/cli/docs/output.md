@@ -34,6 +34,7 @@ The CLI's command table (`src/commands/table.ts`) gives each command its name, s
   ```
 
   An unknown word at the top is `Unknown command 'bogus'.`, with the hint ``Run `shipfr --help`.``, under `command: "shipfr"`.
+- **A data folder that isn't an absolute path** (`SHIPFR_HOME=~/x` where no shell expands it, `SHIPFR_HOME=data`) is `invalid_input`, exit 2, for every command that needs it, and nothing is written. `details` has `variable`, `value` and, when files like ShipFR's own are where the value leads from this folder, `data_folder`: a path to look at, not one to trust, since a repository can bring such a folder ([the data folder](../../store/docs/data-folder.md#where-it-is)).
 - **A noun without its verb** (`shipfr issue`, `shipfr issue dep`) stays a usage error, exit 2: its help goes to stdout.
   With `--json`, stdout holds only the failure envelope, under `command: "shipfr"`: ``"message": "`shipfr issue` needs a command, such as `shipfr issue list`."``, ``"hint": "Run `shipfr issue --help`."``.
 - **Bare `shipfr`** prints where to start and exits 0: three commands to start with, then `No projects yet.` or `2 projects; you are in ATL.` (`this folder is in none of them` outside one).
@@ -1776,13 +1777,13 @@ Both take `--json`; `mcp doctor` takes no `--project` (exit 2), since a client's
   With `--client` there is one `client` check for each ShipFR entry the client would start, the worst first (`fail`, then another program, one that can't start, any other warning, `ok`), or one when it has none. Of several with one name, it is the one the client uses.
   Codex's entries are put together from its files as Codex does: `details.path` is the strongest file that holds a part of the entry, and `details.files` all of them when there are more.
   `details.once_trusted` is the project that the person has yet to trust before Codex starts the entry, and `details.left_out` the files of a project marked untrusted. `details.unread: true` is a file of Codex's that ShipFR doesn't read, and why is in the message.
-  `details.starts: false` is an entry that doesn't start ShipFR's server.
+  `details.starts: false` is an entry that doesn't start ShipFR's server, or starts one that refuses every call: `details.variable` then names the variable of its `env` that gives ShipFR no absolute data folder, never its value.
   An entry that starts neither the `shipfr` on `PATH` nor this one, or whose own `PATH` leads to another `shipfr` or `node`, has `details.other_program: true`; one whose `env` can make ShipFR run other code has `details.code_variables`, the variables' names. For both, and for `starts: false`, the text ends with `Not ready:` in place of `Ready:`.
   With `--client`, an entry whose agent profile doesn't exist fails the `client` check with `invalid_input` (`details.value` the profile as the file has it, a variable as `${NAME}` and never its value, `details.agents` the known ones, `details.path` and `details.name` the entry).
   With `--agent` too, an entry that names another existing agent warns `mcp.client_entry_differs`. No output holds the entry's `env`.
   On Windows an entry starts only through `cmd /c`: one that runs `shipfr` itself warns `mcp.client_entry_differs`, its hint the local `claude mcp add` command for Claude Code (in `details.local_command`) or `mcp setup codex --write --replace`, and the `mcp` check starts `cmd /c shipfr mcp start` as the entry does.
   One through `cmd /c` that doesn't name `cmd` by its full path, or lacks the variable, warns the same code, with what renews it.
-  The commands in a hint about an entry keep its `--read-only`, agent, actor and `SHIPFR_HOME`; `details.leaves_out` names what they leave out, as `local_leaves_out` does.
+  The commands in a hint about an entry keep its `--read-only`, agent, actor and `SHIPFR_HOME` (unless it isn't an absolute path); `details.leaves_out` names what they leave out, as `local_leaves_out` does.
   An entry in Claude Code's local or user scope is renewed there by its own commands (`details.scope`, `details.local_command`), any other by `mcp setup`.
   With `--read-only` (or `SHIPFR_READ_ONLY`) it starts `mcp start --read-only` and adds the check `access`, which passes when `server_info` says `access: "read"` and fails `mcp.handshake_failed` (`details.reason: "access"`) otherwise; with `--client`, an entry without `--read-only` warns `mcp.client_entry_differs` (`details.read_only: false`) with the hint `shipfr mcp setup <client> --read-only --write --replace`, Claude Code's own commands, or the project's Codex file to change. The text then ends with `but its agent can write` in place of `read-only`.
   The first failed check is the error, with every check in `details.checks`; in text the checks are printed on stdout above the error.
@@ -2120,6 +2121,8 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
 Not an error: `issue ask --wait` or `request show --wait` ran out of time with the request still `pending` ([requests](#requests)). The envelope is `ok: true` with the request as it is, and the text says it waits.
 
 ## Changes by version
+
+**Unreleased, the data folder is an absolute path** ([the data folder](../../store/docs/data-folder.md#where-it-is), [ADR 0015](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#2026-12-29-an-entry-gives-shipfr-an-absolute-data-folder-ship-653)): a `SHIPFR_HOME` that isn't one is `invalid_input` with `details.variable`, `value` and `data_folder`, and the doctors' `mcp.client_entry_differs` names such an entry with `details.variable`. An empty `HOME` counts as not set. `API_VERSION` stays `1.6`.
 
 **Unreleased, a session outlives an upgrade that removed its files** ([ADR 0004](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-28-a-session-whose-own-files-are-gone-ship-685), [above](#exit-6)): `details.reason` `program_gone` with `details.missing` on `service.start_failed`, and `installed_version` on `service.version_mismatch`. `API_VERSION` stays `1.6`.
 

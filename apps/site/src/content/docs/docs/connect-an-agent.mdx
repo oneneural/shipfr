@@ -232,6 +232,7 @@ Warnings don't fail the doctor:
 
 - A `shipfr` on `PATH` that isn't the one you ran (`mcp.path_mismatch`). A wrapper script that runs this one, as some package and version managers install, counts as this one.
 - With `--client`, no entry for ShipFR (`mcp.client_not_configured`), or ShipFR's entry running something other than `shipfr mcp start` (`mcp.client_entry_differs`). When that is another program, a variable that can make ShipFR run other code, or an entry that can't start ShipFR, `mcp doctor` ends with "Not ready". With `--read-only --client`, an entry without `--read-only` warns `mcp.client_entry_differs` too, naming what adds it, and the last line says that its agent can write: "read-only" stands there only when every entry is. With `--agent --client`, so does an entry that names another agent than the one you passed.
+- With `--client`, an entry whose `env` sets `SHIPFR_HOME` to a path that isn't absolute, such as `~/shipfr-data`: no client expands `~`. Its agent can call ShipFR's tools, and each answers with what is wrong and how to write it. The warning names the entry and its file, and `mcp doctor` ends with "Not ready".
 - On Windows, with `--client`, an entry that runs `shipfr` without `cmd /c` warns `mcp.client_entry_differs`, naming the command that adds your own entry. So does one an older ShipFR wrote, which could start a program from the project's folder in place of ShipFR. The doctor itself starts `cmd /c shipfr mcp start` as the entry does.
 
 What the doctor looks at:

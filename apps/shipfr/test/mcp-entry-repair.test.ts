@@ -463,7 +463,11 @@ describe.each([
 			type: "stdio",
 			command: program,
 			args: [...args, "--read-only", "--token", KEY],
-			env: { API_KEY: KEY, SHIPFR_HOME: "/srv/ship", SHIPFR_RUNNER: KEY },
+			env: {
+				API_KEY: KEY,
+				SHIPFR_HOME: platform === "win32" ? "D:\\ship" : "/srv/ship",
+				SHIPFR_RUNNER: KEY,
+			},
 			cwd: KEY,
 		};
 		here.write(local, entry);
@@ -487,11 +491,24 @@ describe.each([
 		expect(kept.details.leaves_out).toStrictEqual(["args"]);
 	});
 
+	it("names a data folder that ShipFR refuses instead of carrying it on", async () => {
+		const here = at(machine());
+		// Through npx on Windows too: an entry that starts ShipFR itself is told to write the folder out instead.
+		const [command = "", ...args] = [...(platform === "win32" ? ["cmd", "/c"] : []), "npx", "-y"];
+		const entry = { command, args: [...args, "shipfr", ...START], env: { SHIPFR_HOME: "~/ship" } };
+		here.write(local, entry);
+		const said = await read(here, platform, "claude-code");
+		expect(said.hint).toContain("SHIPFR_HOME of its env");
+		expect(said.hint).toContain("before");
+		expect(said.hint).not.toContain("~/ship");
+		expect(said.details.leaves_out).toStrictEqual(["env.SHIPFR_HOME"]);
+	});
+
 	it("says to add an agent or a data folder it can't carry before the client starts again", async () => {
 		const here = at(machine());
 		const lead = platform === "win32" ? ["cmd", "/c"] : ["npx", "-y"];
 		const [command, ...args] = [...lead, "shipfr", ...START];
-		const env = { SHIPFR_HOME: "a`b", API_KEY: KEY };
+		const env = { SHIPFR_HOME: platform === "win32" ? "D:\\a`b" : "/a`b", API_KEY: KEY };
 		here.write(local, { command, args: [...args, "--agent", "a`b"], env });
 		const own = await read(here, platform, "claude-code");
 		expect(own.hint).toContain(

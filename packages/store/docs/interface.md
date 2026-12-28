@@ -2,7 +2,8 @@
 
 What `@shipfr/store` exports. `src/index.ts` lists every export, and each options type says what its fields do.
 
-- `resolveDataFolder({ env, platform, home })`: `SHIPFR_HOME`, or the platform's user data folder.
+- `resolveDataFolder({ env, platform, home, cwd? })`: `SHIPFR_HOME`, or the platform's user data folder, always an absolute path, or an `invalid_input` that says what to set ([where it is](data-folder.md#where-it-is)). `cwd` is only for naming the data a relative path led to.
+- `isAbsolutePath(path, platform)` and `leftByEmptyHome(input)`: its rule for a path, and what an empty `HOME` left in the working folder, in words.
 - `createFileAgents(dataFolder, { lock?, fileOps? })`: core's `AgentStore` over `agents.json`, the user's agent profiles (ADR 0014), with its own lock file and atomic writes, like the registry.
 - `createFileRegistry(dataFolder, { lock?, fileOps? })`: core's `Registry` over `config.json`, with a lock file and atomic writes:
   adding an entry, moving one (`project relocate`, or recording a home branch: only its `path` and `git` change), or setting its repository `bindings` (`project bind`, ADR 0016).

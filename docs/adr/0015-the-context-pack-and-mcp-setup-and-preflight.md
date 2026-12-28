@@ -1012,3 +1012,17 @@ The doctors and `mcp setup` print commands that repair a client's entry. Whoever
 | **Refuse a link out of the checkout** | A person who keeps `.mcp.json` elsewhere and links it here puts the file itself in the project | **Chosen** |
 | Follow it, and name the target | The write has happened by the time anybody reads the name | Rejected |
 | Replace the link with a file | Changes what the repository holds without being asked | Rejected |
+
+## 2026-12-29: An entry gives ShipFR an absolute data folder (SHIP-653)
+
+No client expands a `~` in an entry's `env`, so `SHIPFR_HOME` there is easily a path that depends on the project's folder. ShipFR refuses one ([the data folder](../../packages/store/docs/data-folder.md#where-it-is)).
+
+- **`mcp start` serves all the same,** and each tool answers with the refusal and what to write: of a server that exits, a client shows only that it failed. `server_info` gives it as `project_problem`. Nothing is written, no service is started and no agent profile is looked up.
+- **The doctors warn** `mcp.client_entry_differs` with `starts: false`, naming the entry, the variable and the file, and never the value.
+- **A repair command no longer carries such a `SHIPFR_HOME`.** It is named as left out, to be set by hand before the client starts again.
+
+| Option | Trade-off | Outcome |
+| --- | --- | --- |
+| **Refuse the path** | An entry that worked in a folder inside the project has to be changed once, and the answer says to what | **Chosen** |
+| Expand `~` in ShipFR | The common slip then works, but `data` still lands in the project, and the other variables' `~` stay as they are | Rejected |
+| `mcp start` exits with the error | Shorter, but Claude Code shows only "Failed to connect", with no reason | Rejected |

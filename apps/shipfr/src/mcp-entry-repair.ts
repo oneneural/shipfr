@@ -1,6 +1,6 @@
 import { MCP_ENTRY_NAME, MCP_ENTRY_NAME_PATTERN, type McpClientName } from "@shipfr/contracts";
 import { AGENT_NAME, fixShellOf, quotedWord } from "@shipfr/core";
-import { entryOf, sameEntry, shownEntry } from "@shipfr/store";
+import { entryOf, isAbsolutePath, sameEntry, shownEntry } from "@shipfr/store";
 import {
 	type ClaudeOwnScope,
 	claudeLocalCommand,
@@ -161,7 +161,7 @@ function inLine(entry: readonly string[]): {
 }
 
 /** An `env`'s variables by the name the system knows them by: Windows reads one in any case. */
-function variables(
+export function variables(
 	env: unknown,
 	platform: NodeJS.Platform,
 ): { readonly name: string; readonly written: string; readonly value: string }[] {
@@ -182,6 +182,14 @@ export function carries(text: string, platform: NodeJS.Platform): boolean {
 	if (text === "" || text.startsWith("-") || /[\p{Cc}\p{Cf}\p{Zl}\p{Zp}`]/u.test(text))
 		return false;
 	return platform !== "win32" || (!/[$"“”„%^&|<>]/.test(text) && !/\\$/.test(text));
+}
+
+/**
+ * Whether a folder, as the client starts it, begins with a variable that only the client's own shell may have (Claude
+ * Code's `${DATA}/ship`): whether it is absolute can't be told here. Codex expands none.
+ */
+export function unknownHere(client: McpClientName, started: string): boolean {
+	return client === "claude-code" && started.startsWith("${");
 }
 
 /** Whether an entry's name can go into a command: one `mcp setup` takes, and not one that reads as an option. */
@@ -278,6 +286,10 @@ export function claudeRepair(
 	const folders = FOLDERS.flatMap((variable) => {
 		const [set, ...more] = written.filter((v) => v.name === variable);
 		if (set === undefined || more.length > 0 || !carries(set.value, platform)) return [];
+		// A data folder that ShipFR refuses isn't carried on: it is named, to be set right by hand (SHIP-653).
+		const value = started.find((v) => v.name === variable)?.value ?? "";
+		const refused = value !== "" && !isAbsolutePath(value, platform) && !unknownHere(client, value);
+		if (variable === "SHIPFR_HOME" && refused) return [];
 		answered.add(variable);
 		return [[variable, set.value] as const];
 	});
