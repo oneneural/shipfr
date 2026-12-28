@@ -1,17 +1,14 @@
-import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import { API_ROUTES, type ShipfrApi } from "@shipfr/contracts";
 import { createServiceFiles, createServiceSettings } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
-import { tempRoot } from "../../../test/temp.ts";
+import { removeFolders, tempRoot } from "../../../test/temp.ts";
 import { createServiceControl } from "../src/service-control.ts";
 import { serveOnTestPort } from "./service-harness.ts";
 
 const made: string[] = [];
-afterEach(() => {
-	for (const folder of made.splice(0)) rmSync(folder, { recursive: true, force: true });
-});
+afterEach(() => removeFolders(made));
 
 const api = Object.fromEntries(
 	Object.keys(API_ROUTES).map((name) => [

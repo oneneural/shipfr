@@ -199,7 +199,7 @@ describe("requests through the service (ADR 0029)", () => {
 		// Stopped and started again, the service still reads the answer as sealed and counting.
 		expect((await m.run(["service", "stop"], atlas)).code).toBe(0);
 		const restarted = await startService(m);
-		expect(restarted.pid).not.toBe(service.pid);
+		expect(serviceFiles(m).read()?.token).not.toBe(token);
 		const shown = success<RequestShow>(await m.run(["request", "show", id, "--json"], atlas)).data;
 		expect(shown.request).toMatchObject({
 			state: "answered",

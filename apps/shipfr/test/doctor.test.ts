@@ -28,7 +28,7 @@ import { skipped } from "../../../test/skips.ts";
 import { main } from "../src/compose.ts";
 import { diedAt } from "./crash-point.ts";
 import { machine, NO_GIT_MAINTENANCE, type Run, revisionIn, snapshot } from "./harness.ts";
-import { alive, bin, type Ran, shipfr, startService } from "./service-harness.ts";
+import { bin, killService, type Ran, shipfr, startService } from "./service-harness.ts";
 import { mcpCall } from "./web-harness.ts";
 import { CLAUDE_LOCAL, throughCmd } from "./windows-entry.ts";
 
@@ -603,8 +603,7 @@ describe("shipfr doctor: each finding, planted, then fixed", () => {
 	it("service/service: a killed service's files warn, and `shipfr service stop` clears them", async () => {
 		const { m, atlas } = await registered();
 		const service = await startService(m);
-		process.kill(service.pid, "SIGKILL");
-		while (alive(service.pid)) await new Promise((resolve) => setImmediate(resolve));
+		await killService(m, service);
 		const stale = one((await doctor(m, atlas)).report, "service");
 		expect(stale).toMatchObject({
 			status: "warn",

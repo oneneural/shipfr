@@ -1,22 +1,15 @@
 import { execFileSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { describe, expect, it } from "vitest";
 import { CHILD_ENV, childEnv, fromChildEnv, unmarkedChild } from "../../../test/child-env.ts";
 import { PLATFORM_AREAS, PLATFORM_FILES, platformFiles } from "../../../test/platform.ts";
+import { type Listed, processesIn, processListing } from "../../../test/processes.ts";
 import { program } from "../../../test/program.ts";
-import {
-	descendantsOf,
-	isService,
-	type Listed,
-	processesIn,
-	processListing,
-	servicesIn,
-	setup,
-} from "../../../test/services.ts";
+import { descendantsOf, isService, servicesIn, setup } from "../../../test/services.ts";
 import { skipped, skipReason } from "../../../test/skips.ts";
-import { tempRoot } from "../../../test/temp.ts";
+import { removeFolder, tempRoot } from "../../../test/temp.ts";
 import { crashLine, diedAt } from "./crash-point.ts";
 import { ending, ranAs, shipfr, traced } from "./service-harness.ts";
 
@@ -333,7 +326,7 @@ describe("the tests' setup on Windows, faked here", () => {
 			form === "linux" && process.platform === "win32" ? "Windows runs no #! script" : undefined;
 		it.skipIf(why !== undefined)(
 			skipped(`starts a stand-in program by its path alone, in ${form}'s form`, why),
-			() => {
+			async () => {
 				const root = tempRoot("shipfr-program-");
 				try {
 					const log = join(root, "args.txt");
@@ -353,7 +346,7 @@ describe("the tests' setup on Windows, faked here", () => {
 					expect(ran).toBe(3);
 					expect(JSON.parse(readFileSync(log, "utf8"))).toStrictEqual(["-C", "a b", "--x"]);
 				} finally {
-					rmSync(root, { recursive: true, force: true });
+					await removeFolder(root);
 				}
 			},
 		);
@@ -408,7 +401,7 @@ describe("a run's ending, in a failure's message", () => {
 		);
 	});
 
-	it("gives a real run's ending with its stderr and stdout, and still compares as code, stdout and stderr", () => {
+	it("gives a real run's ending with its stderr and stdout, and still compares as code, stdout and stderr", async () => {
 		const root = tempRoot("shipfr-ending-");
 		try {
 			const entry = join(root, "entry.mjs");
@@ -428,7 +421,7 @@ describe("a run's ending, in a failure's message", () => {
 				/^`shipfr project add` could not run: spawnSync .+ ENOENT\nstderr: \(none\)\nstdout: \(none\)$/,
 			);
 		} finally {
-			rmSync(root, { recursive: true, force: true });
+			await removeFolder(root);
 		}
 	});
 });
@@ -455,7 +448,7 @@ describe("a run killed at the timeout, by its trace", () => {
 
 	// Real runs of a stand-in entry that prints as `project add` does and then doesn't end, each killed at 5 s; the trace
 	// starts looking at 2 s, after the entry has loaded even on a busy machine.
-	const stuck = (code: string): string => {
+	const stuck = async (code: string): Promise<string> => {
 		const root = tempRoot("shipfr-traced-");
 		try {
 			const entry = join(root, "entry.mjs");
@@ -474,20 +467,20 @@ describe("a run killed at the timeout, by its trace", () => {
 			expect(run.stderr).toBe("");
 			return ranAs(run);
 		} finally {
-			rmSync(root, { recursive: true, force: true });
+			await removeFolder(root);
 		}
 	};
 	const add = ["project", "add"];
 
-	it("names what holds a run's event loop open", () => {
-		expect(stuck("setInterval(() => undefined, 1000);")).toMatch(
+	it("names what holds a run's event loop open", async () => {
+		expect(await stuck("setInterval(() => undefined, 1000);")).toMatch(
 			/^`shipfr project add` was still running after 5000 ms and was killed \(SIGTERM\)\ntrace: it never reached its exit event; its event loop was held open: at \d+ ms (?:PipeWrap, )*Timeout\nstderr: \(none\)\nstdout: Registered ATL {2}Atlas\n$/,
 		);
 	});
 
-	it("tells a run that reached its exit event and then didn't end", () => {
+	it("tells a run that reached its exit event and then didn't end", async () => {
 		expect(
-			stuck(
+			await stuck(
 				"process.on('exit', () => { const end = Date.now() + 60_000; while (Date.now() < end); });",
 			),
 		).toMatch(
@@ -495,8 +488,8 @@ describe("a run killed at the timeout, by its trace", () => {
 		);
 	});
 
-	it("tells a run whose main thread was blocked", () => {
-		expect(stuck("const end = Date.now() + 60_000; while (Date.now() < end);")).toMatch(
+	it("tells a run whose main thread was blocked", async () => {
+		expect(await stuck("const end = Date.now() + 60_000; while (Date.now() < end);")).toMatch(
 			/\ntrace: it never reached its exit event, and nothing ran on its main thread from 2000 ms: a synchronous call blocked it; its compile cache then held \d+ files \(.+\)\n/,
 		);
 	});

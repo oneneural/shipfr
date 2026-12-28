@@ -2,6 +2,7 @@ import { createHash } from "node:crypto";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
+import { isOwnerUnchecked } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { main } from "../src/compose.ts";
 import { machine, type Run } from "./harness.ts";
@@ -22,9 +23,11 @@ const STATUS: Readonly<Record<Side, string>> = { "in-process": "in_progress", se
 interface Try {
 	readonly code: number;
 	readonly ms: number;
+	/** The service refused it before reading it, since it couldn't check who is calling: it counts no request. */
+	readonly unchecked: boolean;
 }
 
-/** How often a racing edit refused with `store.locked` is sent in all: over 10 s of waiting at 2 s a try. */
+/** How often a refused racing edit is sent in all: over 10 s of waiting at 2 s a try for the lock. */
 const TURNS = 6;
 
 async function run(
@@ -111,9 +114,10 @@ describe("the service and an in-process CLI", () => {
 
 		/**
 		 * One side's edit, sent until it gets its turn. A writer waits 2 s for one holder, and a slow machine can hold the
-		 * lock for longer (SHIP-407), so a refusal is no failure of the lock if it is honest: retryable, naming this lock and
-		 * a process that takes it, with nothing of its own written. The same edit is then sent again, as its hint says. It
-		 * waits out its own 2 s each time, so `TURNS` outlast any slow step, but not a lock that is never let go.
+		 * lock for longer (SHIP-407), or take too long to tell the service who is calling (SHIP-746). So a refusal is no
+		 * failure of the lock if it is honest: retryable, with nothing of its own written, and either naming this lock and a
+		 * process that takes it, or the service's that it couldn't check the caller. The same edit is then sent again, as its
+		 * hint says. It waits out its own 2 s each time, so `TURNS` outlast any slow step, but not a lock that is never let go.
 		 */
 		const turn = async (side: Side, tries: Try[]): Promise<Run> => {
 			for (;;) {
@@ -124,16 +128,20 @@ describe("the service and an in-process CLI", () => {
 					atlas,
 					side === "in-process" ? "off" : undefined,
 				);
-				tries.push({ code: ran.code, ms: Date.now() - began });
-				if (ran.code !== 6 || tries.length === TURNS) return ran;
-				const { error } = JSON.parse(ran.stdout);
-				expect(error, ran.stdout).toMatchObject({
-					code: "store.locked",
-					retryable: true,
-					details: { path: lock },
-				});
-				// No pid: the lock was being made or removed when it was last read.
-				expect([undefined, process.pid, service.pid]).toContain(error.details.pid);
+				const error = ran.code === 6 ? JSON.parse(ran.stdout).error : undefined;
+				const unchecked = side === "service" && error !== undefined && isOwnerUnchecked(error);
+				tries.push({ code: ran.code, ms: Date.now() - began, unchecked });
+				if (error === undefined || tries.length === TURNS) return ran;
+				if (unchecked) expect(error.retryable).toBe(true);
+				else {
+					expect(error, ran.stdout).toMatchObject({
+						code: "store.locked",
+						retryable: true,
+						details: { path: lock },
+					});
+					// No pid: the lock was being made or removed when it was last read.
+					expect([undefined, process.pid, service.pid]).toContain(error.details.pid);
+				}
 				expect(readFileSync(path, "utf8")).not.toBe(edited(STATUS[side]));
 			}
 		};
@@ -143,10 +151,13 @@ describe("the service and an in-process CLI", () => {
 			writeFileSync(path, original);
 			const tries: Record<Side, Try[]> = { "in-process": [], service: [] };
 			rounds.push(tries);
-			const [local, remote] = await Promise.all([
+			// Both end before either is judged: one still writing here would hold files its folder's removal needs closed.
+			const sides = [
 				turn("in-process", tries["in-process"]),
 				turn("service", tries.service),
-			]);
+			] as const;
+			await Promise.allSettled(sides);
+			const [local, remote] = await Promise.all(sides);
 			const codes = [local.code, remote.code].sort();
 			// A refusal's code and message, each try, the lock and the service's log say why on a runner no one can look at.
 			const said = (file: string): string =>
@@ -166,8 +177,11 @@ describe("the service and an in-process CLI", () => {
 			const winner: Side = local.code === 0 ? "in-process" : "service";
 			expect(readFileSync(path, "utf8")).toBe(edited(STATUS[winner]));
 		}
-		// Every try of the service's side went through it, and none of the other's (the status call that read r0 counts too).
-		const sent = rounds.reduce((all, { service: tries }) => all + tries.length, 0);
-		expect(requests(m) - r0).toBe(sent + 1);
+		// Every try of its side that the service read counts there, and none of the other's (the status call that read r0
+		// does too).
+		const read = rounds.flatMap(({ service: tries }) =>
+			tries.filter(({ unchecked }) => !unchecked),
+		);
+		expect(requests(m) - r0).toBe(read.length + 1);
 	});
 });

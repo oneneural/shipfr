@@ -1,4 +1,3 @@
-import { rmSync } from "node:fs";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { join } from "node:path";
 import type { Outcome, ServiceStart, ShipfrApi } from "@shipfr/contracts";
@@ -7,7 +6,7 @@ import { type RunServiceResult, runService } from "@shipfr/service";
 import { createServiceFiles, type ServiceFiles } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { bindTestPort, portRefused, portUnavailable } from "../../../test/ports.ts";
-import { tempRoot } from "../../../test/temp.ts";
+import { removeFolders, tempRoot } from "../../../test/temp.ts";
 import { mcpApi } from "../src/mcp-api.ts";
 import { routedApi } from "../src/routed-api.ts";
 import type { LocalServiceControl } from "../src/service-control.ts";
@@ -29,7 +28,7 @@ afterEach(async () => {
 		await service.stopped;
 	}
 	for (const relay of relays.splice(0)) await new Promise((resolve) => relay.close(resolve));
-	for (const folder of made.splice(0)) rmSync(folder, { recursive: true, force: true });
+	await removeFolders(made);
 });
 
 function serviceFiles(): ServiceFiles {

@@ -1,6 +1,6 @@
 import { spawn } from "node:child_process";
 import { createHash } from "node:crypto";
-import { mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { createServer, type IncomingMessage, type Server, type ServerResponse } from "node:http";
 import type { AddressInfo } from "node:net";
 import { tmpdir } from "node:os";
@@ -9,6 +9,7 @@ import { fileURLToPath } from "node:url";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { bindTestPort } from "../../../test/ports.ts";
+import { removeFolder } from "../../../test/temp.ts";
 import { npmCommand } from "../scripts/installed.ts";
 import { npmTarball } from "../scripts/npm-package.ts";
 
@@ -187,7 +188,7 @@ describe("the npm-publish script", () => {
 
 	afterEach(async () => {
 		await registry.stop();
-		rmSync(folder, { recursive: true, force: true });
+		await removeFolder(folder);
 	});
 
 	it("publishes the Release's bytes under latest, public, signed in by OIDC alone", async () => {

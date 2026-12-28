@@ -398,9 +398,6 @@ describe("a service killed mid-write", () => {
 		const { m, atlas } = await registered();
 		const original = read(atlas, ATL_42);
 		const crashing = await startService(m, { SHIPFR_TEST_CRASH: "renamed" }, entry);
-		cleanups.push(() => {
-			if (alive(crashing.pid)) process.kill(crashing.pid, "SIGKILL");
-		});
 		const args = [
 			"issue",
 			"edit",

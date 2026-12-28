@@ -10,6 +10,7 @@ import {
 	type ShipfrApi,
 } from "@shipfr/contracts";
 import { afterAll, describe, expect, it, vi } from "vitest";
+import { removeFolder } from "../../../test/temp.ts";
 import { createEventLog, createServiceApp, createWebApp, loadWebApp } from "../src/index.ts";
 
 const TOKEN = "s3cret-token";
@@ -40,7 +41,7 @@ writeFileSync(join(root, "index.html"), '<!doctype html><div id="root"></div>');
 writeFileSync(join(root, "assets", "index-1a2b.js"), "console.log(1)");
 writeFileSync(join(root, "favicon-32.png"), "png");
 writeFileSync(join(root, ".secret.html"), "no");
-afterAll(() => rmSync(root, { recursive: true, force: true }));
+afterAll(() => removeFolder(root));
 
 describe("the app of an installed package (SHIP-421)", () => {
 	it("is held from the start: an upgrade that replaces or removes its files changes nothing it serves", async () => {
@@ -66,7 +67,7 @@ describe("the app of an installed package (SHIP-421)", () => {
 			expect(await text(held.file("/.secret.html"))).toBeUndefined();
 			expect(await (await loadWebApp(join(folder, "none"))).page()).toBeUndefined();
 		} finally {
-			rmSync(folder, { recursive: true, force: true });
+			await removeFolder(folder);
 		}
 	});
 });

@@ -1,7 +1,8 @@
-import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, it } from "vitest";
+import { removeFolder } from "../../../test/temp.ts";
 import { type EditSourceResult, parseIssue, revisionOf } from "../src/index.ts";
 import { fixture, setStatus } from "./cases.ts";
 
@@ -57,9 +58,7 @@ describe("an edit with an out-of-date expected revision", () => {
 		beforeEach(() => {
 			folder = mkdtempSync(join(tmpdir(), "shipfr-markdown-"));
 		});
-		afterEach(() => {
-			rmSync(folder, { recursive: true, force: true });
-		});
+		afterEach(() => removeFolder(folder));
 
 		it("leaves the file untouched", () => {
 			const path = join(folder, "ATL-042.md");

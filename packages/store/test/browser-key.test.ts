@@ -6,7 +6,6 @@ import {
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
-	rmSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -15,15 +14,14 @@ import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { expectPrivate, NO_MODE_TO_LOOSEN } from "../../../test/private.ts";
 import { skipped } from "../../../test/skips.ts";
+import { removeFolders } from "../../../test/temp.ts";
 import { BROWSER_KEY_FILE, createBrowserKey, nodeFolderGuard } from "../src/index.ts";
 
 // ADR 0033: browser.key, the key the web app seals its private cookies with. Made once, 0600; a file that can't be
 // used is never repaired or replaced.
 
 const folders: string[] = [];
-afterEach(() => {
-	for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
-});
+afterEach(() => removeFolders(folders));
 
 function dataFolder(): { root: string; data: string; path: string } {
 	const root = mkdtempSync(join(tmpdir(), "shipfr-browser-key-"));

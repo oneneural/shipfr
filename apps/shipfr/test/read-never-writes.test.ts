@@ -1,9 +1,10 @@
 import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { NO_PROCESS } from "../../../test/processes.ts";
 import { machine, snapshot } from "./harness.ts";
 import { INDEXED, READS } from "./read-commands.ts";
-import { serviceFiles, shipfr, startLogged, startService } from "./service-harness.ts";
+import { killService, serviceFiles, shipfr, startLogged, startService } from "./service-harness.ts";
 
 // SHIP-45: read commands never change a byte or an mtime, in a project or in the data folder, even when they fail.
 // Issue commands run against Atlas (valid issues) and Messy (every problem v1 reports) from every folder. One
@@ -211,10 +212,7 @@ describe("read commands never write", () => {
 		expect(status.requests).toBeGreaterThan(reads.length * 6 - 10);
 
 		// Killed: its record and lock stay behind, and reads (service status too) leave them alone.
-		process.kill(service.pid, "SIGKILL");
-		while (shipfr(["service", "status", "--json"], atlas, m).stdout.includes('"running": true')) {
-			await new Promise((resolve) => setTimeout(resolve, 25));
-		}
+		await killService(m, service);
 		const files = serviceFiles(m);
 		before = snapshot(m.home);
 		expect(Object.keys(before)).toContain(`./shipfr-data/service/service.json`);
@@ -223,6 +221,6 @@ describe("read commands never write", () => {
 			await m.run([...args, "--json"], atlas);
 		}
 		expect(snapshot(m.home)).toStrictEqual(before);
-		expect(files.read()?.pid).toBe(service.pid);
+		expect(files.read()?.pid).toBe(NO_PROCESS);
 	});
 });

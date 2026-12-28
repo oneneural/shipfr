@@ -1,7 +1,7 @@
-import { chmodSync, existsSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { delimiter, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { tempRoot } from "../../../test/temp.ts";
+import { removeFolders, tempRoot } from "../../../test/temp.ts";
 import { findShipfr, leadsToShipfr, ownPathLeadsAlike } from "../src/index.ts";
 
 // `install/path` (ADR 0034) finds `shipfr` as a client starting it does. On Windows a client starts it through
@@ -10,9 +10,7 @@ import { findShipfr, leadsToShipfr, ownPathLeadsAlike } from "../src/index.ts";
 // injected, so Windows' lookup is checked on any system.
 
 const roots: string[] = [];
-afterEach(() => {
-	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
+afterEach(() => removeFolders(roots));
 
 /** A folder of `files`, each executable, in a new temporary root. */
 function folder(files: Record<string, string>): { root: string; bin: string } {

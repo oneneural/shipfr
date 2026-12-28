@@ -16,10 +16,10 @@ import type { Envelope } from "@shipfr/contracts";
 import type { ServiceRecord } from "@shipfr/store";
 import { afterEach, expect } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
-import { processesNow } from "../../../test/services.ts";
+import { end, noted, processesNow } from "../../../test/processes.ts";
 import { shipfrShim } from "../../../test/shipfr-shim.ts";
 import { machine } from "./harness.ts";
-import { alive, bin, ranAs, serviceFiles, shipfr, track, until } from "./service-harness.ts";
+import { bin, ranAs, serviceFiles, shipfr, track } from "./service-harness.ts";
 
 // What the tests of SHIP-685 share (`upgraded-away*.test.ts`). An upgrade can remove the Node, or ShipFR's own folder,
 // that an open session runs from. Every version here is an entry file of its own that loads this build's binary, so its
@@ -44,14 +44,7 @@ afterEach(async () => {
 			.filter(({ command }) => command.includes(" service start --foreground"))
 			.filter(({ command }) => roots.some((root) => command.toLowerCase().includes(root)))
 			.map(({ pid }) => pid);
-	for (const pid of left()) {
-		try {
-			process.kill(pid, "SIGKILL");
-		} catch {
-			// It exited just now.
-		}
-		await until(() => !alive(pid));
-	}
+	for (const pid of left()) await end(noted(pid));
 	expect(left(), "services of the test's machines still running").toStrictEqual([]);
 });
 

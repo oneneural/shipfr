@@ -5,7 +5,6 @@ import {
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
-	rmSync,
 	symlinkSync,
 	writeFileSync,
 } from "node:fs";
@@ -14,15 +13,14 @@ import { join } from "node:path";
 import { DatabaseSync } from "node:sqlite";
 import { afterEach, describe, expect, it } from "vitest";
 import { keptMode } from "../../../test/private.ts";
+import { removeFolders } from "../../../test/temp.ts";
 import { createDiagnosticsFiles, DIAGNOSTICS_DATA_FILES } from "../src/index.ts";
 
 // ADR 0033, SHIP-346.6: what `shipfr diagnostics` reads of the data folder. Files are looked at, never followed or
 // changed; a credential is never opened; a SQLite file is read without being created.
 
 const folders: string[] = [];
-afterEach(() => {
-	for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
-});
+afterEach(() => removeFolders(folders));
 
 function dataFolder(): string {
 	const root = mkdtempSync(join(tmpdir(), "shipfr-diagnostics-files-"));

@@ -5,7 +5,6 @@ import {
 	readdirSync,
 	readFileSync,
 	realpathSync,
-	rmSync,
 	writeFileSync,
 } from "node:fs";
 import { createRequire } from "node:module";
@@ -13,6 +12,7 @@ import { tmpdir } from "node:os";
 import { dirname, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
+import { removeFolders } from "../../../test/temp.ts";
 import {
 	ALLOWED_LICENSES,
 	chooseLicense,
@@ -59,9 +59,7 @@ describe("chooseLicense", () => {
 
 describe("thirdParty", () => {
 	const made: string[] = [];
-	afterEach(() => {
-		for (const folder of made.splice(0)) rmSync(folder, { recursive: true, force: true });
-	});
+	afterEach(() => removeFolders(made));
 
 	it("refuses elkjs if it ever enters the build", () => {
 		const elk = fromMermaid.resolve("elkjs/lib/elk.bundled.js");

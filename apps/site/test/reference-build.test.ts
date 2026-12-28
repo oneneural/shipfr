@@ -1,18 +1,11 @@
 import { execFileSync } from "node:child_process";
-import {
-	cpSync,
-	mkdirSync,
-	mkdtempSync,
-	readFileSync,
-	rmSync,
-	symlinkSync,
-	writeFileSync,
-} from "node:fs";
+import { cpSync, mkdirSync, mkdtempSync, readFileSync, symlinkSync, writeFileSync } from "node:fs";
 import { createRequire } from "node:module";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { expect, test } from "vitest";
+import { removeFolder } from "../../../test/temp.ts";
 
 const root = fileURLToPath(new URL("../../../", import.meta.url));
 const site = JSON.parse(readFileSync(join(root, "apps/site/package.json"), "utf8")) as {
@@ -33,7 +26,7 @@ test("the site's build and dev scripts generate the reference first", () => {
 	expect(cli.scripts.build).toBe("tsc -b tsconfig.build.json");
 });
 
-test("the site build step regenerates the reference after an edit to CLI help", () => {
+test("the site build step regenerates the reference after an edit to CLI help", async () => {
 	const fixture = mkdtempSync(join(tmpdir(), "shipfr-reference-"));
 	try {
 		for (const path of [
@@ -89,6 +82,6 @@ test("the site build step regenerates the reference after an edit to CLI help", 
 		expect(rebuilt).toContain(changed);
 		expect(rebuilt).not.toContain(original);
 	} finally {
-		rmSync(fixture, { recursive: true, force: true });
+		await removeFolder(fixture);
 	}
 });

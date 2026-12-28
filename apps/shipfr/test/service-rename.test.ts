@@ -1,14 +1,20 @@
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, platform } from "node:os";
 import { join } from "node:path";
 import type { Envelope } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
-import { childEnv } from "../../../test/child-env.ts";
 import { DEAD_PORT } from "../../../test/ports.ts";
+import { NO_PROCESS } from "../../../test/processes.ts";
 import { skipped } from "../../../test/skips.ts";
 import { machine } from "./harness.ts";
-import { alive, ranAs, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
+import {
+	alive,
+	killService,
+	ranAs,
+	serviceFiles,
+	shipfr,
+	startService,
+} from "./service-harness.ts";
 
 // SHIP-399 through the built binary: the computer's name changed (macOS changes it by itself) while a lock was left
 // behind. A name can't be changed in a test, so the lock's is: the name it was written under is no longer this one's.
@@ -26,11 +32,6 @@ const noProof =
 		? "a renamed Windows computer's lock is refused, not broken (ADR 0036)"
 		: undefined;
 
-function deadPid(): number {
-	const run = spawnSync(process.execPath, ["-p", "process.pid"], { env: childEnv({}) });
-	return Number(run.stdout.toString());
-}
-
 const lockPath = (m: M): string => join(m.data, "service", "service.lock");
 const recordPath = (m: M): string => join(m.data, "service", "service.json");
 const json = (path: string): Json => JSON.parse(readFileSync(path, "utf8")) as Json;
@@ -39,16 +40,14 @@ const write = (path: string, value: Json): void =>
 
 /** A service killed as a shutdown does while it stops: its record already removed, its lock left. */
 async function killedWhileStopping(m: M): Promise<Json> {
-	const { pid } = await startService(m);
-	process.kill(pid, "SIGKILL");
-	await until(() => !alive(pid));
+	await killService(m, await startService(m));
 	rmSync(recordPath(m));
 	return json(lockPath(m));
 }
 
 /** Writes a lock from before SHIP-399 under another name, as in the report: a dead pid, and no record. */
 function reported(m: M): { pid: number; bytes: string } {
-	const pid = deadPid();
+	const pid = NO_PROCESS;
 	mkdirSync(join(m.data, "service"), { recursive: true, mode: 0o700 });
 	write(lockPath(m), {
 		session: "s-old",
@@ -166,7 +165,7 @@ describe("a lock left by a computer that has another name now", () => {
 
 	it("stays private: its computer's ids are in no answer, log or diagnostics file", async () => {
 		const m = machine();
-		const { pid } = await startService(m);
+		const service = await startService(m);
 		const its = json(lockPath(m)).machine as Record<string, string | null> | undefined;
 		// Windows writes none.
 		expect(its === undefined).toBe(platform() === "win32");
@@ -180,8 +179,7 @@ describe("a lock left by a computer that has another name now", () => {
 		const run = shipfr(["diagnostics", "--output", out, "--json"], m.home, m);
 		expect(run.code, ranAs(run)).toBe(0);
 		said.push(run.stdout, readFileSync(out, "utf8"));
-		process.kill(pid, "SIGKILL");
-		await until(() => !alive(pid));
+		await killService(m, service);
 		rmSync(recordPath(m));
 		// A refusal about that very lock, as from another container.
 		write(lockPath(m), {
@@ -201,7 +199,7 @@ describe("a service on another computer that shares the data folder", () => {
 	it("keeps its files, though nothing answers at its address here", async () => {
 		const m = machine();
 		await killedWhileStopping(m);
-		const lock = { ...json(lockPath(m)), pid: deadPid(), host: OLD_NAME };
+		const lock = { ...json(lockPath(m)), pid: NO_PROCESS, host: OLD_NAME };
 		// One of this version, whose lock names its computer, and one from before.
 		const theirs = { ...lock, machine: { id: "f".repeat(32), boot: null, pids: null, net: null } };
 		const NAMES = /and this computer is /;
@@ -239,7 +237,7 @@ describe("a project lock left under another name", () => {
 	const holder = (m: M, more: Json): { path: string; bytes: string; pid: number } => {
 		const path = join(m.data, "locks", `${ATLAS_UID}.lock`);
 		mkdirSync(join(m.data, "locks"), { recursive: true, mode: 0o700 });
-		const pid = deadPid();
+		const pid = NO_PROCESS;
 		const created_at = "2026-12-20T10:00:00.000Z";
 		write(path, { pid, host: OLD_NAME, created_at, token: "left", ...more });
 		return { path, bytes: readFileSync(path, "utf8"), pid };

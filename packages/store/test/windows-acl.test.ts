@@ -4,13 +4,13 @@ import {
 	mkdtempSync,
 	readdirSync,
 	readFileSync,
-	rmSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { program } from "../../../test/program.ts";
+import { removeFolders } from "../../../test/temp.ts";
 import {
 	type AclRun,
 	type AclTools,
@@ -39,9 +39,9 @@ const INHERITED_PRIVATE = `D:AI(A;OICIID;FA;;;SY)(A;OICIID;FA;;;BA)(A;OICIID;FA;
 const PROTECTED_PRIVATE = `D:PAI(A;OICI;FA;;;${USER})(A;OICI;FA;;;SY)(A;OICI;FA;;;BA)`;
 
 const folders: string[] = [];
-afterEach(() => {
+afterEach(async () => {
 	vi.unstubAllEnvs();
-	for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+	await removeFolders(folders);
 });
 function temp(): string {
 	const root = mkdtempSync(join(tmpdir(), "shipfr-acl-test-"));

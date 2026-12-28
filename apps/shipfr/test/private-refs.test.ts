@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
+import { removeFolder } from "../../../test/temp.ts";
 import { checkRepo, findPrivateRefs } from "../scripts/private-refs.ts";
 
 // The examples here are made up: a public test of a check for private references must not hold any itself.
@@ -115,8 +116,8 @@ describe("findPrivateRefs", () => {
 
 describe("the private-refs script", () => {
 	let folder: string | undefined;
-	afterEach(() => {
-		if (folder) rmSync(folder, { recursive: true, force: true });
+	afterEach(async () => {
+		if (folder) await removeFolder(folder);
 		folder = undefined;
 	});
 

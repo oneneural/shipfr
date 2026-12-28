@@ -1,5 +1,5 @@
 import { randomUUID } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { createServer, type Server } from "node:http";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import { SERVICE_STATUS_ROUTE } from "@shipfr/contracts";
 import { createServiceFiles, createServiceSettings, serviceLockFor } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { bindTestPort } from "../../../test/ports.ts";
+import { removeFolder } from "../../../test/temp.ts";
 import { createServiceControl } from "../src/service-control.ts";
 import { VERSION } from "./harness.ts";
 
@@ -42,7 +43,7 @@ function olderStatus(
 /** A data folder whose service record and lock name an older service, answering its status on a test port. */
 async function olderService(): Promise<{ data: string; port: number }> {
 	const data = mkdtempSync(join(tmpdir(), "shipfr-older-"));
-	cleanups.push(() => rmSync(data, { recursive: true, force: true }));
+	cleanups.push(() => removeFolder(data));
 	const token = randomUUID();
 	const { server, port } = await bindTestPort(
 		(port) =>

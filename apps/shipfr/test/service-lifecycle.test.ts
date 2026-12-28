@@ -11,12 +11,14 @@ import {
 	PORT_FLAG_PORTS,
 } from "../../../test/ports.ts";
 import { expectPrivate } from "../../../test/private.ts";
+import { NO_PROCESS } from "../../../test/processes.ts";
 import { skipped } from "../../../test/skips.ts";
 import { portFailure, serviceSpawnOptions } from "../src/service-control.ts";
 import { machine, VERSION } from "./harness.ts";
 import {
 	alive,
 	bin,
+	killService,
 	portTaken,
 	serviceFiles,
 	shipfr,
@@ -25,15 +27,6 @@ import {
 	until,
 } from "./service-harness.ts";
 import { tilded } from "./tilde.ts";
-
-function deadPid(): number {
-	return Number(
-		spawnSync(process.execPath, [
-			"-e",
-			"process.stdout.write(String(process.pid))",
-		]).stdout.toString(),
-	);
-}
 
 describe("shipfr service start, status and stop", () => {
 	it("start one service, report it on a second start, show its status, and stop it", async () => {
@@ -344,8 +337,7 @@ describe("a service that went away", () => {
 		shipfr(["project", "add"], atlas, m);
 		const service = await startService(m);
 		const inProcess = shipfr(["issue", "list"], atlas, m);
-		process.kill(service.pid, "SIGKILL");
-		await until(() => !alive(service.pid));
+		await killService(m, service);
 		const files = serviceFiles(m);
 		expect(existsSync(files.record) && existsSync(files.lock)).toBe(true);
 		const before = readdirSync(files.folder).map((f) => [
@@ -362,15 +354,14 @@ describe("a service that went away", () => {
 		).toStrictEqual(before);
 
 		const again = await startService(m);
-		expect(again.pid).not.toBe(service.pid);
+		expect(again.pid).not.toBe(NO_PROCESS);
 		expect(serviceFiles(m).read()?.pid).toBe(again.pid);
 	});
 
 	it("after kill -9: stop removes what it left", async () => {
 		const m = machine();
 		const service = await startService(m);
-		process.kill(service.pid, "SIGKILL");
-		await until(() => !alive(service.pid));
+		await killService(m, service);
 		const stop = shipfr(["service", "stop"], m.home, m);
 		expect(stop.stdout).toBe(
 			"The ShipFR service is not running. Nothing to stop.\nRemoved the files a stopped service left behind.\n",
@@ -414,7 +405,7 @@ describe("a service that went away", () => {
 		shipfr(["project", "add"], atlas, m);
 		const expected = shipfr(["issue", "list"], atlas, m);
 		const files = serviceFiles(m);
-		const pid = deadPid();
+		const pid = NO_PROCESS;
 		const lock = { session: "s", pid, host: "", started_at: "2026-11-30T10:00:00.000Z" };
 		spawnSync("mkdir", ["-m", "700", files.folder]);
 		const host = spawnSync("hostname").stdout.toString().trim();
