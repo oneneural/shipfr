@@ -40,7 +40,10 @@ import {
 	createBrowserKey,
 	type ExaminedServiceFiles,
 	elsewhere,
+	installedShipfr,
+	isGone,
 	isProcessAlive,
+	type RefusedShipfr,
 	type ServiceFiles,
 	type ServiceHandover,
 	type ServiceLock,
@@ -61,6 +64,8 @@ export interface ServiceControlDeps {
 	/** The Node binary and the shipfr script, to start the service as a new process. */
 	readonly execPath?: string;
 	readonly entry?: string;
+	/** The folder this process runs in: no `shipfr` of the repository there is ever started (SHIP-685). */
+	readonly cwd?: string;
 	readonly pid: number;
 	/**
 	 * What the service runs: ShipFR in-process, publishing each change to `events`, and the watching of the projects'
@@ -156,6 +161,14 @@ export interface LocalServiceControl extends ServiceControl {
 	 * background, whose release's agent sessions can follow, with no live claim. `askedBy` goes to the new service's log.
 	 */
 	replaceOlder(running: RunningService, askedBy: string): Promise<Outcome<Replacement>>;
+}
+
+/** What starts a background service: a program and the arguments before `service start`. */
+interface Starter {
+	readonly program: string;
+	readonly args: readonly string[];
+	/** Set when it is the ShipFR installed now, in place of this one: the PATH to give it, and why, in words. */
+	readonly instead: { readonly path: string; readonly why: string } | null;
 }
 
 /** Set for a service ShipFR starts in the background itself, so its record says so. */
@@ -305,9 +318,93 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 	/** The releases this process restarted: each once, so an older package on disk can't make it loop. */
 	const restarted = new Set<string>();
 
+	/** This process's own files that are gone, since an upgrade replaced or removed them (SHIP-685). */
+	const goneFiles = async (execPath: string, entry: string): Promise<string[]> => {
+		const gone: string[] = [];
+		if (await isGone(execPath)) gone.push(execPath);
+		// Node also runs a script that is named without its `.js`.
+		if ((await isGone(entry)) && (await isGone(`${entry}.js`))) gone.push(entry);
+		return gone;
+	};
+
+	/**
+	 * What starts the service: this ShipFR, or once its own files are gone, the one installed now (SHIP-685). Looked up at
+	 * every start, so a session works again as soon as one can be found.
+	 */
+	const starterOf = async (execPath: string, entry: string): Promise<Outcome<Starter>> => {
+		const gone = await goneFiles(execPath, entry);
+		if (gone.length === 0) return success({ program: execPath, args: [entry], instead: null });
+		const why = goneWords(gone, gone.includes(entry));
+		const installed = await installedShipfr({
+			path: deps.env.PATH ?? "",
+			cwd: deps.cwd ?? files.dataFolder,
+			home: deps.home ?? homedir(),
+			platform: os,
+			...(deps.env.PATHEXT === undefined ? {} : { pathext: deps.env.PATHEXT }),
+		});
+		if (installed?.kind === "found") {
+			const { program, args, path, shipfr } = installed;
+			return success({ program, args, instead: { path, why: `${why} ShipFR started ${shipfr}.` } });
+		}
+		return failure(
+			"service.start_failed",
+			`${why} ${installed === null ? "No other ShipFR was found on its PATH" : `ShipFR found ${installed.shipfr} and didn't start it: ${refusedWords(installed)}`}, so the service can't start.`,
+			{
+				hint: "Run `shipfr service start` in a new terminal: an open agent session then goes on with it, its claims kept. If there is no `shipfr` there, install ShipFR again first.",
+				details: { reason: "program_gone", missing: gone },
+			},
+		);
+	};
+
+	/**
+	 * The installed ShipFR's service, started a moment ago in place of this one's, by the rules for one of another version
+	 * (SHIP-421): an older one is used and said to be older, never replaced (`keeps`). One this process can't work with is
+	 * stopped again, so that it isn't in the way of anybody else, and the answer says so.
+	 */
+	const judged = async (
+		{ record, status }: Extract<Probe, { kind: "running" }>,
+		why: string,
+		done: Outcome<ServiceStart>,
+	): Promise<Outcome<ServiceStart>> => {
+		const found = await fits(record, status);
+		if (!found.ok) return found;
+		const { fit, api_version } = found.value;
+		if (fit === "older") {
+			return withWarnings(done, [
+				olderWarning(found.value, deps.version, { why: "upgraded_away" }),
+			]);
+		}
+		if (fit !== "incompatible") return done;
+		// A read-only control never sends the token a stop needs (ADR 0035): that service stops once it is idle.
+		if (!readOnly) await stopService(record);
+		const old = Number(api_version?.split(".")[0] ?? 0) < Number(API_VERSION.split(".")[0]);
+		return failure(
+			"service.version_mismatch",
+			`${why} That one is version ${record.version}, too ${old ? "old" : "new"} to work with this process, which is version ${deps.version}, so the call was not sent. Nothing was written.`,
+			{
+				hint: old
+					? "Update the ShipFR that is installed there: the next call then starts it."
+					: "Start this agent session or command again: it then runs the version that is installed.",
+				details: {
+					service_version: record.version,
+					version: deps.version,
+					reason: "installed_version",
+				},
+			},
+		);
+	};
+
 	/** Why the older service stays, or null when it may be replaced. */
 	const keeps = async ({ record, api_version }: RunningService): Promise<KeptOlder | null> => {
 		if (readOnly) return { why: "read_only" };
+		// Once stopped, this process might not be able to start another.
+		if (
+			deps.execPath !== undefined &&
+			deps.entry !== undefined &&
+			(await goneFiles(deps.execPath, deps.entry)).length > 0
+		) {
+			return { why: "upgraded_away" };
+		}
 		if (record.api_version === undefined) return { why: "earlier_release" };
 		if (record.started?.background !== true) return { why: "not_ours" };
 		if (restarted.has(record.version)) return { why: "came_back" };
@@ -438,35 +535,45 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 			if (deps.execPath === undefined || deps.entry === undefined) {
 				return failure("internal", "This shipfr can't start a background service.");
 			}
+			const starter = await starterOf(deps.execPath, deps.entry);
+			if (!starter.ok) return starter;
+			const { program, args, instead } = starter.value;
 			await files.removeStale({ unreachable: before.unreachable });
 			const log = await files.openLog();
 			let exited: number | null | undefined;
-			let child: ReturnType<typeof spawn>;
+			let failed: unknown;
+			let child: ReturnType<typeof spawn> | undefined;
 			try {
 				child = spawn(
-					deps.execPath,
+					program,
 					[
-						deps.entry,
+						...args,
 						"service",
 						"start",
 						"--foreground",
 						...(port.value === 0 ? [] : ["--port", String(port.value)]),
 					],
 					serviceSpawnOptions(log.fd, files.dataFolder, {
-						...env,
+						...(instead === null ? env : withPath(env, instead.path, os)),
 						[BACKGROUND]: supervised ? "0" : "1",
 					}),
 				);
+				// Before anything is awaited: Node tells a failed start in the next tick, and an `error` nobody listens for
+				// ends this process (SHIP-685).
+				child.once("exit", (code) => {
+					exited = code;
+				});
+				child.once("error", (error) => {
+					failed = error;
+					exited = null;
+				});
+				child.unref();
+			} catch (error) {
+				failed = error;
+				exited = null;
 			} finally {
 				await log.close();
 			}
-			child.once("exit", (code) => {
-				exited = code;
-			});
-			child.once("error", () => {
-				exited = null;
-			});
-			child.unref();
 			const deadline = Date.now() + WAIT_MS;
 			let unchecked: ShipfrError | undefined;
 			while (Date.now() < deadline) {
@@ -476,10 +583,13 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 				// Another start won the race with a service from before the read token.
 				if (now.kind === "no_read_token") return noRead(now.record);
 				if (now.kind === "running") {
-					return success({
-						outcome: now.status.pid === child.pid ? "started" : "already_running",
+					// An installed `shipfr` can be a version manager's program that runs ShipFR as a process of its own.
+					const ours = now.status.pid === child?.pid || (instead !== null && exited === undefined);
+					const done = success<ServiceStart>({
+						outcome: ours ? "started" : "already_running",
 						status: { ...now.status, shipfr: mine },
-					} satisfies ServiceStart);
+					});
+					return instead !== null && ours ? judged(now, instead.why, done) : done;
 				}
 				if (exited !== undefined) break;
 			}
@@ -499,11 +609,14 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 				};
 			}
 			const why = exited === undefined ? await whyBusy(files) : null;
+			const other = instead === null ? "" : `${instead.why} `;
 			return failure(
 				"service.start_failed",
-				exited === undefined
-					? `The service did not answer within ${WAIT_MS / 1000} s.${why === null ? "" : ` ${why.message}`}`
-					: `The service exited before it answered${exited === null ? "" : ` (exit ${exited})`}.`,
+				failed !== undefined
+					? `${other}The service couldn't be started: ${failed instanceof Error ? failed.message : String(failed)}.`
+					: exited === undefined
+						? `${other}The service did not answer within ${WAIT_MS / 1000} s.${why === null ? "" : ` ${why.message}`}`
+						: `${other}The service exited before it answered${exited === null ? "" : ` (exit ${exited})`}.`,
 				{
 					hint: `${why === null ? "" : `${why.hint} `}Its log is ${files.logPath}.`,
 					details: {
@@ -912,6 +1025,42 @@ export function handoverEnv(
 		SHIPFR_HOME: resolve(dataFolder),
 		SHIPFR_SERVICE_IDLE_MS: String(started.idle_ms),
 		...(started.projects_home === null ? {} : { SHIPFR_PROJECTS_HOME: started.projects_home }),
+	};
+}
+
+/** What an upgrade took away from under this process, in words: ShipFR's own file too, or only its Node. */
+function goneWords(gone: readonly string[], own: boolean): string {
+	const what = own ? "ShipFR was" : "The Node that ShipFR runs on was";
+	const are = gone.length === 1 ? "is" : "are";
+	return `${what} upgraded or removed since this process started: ${gone.join(" and ")} ${are} gone.`;
+}
+
+/** Why the `shipfr` on the PATH isn't started, in words. */
+function refusedWords({ why }: RefusedShipfr): string {
+	switch (why.kind) {
+		case "project":
+			return `it is in ${why.folder}, the project this process runs in, and a project can bring a program of that name`;
+		case "package_bin":
+			return "a node_modules/.bin holds a project's programs";
+		case "relative":
+			return "its folder on the PATH isn't a full path, so it depends on where a program starts";
+		case "shim":
+			return "it names no ShipFR file that is there, and to run it as it is would leave a console window open";
+		case "no_node":
+			return "there is no node.exe beside it or on the PATH to run it";
+	}
+}
+
+/** `env` with this PATH: on Windows its name can have any case, and a second one of another case would be there too. */
+function withPath(
+	env: Readonly<Record<string, string | undefined>>,
+	path: string,
+	os: NodeJS.Platform,
+): Record<string, string | undefined> {
+	const isPath = (name: string): boolean => (os === "win32" ? name.toUpperCase() : name) === "PATH";
+	return {
+		...Object.fromEntries(Object.entries(env).filter(([name]) => !isPath(name))),
+		PATH: path,
 	};
 }
 

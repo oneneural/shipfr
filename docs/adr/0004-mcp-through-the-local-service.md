@@ -74,4 +74,24 @@ An upgrade must not cut off agents that are at work. This replaces the "Another 
 - **2026-12-26: an open page goes on (SHIP-517).** It keeps what was typed in it and goes on with the newer service at the same address, once that gives the browser key the page was opened with ([ADR 0033](0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md)).
   It still doesn't keep an old service alive: the page waits for the service, never the other way round ([the web app](../../apps/web/docs/structure.md#when-the-service-goes-away)).
 
+- **2026-12-28: a session whose own files an upgrade removed (SHIP-685)** starts the installed ShipFR instead: [below](#2026-12-28-a-session-whose-own-files-are-gone-ship-685).
+
 Alternatives: replace a service of an earlier release too (rejected: it cuts off that release's sessions that hold no claim); let every command replace it (rejected: `issue list` shouldn't restart a service); never replace, only warn (rejected: people stay on the old version without knowing).
+
+## 2026-12-28: A session whose own files are gone (SHIP-685)
+
+Homebrew, mise, nvm, fnm and pnpm keep a folder for each version and remove the old one, so an upgrade can take the Node or the ShipFR that an open session runs from. The session runs on from memory, and needs those files only to start the service again.
+
+- **At each start of the service, ShipFR looks whether its Node and its script are still there.** With both there, nothing changes.
+- **With one gone, it starts the installed ShipFR:** the first `shipfr` on the PATH the session was started with, with the arguments, port and settings its own would get. The service then runs that version, by the rules of the section above.
+- **What a repository holds can't be the one it starts.** The rule is the one a client's entry is judged by ([ADR 0015](0015-the-context-pack-and-mcp-setup-and-preflight.md#2026-12-27-an-entry-is-shipfrs-when-it-leads-to-shipfr-ship-678-ship-681)): a PATH's folder counts only when it is absolute and outside the project.
+  The project here is the work tree the session runs in, any around it, and a linked worktree's main checkout; with no repository, the working folder. A home folder, or one above it, is the person's own even when it is a repository (dotfiles kept in Git), unless it is the nearest one to the session.
+  A `node_modules/.bin` never counts, and a `shipfr` that links into the project is refused. The installed ShipFR gets the PATH without the folders left out, since it finds its Node there.
+- **In doubt it starts nothing and says so:** `service.start_failed` with `details.reason: "program_gone"`, what is gone, and the command that helps. Any ShipFR a person starts then serves the session, claims kept. Each call looks again.
+  Where a `shipfr` was found and not started, the message names it and says why.
+  That is what happens where the old version's own folder was the one on the PATH (nvm, fnm, mise without shims): the session's PATH doesn't name the new one.
+- **Such a session never replaces an older service:** it might stop one and have none to start. So an installed ShipFR that is older is used at its own API version and said to be older, and the two never replace each other in turn.
+- **An installed ShipFR that can't work with the session** (another API major, or from before API versions) is `service.version_mismatch` with `details.reason: "installed_version"`, not a failed start. ShipFR stops the service it had just started, so it is in nobody's way. A read-only session can't stop one, and leaves it to its idle time.
+- **On Windows** a running Node can't be removed, but its folder can be renamed, and ShipFR's own folder can go. npm's and pnpm's `shipfr.cmd` name their script, which is started with Node directly. Another kind of shim starts only through a console window that would stay open, so there ShipFR says what is gone.
+
+Alternatives: write down where ShipFR is installed (rejected: a lasting file that is wrong as soon as another tool installs it); look for a newer version's folder beside the old one (rejected: a guess at each tool's layout, about which program to run); only say what is gone (rejected: every open agent would stop until a person acts).

@@ -240,8 +240,7 @@ export async function ownPathLeadsAlike(
 	for (const folder of ownPath.split(delimiter)) {
 		// Windows passes over an empty folder; elsewhere it is the one the program starts in.
 		if (persons.has(plain(folder)) || (windows && folder === "")) continue;
-		if (!isAbsolute(folder)) return false;
-		if (project !== null && (await isInside(folder, project))) return false;
+		if (!(await isPersonsFolder(folder, project === null ? [] : [project]))) return false;
 	}
 	for (const program of programs) {
 		const names = namesOf(program, ours);
@@ -256,6 +255,19 @@ export async function ownPathLeadsAlike(
 	return true;
 }
 
+/**
+ * Whether a PATH's folder can only be the person's: absolute, since a relative one is wherever a program starts, and in
+ * none of `projects`, the folders a repository's files are in, links followed.
+ */
+export async function isPersonsFolder(
+	folder: string,
+	projects: readonly string[],
+): Promise<boolean> {
+	if (!isAbsolute(folder)) return false;
+	for (const project of projects) if (await isInside(folder, project)) return false;
+	return true;
+}
+
 /** Whether `path` is `folder` or in it, links followed for as much of `path` as there is. */
 export async function isInside(path: string, folder: string): Promise<boolean> {
 	const real = async (at: string): Promise<string> =>
@@ -266,12 +278,15 @@ export async function isInside(path: string, folder: string): Promise<boolean> {
 	return !(from === ".." || from.startsWith(`..${sep}`) || isAbsolute(from));
 }
 
-function onWindows({ platform = process.platform }: PersonsShipfr): boolean {
+/** Whose names a lookup tries: Windows' with PATHEXT's extensions, or the plain one. */
+type Lookup = Pick<PersonsShipfr, "platform" | "pathext">;
+
+function onWindows({ platform = process.platform }: Lookup): boolean {
 	return platform === "win32";
 }
 
 /** The files `name` can stand for: on Windows, with each extension of PATHEXT when it has none. */
-function namesOf(name: string, ours: PersonsShipfr): string[] {
+export function namesOf(name: string, ours: Lookup): string[] {
 	return onWindows(ours) && !/\.[a-z0-9]+$/i.test(name) ? windowsNames(name, ours.pathext) : [name];
 }
 
@@ -348,7 +363,7 @@ async function wraps(script: string, entry: string, windows: boolean): Promise<b
  * The paths a Windows `.cmd` shim in `folder` names in double quotes: from its own folder through `%~dp0` (pnpm's) or
  * `%dp0%` (npm's), or absolute. Anything else in quotes, such as `%_prog%`, names no file.
  */
-function cmdShimPaths(text: string, folder: string): string[] {
+export function cmdShimPaths(text: string, folder: string): string[] {
 	const named: string[] = [];
 	// Each quoted string of a line, in order, so a closing quote never opens the next one.
 	for (const [, quoted = ""] of text.matchAll(/"([^"\r\n]*)"/g)) {
@@ -363,7 +378,7 @@ function cmdShimPaths(text: string, folder: string): string[] {
 }
 
 /** The first executable of `names` on a PATH, folder by folder, as a shell finds it; null when there is none. */
-async function onPath(names: readonly string[], path: string): Promise<string | null> {
+export async function onPath(names: readonly string[], path: string): Promise<string | null> {
 	for (const folder of path.split(delimiter)) {
 		if (folder === "") continue;
 		const found = await firstProgram(names.map((name) => join(folder, name)));
@@ -373,7 +388,7 @@ async function onPath(names: readonly string[], path: string): Promise<string | 
 }
 
 /** The first of these files that can be run; null when none can. */
-async function firstProgram(candidates: readonly string[]): Promise<string | null> {
+export async function firstProgram(candidates: readonly string[]): Promise<string | null> {
 	for (const candidate of candidates) {
 		try {
 			if (!(await stat(candidate)).isFile()) continue;

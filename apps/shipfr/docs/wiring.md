@@ -104,6 +104,9 @@ What every client shares about a service of another version ([ADR 0004](../../..
 Runs the `service` commands:
 
 - `start` spawns `shipfr service start --foreground` detached (standard input ignored, output to `service/service.log`, its own session) and waits up to 10 s for it to answer.
+  It starts this process's own Node and script, or once an upgrade removed one of them, the installed `shipfr` (`starterOf`, over the store's `installedShipfr`; [the rule](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-28-a-session-whose-own-files-are-gone-ship-685)). MCP and the read-only CLI start the service here too.
+  `judged` holds the installed one's service to the rules for another version: an older one is used and said to be older, one of another API major is stopped again and said as such.
+  A child process gets its `error` listener before anything is awaited: Node tells a failed start in the next tick, and an `error` nobody listens for ends the process.
 - `--foreground` runs `runService` in this process, with a new event log for its stream and the watching `createServing` builds.
 - `open` starts the service when none runs, reads the project the folder (or `--project`) names and answers the board's address on that project's page; there is no sign-in ([ADR 0023](../../../docs/adr/0023-the-board-opens-without-signing-in.md)).
 - `status` and `stop` ask the running service. `stop` answers only once the service's pid has exited (`isProcessAlive`, polled for up to 60 s, since closing its file watchers can block for that long on a busy macOS).

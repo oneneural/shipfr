@@ -70,6 +70,12 @@ export {
 	INDEX_SCHEMA_VERSION,
 	type SearchIndexOptions,
 } from "./index-store.ts";
+export {
+	type InstalledShipfr,
+	installedShipfr,
+	isGone,
+	type RefusedShipfr,
+} from "./installed-shipfr.ts";
 export { elsewhere, isProcessAlive, type LockFrom } from "./lock.ts";
 export { createMachinePaths } from "./machine-paths.ts";
 export { findProgram } from "./programs.ts";

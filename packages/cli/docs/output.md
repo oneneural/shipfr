@@ -2077,12 +2077,14 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
   `owner`: the service belongs to another user on this machine. `owner_unchecked`: the service couldn't check who is calling, as on a busy machine, so it refused and nothing was read or changed; retryable, the only reason that is.
   The CLI sends such a call once more by itself, so this is what the second try got; `service.log` says why ([the owner check](../../service/docs/http-api.md#the-owner-check)).
   The CLI reads the token from the service's own record, so `token` means another program's request or a record replaced by hand.
-- `service.version_mismatch` (`store_unavailable`): MCP, or the [read-only](#read-only) CLI: the running service has another API major, is older and lacks this call (`details.reason: "older_service"`), or, read-only, has no read token (`"no_read_token"`), so the call was not sent and nothing was written.
+- `service.version_mismatch` (`store_unavailable`): MCP, or the [read-only](#read-only) CLI: the running service has another API major, is older and lacks this call (`details.reason: "older_service"`), is the installed ShipFR started in place of one an upgrade removed (`"installed_version"`, stopped again), or, read-only, has no read token (`"no_read_token"`), so the call was not sent and nothing was written.
   The hint says what changes it: usually `shipfr service stop`, and the next call starts this version.
   For other CLI commands it is a warning, as it is on an answer from an older service: a command that service lacks or would answer wrongly (`import backlog-md` before API 1.4), or any with another API major, runs in-process.
-- `service.start_failed` (`io_failure`): `service start`: the service couldn't start (its port is taken, the data folder can't be written); `details.log_tail` has the log's last lines.
+- `service.start_failed` (`io_failure`): `service start`, `open`, MCP or the [read-only](#read-only) CLI: the service couldn't start (its port is taken, the data folder can't be written); `details.log_tail` has the log's last lines.
   A taken port has `details.reason: "port_in_use"`, `port` and `host`: the service never moves to another port.
   A port the system refuses (EACCES) has `details.reason: "port_reserved"`, `port` and `host`: on Windows the message names its excluded port ranges and the hint how to list them, elsewhere ports below 1024.
+  When an upgrade removed the Node or the ShipFR that this process runs from, the installed `shipfr` on its PATH is started instead. With none there, `details.reason` is `"program_gone"` and `details.missing` lists the files that are gone; a `shipfr` that was found and not started is named in the message, with why.
+  The PATH's relative folders, those in the project and any `node_modules/.bin` don't count ([the rule](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-28-a-session-whose-own-files-are-gone-ship-685)). Start the service from a new terminal then: an open agent session goes on with it.
   Nothing is left running, and no lock or record.
 - `mcp.handshake_failed` (`io_failure`): `mcp doctor`: the `shipfr mcp start` it started exited, didn't finish its handshake within 10 s, spoke no agreed protocol, or resolved another project; `details.reason` (`exited`, `timeout`, `protocol` or `project`) and `details.stderr` (its last 2 KiB).
 - `io.failure` (`io_failure`): a filesystem operation failed, such as listing `.shipfr/issues/` or writing or creating an issue (a read-only folder, a full disk, `.shipfr/issues` that is a file; the old file is left complete, and a failed create leaves no file),
@@ -2094,6 +2096,8 @@ Not an error: `cycle move-unfinished` moved what it could, or `issue bulk` chang
 Not an error: `issue ask --wait` or `request show --wait` ran out of time with the request still `pending` ([requests](#requests)). The envelope is `ok: true` with the request as it is, and the text says it waits.
 
 ## Changes by version
+
+**Unreleased, a session outlives an upgrade that removed its files** ([ADR 0004](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-28-a-session-whose-own-files-are-gone-ship-685), [above](#exit-6)): `details.reason` `program_gone` with `details.missing` on `service.start_failed`, and `installed_version` on `service.version_mismatch`. `API_VERSION` stays `1.6`.
 
 **Unreleased, a repair keeps an entry's settings** ([ADR 0015](../../../docs/adr/0015-the-context-pack-and-mcp-setup-and-preflight.md#2026-12-28-a-repair-keeps-what-the-person-set-ship-679-ship-672), [above](#setting-up-an-mcp-client)): `--actor` on `mcp setup`, `keep` and `local_leaves_out` on `McpSetup`, `keep` in the details of `setup.entry_exists`, `leaves_out` in those of the doctors' `mcp.client_entry_differs`, and the warning `setup.write_access`.
 
