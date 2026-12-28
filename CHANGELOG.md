@@ -4,18 +4,33 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## Unreleased
 
+## 0.13.0-beta.11 (2026-12-28)
+
+**You can now write a whole issue in the web app:** every field, the acceptance criteria, the plan, the notes and the summary. You can also create one with everything in it.
+
+**On Node 25 or 26.0, install another Node.** Every command and `shipfr mcp start` died there with a `SyntaxError`. ShipFR now says in one line which Node it needs, and npm warns when you install it there. Install Node 24 (24.16.0 or later) or Node 26.1.0 or later, then install ShipFR again on it. If you run one of those, nothing changes.
+
+**At this upgrade,** if you have 0.13.0-beta.5 or later, your agents keep working. Run `npm install -g @oneneural/shipfr`, and leave them and your open pages as they are:
+
+- An agent session that is open goes on with its claim, with the older service and then with the newer one.
+- The new web app comes with the newer service. The next agent session starts it once no agent holds a claim. To have it at once, run `shipfr service stop`, then `shipfr service start`: the claims stay. If a program such as systemd runs your service, restart it there instead.
+- An open page of the web app keeps what you typed and can save it once the newer service runs at the same address. After a stop and a start the address is another one, unless you set a port: the page then shows the command that starts ShipFR at its own address. Reload the page once it says that ShipFR was updated: until then it may not open the document editor or draw a diagram.
+
+If you have 0.13.0-beta.4 or earlier, stop the service and restart your agents once, as [the upgrade steps](https://shipfr.dev/docs/install/#upgrade-or-remove-it) say. A restarted agent can claim its issue again when the old claim's lease ends, or at once after you run `shipfr issue revoke <issue>`.
+
+**The new forms and editors were tried in Chrome on Linux only.** Nobody has tried them yet on a Mac, in Safari, in Firefox or with a screen reader. If something is wrong there, or anywhere else, tell us with `shipfr feedback`, which opens the report form in your browser.
+
 - Set every field of an issue in the web app, on its page and in the pane beside the list, by mouse or by keyboard alone: type, parent, milestone, due date, estimate, what it waits on (another project's issue too) and its documents. What ShipFR refuses is said under the field, and what you typed stays there with Try again when the same change can still go through.
 - Write an issue's plan, notes and summary in the web app, add a dated note, and add or remove acceptance criteria and Definition of Done items: Enter adds one and you type the next. What an agent writes elsewhere in the issue meanwhile stays, and a change to an approved plan says before you save that its approval ends.
-- Setting an issue's plan, notes or summary, in the web app, the CLI or over MCP, changes only the lines that differ.
 - Block an issue in the web app with a type, a reason, the next action and who acts next, and unblock it with one press. Its status stays.
 - Create an issue with everything in it in the web app: press Shift+C, or Shift+Enter in the quick row to go on with its title. The form takes the description, the acceptance criteria and every field the issue's page has, and writes them in one file at once. When something is refused, nothing is written and all you typed stays.
 - `shipfr issue create --input` and the MCP tool `issue_create` take more fields too: `milestone`, a block, `blocked_by`, `related` and `duplicate_of`.
-- Fixed: in a list that mixes checkboxes and plain items, each plain item shows its bullet, or its number, when you read a document, a preview, an issue or a comment, as it does while you edit. An exported site no longer shows a bullet beside a checkbox.
+- Setting an issue's plan, notes or summary, in the web app, the CLI or over MCP, changes only the lines that differ.
 - When ShipFR doesn't answer a change you make to an issue's field or link in the web app, the page reads the file. Unless the file has the change, what you typed stays under the field with Try again, which never makes the change twice and never writes over what somebody else set meanwhile.
+- Fixed: in a list that mixes checkboxes and plain items, each plain item shows its bullet, or its number, when you read a document, a preview, an issue or a comment, as it does while you edit. An exported site no longer shows a bullet beside a checkbox.
 - Fixed: when somebody else changed the same field, the box with Keep mine and Take theirs is whole beside the issue at every width, however long the value.
 - Fixed: in the web app's menus, such as Add property, status and priority, a choice typed with Enter right after the menu opens is taken. On a busy page the menu could close with nothing chosen.
 - Fixed: when an issue was removed just as you sent a comment on it, leaving its page could drop your text without asking. It always asks first now.
-- Fixed: on Node 25 and 26.0, where every command and `shipfr mcp start` died with a `SyntaxError`, ShipFR now says in one line which Node it needs, and npm warns when you install it there. Install Node 24 (24.16.0 or later) or Node 26.1.0 or later, then install ShipFR again on it. Nothing changes on those.
 - Fixed: in the web app, Enter pressed just as "Discard changes?" appears keeps editing. For a moment it could go to the button under the question, and create the issue, epic, cycle or release you were leaving, or save the document or description.
 - Fixed: in the web app, moving a milestone or an issue again right after a move no longer says it was moved elsewhere and puts it back. On a busy page your own move could be taken for somebody else's.
 - Fixed: when two programs start ShipFR at the same moment, the service's log keeps every line. The second start used to overwrite the first lines of the service that runs.
