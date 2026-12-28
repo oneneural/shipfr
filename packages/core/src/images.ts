@@ -9,7 +9,7 @@ import {
 } from "@shipfr/contracts";
 import { isWithin, relativeTo } from "./doc-paths.ts";
 import { findDocument, refusedDocument } from "./docs.ts";
-import { exclusionsOf } from "./exclusions.ts";
+import { type Exclusions, exclusionsOf } from "./exclusions.ts";
 import { sniffImage } from "./image-types.ts";
 import { refOf } from "./issues.ts";
 import { contentLimits, overLimitReason } from "./limits.ts";
@@ -43,11 +43,15 @@ export function isImageName(name: string): boolean {
  * folders, `node_modules`). Only a file named as an image is opened, never one larger than `limits.image_bytes`, and only
  * bytes that are a PNG, JPEG, GIF or WebP no wider or taller than `MAX_IMAGE_SIDE` are answered, typed by those bytes.
  * Any refusal is `not_found.image` with the reason; a `document` that is not one is `not_found.document`.
+ *
+ * `keptOut` is for a picture that leaves the project (`export site`): what its mounts keep out (`keptOutOf`), which
+ * then refuses an issue body's image too. The web app gives none, so it still shows such a picture on the board.
  */
 export async function readImage(
 	content: ContentReader,
 	project: ProjectDetail,
 	input: Omit<ShowImageInput, "scope">,
+	keptOut?: Exclusions,
 ): Promise<Outcome<ImageFile>> {
 	const readable = checkProjectReadable(project);
 	if (!readable.ok) return readable;
@@ -84,13 +88,19 @@ export async function readImage(
 	if (!isWithin(mount.path, path) || (inDocument && path === mount.path)) {
 		return outside(`it is outside the document's mount \`${mount.key}\` (${mount.path})`);
 	}
-	const exclusions = exclusionsOf(mount.exclude);
+	const own = exclusionsOf(mount.exclude);
+	const exclusions: Exclusions =
+		inDocument || keptOut === undefined
+			? own
+			: { excludes: (rel) => own.excludes(rel) || keptOut.excludes(rel) };
 	if (exclusions.excludes(relativeTo(mount.path, path))) {
 		return refuse(
 			"excluded",
 			inDocument
 				? "it is inside `.shipfr`, a hidden folder, `node_modules` or the mount's exclusions"
-				: "it is inside `.shipfr`, a hidden folder or `node_modules`",
+				: keptOut === undefined
+					? "it is inside `.shipfr`, a hidden folder or `node_modules`"
+					: "it is inside `.shipfr`, a hidden folder, `node_modules` or its mount's exclusions",
 			path,
 		);
 	}

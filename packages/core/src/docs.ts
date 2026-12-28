@@ -712,6 +712,50 @@ function mountFilter(
 	return { excluded: (path) => exclusions.excludes(path), wanted };
 }
 
+/**
+ * What the project's mounts keep out of every file that leaves it (a site, an archive, a backup), for a picture an
+ * issue or another record shows (ADR 0010's amendment of 2026-12-28): a path at least one mount holds and every mount
+ * that holds it excludes, as `findDocument` judges a document. A path outside every mount is never kept out here. A
+ * mount whose own folder is a link holds what is in the folder it leads to by that folder's path too.
+ */
+export async function keptOutOf(
+	content: ContentReader,
+	project: ProjectDetail,
+): Promise<Exclusions> {
+	const mounts = project.documentation;
+	if (mounts.every((mount) => mount.exclude.length === 0)) return { excludes: () => false };
+	const held = await Promise.all(
+		mounts.map(async (mount) => ({
+			exclusions: exclusionsOf(mount.exclude),
+			folders: new Set([mount.path, await placeOf(content, project.path, mount.path)]),
+		})),
+	);
+	return {
+		excludes(path) {
+			let holds = false;
+			for (const { exclusions, folders } of held) {
+				for (const folder of folders) {
+					if (!isWithin(folder, path)) continue;
+					if (!exclusions.excludes(relativeTo(folder, path))) return false;
+					holds = true;
+				}
+			}
+			return holds;
+		},
+	};
+}
+
+/** Where a path of the project really is, relative to its root: what `locateDocument` matches exclusions against last. */
+async function placeOf(content: ContentReader, root: string, path: string): Promise<string> {
+	let place = path;
+	if (path === ".") return place;
+	await content.locateDocument(root, ".", path, (real) => {
+		place = real;
+		return false;
+	});
+	return place;
+}
+
 /** A mount as the service's watching of its folders takes it: its path and the filter its walk follows. */
 export function watchMountOf(mount: DocMount): WatchMount {
 	return { path: mount.path, filter: mountFilter(exclusionsOf(mount.exclude)) };

@@ -3,6 +3,7 @@ import type {
 	BackupNameProblem,
 	BundleExport,
 	BundleRecordKind,
+	Diagnostic,
 	ExportFileRole,
 	ExportSkipped,
 	ExportSkipReason,
@@ -105,6 +106,7 @@ const SKIP_REASON: Readonly<Record<ExportSkipReason, string>> = {
 	not_regular: "not a regular file",
 	too_large: "larger than the size limit",
 	unreadable: "can't be read",
+	excluded: "its mount's exclusions leave it out",
 	name_too_long: "its name is too long to restore",
 	name_not_restorable: "its name can't be restored",
 };
@@ -178,6 +180,27 @@ export function archiveExport(result: ArchiveExport, ctx: HumanContext): string 
 	return `${lines.join("\n")}\n`;
 }
 
+/** The most secrets `export site`'s text lists, and warns of one by one; `--json` has every one. */
+const SECRETS_SHOWN = 20;
+
+/**
+ * `export site`'s warnings as its text prints them: the secrets' first ones, then how many more there are, so a site
+ * with hundreds stays readable. Every other warning is kept.
+ */
+export function siteWarnings(warnings: readonly Diagnostic[]): readonly Diagnostic[] {
+	const secrets = warnings.filter((each) => each.code === "content.secret_allowed");
+	if (secrets.length <= SECRETS_SHOWN) return warnings;
+	const shown = new Set(secrets.slice(0, SECRETS_SHOWN));
+	return [
+		...warnings.filter((each) => each.code !== "content.secret_allowed" || shown.has(each)),
+		{
+			code: "content.secret_allowed",
+			severity: "warning",
+			message: `${secrets.length - SECRETS_SHOWN} more were written because of --allow-secret; --json lists each.`,
+		},
+	];
+}
+
 /** `export site` (SHIP-357.8, ADR 0034): what the site holds, where it is, what its pages leave out and how to open it. */
 export function siteExport(result: SiteExport, ctx: HumanContext): string {
 	const { style } = ctx;
@@ -204,7 +227,7 @@ export function siteExport(result: SiteExport, ctx: HumanContext): string {
 			...columns(
 				result.left_out.map((item) => [
 					`  ${item.target}`,
-					`${item.kind}, from ${item.from.length === 1 ? item.from[0] : `${item.from.length} pages`}`,
+					`${item.kind}, from ${item.from.length === 1 ? item.from[0] : `${item.from.length} pages`}${item.reason === "excluded" ? ": the exclusions leave it out" : ""}`,
 				]),
 			),
 		);
@@ -216,7 +239,18 @@ export function siteExport(result: SiteExport, ctx: HumanContext): string {
 				`Written with a secret, because of --allow-secret (${result.allowed_secrets.length})`,
 			),
 		);
-		lines.push(...columns(result.allowed_secrets.map((item) => [`  ${item.path}`, item.pattern])));
+		const named = result.allowed_secrets.slice(0, SECRETS_SHOWN);
+		lines.push(
+			...columns(
+				named.map((item) => [
+					`  ${item.path}`,
+					`${item.count === undefined ? "" : `${item.count} of `}${item.pattern}`,
+					item.source === null ? `in its ${item.field}` : `line ${item.line} of ${item.source}`,
+				]),
+			),
+		);
+		const more = result.allowed_secrets.length - named.length;
+		if (more > 0) lines.push(`  and ${more} more: --json lists each`);
 	}
 	lines.push("", style.ok("Nothing in the project was written. The manifest is shipfr-site.json."));
 	return `${lines.join("\n")}\n`;

@@ -59,7 +59,7 @@ import { listCycles, showCycle } from "./cycle-views.ts";
 import { createCycle, editCycle, moveUnfinished } from "./cycle-writes.ts";
 import { collectDiagnostics } from "./diagnostics.ts";
 import { type DispatchAsk, parseDispatch } from "./dispatch.ts";
-import { listDocs, resolveMounts, showDoc } from "./docs.ts";
+import { keptOutOf, listDocs, resolveMounts, showDoc } from "./docs.ts";
 import { editIssue } from "./edit-issue.ts";
 import { listEpics, showEpic } from "./epic-views.ts";
 import { createEpic, editEpic } from "./epic-writes.ts";
@@ -1453,6 +1453,12 @@ function buildShipfr(ports: Ports): Shipfr {
 						registry: ports.registry,
 						credentials: ports.credentials?.live() ?? [],
 					};
+					// What the mounts keep out, asked for the first picture and then the same for all.
+					let kept: ReturnType<typeof keptOutOf> | undefined;
+					const keptOut = () => {
+						kept ??= keptOutOf(reader.content, project);
+						return kept;
+					};
 					return exportSite(
 						{
 							paths: pathsOf(reader.content),
@@ -1479,11 +1485,13 @@ function buildShipfr(ports: Ports): Shipfr {
 									}
 								}
 							},
-							readImage: (src, document) =>
-								readImage(reader.content, project, {
-									src,
-									...(document === null ? {} : { document }),
-								}),
+							readImage: async (src, document) =>
+								readImage(
+									reader.content,
+									project,
+									{ src, ...(document === null ? {} : { document }) },
+									await keptOut(),
+								),
 							issueRevision: async (file) => {
 								const read = await reader.content.readIssueFile(
 									project.path,

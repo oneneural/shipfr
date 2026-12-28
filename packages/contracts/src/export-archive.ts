@@ -71,6 +71,8 @@ export type ExportSkipReason =
 	| "too_large"
 	/** It couldn't be opened, such as for want of permission. */
 	| "unreadable"
+	/** A picture an issue, a comment or another record shows, which the exclusions of its mount leave out. */
+	| "excluded"
 	/** A backup only: its name in the zip is longer than a restore reads (`BACKUP_NAME_MAX_BYTES` and the rest). */
 	| "name_too_long"
 	/** A backup only: a restore refuses its name, such as one with a backslash, a control character or a byte order mark. */

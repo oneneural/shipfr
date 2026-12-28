@@ -1,6 +1,6 @@
 # ADR 0032: Back up a project, restore it on another machine, and upgrade its format
 
-- **Status:** Accepted, 2026-12-08, with the coordinator's go on SHIP-345's plan (calls 1-A to 12-A, as recommended), with call 4 narrowed in the coordinator's review of the same day: only the CLI at a terminal trusts a backup's review key, and only for the reviews the backup carried as verified, in the project restored with it. Each part names the subtask that builds it. Amended 2026-12-09 by ADR 0034 ([Call 7 holds through attach and fork](#2026-12-09-call-7-holds-through-attach-and-fork-adr-0034)). Amended 2026-12-09 by ADR 0036 ([Windows' names are refused when a file is made](#2026-12-09-windows-names-are-refused-when-a-file-is-made-adr-0036)).
+- **Status:** Accepted, 2026-12-08, with the coordinator's go on SHIP-345's plan (calls 1-A to 12-A, as recommended), with call 4 narrowed in the coordinator's review of the same day: only the CLI at a terminal trusts a backup's review key, and only for the reviews the backup carried as verified, in the project restored with it. Each part names the subtask that builds it. Amended 2026-12-09 by ADR 0034 ([Call 7 holds through attach and fork](#2026-12-09-call-7-holds-through-attach-and-fork-adr-0034)). Amended 2026-12-09 by ADR 0036 ([Windows' names are refused when a file is made](#2026-12-09-windows-names-are-refused-when-a-file-is-made-adr-0036)). Amended 2026-12-28 by SHIP-586 ([A picture a mount excludes stays out of a backup](#2026-12-28-a-picture-a-mount-excludes-stays-out-of-a-backup-ship-586)).
 - **Date:** 2026-12-08
 - **Task:** SHIP-345.1, the first subtask of M5 slice 1, backup, restore and upgrade (SHIP-345); the format for SHIP-345.2 to SHIP-345.7 and catalog items SHIP-195, SHIP-196, SHIP-203 and SHIP-204
 - **Deciders:** the maintainers
@@ -490,3 +490,10 @@ A backup refuses a `.git` segment in any form a volume may read (Windows' traili
 - **Refused, never renamed.** Links to the file, a rerun that finishes a killed restore, and `--verify` all go by the backup's names, so a new name would break each of them quietly.
 - **Case and normalisation are asked before the temporary folder is made** too, by reading only, so a dry run says it. The probe files in the temporary folder stay as the last word, since only they ask the disk itself.
 - **The rules for Windows are `windowsNameProblem`'s** ([ADR 0036](0036-windows-support-release-channels-and-publishing.md)), the ones ShipFR's own new names follow. Some versions of Windows hold a name such as `aux.md`; it is refused on all of them, so one backup restores alike.
+
+## 2026-12-28: A picture a mount excludes stays out of a backup (SHIP-586)
+
+A backup's content part is the archive's, so it follows [ADR 0025's amendment](0025-a-project-exports-as-a-zip-of-its-files-with-a-manifest.md#2026-12-28-a-picture-a-mount-excludes-is-skipped-ship-586): the picture is under `skipped` as `excluded`.
+
+- **The link audit** lists each record that shows it, a comment too, as an `image` link that resolved on the source and leaves the backup (`why: skipped`), so `shipfr doctor` doesn't call it a link to nowhere.
+- **A restore** names it under `not_carried` with why (`excluded`), never as a link it lost: `--verify` passes without it.

@@ -1,6 +1,6 @@
 # ADR 0034: First run: help, completion, doctor, guided screens, settings, copied projects, Markdown import and static sites
 
-- **Status:** Accepted, 2026-12-09, with the coordinator's go on SHIP-357's plan (calls 1-A to 12-A, as recommended, and the go note's three additions). Each part names the subtask that builds it. The grammar and help built 2026-12-09 by SHIP-357.2 ([as built](#2026-12-09-the-grammar-and-help-as-built-ship-3572)). The Markdown import built 2026-12-09 by SHIP-357.7 ([as built](#2026-12-09-the-markdown-import-as-built-ship-3577)). Completion built 2026-12-09 by SHIP-357.3 ([as built](#2026-12-09-shell-completion-as-built-ship-3573)). The empty screens and their three browser writes built 2026-12-09 by SHIP-357.9 ([as built](#2026-12-09-empty-screens-as-built-ship-3579)).
+- **Status:** Accepted, 2026-12-09, with the coordinator's go on SHIP-357's plan (calls 1-A to 12-A, as recommended, and the go note's three additions). Each part names the subtask that builds it. The grammar and help built 2026-12-09 by SHIP-357.2 ([as built](#2026-12-09-the-grammar-and-help-as-built-ship-3572)). The Markdown import built 2026-12-09 by SHIP-357.7 ([as built](#2026-12-09-the-markdown-import-as-built-ship-3577)). Completion built 2026-12-09 by SHIP-357.3 ([as built](#2026-12-09-shell-completion-as-built-ship-3573)). The empty screens and their three browser writes built 2026-12-09 by SHIP-357.9 ([as built](#2026-12-09-empty-screens-as-built-ship-3579)). Amended 2026-12-28 by SHIP-585 and SHIP-586 ([every secret named, and excluded pictures left out of a site](#2026-12-28-every-secret-named-and-excluded-pictures-left-out-of-a-site-ship-585-ship-586)).
 - **Date:** 2026-12-09
 - **Task:** SHIP-357.1, the first subtask of M5 slice 3, first run (SHIP-357); the format for SHIP-357.2 to SHIP-357.11 and catalog items SHIP-99, SHIP-147, SHIP-192, SHIP-193, SHIP-73, SHIP-232 and SHIP-202
 - **Deciders:** the maintainers
@@ -560,7 +560,7 @@ atlas-site/
 | `pages` | Each page, sorted by path: `path`, `kind` (`index`, `issue` or `document`), `id` (null for the index and documents without one), `title` and `revision` (the record's file revision) |
 | `files` | Every file but the manifest, sorted by path: `path`, `size` and `sha256` |
 | `left_out` | Each record, document or image a page links to but the site doesn't hold, sorted: `target`, `kind` and `from` (the pages linking to it) |
-| `allowed_secrets` | Each page that holds a secret written with `--allow-secret`: `path` and `pattern`; empty otherwise |
+| `allowed_secrets` | Each kind of secret of each page written with `--allow-secret`: `path` and `pattern`; empty otherwise |
 
 **Versions:** `shipfr_site` stays `1` while keys are only added; renaming or removing one, or changing what one means, makes it `2`, as the archive's rule is. The pages' HTML, their CSS and the search script are not a format. A later ShipFR may change them freely.
 
@@ -865,6 +865,18 @@ Built as [decided](#calm-errors-that-name-the-next-step-ship-99), with these cho
 - **`""`, not a missing field:** the answer keeps its shape, so every client reads the same types. The web app shows "Shown on the machine ShipFR runs on" where a folder would be, names a project with no name by its key or UID, shows the descriptor as `.shipfr/project.md`, and its commands name `<folder>` (`git -C <folder> switch main`, `shipfr project detach <folder>`).
 - **Unchanged:** a page on loopback, and every call with the token or the read token from anywhere, gets the paths as before: whoever holds a token got it from the owner's data folder. `home`, `workspace` and `checkHealth` stay `local_only`. What a call from another machine may send, a token's too, was narrowed 2026-12-26 ([ADR 0022](0022-the-service-can-listen-on-the-local-network.md#2026-12-26-another-machine-names-no-folder-of-this-one-ship-515)): it names a project by key or UID and no folder, and `local_only` also refuses the fields that hold one.
 - **Tests:** a service test over the real core calls every read `API_ACCESS` classes `read` that a page may call, as a page on another machine, and finds no path under its machine's folders in any body (a project paused in a folder with spaces included), no absolute path in a field that names a place and no `~/`, and the same read from loopback differs only where a place was named; a read a page may call that the test has no input for fails it.
+
+## 2026-12-28: Every secret named, and excluded pictures left out of a site (SHIP-585, SHIP-586)
+
+`--allow-secret` is a person's word that what a site shows may be shared, so the export says all of it first.
+
+- **Every secret, not the first of each file or page.** The detector runs over every selected file, every field of every page, and the text and attributes of every page as rendered, which is what a reader sees. So a token is found however its Markdown writes it (an escaped underscore, an entity, emphasis or a link inside it), in a comment and past the search index's first 32 KiB too.
+- **The check is after the rendering,** which is in memory, and before anything is written, so a refusal still leaves nothing.
+- **Named by file, kind and line,** never by value. One found only as shown is traced back to the line that writes it. One that no selected file writes, such as a milestone's title, is named by the page and its field.
+- **The refusal** keeps `path`, `field`, `pattern` and `line` for the first, and `details.secrets` has every one, each with its `page`. The text names ten and says how many more.
+- **With `--allow-secret`** each is a `content.secret_allowed` warning and an entry of the answer's `allowed_secrets`: `path` and `pattern` as before, with `field`, `line`, `source` (the project file, or null) and `count` when a line holds several of the kind.
+- **A picture that a mount excludes** is left out ([ADR 0010](0010-documents-are-mounted-in-place-and-linked-by-path.md#2026-12-28-a-mounts-exclusions-hold-for-every-picture-that-leaves-the-project-ship-586)), and its entry in the answer's `left_out` has `reason: "excluded"`, as one the default exclusions leave out has.
+- **The answer and the manifest differ on purpose.** `shipfr-site.json` lies in the site's folder and is published with it. It lists every kind of secret of each page, as `path` and `pattern` alone, and `left_out` with its three keys. A visitor learns neither the line and project file of a secret, nor that a name is one its owner keeps private. The person who runs the command gets both from its answer.
 
 ## Sources
 

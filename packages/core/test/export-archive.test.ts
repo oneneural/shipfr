@@ -359,6 +359,48 @@ describe("export archive", () => {
 		expect(otherFiles?.why).not.toContain("issue body");
 	});
 
+	it("leaves out a picture its mounts exclude, naming it once, whichever records show it", async () => {
+		const { api, archives, files, content } = atlas();
+		content.descriptor(
+			ROOT,
+			descriptorText(ATLAS_UID, "ATL", "Atlas", [
+				"documentation:",
+				"  - key: docs",
+				"    path: docs",
+				"    exclude:",
+				"      - private",
+				"  - key: shown",
+				"    path: docs/private/shown",
+			]),
+		);
+		const shows = "![a](docs/private/pay.png) ![b](docs/private/shown/ok.png) ![c](assets/out.png)";
+		files
+			.set(".shipfr/issues/ATL-1-sign-in.md", issueText(1).replace("Body of 1.", shows))
+			.set(".shipfr/issues/ATL-2-later.md", issueText(2).replace("Body of 2.", shows))
+			.set(
+				".shipfr/comments/ATL-1-c1.md",
+				"---\nschema_version: 1\n---\n![a](docs/private/pay.png) ![d](docs/private/said.png) ![e](assets/said.png)\n",
+			);
+		content
+			.document(ROOT, "docs/private/pay.png", new Uint8Array([1]))
+			.document(ROOT, "docs/private/said.png", new Uint8Array([2]))
+			.document(ROOT, "docs/private/shown/ok.png", new Uint8Array([3]))
+			.document(ROOT, "assets/out.png", new Uint8Array([4]))
+			.document(ROOT, "assets/said.png", new Uint8Array([5]));
+		const result = ok(await run(api));
+		expect(result.skipped.filter((file) => file.reason === "excluded")).toEqual([
+			{ path: "docs/private/pay.png", reason: "excluded" },
+			{ path: "docs/private/said.png", reason: "excluded" },
+		]);
+		const paths = archives.entries.map((entry) => entry.path);
+		expect(paths).toContain("atlas/docs/private/shown/ok.png");
+		expect(paths).toContain("atlas/assets/out.png");
+		// A comment's picture was never carried, and one that isn't excluded isn't named either.
+		for (const left of ["pay.png", "said.png"]) {
+			expect(paths.some((path) => path.endsWith(left))).toBe(false);
+		}
+	});
+
 	it("fails with export.changed when an image an issue body names changes between the two passes", async () => {
 		const { api, archives, files, content } = atlas();
 		files.set(
