@@ -17,7 +17,6 @@ import type {
 	ShipfrError,
 	SiteRenderer,
 } from "@shipfr/contracts";
-import { oneLine } from "@shipfr/contracts";
 import {
 	type BackupRowsReader,
 	type Clock,
@@ -441,10 +440,7 @@ export function main(given: AppIo): Promise<number> {
 	// With no home at all, the root stands for it, as Docker has it: never the working folder.
 	const io = given.home === "" ? { ...given, home: parse(dataFolder).root } : given;
 	const left = leftByEmptyHome(given);
-	if (left !== null) {
-		if (logs.mode !== "cli") logs.line(logs.mode, left);
-		else if (!io.argv.includes("--json")) stderr.write(`warning: ${oneLine(left)}\n`);
-	}
+	if (left !== null && logs.mode !== "cli") logs.line(logs.mode, left);
 	const files = createServiceFiles(dataFolder);
 	// The service's status, for diagnostics: asked of the service control made below, the same in either path.
 	let control: ServiceControl | undefined;
@@ -523,6 +519,7 @@ export function main(given: AppIo): Promise<number> {
 	};
 	const run = runCli({
 		...processIo(io, stdout, stderr, logs),
+		...(left === null || logs.mode !== "cli" ? {} : { notice: left }),
 		exportArchive: ({ output, ...input }) =>
 			inProcess.exportArchive({
 				...input,

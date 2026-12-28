@@ -1,3 +1,4 @@
+import { oneLine } from "@shipfr/contracts";
 import { Command, CommanderError } from "commander";
 import { isMcp, usageMessage, wantsJson } from "./argv.ts";
 import { registerActivity } from "./commands/activity.ts";
@@ -54,6 +55,7 @@ export async function runCli(io: CliIo): Promise<number> {
 	// `mcp start` owns stdout for the protocol, so even its usage errors go to stderr as text.
 	const mcp = isMcp(io.argv);
 	const json = wantsJson(io.argv) && !mcp;
+	if (io.notice !== undefined && !json) io.stderr.write(`warning: ${oneLine(io.notice)}\n`);
 	// Whether the command being run said --allow-secret (ADR 0033), known once the commands are registered.
 	let allowSecret = (): boolean => false;
 	// A read-only run (ADR 0035) calls the read-only API from the moment it is known to be one.

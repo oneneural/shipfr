@@ -120,6 +120,8 @@ export interface CliIo {
 	 * `stop` and `set`. None (a test's) refuses every call of a read-only run.
 	 */
 	readonly readOnlyService?: ServiceControl;
+	/** A warning about where this run works, not about its command: one line on stderr before it, not with `--json`. */
+	readonly notice?: string;
 	/**
 	 * Why no command that needs ShipFR's data can work here, such as a data folder that isn't an absolute path (SHIP-653):
 	 * what `api`, `service` and the rest then answer. `mcp start` serves all the same, so that its client can show it.
