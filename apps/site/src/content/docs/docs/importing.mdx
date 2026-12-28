@@ -860,4 +860,5 @@ The first writes finished work and decisions, in `<project folder>-site` in the 
 - **A link to something left out** is plain text titled "Not in this snapshot", never a broken link; `shipfr-site.json` lists each one, and every page and file with its SHA-256.
 - **A secret stops it.** A page holding an API key, a token or a private key is refused with `content.secret`, naming every secret by its file, kind and line, never its value. Read the whole list before you use `--allow-secret`: it writes them all and names each again. `shipfr-site.json` goes online with the site, so it says only which kinds each page holds.
 - **What you exclude stays out.** A picture in a folder its mount excludes is left out, also when an issue or a comment shows it, and the command names it.
+- **A text nested more than 100 levels deep** (quotes, lists, emphasis or brackets inside each other) is shown as plain text, without its formatting, links and pictures, and the command names the file. A text people write has fewer than ten.
 - **It never replaces a folder** and writes nothing in the project. The same selection gives the same bytes, so two sites can be diffed.

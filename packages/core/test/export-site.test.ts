@@ -528,6 +528,136 @@ describe("export site", () => {
 		]);
 	});
 
+	it("shows a body nested too deep as its text, with nothing a drawn page leaves out (SHIP-711)", async () => {
+		const { api, content, sites, scope } = atlas();
+		content.descriptor(
+			ROOT,
+			descriptorText(ATLAS_UID, "ATL", "Atlas", [
+				"documentation:",
+				"  - key: docs",
+				"    path: docs",
+				"    exclude:",
+				"      - private",
+			]),
+		);
+		content.document(ROOT, "docs/private/plan.png", PNG);
+		const deep = [
+			`${"> ".repeat(120)}deep words`,
+			"",
+			"See [the hidden](hidden.md), [the",
+			"split](",
+			"hidden.md), [[hidden|that page]], ATL-2 and [guide](guide.md). <!-- kept -->",
+			"",
+			"![the plan[[hidden]]](private/plan.png) ![a flow](",
+			"flow.png) ![by name[[hidden]]][later] [![inner](private/plan.png)](hidden.md)",
+			"",
+			"[later]:",
+			"  private/plan.png",
+		].join("\n");
+		content.document(ROOT, "docs/deep.md", `# Deep\n\n${deep}\n`);
+		content.comment(ROOT, "ATL-1-c2.md", comment(2, 1, `${"- ".repeat(101)}far in\n`));
+		content.comment(ROOT, "ATL-1-c3.md", comment(3, 1, `${"- ".repeat(100)}as drawn\n`));
+
+		const outcome = await api.exportSite({
+			scope,
+			output: OUT,
+			issues: ["ATL-1"],
+			docs: ["docs/deep.md"],
+			comments: true,
+		});
+		const result = value(outcome);
+		const page = pageOf(sites, "docs/docs/deep.html");
+		if (page.kind !== "document") throw new Error("not a document page");
+		expect(page.body.split("\n")).toEqual([
+			"Deep",
+			"deep words",
+			"See the hidden, the",
+			"split, that page, ATL-2 and guide. <!-- kept -->",
+			"the plan a flow by name inner",
+		]);
+		const left = [
+			{ kind: "issue", target: "ATL-2" },
+			{ kind: "document", target: "docs/hidden.md" },
+			{ kind: "document", target: "docs/guide.md" },
+			{ kind: "image", target: "private/plan.png" },
+			{ kind: "image", target: "flow.png" },
+		];
+		expect(page.links.undrawn).toHaveLength(left.length);
+		expect(page.links.undrawn).toEqual(expect.arrayContaining(left));
+		expect(page.links.images).toEqual({});
+		// The picture that only the deep page has is not copied; the issue's own is.
+		expect(result.images).toBe(1);
+		const search = pageOf(sites, "index.html");
+		expect(JSON.stringify(search)).not.toContain("plan.png");
+
+		const issuePage = pageOf(sites, "issues/ATL-1.html");
+		if (issuePage.kind !== "issue") throw new Error("not an issue page");
+		expect(issuePage.links.undrawn).toBeUndefined();
+		expect(issuePage.comments?.map((each) => each.links.undrawn)).toEqual([
+			undefined,
+			[],
+			undefined,
+		]);
+		expect(issuePage.comments?.[1]?.body).toMatch(/far in$/);
+		expect((outcome.ok ? outcome.warnings : []).map((each) => [each.code, each.message])).toEqual([
+			[
+				"file.unreadable",
+				expect.stringMatching(
+					/^\.shipfr\/comments\/ATL-1-c2\.md, docs\/deep\.md can't be drawn.*more than 100 levels deep\. The site shows their text/,
+				),
+			],
+		]);
+	});
+
+	it("shows the text of a page the renderer fails on, and draws the others (SHIP-711)", async () => {
+		const { content, scope } = atlas();
+		const sites = new MemorySites();
+		const drawn = fakeRenderer();
+		const renderer: SiteRenderer = {
+			render: async (pages) =>
+				(await drawn.render(pages)).map((each, i) => {
+					const page = pages[i];
+					const fails = page?.kind === "document" && page.links.undrawn === undefined;
+					return fails ? { path: each.path, html: "", left_out: [], undrawn: true } : each;
+				}),
+		};
+		const registry = new MemoryRegistry().with({
+			uid: ATLAS_UID,
+			path: ROOT,
+			added_at: "2026-11-01T09:00:00Z",
+		});
+		const api = createShipfr({ ...memoryPorts(content, registry), site: sites.ports(renderer) });
+		const outcome = await api.exportSite({
+			scope,
+			output: OUT,
+			issues: ["ATL-1"],
+			docs: ["docs/guide.md"],
+		});
+		value(outcome);
+		const guide = pageOf(sites, "docs/docs/guide.html");
+		expect(guide).toMatchObject({ body: "Guide\nBack to ATL-1. See use-links and hidden." });
+		expect(pageOf(sites, "issues/ATL-1.html")).toMatchObject({ links: { key: "ATL" } });
+		expect((outcome.ok ? outcome.warnings : []).map((each) => each.message)).toEqual([
+			expect.stringContaining("docs/guide.md can't be drawn"),
+		]);
+	});
+
+	it("names a secret in a body nested too deep by its file, kind and line (SHIP-711)", async () => {
+		const { api, content, sites, scope } = atlas();
+		const token = `ghp_${"a1B2".repeat(9)}`;
+		content.document(
+			ROOT,
+			"docs/deep.md",
+			`# Deep\n\n${"> ".repeat(120)}deep\n\nThe key is ${token}.\n`,
+		);
+		const refused = await api.exportSite({ scope, output: OUT, docs: ["docs/deep.md"] });
+		expect(refused.ok ? null : refused.error).toMatchObject({ code: "content.secret" });
+		expect(JSON.stringify(refused.ok ? null : refused.error)).toMatch(
+			/docs\/deep\.md.*line.{0,3}5/,
+		);
+		expect(sites.files.size).toBe(0);
+	});
+
 	it("leaves out an excluded picture of an issue, telling why in the answer and not in the manifest", async () => {
 		const { api, content, sites, scope } = atlas();
 		content.descriptor(

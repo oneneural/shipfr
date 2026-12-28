@@ -1,7 +1,14 @@
 import type { IssueStatus, Outcome, ProjectDetail } from "@shipfr/contracts";
 import { issueEntryOf } from "./index-files.ts";
 import { checkIssueSet } from "./issue-set.ts";
-import { type IssueFile, type StandInValues, standInIssue, viewIssue } from "./issue-view.ts";
+import {
+	ISSUES_FOLDER,
+	type IssueFile,
+	readIssueView,
+	type StandInValues,
+	standInIssue,
+	viewIssue,
+} from "./issue-view.ts";
 import { loadProjectIssues, sortByNumber } from "./issues.ts";
 import { success } from "./outcome.ts";
 import type {
@@ -14,6 +21,7 @@ import type {
 	SourceRead,
 } from "./ports.ts";
 import { PortFailure } from "./ports.ts";
+import { UNREAD_WHY, UnreadFiles } from "./unread.ts";
 import { type ProjectWorkflow, statesOf } from "./workflow.ts";
 
 /** What the lookup reads: the issue files, the search index's rows (and, to repair them, the index), the clock. */
@@ -46,6 +54,8 @@ export interface IssueLookup {
 	 * Never fails: an index that is busy, can't be used or is in memory is left as it is.
 	 */
 	repair(): Promise<void>;
+	/** The issue files whose reading failed: each is in `files` as one that can't be read. */
+	readonly unread: UnreadFiles;
 }
 
 /** A file read because its row didn't stand in for it: what the repair writes. */
@@ -89,33 +99,38 @@ export async function lookupIssues(
 		if (row !== undefined && row.stamp === stamp) standIns.set(name, row);
 		else toRead.push({ name, stamp });
 	}
+	const unread = new UnreadFiles();
 	const reads = await Promise.all(
-		toRead.map(async ({ name, stamp }) => ({
-			name,
-			stamp,
-			read: await content.readIssueFile(project.path, name),
-		})),
+		toRead.map(async ({ name, stamp }) => {
+			const readNow = async (): Promise<Fresh | null> => {
+				const read = await content.readIssueFile(project.path, name);
+				// A file removed between listing and reading is gone, not a problem.
+				if (read.kind === "missing") return null;
+				const file = readIssueView(name, read, project.uid, slugs, credentials);
+				return { name, stamp, read, file };
+			};
+			return unread.of(`${ISSUES_FOLDER}/${name}`, readNow, name);
+		}),
 	);
 	const fresh: Fresh[] = [];
-	for (const { name, stamp, read } of reads) {
-		// A file removed between listing and reading is gone, not a problem.
-		if (read.kind !== "missing")
-			fresh.push({
-				name,
-				stamp,
-				read,
-				file: viewIssue(name, read, project.uid, slugs, credentials),
-			});
+	const unreadable: IssueFile[] = [];
+	for (const found of reads) {
+		if (typeof found === "string") {
+			const read = { kind: "unreadable", message: UNREAD_WHY } as const;
+			unreadable.push(viewIssue(found, read, project.uid, slugs));
+		} else if (found !== null) fresh.push(found);
 	}
 	const files = sortByNumber([
 		...[...standIns].map(([name, row]) => standInIssue(name, valuesOf(row, slugs))),
 		...fresh.map(({ file }) => file),
+		...unreadable,
 	]);
 	const listed = new Set(stamped.files.map(({ name }) => name));
 	const gone = rows === null ? [] : [...rows].filter(([name]) => !listed.has(name));
 
 	return success({
 		files,
+		unread,
 		async complete(names) {
 			const replaced = new Map<string, IssueFile>();
 			for (const name of new Set(names)) {
@@ -138,13 +153,17 @@ export async function lookupIssues(
 		},
 		async repair() {
 			if (fresh.length === 0 && gone.length === 0) return;
+			const put: IndexUpdate["put"][number][] = [];
+			for (const { name, stamp, read, file } of fresh) {
+				const row = () => entryOf(name, stamp, read, file, project.uid, slugs);
+				// Search says which file it can't index; here its row only stays as it is.
+				const entry = await new UnreadFiles().of(name, row, null);
+				if (entry !== null) put.push({ entry, expected: rows?.get(name)?.stamp ?? null });
+			}
 			const update: IndexUpdate = {
 				projectUid: project.uid,
 				indexedAt: ports.clock.now().toISOString(),
-				put: fresh.map(({ name, stamp, read, file }) => ({
-					entry: entryOf(name, stamp, read, file, project.uid, slugs),
-					expected: rows?.get(name)?.stamp ?? null,
-				})),
+				put,
 				drop: gone.map(([name, row]) => ({ key: `issue:${name}` as const, expected: row.stamp })),
 			};
 			try {
@@ -168,6 +187,7 @@ export async function lookupIssues(
 function readEverything(checked: readonly IssueFile[]): IssueLookup {
 	return {
 		files: checked,
+		unread: new UnreadFiles(),
 		complete: async () => success([...checked]),
 		repair: async () => {},
 	};

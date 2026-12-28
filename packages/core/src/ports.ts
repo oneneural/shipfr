@@ -2537,6 +2537,8 @@ export interface IndexInspection {
  * (another process held it too long).
  */
 export interface SearchIndex {
+	/** The ShipFR version that reads the files into it: a file one version can't read, the next one tries again. */
+	readonly version: string;
 	/**
 	 * Opens it for writing: makes a missing file, replaces a damaged one, empties an older one, and uses an index in
 	 * memory when the file can't be used (newer, foreign, not a regular file, unwritable, busy) or when `memory` is

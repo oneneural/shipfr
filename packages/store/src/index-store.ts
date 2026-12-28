@@ -83,6 +83,8 @@ export interface FileSearchIndex extends SearchIndex {
 export interface SearchIndexOptions {
 	/** How long a write waits for another process's transaction. Default 5 s. */
 	readonly busyTimeoutMs?: number;
+	/** The ShipFR version that opens it (`SearchIndex.version`). */
+	readonly version?: string;
 	/** ShipFR's own live credentials, masked as the secret patterns are (ADR 0033). */
 	readonly credentials?: CredentialSource;
 }
@@ -441,6 +443,7 @@ export function createFileSearchIndex(
 	};
 
 	return {
+		version: options.version ?? "",
 		async open(openOptions = {}) {
 			const { DatabaseSync: Database } = await load();
 			if (!hasFts5(Database)) throw noFts5();

@@ -117,7 +117,15 @@ async function render(pages: readonly SitePage[]): Promise<SiteRendered[]> {
 			element = <DocumentPage page={page} site={site} leftOut={sink} />;
 			title = `${page.title} · ${site}`;
 		}
-		const body = renderToStaticMarkup(element);
+		let body: string;
+		try {
+			body = renderToStaticMarkup(element);
+		} catch (error) {
+			if (page.kind === "index") throw error;
+			// One page's text the Markdown library can't draw: the others are drawn, and core gives this one as text.
+			rendered.push({ path: page.path, html: "", left_out: [], undrawn: true });
+			continue;
+		}
 		const html =
 			page.kind === "index"
 				? await documentOf(title, body, script, page.search)

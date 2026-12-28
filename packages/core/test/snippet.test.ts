@@ -143,4 +143,13 @@ describe("snippetHead", () => {
 	it("is empty for an empty body", () => {
 		expect(snippetHead("", [], null).text).toBe("");
 	});
+
+	it("is empty when the title's heading is longer than the text it is given (SHIP-639)", () => {
+		const long = "word ".repeat(94).trim();
+		for (const source of [`# ${long}\n\nBelow.\n`, `${long}\n===\n\nBelow.\n`]) {
+			const { marked, headings } = body(source);
+			const snippet = snippetHead(marked.text.slice(0, 400), headings, long);
+			expect(snippet).toEqual({ text: "", highlights: [], heading: null });
+		}
+	});
 });

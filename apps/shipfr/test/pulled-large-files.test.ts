@@ -159,3 +159,32 @@ describe("another project and the service go on after a pull of", () => {
 		await goesOn(p);
 	});
 });
+
+describe("search and the documents of a project go on after a pull of", () => {
+	// SHIP-711, SHIP-639: found by the command that failed, in the project itself and over every project.
+	it.each([
+		["a document with a very deep quote", `# Odd\n\n${">".repeat(8000)} [plan](plan.md)\n`],
+		["a document whose first heading is very long", `# ${"word ".repeat(94)}\n\nBelow.\n`],
+		["one with that heading underlined", `${"word ".repeat(94)}\n===\n\nBelow.\n`],
+	])("%s", async (_, text) => {
+		const p = await pulledProject();
+		p.pull("docs/odd.md", text);
+		const answers = (): void => {
+			for (const all of [[], ["--all"]]) {
+				const cwd = all.length === 0 ? p.mine : p.other;
+				expect(p.ran(cwd, "search", "Plan", ...all)).toContain("docs/plan.md");
+				const listed = p.ran(cwd, "search", "--kind", "document", ...all);
+				expect(listed).toContain("docs/plan.md");
+				expect(listed).toContain("docs/odd.md");
+			}
+			expect(p.ran(p.mine, "search", "docs/odd.md")).toContain("docs/odd.md");
+			expect(p.ran(p.mine, "doc", "show", "docs/plan.md")).toContain("Plan");
+			p.ran(p.mine, "doc", "links");
+			p.ran(p.mine, "issue", "show", "ATL-1");
+		};
+		answers();
+		p.ran(p.mine, "service", "stop");
+		answers();
+		p.ran(p.mine, "index", "rebuild");
+	});
+});

@@ -38,6 +38,7 @@ import type {
 import { PortFailure } from "./ports.ts";
 import { exactOf, parseTerms } from "./search-query.ts";
 import { type Snippet, snippetAround, snippetHead } from "./snippet.ts";
+import { UnreadFiles } from "./unread.ts";
 import { isIssueType, isStateSlug } from "./values.ts";
 import { findState, readWorkflow } from "./workflow.ts";
 
@@ -379,10 +380,12 @@ export async function search(
 	};
 	/** By their words: `.shipfr/issues` and `.shipfr/comments` can lie behind one link. */
 	const linkWarnings = new Map<string, Diagnostic>();
+	const unreadWarnings: Diagnostic[] = [];
 	const run = async (session: IndexSession): Promise<IndexAnswer> => {
 		const updates: IndexUpdate[] = [];
 		const indexedAt = ports.clock.now().toISOString();
 		linkWarnings.clear();
+		unreadWarnings.length = 0;
 		for (const project of [...searched, ...linked]) {
 			const files = await currentFiles(ports.content, project);
 			if (files.kind !== "listed") continue;
@@ -390,9 +393,12 @@ export async function search(
 				const warning = linkOutWarning(project.key ?? project.path, link);
 				linkWarnings.set(warning.message, warning);
 			}
+			const unreadFiles = new UnreadFiles();
+			const stored = await session.stamps(project.uid);
 			updates.push(
-				await updateOf(project.uid, files, await session.stamps(project.uid), indexedAt),
+				await updateOf(project.uid, files, stored, indexedAt, ports.index.version, unreadFiles),
 			);
+			unreadWarnings.push(...unreadFiles.warnings(project));
 		}
 		const answer = await session.commit({
 			updates,
@@ -501,7 +507,13 @@ export async function search(
 			total: answer.exact.length + answer.total,
 			index: session.mode,
 		},
-		[...unread, ...linkWarnings.values(), ...claimWarnings, ...notes.map(noteWarning)],
+		[
+			...unread,
+			...linkWarnings.values(),
+			...unreadWarnings,
+			...claimWarnings,
+			...notes.map(noteWarning),
+		],
 	);
 }
 

@@ -13,7 +13,7 @@ import { bodyDocumentLinks, bodyOffset, bodyWikiTargets, folderOf } from "./doc-
 import { checkPathForm, isMarkdownName, isWithin, relativeTo } from "./doc-paths.ts";
 import { type DocumentWalk, documentWalk } from "./docs.ts";
 import { exclusionsOf, isDefaultExcluded } from "./exclusions.ts";
-import { ISSUES_FOLDER, viewIssue } from "./issue-view.ts";
+import { ISSUES_FOLDER, readIssueView } from "./issue-view.ts";
 import { refOf } from "./issues.ts";
 import { documentBytes } from "./limits.ts";
 import { success } from "./outcome.ts";
@@ -85,9 +85,9 @@ async function linkCatalog(
 				const known = options.known?.(path, listed.file.stamp);
 				if (known !== undefined) return known;
 				const noted = options.walk.noted(path);
-				if (noted !== undefined) return noted.kind === "read" ? null : noted.reason;
+				if (noted !== undefined) return noted.kind === "skipped" ? noted.reason : null;
 				const read = await options.walk.read(path, listed.mount.mount, listed.file);
-				return read.kind === "read" ? null : read.reason;
+				return read.kind === "skipped" ? read.reason : null;
 			})();
 			reads.set(path, found);
 		}
@@ -338,14 +338,15 @@ export async function listDocLinks(
 			return { file: path, source: "document", issue: null, links: fromRow(row) } as FileLinks;
 		}
 		const read = await walk.read(path, mount.mount, file);
-		if (read.kind === "skipped") return null;
-		const offset = bodyOffset(read.document.frontmatter_source);
-		return {
+		if (read.kind !== "read") return null;
+		const { body, frontmatter_source: source } = read.document;
+		const readLinksOf = (): FileLinks => ({
 			file: path,
 			source: "document",
 			issue: null,
-			links: bodyLinksOf(read.document.body, folderOf(path), offset),
-		} as FileLinks;
+			links: bodyLinksOf(body, folderOf(path), bodyOffset(source)),
+		});
+		return walk.unread.of(path, readLinksOf, null);
 	});
 	const stamped = await content.stampIssueFiles(project.path);
 	const issueFiles = stamped.kind === "read" ? stamped.files : [];
@@ -361,14 +362,14 @@ export async function listDocLinks(
 		}
 		const read = await content.readIssueFile(project.path, name);
 		if (read.kind === "missing") return null;
-		if (read.kind === "read") content.workingOn?.(project.path, `${ISSUES_FOLDER}/${name}`);
-		const { detail } = viewIssue(name, read, project.uid);
-		return {
-			file: `${ISSUES_FOLDER}/${name}`,
-			source: "issue",
-			issue: detail.id,
-			links: bodyLinksOf(detail.body ?? "", "", (detail.body_line ?? 1) - 1),
-		} as FileLinks;
+		const file = `${ISSUES_FOLDER}/${name}`;
+		const readLinksOf = (): FileLinks => {
+			if (read.kind === "read") content.workingOn?.(project.path, file);
+			const { detail } = readIssueView(name, read, project.uid);
+			const links = bodyLinksOf(detail.body ?? "", "", (detail.body_line ?? 1) - 1);
+			return { file, source: "issue", issue: detail.id, links };
+		};
+		return walk.unread.of(file, readLinksOf, null);
 	});
 	const files = [...documents, ...issues].filter((file): file is FileLinks => file !== null);
 	const catalog = await linkCatalog(content, project, {
@@ -396,19 +397,22 @@ export async function listDocLinks(
 	// Paged by file and line; the cursor is bound to the project and `problems`. `checked` counts the whole project.
 	const page = pageOf(listed, JSON.stringify(["doc-links", project.uid, problems]), ask);
 	if (!page.ok) return page;
-	return success({
-		project: refOf(project),
-		links: page.value.rows,
-		total: listed.length,
-		next_cursor: page.value.next_cursor,
-		checked: {
-			documents: documents.filter((file) => file !== null).length,
-			issues: issues.filter((file) => file !== null).length,
-			links: links.length,
-			unresolved,
-			ambiguous,
+	return success(
+		{
+			project: refOf(project),
+			links: page.value.rows,
+			total: listed.length,
+			next_cursor: page.value.next_cursor,
+			checked: {
+				documents: documents.filter((file) => file !== null).length,
+				issues: issues.filter((file) => file !== null).length,
+				links: links.length,
+				unresolved,
+				ambiguous,
+			},
 		},
-	});
+		walk.unread.warnings(project),
+	);
 }
 
 function fromRow(row: IndexedDocument | IndexedIssue): BodyLinks {

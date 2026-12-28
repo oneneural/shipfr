@@ -21,6 +21,7 @@ import { unreadableDiagnostic } from "./limits.ts";
 import type { SourceRead } from "./ports.ts";
 import { isRank } from "./rank.ts";
 import { suspectedInSource } from "./secret-writes.ts";
+import { UNREAD_WHY } from "./unread.ts";
 import { validateIssue } from "./validate-issue.ts";
 import { isStateSlug } from "./values.ts";
 
@@ -76,6 +77,19 @@ const VIEWS_PER_PARSE = 4;
 const kept = new WeakMap<object, KeptViews>();
 
 /**
+ * An issue file as it is on disk (`readIssueView`). One whose reading fails is shown as a file that can't be read, so
+ * it never stops the reads of the others (SHIP-711).
+ */
+export function viewIssue(...asked: Parameters<typeof readIssueView>): IssueFile {
+	try {
+		return readIssueView(...asked);
+	} catch {
+		const [name, , home, states] = asked;
+		return readIssueView(name, { kind: "unreadable", message: UNREAD_WHY }, home, states);
+	}
+}
+
+/**
  * An issue file as it is on disk: its values where they follow their rule, and every problem on its own. `home` is
  * the project descriptor's `uid`: a link mapping naming it is this project's, and any other names another project,
  * whatever the file's own `project_uid` (a fork's carried record has the former one, ADR 0034). `states` are the slugs
@@ -84,7 +98,7 @@ const kept = new WeakMap<object, KeptViews>();
  * A view of a frozen parse is frozen and reused while the parse is the same object with the same revision; only its
  * `updated_at` is taken from each read. Checks across files are never kept: they run on every read of the set.
  */
-export function viewIssue(
+export function readIssueView(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
 	home: string,

@@ -181,12 +181,14 @@ export interface TopItem extends Place {
 /**
  * Calls `visit` with each heading and paragraph of the body, in order, until it returns true. A paragraph comes once
  * the line after it is read, and with it the link definitions at its start. Gives the block the body leaves open at its
- * end; null when there is none, or when `visit` ended the reading. `visitItem` gets each item of the top-level lists.
+ * end; null when there is none, or when `visit` ended the reading. `visitItem` gets each item of the top-level lists,
+ * and `visitDepth` how many quotes and list items a line is in, each time one starts.
  */
 export function visitText(
 	body: string,
 	visit: (block: TextBlock) => boolean,
 	visitItem?: (item: TopItem) => void,
+	visitDepth?: (depth: number) => void,
 ): UnclosedBlock | null {
 	const containers: Container[] = [];
 	/** Where the quotes are among them: a blank line ends the first one it meets and stays in every list item. */
@@ -203,6 +205,7 @@ export function visitText(
 		}
 		if (!container.list) quotes.push(containers.length);
 		containers.push(container);
+		visitDepth?.(containers.length);
 	};
 	const leave = (depth: number): void => {
 		if (depth === 0 && item !== null) {

@@ -215,6 +215,34 @@ describe("the static pages", () => {
 		expect(second).toEqual(first);
 	});
 
+	it("show a body that can't be drawn as the text it is, and tell what it leaves out (SHIP-711)", async () => {
+		const [page] = await siteRenderer.render([
+			{
+				...DOC,
+				body: "Two\n*lines* <b>bold</b>, ATL-1 and [a](b.md)",
+				links: { ...LINKS, undrawn: [{ kind: "image", target: "plan.png" }] },
+			},
+		]);
+		expect(page?.html).toContain(
+			'<div class="undrawn">Two\n*lines* &lt;b&gt;bold&lt;/b&gt;, ATL-1 and [a](b.md)</div>',
+		);
+		expect(page?.left_out).toEqual([{ kind: "image", target: "plan.png" }]);
+	});
+
+	it("are drawn without the one the library fails on, which is named (SHIP-711)", async () => {
+		const links = {
+			...LINKS,
+			get issues(): SitePageLinks["issues"] {
+				throw new RangeError("Maximum call stack size exceeded");
+			},
+		};
+		const deep = { ...DOC, path: "docs/docs/deep.html", body: "See ATL-1.", links };
+		const pages = await siteRenderer.render([deep, DOC, INDEX]);
+		expect(pages[0]).toEqual({ path: deep.path, html: "", left_out: [], undrawn: true });
+		expect(pages.slice(1).map(({ undrawn }) => undrawn)).toEqual([undefined, undefined]);
+		expect(pages[1]?.html).toContain("Read it.");
+	});
+
 	it("hash their own style and script", async () => {
 		const [index] = await siteRenderer.render([INDEX]);
 		const html = index?.html ?? "";

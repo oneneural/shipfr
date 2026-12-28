@@ -1031,6 +1031,7 @@ async function showFound(
 			...epics.warnings,
 			...cycles.warnings,
 			...releases.warnings,
+			...lookup.unread.warnings(project),
 			...linkWarnings(
 				relatedLinks.own,
 				ownRelated,

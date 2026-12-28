@@ -92,6 +92,7 @@ article.comment header { color: var(--muted-foreground); font-size: 12px; }
 .body h1 { font-size: 1.6em; } .body h2 { font-size: 1.3em; } .body h3 { font-size: 1.1em; } .body h4, .body h5, .body h6 { font-size: 1em; }
 .body > div > :first-child { margin-top: 0; }
 .body p { margin: 0.6em 0; }
+.body .undrawn { white-space: pre-wrap; }
 .body ul, .body ol { margin: 0.5em 0; padding-left: 1.4em; }
 .body li[data-checked], .body li:has(> p:first-child > input[type="checkbox"]) { list-style: none; position: relative; }
 .body ul.contains-task-list { padding-left: 0.4em; }

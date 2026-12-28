@@ -6,7 +6,7 @@ import { bodyDocumentLinks, bodyOffset, bodyWikiTargets, folderOf } from "./doc-
 import { collectDocuments, readDocumentFile, resolveMounts } from "./docs.ts";
 import type { ProjectOwner } from "./forks.ts";
 import { fileNameId, normalizeIssueId } from "./issue-ids.ts";
-import { viewIssue } from "./issue-view.ts";
+import { readIssueView } from "./issue-view.ts";
 import type {
 	ContentReader,
 	IndexEntry,
@@ -19,11 +19,16 @@ import type {
 	SourceRead,
 } from "./ports.ts";
 import { numberKey } from "./rank.ts";
+import { type UnreadFiles, unreadStamp } from "./unread.ts";
 
 /** One file of a project as it is on disk now: its stamp, and how to read it into an index entry. */
 interface CurrentFile {
+	/** Its path from the project root. */
+	readonly file: string;
 	readonly stamp: string;
 	load(): Promise<IndexEntry>;
+	/** Its entry when its text can't be read: found by its path alone. */
+	unread(stamp: string): IndexEntry;
 }
 
 /** A project's files as the index sees them. */
@@ -75,13 +80,16 @@ export async function currentFiles(
 		links.push(issues.link);
 	}
 	for (const { name, stamp } of issues.kind === "read" ? issues.files : []) {
+		const file = `.shipfr/issues/${name}`;
 		files.set(indexKey("issue", name), {
+			file,
 			stamp,
 			load: async () => {
 				const read = await content.readIssueFile(project.path, name);
-				if (read.kind === "read") content.workingOn?.(project.path, `.shipfr/issues/${name}`);
+				if (read.kind === "read") content.workingOn?.(project.path, file);
 				return issueEntry(name, stamp, project.uid, read);
 			},
+			unread: (kept) => unsearchable("issue", name, kept, null),
 		});
 	}
 	// Comment files (ADR 0021), by the same rule as issues: listed and stamped, opened only when they changed. A folder
@@ -89,13 +97,16 @@ export async function currentFiles(
 	const comments = await content.stampCommentFiles(project.path);
 	if (comments.kind === "read") {
 		for (const { name, stamp } of comments.files) {
+			const file = `.shipfr/comments/${name}`;
 			files.set(indexKey("comment", name), {
+				file,
 				stamp,
 				load: async () => {
 					const read = await content.readCommentFile(project.path, name);
-					if (read.kind === "read") content.workingOn?.(project.path, `.shipfr/comments/${name}`);
+					if (read.kind === "read") content.workingOn?.(project.path, file);
 					return commentEntry(name, stamp, read, project);
 				},
+				unread: (kept) => unsearchable("comment", name, kept, null),
 			});
 		}
 	} else if (comments.link === undefined) unlisted.add("comment");
@@ -103,7 +114,9 @@ export async function currentFiles(
 	const { owner } = await collectDocuments(content, project, await resolveMounts(content, project));
 	for (const [path, { mount, file }] of owner) {
 		files.set(indexKey("document", path), {
+			file: path,
 			stamp: file.stamp,
+			unread: (kept) => unsearchable("document", path, kept, mount.mount.key),
 			load: async () => {
 				const read = await readDocumentFile(content, project, mount.mount, file);
 				if (read.kind === "skipped")
@@ -138,15 +151,30 @@ export async function currentFiles(
 	return { kind: "listed", files, unlisted, links };
 }
 
-/** The changes that bring a project's part of the index from `stored` to `current`, reading only what differs. */
+/**
+ * The changes that bring a project's part of the index from `stored` to `current`, reading only what differs. A file
+ * whose reading fails is kept without its text and noted in `unread`, on every update until it is read (SHIP-711):
+ * the others never wait for it.
+ */
 export async function updateOf(
 	projectUid: string,
 	{ files: current, unlisted }: Pick<ListedFiles, "files" | "unlisted">,
 	stored: ReadonlyMap<IndexKey, string>,
 	indexedAt: string,
+	version: string,
+	unread: UnreadFiles,
 ): Promise<IndexUpdate> {
-	const changed = [...current].filter(([key, file]) => stored.get(key) !== file.stamp);
-	const entries = await inBatches(changed, ([, file]) => file.load());
+	const changed = [...current].filter(([key, { file, stamp }]) => {
+		const kept = stored.get(key);
+		if (kept === stamp) return false;
+		const failed = kept === unreadStamp(stamp, version);
+		if (failed) unread.add(file);
+		return !failed;
+	});
+	const entries = await inBatches(changed, async ([, each]) => {
+		const entry = await unread.of(each.file, () => each.load(), null);
+		return entry ?? each.unread(unreadStamp(each.stamp, version));
+	});
 	const put = changed.map(([key], i) => ({
 		entry: entries[i] as IndexEntry,
 		expected: stored.get(key) ?? null,
@@ -157,13 +185,19 @@ export async function updateOf(
 	return { projectUid, indexedAt, put, drop };
 }
 
+/** Whether a row's stamp says the file is as it was when this version read it, or failed to. */
+function holds(kept: string | undefined, stamp: string, version: string): boolean {
+	return kept === stamp || kept === unreadStamp(stamp, version);
+}
+
 /** How many files differ between the index and the disk: changed, new or gone. */
 export function outOfDate(
 	{ files: current, unlisted }: Pick<ListedFiles, "files" | "unlisted">,
 	stored: ReadonlyMap<IndexKey, string>,
+	version: string,
 ): number {
 	let count = 0;
-	for (const [key, file] of current) if (stored.get(key) !== file.stamp) count += 1;
+	for (const [key, { stamp }] of current) if (!holds(stored.get(key), stamp, version)) count += 1;
 	for (const key of stored.keys()) {
 		if (!current.has(key) && !isOneOf(unlisted, key)) count += 1;
 	}
@@ -194,7 +228,7 @@ export type IndexPorts = { readonly content: ContentReader; readonly index: Sear
 
 function issueEntry(name: string, stamp: string, home: string, read: SourceRead): IndexEntry {
 	if (read.kind === "missing") return unsearchable("issue", name, stamp, null);
-	return issueEntryOf(name, stamp, viewIssue(name, read, home).detail);
+	return issueEntryOf(name, stamp, readIssueView(name, read, home).detail);
 }
 
 /**

@@ -3239,6 +3239,7 @@ function stampOf(bytes: Uint8Array): string {
  * then by path.
  */
 export class MemoryIndex implements SearchIndex {
+	version = "0.0.0-test";
 	readonly entries = new Map<string, Map<IndexKey, IndexEntry>>();
 	readonly indexedAt = new Map<string, string>();
 	/** Every open, with its options. */
