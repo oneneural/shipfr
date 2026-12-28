@@ -4,6 +4,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 
 ## Unreleased
 
+- **If a script or an agent of yours runs `shipfr doc update --body-file`, `shipfr doc review`, `shipfr request answer` or `shipfr request withdraw`, add `--expected-revision <revision>`:** the revision that `shipfr doc show` or `shipfr request show` printed when the text was read. Without it the command is now refused and nothing is written, so nobody's saved text is replaced unread, and an answer or a review counts for the text that was read. In a terminal you confirm a review, an answer or a withdrawal by typing yes instead. `doc update` without a new body, and `doc append`, need no revision.
 - Fixed: the commands that `shipfr doctor`, `shipfr mcp doctor` and `shipfr mcp setup` give to repair an agent's entry keep what you set on it: read-only, the agent profile, the actor and the data folder. Before, following one could let a read-only agent write. What a command leaves out is named. If you repaired a read-only entry with an earlier version, run `shipfr mcp doctor --read-only --client <client>` to see whether it still is.
 - `shipfr mcp setup` takes `--actor <name>`, and says when `--replace` would let a read-only agent write.
 - Fixed: a `git pull` that changes the agent or the actor in the file of an attempt running on your computer no longer lets another agent take it over, or stops yours from resuming and reporting. Your computer's own record decides, and `shipfr issue show` and `shipfr execution show` warn when the file says something else.

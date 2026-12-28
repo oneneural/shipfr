@@ -17,6 +17,7 @@ import {
 	type HumanContext,
 	indent,
 	labelled,
+	leaseEnd,
 	moreLines,
 	optional,
 	projectLine,
@@ -226,6 +227,16 @@ export function docMount(result: DocMountResult, ctx: HumanContext): string {
 ${style.ok(what)}
 ${labelled(fields, style).join("\n")}
 `;
+}
+
+/** What `doc review` names before it asks, in a terminal: the document and when it last changed, never its text. */
+export function docToReview(document: DocShow["document"], ctx: HumanContext): string {
+	const fields: [string, string][] = [
+		["Title", document.title],
+		["Path", document.path],
+		["Changed", leaseEnd(document.modified_at, ctx)],
+	];
+	return `${labelled(fields, ctx.style).join("\n")}\n`;
 }
 
 /** `doc create` and `doc update`: what was written, and the revision to pass next. */

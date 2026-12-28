@@ -10,6 +10,7 @@ import {
 import type { Command } from "commander";
 import { EXIT_WAIT_TIMEOUT } from "../exit-codes.ts";
 import * as human from "../human.ts";
+import { confirmed, inTerminal, revisionNeeded } from "../revision-read.ts";
 import { collect, keyedHint, keyOf, type Runner, scopeOf } from "../runner.ts";
 import { readBody } from "./issue-input.ts";
 
@@ -30,6 +31,7 @@ interface AnswerOptions {
 	readonly option?: string;
 	readonly text?: string;
 	readonly bodyFile?: string;
+	readonly expectedRevision?: string;
 	readonly idempotencyKey?: string;
 	readonly actor?: string;
 }
@@ -37,6 +39,7 @@ interface AnswerOptions {
 interface WithdrawOptions {
 	readonly project?: string;
 	readonly reason?: string;
+	readonly expectedRevision?: string;
 	readonly idempotencyKey?: string;
 	readonly actor?: string;
 }
@@ -60,9 +63,15 @@ you still answer it in the inbox or a terminal. Set SHIPFR_ACTOR to the agent's 
 /** What `request answer --help` and `request withdraw --help` say about a person's answer (ADR 0029). */
 const PERSON_HELP = `
 In a terminal (standard input and output, without --json) it shows the request and its revision and asks you to
-type yes; the answer is then a person's (via terminal). Anywhere else it is sent as the CLI's (via cli), which only a
-request with --answer-by anyone accepts. The answer is a new file beside the request, sealed with a key in ShipFR's
-data folder; the first answer wins, and a later one is refused (request.resolved).`;
+type yes; the answer is then a person's (via terminal). Anywhere else it needs --expected-revision with the revision
+you read (\`shipfr request show <id>\` prints it) and is sent as the CLI's (via cli), which only a request with
+--answer-by anyone accepts, or the asker's own withdrawal. A request changed since you read it is refused.
+
+The answer is a new file beside the request, sealed with a key in ShipFR's data folder; the first answer wins, and a
+later one is refused (request.resolved).`;
+
+const REVISION_HELP =
+	"the request's revision you read, from request show (sha256: and 64 hex digits); needed unless you confirm it in a terminal";
 
 // `issue ask` and `request show|list|answer|withdraw` (ADR 0029): a durable question to a person, and its answer, as
 // files in `.shipfr/requests/`.
@@ -255,6 +264,7 @@ export function registerRequest(cli: Runner, program: Command): void {
 		.option("--option <key>", "the option you choose, for a decision")
 		.option("--text <answer>", "the answer, for a question; a decision's note")
 		.option("--body-file <path>", "the answer from this file, or standard input's with -")
+		.option("--expected-revision <revision>", REVISION_HELP)
 		.option(
 			"--idempotency-key <key>",
 			"apply this write at most once: running it again with the same key returns the first result",
@@ -280,7 +290,13 @@ export function registerRequest(cli: Runner, program: Command): void {
 				);
 			}
 			const scope = scopeOf(cli.io.cwd, options.project);
-			const shown = await confirmed(cli, "request.answer", scope, id, "Answer");
+			const shown = await resolving(
+				cli,
+				"request.answer",
+				id,
+				options.project,
+				options.expectedRevision,
+			);
 			if (shown === null) return;
 			const outcome = await cli.io.api.answerRequest({
 				scope,
@@ -300,6 +316,7 @@ export function registerRequest(cli: Runner, program: Command): void {
 		.command("withdraw <id>")
 		.description("withdraw a request you asked, or dismiss one as a person in a terminal")
 		.option("--reason <text>", "why it is withdrawn")
+		.option("--expected-revision <revision>", REVISION_HELP)
 		.option(
 			"--idempotency-key <key>",
 			"apply this write at most once: running it again with the same key returns the first result",
@@ -316,7 +333,13 @@ export function registerRequest(cli: Runner, program: Command): void {
 				);
 			}
 			const scope = scopeOf(cli.io.cwd, options.project);
-			const shown = await confirmed(cli, "request.withdraw", scope, id, "Withdraw");
+			const shown = await resolving(
+				cli,
+				"request.withdraw",
+				id,
+				options.project,
+				options.expectedRevision,
+			);
 			if (shown === null) return;
 			const outcome = await cli.io.api.withdrawRequest({
 				scope,
@@ -333,53 +356,48 @@ export function registerRequest(cli: Runner, program: Command): void {
 }
 
 /**
- * Reads the request to answer or withdraw and the revision it names. With a terminal on standard input and output and
- * without `--json`, a person's turn (ADR 0029): the request is shown, they type yes, and the call carries the
- * terminal mark. Anywhere else it is the CLI's (`cli`), with no question asked. Null when it failed or wasn't
- * confirmed (already reported).
+ * The revision an answer or a withdrawal names, and its surface. With a terminal on standard input and output and
+ * without `--json`, a person's turn (ADR 0029): the request is shown, they type yes, and the call carries the terminal
+ * mark and the revision shown. Anywhere else it is the CLI's (`cli`), with no question asked and `given`, the revision
+ * the caller read, which is never filled in. Null when it failed or wasn't confirmed (already reported).
  */
-async function confirmed(
+async function resolving(
 	cli: Runner,
 	command: "request.answer" | "request.withdraw",
-	scope: ReturnType<typeof scopeOf>,
 	id: string,
-	verb: string,
+	project: string | undefined,
+	given: string | undefined,
 ): Promise<{ readonly revision: string; readonly via: "terminal" | "cli" } | null> {
-	const { io } = cli;
-	const read = await io.api.showRequest({ scope, id });
+	if (!inTerminal(cli)) {
+		if (given !== undefined) return { revision: given, via: "cli" };
+		revisionNeeded(cli, command, id, project);
+		return null;
+	}
+	const read = await cli.io.api.showRequest({ scope: scopeOf(cli.io.cwd, project), id });
 	if (!read.ok) {
 		cli.fail(command, read.error);
 		return null;
 	}
-	const revision = read.value.request.revision;
+	const { revision, state, file } = read.value.request;
+	const verb = command === "request.answer" ? "Answer" : "Withdraw";
 	if (revision === null) {
 		cli.fail(command, {
 			code: "validation.failed",
-			message: `${read.value.request.file} can't be read, so it can't be ${verb === "Answer" ? "answered" : "withdrawn"}.`,
-			details: { file: read.value.request.file },
+			message: `${file} can't be read, so it can't be ${verb === "Answer" ? "answered" : "withdrawn"}.`,
+			details: { file },
 		});
 		return null;
 	}
-	const terminal =
-		!cli.json &&
-		io.stdin.isTTY === true &&
-		io.stdout.isTTY === true &&
-		io.stdin.readLine !== undefined;
-	if (!terminal) return { revision, via: "cli" };
-	if (read.value.request.state !== "pending") return { revision, via: "terminal" };
-	io.stdout.write(human.requestShow(human.readable(read.value), cli.ctx));
-	io.stdout.write(`\n${verb} ${read.value.request.id} as shown above? Type yes to confirm: `);
-	const answer = (await io.stdin.readLine?.()) ?? null;
-	if (answer === null || !/^\s*y(es)?\s*$/i.test(answer)) {
-		cli.fail(command, {
-			code: "invalid_input",
-			message: "Not confirmed, so nothing was written.",
-			hint: "Run it again and type yes to confirm.",
-			details: { field: "confirmation" },
-		});
-		return null;
-	}
-	return { revision, via: "terminal" };
+	// Nobody confirmed the revision given when it isn't the one shown: it goes without the mark, to be refused as stale.
+	if (given !== undefined && given !== revision) return { revision: given, via: "cli" };
+	if (state !== "pending") return { revision, via: "terminal" };
+	const yes = await confirmed(
+		cli,
+		command,
+		human.requestShow(human.readable(read.value), cli.ctx),
+		`${verb} ${read.value.request.id} as shown above?`,
+	);
+	return yes ? { revision, via: "terminal" } : null;
 }
 
 /** `--option key=label` and `--describe key=text` as a decision's options, or a usage message. */

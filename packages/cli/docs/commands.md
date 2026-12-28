@@ -225,7 +225,8 @@ The aliases `doc edit` and `import backlog`, and `mcp start`, which MCP clients 
 
 - `shipfr issue ask <ref> <title> [--option KEY=LABEL]... [--describe KEY=TEXT]... [--body-file PATH|-] [--answer-by person|anyone] [--to NAME] [--idempotency-key K] [--actor NAME] [--wait SECONDS]`: asks a person through ShipFR, its own file `.shipfr/requests/<ID>-q<n>.md`: a decision with two or more options, else a question ([requests](output.md#requests)). With `--wait` it waits up to that long (at most 3600) for the answer, and exits 7 if none came.
 - `shipfr request show <id> [--wait SECONDS]`, `shipfr request list [--issue REF] [--state pending|answered|withdrawn|all]`: a request with its answer, and the project's requests, newest first (pending by default).
-- `shipfr request answer <id> [--option KEY] [--text TEXT | --body-file PATH|-] [--actor NAME]` and `shipfr request withdraw <id> [--reason TEXT] [--actor NAME]` (`[--idempotency-key K]`): the request's one answer or withdrawal, sealed; the first wins.
+- `shipfr request answer <id> [--option KEY] [--text TEXT | --body-file PATH|-] [--expected-revision R] [--actor NAME]` and `shipfr request withdraw <id> [--reason TEXT] [--expected-revision R] [--actor NAME]` (`[--idempotency-key K]`): the request's one answer or withdrawal, sealed; the first wins.
+  In a terminal the request is shown and you type yes. Without one, or with `--json`, `--expected-revision` is needed: the revision `request show` printed when you read it. A request changed since is `conflict.stale_revision` (exit 4).
 - `shipfr inbox [--for NAME] [--resolved] [--project KEY]`: the requests waiting for a person across every registered project, newest first, with who asked, about what, since when, who it is for and whether the asker's execution is still live; `--resolved` shows the last 14 days' answers and withdrawals.
   A request a person must answer takes it only in a terminal, after showing it and a typed yes (`via: terminal`); elsewhere `request.person_required`. There you also answer an agent that asked under your own name; without a terminal the asker's name is `request.own_request`. The asker can withdraw it from anywhere.
 
@@ -310,16 +311,18 @@ The aliases `doc edit` and `import backlog`, and `mcp start`, which MCP clients 
   [--clear KEY]... [--expected-revision R] [--actor NAME] [--idempotency-key K]` (also `doc edit`):
   replaces a document's body, keeping its frontmatter, and sets or clears its record and lifecycle keys by splicing those lines ([ADR 0027](../../../docs/adr/0027-connected-documents.md#2026-12-06-lifecycle-as-built-ship-3304)).
   A document without frontmatter gets a new block, every other byte kept, only for lifecycle keys (`--type`, `--status`, `--owner`, `--superseded-by`).
-  Without `--expected-revision` it reads the document first and uses that revision.
+  `--body-file` replaces text you must have read, so it needs `--expected-revision`, the revision `doc show` prints: without it, `invalid_input` (exit 2), nothing written, whether or not keys are set with it.
+  For keys alone, without `--expected-revision`, it reads the document first and uses that revision.
   A document changed since that read is `conflict.stale_revision` (exit 4), nothing written.
 - `shipfr doc review <path|id> [--expected-revision R] [--actor NAME] [--idempotency-key K]`: records a review, `reviewed_at` (today) and the body's revision, in one write;
+  a review says that you read the text, so it needs `--expected-revision`, or, in a terminal, a typed yes after it names the document and when it last changed;
   `doc show` and `doc list` then say "changed since review" after the body changes. `doc update --clear review` removes it.
-- `shipfr doc archive <path|id>` and `shipfr doc unarchive <path|id>`, with the same options: write `archived_at` (today) or clear it, the file staying where it is ([ADR 0027](../../../docs/adr/0027-connected-documents.md#2026-12-07-archive-as-built-ship-3305));
+- `shipfr doc archive <path|id>` and `shipfr doc unarchive <path|id>`, with the same options, the revision optional: write `archived_at` (today) or clear it, the file staying where it is ([ADR 0027](../../../docs/adr/0027-connected-documents.md#2026-12-07-archive-as-built-ship-3305));
   `doc list` then leaves the document out unless `--archived`, and `search` marks it and ranks it after active hits.
 - `shipfr doc append <path|id> --heading TEXT [--heading-line N] --body-file PATH|- [--expected-revision R] [--actor NAME] [--idempotency-key K]`:
   appends text at the end of a heading's section, after its last non-blank line, keeping every other byte ([ADR 0027](../../../docs/adr/0027-connected-documents.md#append-under-a-heading)).
   Several headings with that text is `invalid_input` listing them with their lines (exit 2): repeat with `--heading-line`; none is `not_found.heading` listing the document's headings (exit 3).
-  Without `--expected-revision` it reads the document first, as `doc update` does.
+  Without `--expected-revision` it reads the document first, as `doc update` does for keys alone.
 - `shipfr doc rename <from> <to> [--dry-run] [--plan DIGEST] [--allow-broken] [--actor NAME]`:
   moves a document (by path or record ID) to a new path in a writable mount and rewrites every link to it: relative and wiki links, issue `documents` entries and `superseded_by` paths, keeping every other byte ([ADR 0027](../../../docs/adr/0027-connected-documents.md#2026-12-07-rename-as-built-ship-3306)).
   `--dry-run` prints the plan, every file with its revision and each changed line, and its digest; `--plan` applies only that plan, and a file changed since is `conflict.stale_revision` (exit 4), nothing written.

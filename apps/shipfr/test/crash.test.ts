@@ -16,7 +16,7 @@ import type {
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { diedAt } from "./crash-point.ts";
-import { failed, machine, type Run, snapshot, success } from "./harness.ts";
+import { failed, machine, type Run, revisionIn, snapshot, success } from "./harness.ts";
 import { alive, bin, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
 
 // SHIP-12.3 (SHIP-67, SHIP-12 AC 3): a real `shipfr` process killed at any step of an issue write leaves the issue
@@ -271,7 +271,10 @@ describe("an interrupted write", () => {
 		writeFileSync(join(m.home, "guide.md"), body);
 		await killed(
 			m,
-			["doc", "update", "docs/guide.md", "--body-file", join(m.home, "guide.md")],
+			[
+				...["doc", "update", "docs/guide.md", "--body-file", join(m.home, "guide.md")],
+				...["--expected-revision", await revisionIn(m, "doc", "docs/guide.md", atlas)],
+			],
 			atlas,
 			"renamed",
 		);

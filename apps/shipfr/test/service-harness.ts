@@ -182,12 +182,12 @@ export function ranAs(run: Ran): string {
 
 /**
  * The revision `shipfr <noun> show <ref>` gives, read with the built binary: what a write that replaces a whole body,
- * sets a section or removes a view must name (ADR 0035).
+ * sets a section or removes a view must name (ADR 0035), and a document's body or a request's answer (ADR 0017).
  */
 export function revisionNow(noun: string, ref: string, cwd: string, m: Machine): string {
 	const run = shipfr([noun, "show", ref, "--json"], cwd, m);
 	const envelope = JSON.parse(run.stdout) as Envelope<Record<string, { revision?: string | null }>>;
-	const revision = envelope.ok ? envelope.data[noun]?.revision : null;
+	const revision = envelope.ok ? envelope.data[noun === "doc" ? "document" : noun]?.revision : null;
 	if (typeof revision !== "string")
 		throw new Error(`no revision for ${noun} ${ref}: ${run.stdout}`);
 	return revision;

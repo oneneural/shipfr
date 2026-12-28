@@ -85,26 +85,32 @@ describe("requests from the CLI (ADR 0029)", () => {
 		expect(shown.stdout).toContain("Waiting for a person's answer");
 
 		// No terminal here, so a person's request is refused, and the asker can't answer its own.
+		const read = ["--expected-revision", asked.request.revision ?? ""];
 		const noTerminal = await m.run(
-			["request", "answer", id, "--option", "a", "--actor", "dana", "--json"],
+			["request", "answer", id, "--option", "a", "--actor", "dana", ...read, "--json"],
 			atlas,
 		);
 		expect(noTerminal.code, noTerminal.stdout).toBe(5);
 		expect(failed(noTerminal).error.code).toBe("request.person_required");
 		const own = failed(
-			await m.runWith(asAgent, ["request", "answer", id, "--option", "a", "--json"], atlas),
+			await m.runWith(
+				asAgent,
+				["request", "answer", id, "--option", "a", ...read, "--json"],
+				atlas,
+			),
 		);
 		expect(own.error.code).toBe("request.own_request");
 
 		// Someone else can't withdraw it from a program; the asker can.
 		expect(
-			failed(await m.run(["request", "withdraw", id, "--actor", "ship-cx", "--json"], atlas)).error
-				.code,
+			failed(
+				await m.run(["request", "withdraw", id, "--actor", "ship-cx", ...read, "--json"], atlas),
+			).error.code,
 		).toBe("request.person_required");
 		const withdrawn = success<RequestResolve>(
 			await m.runWith(
 				asAgent,
-				["request", "withdraw", id, "--reason", "Found it in the docs", "--json"],
+				["request", "withdraw", id, "--reason", "Found it in the docs", ...read, "--json"],
 				atlas,
 			),
 		).data;

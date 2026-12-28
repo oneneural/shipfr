@@ -10,7 +10,7 @@ import {
 import { join } from "node:path";
 import type { DocList, DocShow, DocWriteResult, Envelope } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
-import { failed, machine, success } from "./harness.ts";
+import { failed, machine, revisionIn, success } from "./harness.ts";
 import { startService } from "./service-harness.ts";
 import { mcpCall } from "./web-harness.ts";
 
@@ -291,15 +291,25 @@ describe("a document's lifecycle", () => {
 		);
 
 		const reviewed = success<DocWriteResult>(
-			await m.run(["doc", "review", "docs/plain.md", "--json"], atlas),
+			await m.run(
+				[
+					"doc",
+					"review",
+					"docs/plain.md",
+					"--expected-revision",
+					await revisionIn(m, "doc", "docs/plain.md", atlas),
+					"--json",
+				],
+				atlas,
+			),
 		);
 		expect(reviewed.command).toBe("doc.review");
 		expect(reviewed.data.document.review_state).toBe("current");
 		const body = join(m.root, "body.md");
 		writeFileSync(body, "# Plain\n\nChanged.\n");
-		expect((await m.run(["doc", "update", "docs/plain.md", "--body-file", body], atlas)).code).toBe(
-			0,
-		);
+		const read = await revisionIn(m, "doc", "docs/plain.md", atlas);
+		const update = ["doc", "update", "docs/plain.md", "--body-file", body];
+		expect((await m.run([...update, "--expected-revision", read], atlas)).code).toBe(0);
 		const shown = await m.run(["doc", "show", "docs/plain.md"], atlas);
 		expect(shown.stdout).toMatch(/Reviewed\s+\d{4}-\d{2}-\d{2}, changed since review\n/);
 		expect(shown.stdout).toMatch(/Type\s+guide\n/);

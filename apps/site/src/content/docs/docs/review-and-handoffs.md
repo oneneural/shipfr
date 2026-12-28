@@ -120,6 +120,7 @@ Answer it where you are:
 
 - **In the web app:** the Inbox lists every project's questions and decisions. Answer a decision with its option and Enter, a question in its text box, or withdraw one with a reason. The sidebar counts what waits (G then N).
 - **In a terminal:** `shipfr inbox` lists the same across projects (`--for` and `--resolved` narrow it), and `shipfr request answer` answers one after you type yes, without `--json`.
+- **From a script or another agent,** for a request asked with `--answer-by anyone`: `shipfr request answer MYP-2-q1 --option a --expected-revision sha256:…`, with the revision `shipfr request show` prints. A request changed since then is refused, so an answer always counts for the text that was read. `request withdraw` takes it too.
 - **In the agent's client,** when it supports MCP elicitation: it shows you a form with the options or a text box.
 
 If the request's file changes after you answered, your answer stays, and everywhere it shows says that the request changed since.

@@ -252,10 +252,20 @@ describe.skipIf(browser === null)("the inbox (SHIP-333.3)", () => {
 			ask(m, atlas, ["ATL-42", "Is 4660 free on CI?", "--answer-by", "anyone"]);
 			await page.click('[data-inbox-choice="tab:pending"]');
 			await shows(page, request$("ATL-42-q2"));
+			const read = revisionNow("request", "ATL-42-q2", atlas, m);
 			let raced = false;
 			await page.route("**/v1/answerRequest", async (route) => {
 				const run = shipfr(
-					["request", "answer", "ATL-42-q2", "--text", "Yes", "--json"],
+					[
+						"request",
+						"answer",
+						"ATL-42-q2",
+						"--text",
+						"Yes",
+						"--expected-revision",
+						read,
+						"--json",
+					],
 					atlas,
 					m,
 					{ SHIPFR_ACTOR: "codex-1" },

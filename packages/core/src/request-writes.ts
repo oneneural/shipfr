@@ -439,7 +439,7 @@ async function resolveRequest(
 								"request.own_request",
 								`${who} asked ${requestId}, so it can't answer it through ${by.via}. Nothing was written.`,
 								{
-									hint: `A person answers it in the web inbox (\`shipfr open\`), or with \`shipfr request answer ${requestId}\` in a terminal, without --json.${request.answerBy === "anyone" ? " Another agent answers it under its own name (--actor or SHIPFR_ACTOR)." : ""} Withdraw it with \`shipfr request withdraw ${requestId}\`.`,
+									hint: `A person answers it in the web inbox (\`shipfr open\`), or with \`shipfr request answer ${requestId}\` in a terminal, without --json.${request.answerBy === "anyone" ? " Another agent answers it under its own name (--actor or SHIPFR_ACTOR)." : ""} Withdraw it with \`shipfr request withdraw ${requestId} --expected-revision ${shown}\`.`,
 									details: { id: requestId, via: by.via },
 								},
 							);

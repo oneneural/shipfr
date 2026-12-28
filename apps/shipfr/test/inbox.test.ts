@@ -93,6 +93,8 @@ describe("shipfr inbox (ADR 0029, call 9)", () => {
 				question.request.id,
 				"--text",
 				"The board and the list.",
+				"--expected-revision",
+				question.request.revision ?? "",
 				"--project",
 				"LST",
 			],
@@ -101,7 +103,15 @@ describe("shipfr inbox (ADR 0029, call 9)", () => {
 		expect(answered.code, answered.stderr).toBe(0);
 		const withdrawn = await m.runWith(
 			{ SHIPFR_ACTOR: "claude-1" },
-			["request", "withdraw", decision.request.id, "--reason", "Settled in chat"],
+			[
+				"request",
+				"withdraw",
+				decision.request.id,
+				"--reason",
+				"Settled in chat",
+				"--expected-revision",
+				decision.request.revision ?? "",
+			],
 			atlas,
 		);
 		expect(withdrawn.code, withdrawn.stderr).toBe(0);

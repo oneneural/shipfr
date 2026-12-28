@@ -31,6 +31,7 @@ The issue file is never written, so a request can't make an edit stale.
 ## Answering and withdrawing
 
 `answerRequest` and `withdrawRequest` take the request's ID or UID, the `request_revision` the person was shown, and an author.
+The CLI sends the revision its terminal has just shown, or `--expected-revision`; it never reads one for the caller.
 Under the project lock, inside `journaledWrite` (operation `request.resolve`):
 
 1. A request with a resolution file already is `request.resolved`, naming who resolved it, with the resolution in `details`. A resolution that doesn't count is named too, and is never removed: a person removes it by hand.

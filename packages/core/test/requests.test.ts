@@ -643,7 +643,10 @@ describe("answering", () => {
 				expect(own.hint).toContain(
 					"`shipfr request answer ATL-1-q1` in a terminal, without --json",
 				);
-				expect(own.hint).toContain("`shipfr request withdraw ATL-1-q1`");
+				// The withdrawal names the revision this answer named, so it works without a terminal.
+				expect(own.hint).toMatch(
+					/`shipfr request withdraw ATL-1-q1 --expected-revision sha256:[0-9a-f]{64}`/,
+				);
 				expect(own.hint?.includes("--actor or SHIPFR_ACTOR")).toBe(answer_by === "anyone");
 				expect(content.requestWrites).toHaveLength(1);
 			}

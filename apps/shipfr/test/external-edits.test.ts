@@ -346,7 +346,8 @@ describe("edits made outside ShipFR while the service runs", () => {
 				state: "pending",
 			},
 		});
-		json(["request", "answer", "ATL-42-q1", "--text", "4660.", "--actor", "jo"], atlas, m);
+		const answer = ["request", "answer", "ATL-42-q1", "--text", "4660.", "--actor", "jo"];
+		json([...answer, "--expected-revision", asked.revision ?? ""], atlas, m);
 		const [resolved] = (await stream.settle(2, 1000)).slice(-1);
 		expect(resolved).toMatchObject({
 			kind: "request.resolved",
