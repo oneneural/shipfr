@@ -325,7 +325,8 @@ describe.skipIf(browser === null)("the settings screen (SHIP-357.10)", () => {
 			await page.click("[data-settings-open]");
 			await page.waitForURL(/\/settings\/projects\/ATL$/);
 			await page.goto(page.url().replace(/\/settings\/projects\/ATL$/, "/my-work"));
-			await page.waitForSelector("[data-sidebar]");
+			// The palette comes with the projects, a moment after the sidebar: Ctrl+K before that opens nothing.
+			await page.waitForSelector('[data-sidebar] a[href*="/projects/ATL"]');
 			await page.keyboard.press("Control+k");
 			await page.keyboard.type("Open settings");
 			await page.keyboard.press("Enter");
