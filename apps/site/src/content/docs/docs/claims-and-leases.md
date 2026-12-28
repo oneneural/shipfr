@@ -81,6 +81,8 @@ Two live executions that change the same paths, or work in the same worktree, ea
 
 An attempt that runs on this machine stays in every list, even when a `git pull` removes or changes its file, and the agent's harness is still asked to stop it. ShipFR says what became of the file, and the agent's next report makes a missing one again. If the attempt shouldn't run any more, `shipfr issue revoke MYP-2` ends it.
 
+A program that starts agents can give a start a name with `--dispatch-key`. The same start sent twice opens one attempt, also after a `git pull`, after `shipfr prune` or on another branch.
+
 ### Stop an agent, or start it again
 
 ```sh
