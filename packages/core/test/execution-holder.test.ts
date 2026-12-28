@@ -201,10 +201,14 @@ describe("who runs a live attempt after a pull changed its file", () => {
 		expect(error(await t.resume(MALLORY)).code).toBe("execution.wrong_agent");
 		expect(error(await t.resume(NINE)).details).toStrictEqual({ agent: null, actor: "dana" });
 		// The format's rule: ShipFR writes to no invalid file, whoever asks.
-		expect(error(await t.report(DANA)).code).toBe("validation.failed");
-		expect(value(await t.issue()).claim).toMatchObject({ actor: "dana", generation: 1 });
-		t.pull(line("actor", "dana"));
-		value(await t.report(DANA));
+		const refused = error(await t.report(DANA));
+		expect(refused.code).toBe("validation.failed");
+		expect(refused.message).toContain("`actor` is required");
+		expect(refused.hint).toContain('Put the line `actor: "dana"` back');
+		expect(error(await t.resume(again(DANA))).hint).toBe(refused.hint);
+		expect(value(await t.issue()).claim).toMatchObject({ actor: "dana", generation: 2 });
+		t.pull(line("actor", '"dana"'));
+		value(await t.report(again(DANA)));
 	});
 });
 

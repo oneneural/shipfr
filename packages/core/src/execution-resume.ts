@@ -132,21 +132,29 @@ export async function resumeExecution(
 				...attributionOf(holder, null),
 			});
 			const at = wholeSeconds(ports.clock.now());
-			const appended = await appendTo(ports, project, session, target.value, row, (current) => {
-				const n = (current.body?.entries.filter((e) => e.kind === "Resumed").length ?? 0) + 1;
-				return {
-					entry: {
-						heading: `Resumed ${n}`,
-						facts: [
-							["At", at],
-							...(holder.session === undefined ? [] : ([["Session", holder.session]] as const)),
-							["Actor", holder.actor],
-							["Via", holder.via],
-							["Generation", String(claim.generation)],
-						],
-					},
-				};
-			});
+			const appended = await appendTo(
+				ports,
+				project,
+				session,
+				target.value,
+				row,
+				(current) => {
+					const n = (current.body?.entries.filter((e) => e.kind === "Resumed").length ?? 0) + 1;
+					return {
+						entry: {
+							heading: `Resumed ${n}`,
+							facts: [
+								["At", at],
+								...(holder.session === undefined ? [] : ([["Session", holder.session]] as const)),
+								["Actor", holder.actor],
+								["Via", holder.via],
+								["Generation", String(claim.generation)],
+							],
+						},
+					};
+				},
+				{ actor: claim.actor },
+			);
 			// The claim moved already: a file that can't take the entry (gone, invalid, edited to an end) is reported,
 			// and the runtime store keeps the resume.
 			if (!appended.ok) return appended;
