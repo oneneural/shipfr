@@ -1,4 +1,4 @@
-import { readFileSync, statSync } from "node:fs";
+import { constants, existsSync, readFileSync, statSync } from "node:fs";
 import {
 	chmod,
 	type FileHandle,
@@ -185,7 +185,10 @@ export interface ServiceFiles {
 	removeHandover(session: string): Promise<void>;
 	/** The file the service that holds the lock is busy with, or null for none, or when that service is gone. */
 	readBusy(): Promise<ServiceBusy | null>;
-	/** Opens the log for a new service, replacing the last one's, mode 0600. */
+	/**
+	 * Opens the log for a new service, mode 0600: emptied, unless a service holds the lock, whose lines stay. Every write
+	 * goes to its end, so no writer's line lands on another's.
+	 */
 	openLog(): Promise<FileHandle>;
 	/** The log's last lines, or "" when there is none. */
 	readLogTail(lines: number): Promise<string>;
@@ -385,8 +388,14 @@ export function createServiceFiles(
 		async openLog() {
 			await ensureFolder(dataFolder, folder);
 			try {
-				const handle = await open(logPath, "w", 0o600);
-				// "w" keeps the mode of a log that is already there.
+				// A start removes a lock left behind before it opens the log: one still there is that of a service another start
+				// has just made, and the log is where that one writes.
+				const inUse = existsSync(lockPath);
+				// Emptied as it is opened: Windows lets no handle that only appends cut a file.
+				const { O_APPEND, O_CREAT, O_TRUNC, O_WRONLY } = constants;
+				const flags = O_WRONLY | O_CREAT | O_APPEND | (inUse ? 0 : O_TRUNC);
+				const handle = await open(logPath, flags, 0o600);
+				// A log that is already there keeps its mode.
 				await handle.chmod(0o600);
 				return handle;
 			} catch (error) {

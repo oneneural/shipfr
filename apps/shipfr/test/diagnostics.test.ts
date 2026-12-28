@@ -12,7 +12,7 @@ import { expectMode } from "../../../test/private.ts";
 import { unlistableFolder } from "../../../test/read-only-folder.ts";
 import { main } from "../src/compose.ts";
 import { failed, machine, success } from "./harness.ts";
-import { shipfr, startService } from "./service-harness.ts";
+import { shipfr, startLogged, startService } from "./service-harness.ts";
 import { tilded } from "./tilde.ts";
 
 // SHIP-346.6, ADR 0033: `shipfr diagnostics` from a project folder, in-process, through the service and over HTTP. It
@@ -28,6 +28,10 @@ const SLACK = ["xo", "xb-", "1234567890-abcdefGHIJ"].join("");
 const NPM = ["np", "m_", "Ab3".repeat(12)].join("");
 const AWS = ["AK", "IA", "IOSFODNN7EXAMPLE"].join("");
 const PERSON = "Dana Scully";
+
+/** A line the running service writes by itself, whenever it finds a change no file event announced. */
+const LATER =
+	"2026-11-29T11:59:00.000Z watch: a change came with no file event; checking every 1000 ms";
 
 /** The file the fixed clock (2026-11-29T12:00:00.500Z) names. */
 const NAME = "shipfr-diagnostics-20261129T120000Z.json";
@@ -180,15 +184,16 @@ describe("shipfr diagnostics", () => {
 		).toBe(0);
 		expect((await m.run(["issue", "edit", "ATL-41", "--assignee", PERSON], atlas)).code).toBe(0);
 
-		await startService(m);
+		await startLogged(m, await startService(m));
 		const { token, read_token: readToken } = JSON.parse(
 			readFileSync(join(m.data, "service", "service.json"), "utf8"),
 		) as { token: string; read_token: string };
 		expect(readToken.length).toBeGreaterThanOrEqual(16);
-		// A line as Node or an older release would write it: a key, the live tokens and absolute paths, unmasked.
+		// A line as Node or an older release would write it: a key, the live tokens and absolute paths, unmasked. The
+		// running service may log one of its own after it, as here.
 		appendFileSync(
 			join(m.data, "service", "service.log"),
-			`node: warning: ${AWS} and ${token} or ${readToken} for ${m.root}/elsewhere/notes.md and ${atlas}/docs\n`,
+			`node: warning: ${AWS} and ${token} or ${readToken} for ${m.root}/elsewhere/notes.md and ${atlas}/docs\n${LATER}\n`,
 		);
 
 		const run = shipfr(["diagnostics", "--output", "d.json"], atlas, m);
@@ -215,7 +220,8 @@ describe("shipfr diagnostics", () => {
 		}
 		const bundle = JSON.parse(text) as DiagnosticsBundle;
 		expect(bundle.service.running).toBe(true);
-		expect(bundle.log.lines.at(-1)).toBe(
+		expect(bundle.log.lines).toContain(LATER);
+		expect(bundle.log.lines).toContain(
 			"node: warning: [redacted:aws_access_key] and [redacted:shipfr_credential] or [redacted:shipfr_credential] for <path> <ATL>/<folder>",
 		);
 		expect(bundle.redactions).toEqual({
@@ -350,7 +356,7 @@ describe("shipfr diagnostics", () => {
 			await m.run(["issue", "create", "--title", "Plan the Acme layoffs", "--json"], atlas),
 		).data.issue;
 		expect(created.file).toContain("plan-the-acme-layoffs");
-		await startService(m);
+		await startLogged(m, await startService(m));
 		// Lines in the forms the service writes them: the watcher's failed reconcile (the store's `io.failure`, "Could
 		// not <doing> <path>: <reason>", with the error's own message) and settling's warning ("Look at <file>").
 		const path = join(atlas, created.file);
@@ -375,6 +381,7 @@ describe("shipfr diagnostics", () => {
 				"2026-11-29T11:00:11.000Z git: https://github.com/acme-corp/secret-repo/issues/4?q=acme",
 				`2026-11-29T11:00:12.000Z watch{${atlas}/docs/acme.md} ${JSON.stringify({ path: `${m.home}/Acme/x` })}`,
 				"2026-11-29T11:00:13.000Z settle: ATL: Look at .shipfr/comments/ATL-1-c1.md",
+				LATER,
 				"",
 			].join("\n"),
 		);
@@ -383,7 +390,10 @@ describe("shipfr diagnostics", () => {
 		const text = readFileSync(join(atlas, "d.json"), "utf8");
 		expect(text.toLowerCase().includes("acme"), text).toBe(false);
 		expect(/acme|bob|smith/i.test(text), text).toBe(false);
-		expect(read(join(atlas, "d.json")).log.lines.slice(-14)).toEqual([
+		const { lines } = read(join(atlas, "d.json")).log;
+		// From its first line on: the running service may log one of its own after them.
+		const first = lines.findIndex((line) => line.startsWith("2026-11-29T11:00:00.000Z"));
+		expect(lines.slice(Math.max(first, 0), Math.max(first, 0) + 15)).toEqual([
 			`2026-11-29T11:00:00.000Z watch: <ATL>: Could not read <ATL>/.shipfr/issues/${created.id}-….md: EACCES: permission denied, open '<ATL>/.shipfr/issues/${created.id}-….md' (PortFailure, io.failure)`,
 			`2026-11-29T11:00:01.000Z settle: ATL: Look at .shipfr/issues/${created.id}-….md <folder>/<file>.md`,
 			"2026-11-29T11:00:02.000Z settle: ATL: Look at <folder>/<file>.md",
@@ -398,6 +408,7 @@ describe("shipfr diagnostics", () => {
 			"2026-11-29T11:00:11.000Z git: https://github.com/<path>",
 			'2026-11-29T11:00:12.000Z watch{<ATL>/<folder>/<file>.md} {"path":"~/<path>"}',
 			"2026-11-29T11:00:13.000Z settle: ATL: Look at .shipfr/comments/ATL-1-c1.md",
+			LATER,
 		]);
 		expect(read(join(atlas, "d.json")).data_folder.path).toBe("~/shipfr-data");
 	});

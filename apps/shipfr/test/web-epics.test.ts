@@ -7,7 +7,7 @@ import { axeViolations } from "../../../test/axe.ts";
 import { PROCESS_TIMEOUT } from "../../../test/timeouts.ts";
 import { machine } from "./harness.ts";
 import { openProperty } from "./issue-harness.ts";
-import { revisionNow, shipfr, startService } from "./service-harness.ts";
+import { revisionNow, shipfr, startService, until } from "./service-harness.ts";
 import { browser, js, shows, showsLive } from "./web-harness.ts";
 
 // ADR 0031: epics in a real browser (web-harness.ts) against the built binary and web build. G then E opens the Epics
@@ -64,6 +64,15 @@ async function setup(
 	return { m, atlas, address, context, page };
 }
 
+/**
+ * Waits until a file has `value`: the page shows a status or an epic as soon as it is picked, while the save is still on
+ * its way. One that never comes fails with what the file has.
+ */
+async function saved<T>(now: () => T, value: T): Promise<void> {
+	await until(() => now() === value).catch(() => undefined);
+	expect(now(), "in the file").toBe(value);
+}
+
 const row = (id: string): string => `document.querySelector('[data-epic-row="${id}"]')`;
 
 describe.skipIf(browser === null)("epics in the browser (ADR 0031)", () => {
@@ -107,7 +116,7 @@ describe.skipIf(browser === null)("epics in the browser (ADR 0031)", () => {
 				page,
 				`document.querySelector('[data-edit="epic-status"] [data-epic-status]')?.dataset.epicStatus === "done"`,
 			);
-			expect(data<EpicShow>(m, atlas, ["epic", "show", "epic-2"]).epic.status).toBe("done");
+			await saved(() => data<EpicShow>(m, atlas, ["epic", "show", "epic-2"]).epic.status, "done");
 
 			// An issue's Epic property puts it in epic-2.
 			await page.goto(`${address}/projects/ATL/issues/ATL-43`);
@@ -118,8 +127,10 @@ describe.skipIf(browser === null)("epics in the browser (ADR 0031)", () => {
 				`document.querySelector('[data-issue-page] [data-edit="epic"]')?.dataset.value === "epic-2"`,
 			);
 			await shows(page, `document.querySelector('[data-epic-link="epic-2"]') !== null`);
-			const issue = data<IssueShow>(m, atlas, ["issue", "show", "ATL-43"]);
-			expect(issue.issue.epic_uid).toBe(created.uid);
+			await saved(
+				() => data<IssueShow>(m, atlas, ["issue", "show", "ATL-43"]).issue.epic_uid,
+				created.uid,
+			);
 
 			// The palette offers Set epic for the issue, and New epic.
 			await page.keyboard.press("Control+k");
@@ -206,7 +217,10 @@ describe.skipIf(browser === null)("epics in the browser (ADR 0031)", () => {
 				page,
 				`document.querySelector('[data-edit="epic-status"] [data-epic-status]')?.dataset.epicStatus === "canceled"`,
 			);
-			expect(data<EpicShow>(m, atlas, ["epic", "show", twinUid]).epic.status).toBe("canceled");
+			await saved(
+				() => data<EpicShow>(m, atlas, ["epic", "show", twinUid]).epic.status,
+				"canceled",
+			);
 			expect(data<EpicShow>(m, atlas, ["epic", "show", uid]).epic.status).toBe("open");
 
 			// epic-1's page: its title in place, then a due date, then its body.

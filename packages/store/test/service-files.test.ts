@@ -1,9 +1,11 @@
 import { spawnSync } from "node:child_process";
 import {
+	appendFileSync,
 	chmodSync,
 	existsSync,
 	mkdirSync,
 	readdirSync,
+	readFileSync,
 	statSync,
 	symlinkSync,
 	utimesSync,
@@ -364,6 +366,64 @@ describe("the service files", () => {
 		await log.close();
 		expect(await files.readLogTail(2)).toBe("three\nfour");
 	});
+
+	it("empty the log for a new service, private whatever its mode was, and keep every writer's lines whole", async () => {
+		const files = createServiceFiles(join(tempFolder(), "data"));
+		const last = await files.openLog();
+		await last.writeFile("the last service's line\n");
+		await last.close();
+		if (NO_MODE_TO_LOOSEN === undefined) chmodSync(files.logPath, 0o644);
+
+		const log = await files.openLog();
+		await log.writeFile("started\n");
+		// Another program's line, then the service's next: neither lands on the other.
+		appendFileSync(files.logPath, "a line of another program's, longer than the next\n");
+		await log.writeFile("settled\n");
+		await log.close();
+		expect(readFileSync(files.logPath, "utf8")).toBe(
+			"started\na line of another program's, longer than the next\nsettled\n",
+		);
+		await expectPrivate(files.logPath, 0o600, nodeFolderGuard.read);
+	});
+
+	it("keep the log of a service that holds the lock when a second start opens it", async () => {
+		const files = createServiceFiles(join(tempFolder(), "data"));
+		const first = await files.openLog();
+		expect(await files.claim(lockOf("s1"))).toStrictEqual({ claimed: true });
+		await first.writeFile("the first start's line\n");
+		const second = await files.openLog();
+		await second.writeFile("the second start's line\n");
+		await first.writeFile("the first start's next line\n");
+		await Promise.all([first.close(), second.close()]);
+		expect(readFileSync(files.logPath, "utf8")).toBe(
+			"the first start's line\nthe second start's line\nthe first start's next line\n",
+		);
+
+		// Once that service has let go of its lock, the next start has a log of its own.
+		await files.releaseLock("s1");
+		await (await files.openLog()).close();
+		expect(readFileSync(files.logPath, "utf8")).toBe("");
+	});
+
+	it(
+		"empty the log a killed service left, so it never grows from one start to the next",
+		spawns,
+		async () => {
+			const files = createServiceFiles(join(tempFolder(), "data"));
+			for (const session of ["s1", "s2", "s3"]) {
+				// As a start does it: what the last one left goes first.
+				await files.removeStale({ unreachable: false });
+				const log = await files.openLog();
+				expect(readFileSync(files.logPath, "utf8")).toBe("");
+				await log.writeFile(`${session} started\n`);
+				await log.close();
+				// Its service takes the lock and is killed: the lock stays.
+				expect(await files.claim(lockOf(session, deadPid()))).toStrictEqual({ claimed: true });
+				expect(existsSync(files.lockPath)).toBe(true);
+			}
+			expect(readFileSync(files.logPath, "utf8")).toBe("s3 started\n");
+		},
+	);
 
 	it("name the lock this process takes", () => {
 		const at = new Date("2026-11-30T10:00:00Z");

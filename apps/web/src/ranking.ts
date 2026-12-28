@@ -176,6 +176,8 @@ function useOrder<L, R extends Ranked>(projectUid: string, order: Order<L, R>): 
 	const queryClient = useQueryClient();
 	const [notice, setNotice] = useState<string | null>(null);
 	const pending = useRef<Pending[]>([]);
+	/** For each row this page moved, the rank an answered move of it replaced, and the one it gave. */
+	const landed = useRef(new Map<string, Map<string | null, string | null>>());
 	/** The list in the order the server last gave it: its reads and this page's answered moves. */
 	const stored = useRef<readonly Stored[] | null>(null);
 	const listKey = order.queryKey;
@@ -237,7 +239,6 @@ function useOrder<L, R extends Ranked>(projectUid: string, order: Order<L, R>): 
 			if (pending.current.length === 0) stored.current = order.rows(list).map(storedRow);
 			// A read on its way would put the old order back over the new one.
 			void queryClient.cancelQueries({ queryKey: listKey });
-			const entry: Pending = { ref, move: place, seen: row.rank ?? null };
 			/** The moved row: by UID, which a renamed file keeps, else by file. */
 			const isThis = (each: R): boolean =>
 				row.uid === null ? each.file === row.file : each.uid === row.uid;
@@ -246,6 +247,13 @@ function useOrder<L, R extends Ranked>(projectUid: string, order: Order<L, R>): 
 				const now = queryClient.getQueryData<L>(listKey);
 				return now === undefined ? undefined : order.rows(now).find(isThis);
 			};
+			const shown = serverRow();
+			// `row` is as the page drew it, and an answer is drawn a moment after it is in the list: the person's own earlier
+			// moves lead from that rank to the one now. Any other rank there is somebody else's (SHIP-487).
+			let seen = row.rank ?? null;
+			const ranks = landed.current.get(ref);
+			while (seen !== (shown?.rank ?? null) && ranks?.has(seen)) seen = ranks.get(seen) ?? null;
+			const entry: Pending = { ref, move: place, seen };
 			/** Why the move must stop, given the row as the service has it: moved since, for an undo in any way. */
 			const stopped = (now: Pick<Ranked, "rank" | "status" | "revision">): string | null => {
 				const rank = now.rank ?? null;
@@ -254,7 +262,6 @@ function useOrder<L, R extends Ranked>(projectUid: string, order: Order<L, R>): 
 			};
 			const movedSince = `${label} was moved elsewhere since this page showed it, so it wasn't moved. This is the order now.`;
 			// A row the page already shows elsewhere stays there until a fresh read says the reversal may go.
-			const shown = serverRow();
 			const waits = reversal !== undefined && shown !== undefined && stopped(shown) !== null;
 			if (!waits) {
 				pending.current.push(entry);
@@ -343,6 +350,10 @@ function useOrder<L, R extends Ranked>(projectUid: string, order: Order<L, R>): 
 					if (outcome.ok) {
 						answered();
 						const { change, rank, rebalanced, revision: written } = outcome.value;
+						const own = landed.current.get(ref) ?? new Map<string | null, string | null>();
+						own.delete(rank);
+						if (rank !== entry.seen) own.set(entry.seen, rank);
+						landed.current.set(ref, own);
 						for (const later of pending.current) if (later.ref === ref) later.seen = rank;
 						const before = stored.current;
 						if (before !== null) stored.current = applyMove(before, ref, place);

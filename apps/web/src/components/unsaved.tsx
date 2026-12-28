@@ -1,6 +1,6 @@
 import { useBlocker } from "@tanstack/react-router";
 import { Copy } from "lucide-react";
-import { type ReactElement, type ReactNode, useRef, useState } from "react";
+import { type ReactElement, type ReactNode, useCallback, useRef, useState } from "react";
 import { copyText } from "../lib/copy.ts";
 import { type HeldText, lostAt, unsavedNow, useAnyUnsaved } from "../unsaved.ts";
 import {
@@ -89,6 +89,15 @@ export function ReloadButton(): ReactElement {
 }
 
 /**
+ * Gives Keep editing the focus as soon as the question is there. Base UI alone does it in the next frame: until then
+ * Enter went to the button that had it, under the question, and Create wrote the issue (SHIP-743). It waits for the
+ * commit to end, since Base UI notes there where the focus goes back to.
+ */
+function focusNow(button: HTMLButtonElement | null): void {
+	if (button !== null) queueMicrotask(() => button.focus({ preventScroll: true }));
+}
+
+/**
  * "Discard changes?", with Keep editing focused, so a stray Enter discards nothing. Each text it would drop is named,
  * with a button that copies it.
  */
@@ -102,6 +111,10 @@ export function DiscardContent({
 	onDiscard: () => void;
 }): ReactElement {
 	const keep = useRef<HTMLButtonElement>(null);
+	const drawn = useCallback((button: HTMLButtonElement | null): void => {
+		keep.current = button;
+		focusNow(button);
+	}, []);
 	return (
 		<AlertDialogContent initialFocus={keep} data-unsaved-leave="">
 			<AlertDialogTitle className="mb-2 font-medium text-base">Discard changes?</AlertDialogTitle>
@@ -111,7 +124,7 @@ export function DiscardContent({
 			<UnsavedList texts={texts} />
 			<div className="mt-4 flex justify-end gap-2">
 				<AlertDialogClose
-					ref={keep}
+					ref={drawn}
 					data-unsaved-stay=""
 					render={<Button variant="outline" size="sm" />}
 				>

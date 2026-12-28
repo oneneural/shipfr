@@ -16,6 +16,9 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - Fixed: in the web app's menus, such as Add property, status and priority, a choice typed with Enter right after the menu opens is taken. On a busy page the menu could close with nothing chosen.
 - Fixed: when an issue was removed just as you sent a comment on it, leaving its page could drop your text without asking. It always asks first now.
 - Fixed: on Node 25 and 26.0, where every command and `shipfr mcp start` died with a `SyntaxError`, ShipFR now says in one line which Node it needs, and npm warns when you install it there. Install Node 24 (24.16.0 or later) or Node 26.1.0 or later, then install ShipFR again on it. Nothing changes on those.
+- Fixed: in the web app, Enter pressed just as "Discard changes?" appears keeps editing. For a moment it could go to the button under the question, and create the issue, epic, cycle or release you were leaving, or save the document or description.
+- Fixed: in the web app, moving a milestone or an issue again right after a move no longer says it was moved elsewhere and puts it back. On a busy page your own move could be taken for somebody else's.
+- Fixed: when two programs start ShipFR at the same moment, the service's log keeps every line. The second start used to overwrite the first lines of the service that runs.
 
 ## 0.13.0-beta.10 (2026-12-27)
 

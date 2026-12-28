@@ -9,7 +9,7 @@ import {
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, describe, expect, it, vi } from "vitest";
 import { program } from "../../../test/program.ts";
 import {
 	type AclRun,
@@ -40,6 +40,7 @@ const PROTECTED_PRIVATE = `D:PAI(A;OICI;FA;;;${USER})(A;OICI;FA;;;SY)(A;OICI;FA;
 
 const folders: string[] = [];
 afterEach(() => {
+	vi.unstubAllEnvs();
 	for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
 });
 function temp(): string {
@@ -208,7 +209,10 @@ describe("windowsFolderGuard", () => {
 	});
 
 	it("reads a folder's access list back by SID, leaving no file behind", async () => {
-		const before = readdirSync(tmpdir()).filter((name) => name.startsWith("shipfr-acl-")).length;
+		// A temporary folder of its own: the system's is shared with every other test and ShipFR process.
+		const own = temp();
+		for (const name of ["TMPDIR", "TEMP", "TMP"]) vi.stubEnv(name, own);
+		expect(tmpdir()).toBe(own);
 		expect(await windowsFolderGuard(fakeTools()).read("C:\\data")).toStrictEqual({
 			kind: "private",
 			user: USER,
@@ -218,9 +222,7 @@ describe("windowsFolderGuard", () => {
 				"C:\\data",
 			),
 		).toStrictEqual({ kind: "open", others: ["S-1-5-32-545"], user: USER });
-		expect(readdirSync(tmpdir()).filter((name) => name.startsWith("shipfr-acl-")).length).toBe(
-			before,
-		);
+		expect(readdirSync(own)).toStrictEqual([]);
 	});
 
 	it("says why an access list can't be read", async () => {
