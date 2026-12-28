@@ -168,9 +168,8 @@ async function readsOf(
 		}
 	}
 	for (const id of issueIds("reviews")) {
-		for (const file of ok(
-			await loadIssueReviews({ content, seals }, ROOT, owner, { id, uid: null }),
-		)) {
+		const reads = { content, seals, runtime: null };
+		for (const file of ok(await loadIssueReviews(reads, ROOT, owner, { id, uid: null })).files) {
 			found.set(file.file, { kind: "review", diagnostics: file.diagnostics });
 		}
 	}

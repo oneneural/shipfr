@@ -2,7 +2,7 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { chmodSync, closeSync, lstatSync, openSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
-import { type BackupRow, EXECUTION_OUTCOMES } from "@shipfr/contracts";
+import { type BackupRow, EXECUTION_OUTCOMES, type RecordedDecision } from "@shipfr/contracts";
 import {
 	type AllClaimsRead,
 	type BackupRowsImport,
@@ -17,6 +17,8 @@ import {
 	type ClaimRecord,
 	type ClaimState,
 	type ClaimsRead,
+	type DecisionRecord,
+	type DecisionsRead,
 	type EpochReason,
 	type EpochRotation,
 	type ExecutionMachinePlace,
@@ -158,6 +160,24 @@ const MIGRATIONS: readonly string[] = [
 	) STRICT;`,
 ];
 
+/**
+ * The decisions given on this machine (ADR 0026): one row per review ShipFR sealed here that a gate reads. Made beside
+ * the versioned schema, whose version stays: an earlier ShipFR of the same version goes on using the file and passes
+ * this table over. So it may be missing at any version, and every opening for a write makes it when it is.
+ */
+const DECISIONS_TABLE = `CREATE TABLE IF NOT EXISTS decisions (
+		project_uid TEXT NOT NULL,
+		uid TEXT NOT NULL,
+		issue_uid TEXT NOT NULL,
+		id TEXT NOT NULL,
+		decision TEXT NOT NULL,
+		plan_revision TEXT,
+		actor TEXT NOT NULL,
+		created_at TEXT NOT NULL,
+		PRIMARY KEY (project_uid, uid)
+	) STRICT;
+	CREATE INDEX IF NOT EXISTS decisions_by_issue ON decisions (project_uid, issue_uid);`;
+
 /** The first schema version with the write journal: an older file has no interrupted writes. */
 const JOURNAL_SINCE = 2;
 
@@ -206,6 +226,7 @@ interface Statements {
 	readonly release: StatementSync;
 	readonly beginWrite: StatementSync;
 	readonly deleteWrite: StatementSync;
+	readonly decide: StatementSync;
 	readonly projectWrites: StatementSync;
 	readonly blockWrite: StatementSync;
 	readonly dropWrite: StatementSync;
@@ -287,6 +308,17 @@ interface WriteRow {
 	readonly current_revision: string | null;
 	readonly started_at: string;
 	readonly blocked_at: string | null;
+}
+
+interface DecisionRow {
+	readonly project_uid: string;
+	readonly uid: string;
+	readonly issue_uid: string;
+	readonly id: string;
+	readonly decision: string;
+	readonly plan_revision: string | null;
+	readonly actor: string;
+	readonly created_at: string;
 }
 
 interface Open {
@@ -494,7 +526,20 @@ export function createFileRuntimeStore(
 		async endWrite(id: string, end: WriteEnd, now: Date): Promise<void> {
 			const receipt = end.receipt === null ? null : JSON.stringify(end.receipt);
 			await use(({ statements }) => {
-				statements.deleteWrite.run(id);
+				const ended = statements.deleteWrite.run(id);
+				// Only with the entry it ends: one another process settled first recorded its decisions then.
+				for (const row of Number(ended.changes) === 0 ? [] : (end.decided ?? [])) {
+					statements.decide.run(
+						row.projectUid,
+						row.uid,
+						row.issueUid,
+						row.id,
+						row.decision,
+						row.planRevision,
+						row.actor,
+						row.createdAt,
+					);
+				}
 				if (end.key === null) return;
 				if (receipt === null) statements.release.run(end.key);
 				else statements.complete.run(receipt, now.toISOString(), end.key);
@@ -729,6 +774,21 @@ export function createFileRuntimeStore(
 			await use(({ statements }) =>
 				statements.placeExecution.run(place?.worktreePath ?? null, place?.commonDir ?? null, uid),
 			);
+		},
+		async readDecisions(key: ClaimKey): Promise<DecisionsRead> {
+			return readClaimTables((tables): DecisionsRead => {
+				// A file no newer ShipFR has written has no such table, whatever its version; a read never makes it.
+				if (tables === null || !hasTable(tables.db, "decisions")) {
+					return { kind: "read", decisions: [] };
+				}
+				const rows = tables.db
+					.prepare(
+						`SELECT project_uid, uid, issue_uid, id, decision, plan_revision, actor, created_at FROM decisions
+							WHERE project_uid = ? AND issue_uid = ? ORDER BY created_at, id`,
+					)
+					.all(key.projectUid, key.issueUid) as unknown as DecisionRow[];
+				return { kind: "read", decisions: rows.map((row) => decisionOf(row, path)) };
+			});
 		},
 		async readRunnerCheckins(projectUid: string): Promise<RunnerCheckinsRead> {
 			try {
@@ -1082,6 +1142,7 @@ function openOnce(
 		db.exec("PRAGMA journal_mode = WAL");
 		db.exec("PRAGMA synchronous = FULL");
 		migrate(db);
+		db.exec(DECISIONS_TABLE);
 		return { db, statements: prepare(db) };
 	} catch (error) {
 		db?.close();
@@ -1161,6 +1222,11 @@ function prepare(db: DatabaseSync): Statements {
 				new_revision, temps, planned, state, started_at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'open', ?)`,
 		),
 		deleteWrite: db.prepare("DELETE FROM writes WHERE id = ?"),
+		// A review's row is written once: settling a write that already recorded it changes nothing.
+		decide: db.prepare(
+			`INSERT INTO decisions (project_uid, uid, issue_uid, id, decision, plan_revision, actor, created_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (project_uid, uid) DO NOTHING`,
+		),
 		projectWrites: db.prepare("SELECT * FROM writes WHERE project_uid = ? ORDER BY id"),
 		blockWrite: db.prepare(
 			"UPDATE writes SET state = 'blocked', current_revision = ?, blocked_at = ? WHERE id = ?",
@@ -1318,6 +1384,37 @@ function writeOf(row: WriteRow, path: string): InterruptedWrite {
 		currentRevision: row.current_revision,
 		blockedAt: row.blocked_at,
 	};
+}
+
+const DECISIONS: ReadonlySet<string> = new Set<RecordedDecision>([
+	"approved",
+	"changes_requested",
+	"reopened",
+]);
+
+/** A decision row as core sees it; a row ShipFR could not have written means the file is damaged. */
+function decisionOf(row: DecisionRow, path: string): DecisionRecord {
+	if (!DECISIONS.has(row.decision)) {
+		throw invalid(path, "damaged", `${path} holds a decision ShipFR didn't write.`);
+	}
+	return {
+		projectUid: row.project_uid,
+		uid: row.uid,
+		issueUid: row.issue_uid,
+		id: row.id,
+		decision: row.decision as RecordedDecision,
+		planRevision: row.plan_revision,
+		actor: row.actor,
+		createdAt: row.created_at,
+	};
+}
+
+/** Whether the open file has this table. */
+function hasTable(db: DatabaseSync, name: string): boolean {
+	return (
+		db.prepare("SELECT 1 FROM sqlite_schema WHERE type = 'table' AND name = ?").get(name) !==
+		undefined
+	);
 }
 
 const CLAIM_STATES: ReadonlySet<string> = new Set(["held", "released", "revoked"]);

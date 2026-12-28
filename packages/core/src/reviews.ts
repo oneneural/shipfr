@@ -1,6 +1,7 @@
 import {
 	type Diagnostic,
 	type IssueReviews,
+	type MissingReviewProblem,
 	type Outcome,
 	type PlanDiff,
 	type PlanState,
@@ -25,7 +26,13 @@ import { ISSUE_ID_SOURCE } from "./issue-ids.ts";
 import { unreadableDiagnostic } from "./limits.ts";
 import { folderFailure } from "./link-out.ts";
 import { success } from "./outcome.ts";
-import type { ContentReader, ReviewSeals, SourceRead } from "./ports.ts";
+import type {
+	ContentReader,
+	DecisionReader,
+	DecisionRecord,
+	ReviewSeals,
+	SourceRead,
+} from "./ports.ts";
 import { recordNameCheck } from "./record-names.ts";
 import { suspectedInSource } from "./secret-writes.ts";
 import { extensions, oneOf, singleLine, timestamp, uid, type ValueCheck } from "./values.ts";
@@ -371,37 +378,112 @@ function namesIssueReview(issueId: string): (name: string) => boolean {
 	};
 }
 
+/** What reading an issue's reviews needs. `runtime` null goes by the files alone, whatever was given here (prune). */
+export interface ReviewReads {
+	readonly content: ContentReader;
+	readonly seals: ReviewSeals;
+	readonly runtime: DecisionReader | null;
+}
+
+/** A decision given on this machine (ADR 0026) that no verified file holds now. */
+export interface LostDecision extends DecisionRecord {
+	readonly problem: MissingReviewProblem;
+}
+
+/** An issue's reviews: its files, and the decisions given here whose files are missing or altered, oldest first. */
+export interface LoadedReviews {
+	readonly files: readonly ReviewFile[];
+	readonly lost: readonly LostDecision[];
+	/**
+	 * The decisions given here whose verified file is only under another issue ID's name: an issue renumbered by hand, or
+	 * by a pull. A request for changes and a reopen among them still hold; an approval counts for nothing.
+	 */
+	readonly renamed: readonly DecisionRecord[];
+	/** Why the decisions given here can't be read; null when they were. */
+	readonly unread: string | null;
+}
+
+/** No review at all. */
+export const NO_REVIEWS: LoadedReviews = { files: [], lost: [], renamed: [], unread: null };
+
 /**
- * The review files whose names may belong to the issue, read and checked on their own, oldest first; a file removed
- * meanwhile is left out, and so is one whose `issue_uid` names another issue (it is that issue's, under a wrong name).
+ * The review files whose names may belong to the issue, read and checked on their own, oldest first, and the decisions
+ * given here that none of them holds. A file removed meanwhile is left out, and so is one whose `issue_uid` names
+ * another issue (it is that issue's, under a wrong name). A decision's file is also looked for under the name it was
+ * given, so an issue renumbered by hand misses none (`renamed`); a record here never makes an approval count.
  */
 export async function loadIssueReviews(
-	ports: { readonly content: ContentReader; readonly seals: ReviewSeals },
+	ports: ReviewReads,
 	root: string,
-	owner: ProjectOwner,
+	owner: ProjectOwner & { readonly uid: string },
 	issue: { readonly id: string | null; readonly uid: string | null },
-): Promise<Outcome<ReviewFile[]>> {
-	if (issue.id === null) return success([]);
+): Promise<Outcome<LoadedReviews>> {
+	if (issue.id === null) return success(NO_REVIEWS);
+	const recorded =
+		ports.runtime === null || issue.uid === null
+			? { kind: "read" as const, decisions: [] }
+			: await ports.runtime.readDecisions({ projectUid: owner.uid, issueUid: issue.uid });
+	const decisions = recorded.kind === "read" ? recorded.decisions : [];
 	const folder = await ports.content.listReviewFiles(root);
 	if (folder.kind === "unreadable") {
 		return folderFailure(REVIEWS_FOLDER, root, folder);
 	}
 	const keep = namesIssueReview(issue.id);
-	const files = await Promise.all(
-		folder.names.filter(keep).map(async (name): Promise<ReviewFile | null> => {
-			const read = await ports.content.readReviewFile(root, name);
-			return read.kind === "missing" ? null : viewReview(name, read, owner, ports.seals);
-		}),
+	const given = new Set(decisions.map((decision) => `${decision.id}.md`));
+	const read = await Promise.all(
+		folder.names
+			.filter((name) => keep(name) || given.has(name))
+			.map(async (name): Promise<ReviewFile | null> => {
+				const read = await ports.content.readReviewFile(root, name);
+				return read.kind === "missing" ? null : viewReview(name, read, owner, ports.seals);
+			}),
 	);
-	return success(
-		sortReviews(
-			files.filter(
-				(file): file is ReviewFile =>
-					file !== null &&
-					!(file.issueUid !== null && issue.uid !== null && file.issueUid !== issue.uid),
-			),
+	const found = sortReviews(
+		read.filter(
+			(file): file is ReviewFile =>
+				file !== null &&
+				!(file.issueUid !== null && issue.uid !== null && file.issueUid !== issue.uid),
 		),
 	);
+	const files = found.filter((file) => keep(file.name));
+	return success({
+		files,
+		renamed: decisions.filter(
+			({ uid }) =>
+				// A copy that was altered is no copy.
+				!files.some((file) => file.uid === uid && counts(file)) &&
+				found.some((file) => file.uid === uid && counts(file)),
+		),
+		lost: decisions.flatMap((decision) => {
+			const problem = problemOf(decision, found);
+			return problem === null ? [] : [{ ...decision, problem }];
+		}),
+		unread: recorded.kind === "read" ? null : recorded.message,
+	});
+}
+
+/** What happened to the file of a decision given here; null while a verified file holds it. */
+function problemOf(
+	decision: DecisionRecord,
+	files: readonly ReviewFile[],
+): MissingReviewProblem | null {
+	const same = files.filter((file) => file.uid === decision.uid);
+	if (same.some(counts)) return null;
+	if (same.some((file) => file.valid && file.unverified === "no_key")) return "no_key";
+	const name = `${decision.id}.md`.toLowerCase();
+	return same.length > 0 || files.some((file) => file.name.toLowerCase() === name)
+		? "altered"
+		: "missing";
+}
+
+/** The record of a decision ShipFR sealed, from its file; null for an override, or a file without its values. */
+export function decisionRecordOf(projectUid: string, file: ReviewFile): DecisionRecord | null {
+	const { uid, id, issueUid, decision, planRevision, actor, createdAt } = file;
+	if (!file.valid || uid === null || id === null || issueUid === null) return null;
+	if (decision === null || decision === "override" || actor === null || createdAt === null) {
+		return null;
+	}
+	return { projectUid, uid, issueUid, id, decision, planRevision, actor, createdAt };
 }
 
 /**
@@ -462,18 +544,61 @@ function standingOf(file: ReviewFile, current: string | null): ReviewStanding {
 	return "verified";
 }
 
+/** Whether the first of two decisions was given after the second: by time, then by number. */
+function after(
+	a: { readonly createdAt: string | null; readonly id: string | null },
+	b: { readonly createdAt: string | null; readonly id: string | null },
+): boolean {
+	const byTime = Date.parse(a.createdAt ?? "") - Date.parse(b.createdAt ?? "");
+	return byTime === 0 ? (numberOf(a.id) ?? 0) > (numberOf(b.id) ?? 0) : byTime > 0;
+}
+
+/** The newest of these decisions on this revision of the plan. */
+function newestOn<T extends Pick<ReviewFile, "decision" | "planRevision" | "createdAt" | "id">>(
+	decisions: readonly T[],
+	revision: string,
+): T | null {
+	return decisions
+		.filter((one) => onPlan(one.decision) && one.planRevision === revision)
+		.reduce<T | null>((a, b) => (a === null || after(b, a) ? b : a), null);
+}
+
+/**
+ * The newest decision on the plan's revision now that counts: a verified review of the issue, or a request for changes
+ * given here whose verified file still has the issue's former ID. An approval under a former ID counts for nothing.
+ */
+export function newestCounting(
+	{ files, renamed }: LoadedReviews,
+	current: string | null,
+): Pick<ReviewFile, "id" | "decision" | "actor" | "createdAt" | "planRevision"> | null {
+	if (current === null) return null;
+	return newestOn(
+		[...files.filter(counts), ...renamed.filter((one) => one.decision === "changes_requested")],
+		current,
+	);
+}
+
+/** The newest decision on the plan's revision now, when it was given here and its file is missing or altered. */
+export function newestLost(loaded: LoadedReviews, current: string | null): LostDecision | null {
+	if (current === null) return null;
+	const lost = newestOn(loaded.lost, current);
+	const counting = newestCounting(loaded, current);
+	return lost !== null && counting !== null && after(counting, lost) ? null : lost;
+}
+
 /**
  * The plan's state (ADR 0026), from the verified reviews of the plan, newest first: the newest of the current
- * revision decides; with none, `stale` if an earlier revision was reviewed, else `unreviewed`.
+ * revision decides; with none, `stale` if an earlier revision was reviewed, else `unreviewed`. Changes requested here
+ * stand while they are the newest decision, though their file is missing, altered or under the issue's former ID; a
+ * lost approval approves nothing.
  */
-function planStateOf(files: readonly ReviewFile[], current: string | null): PlanState {
+function planStateOf(loaded: LoadedReviews, current: string | null): PlanState {
 	if (current === null) return "no_plan";
-	const reviewed = files.filter((file) => counts(file) && onPlan(file.decision));
-	const newest = [...reviewed].reverse();
-	const ofCurrent = newest.find((file) => file.planRevision === current);
-	if (ofCurrent !== undefined)
-		return ofCurrent.decision === "approved" ? "approved" : "changes_requested";
-	return reviewed.length > 0 ? "stale" : "unreviewed";
+	if (newestLost(loaded, current)?.decision === "changes_requested") return "changes_requested";
+	const newest = newestCounting(loaded, current);
+	if (newest !== null) return newest.decision === "approved" ? "approved" : "changes_requested";
+	const reviewed = loaded.files.some((file) => counts(file) && onPlan(file.decision));
+	return reviewed ? "stale" : "unreviewed";
 }
 
 /** A review as results show it, standing against the plan's revision now. */
@@ -501,10 +626,10 @@ function reviewViewOf(file: ReviewFile, current: string | null): ReviewView {
 }
 
 /** The plan's state and every review, as `issue show` carries them. */
-export function issueReviewsOf(files: readonly ReviewFile[], current: string | null): IssueReviews {
+export function issueReviewsOf(loaded: LoadedReviews, current: string | null): IssueReviews {
 	return {
-		state: planStateOf(files, current),
-		reviews: files.map((file) => reviewViewOf(file, current)),
+		state: planStateOf(loaded, current),
+		reviews: loaded.files.map((file) => reviewViewOf(file, current)),
 	};
 }
 

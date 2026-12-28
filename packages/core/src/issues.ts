@@ -87,6 +87,7 @@ import {
 	resolveMilestone,
 	withMilestoneLinks,
 } from "./milestones.ts";
+import { missingReviewsOf, missingWarnings } from "./missing-reviews.ts";
 import { failure, success } from "./outcome.ts";
 import { checkPage, pageOf } from "./page.ts";
 import { childrenOf, childrenProgress, parentOf, resolveParent } from "./parents.ts";
@@ -120,7 +121,7 @@ import {
 	withReleaseLinks,
 } from "./releases.ts";
 import { askingOf, currentRequests, issueRequestsOf, requestsSince } from "./requests.ts";
-import { issueReviewsOf, loadIssueReviews } from "./reviews.ts";
+import { issueReviewsOf, loadIssueReviews, NO_REVIEWS } from "./reviews.ts";
 import { loadViews, parseViewRef, VIEW, viewDetailOf } from "./views.ts";
 import { canWait, openPrerequisites, type PrerequisiteContext } from "./waits-on.ts";
 import { type ProjectWorkflow, parseState, readWorkflow, statesOf } from "./workflow.ts";
@@ -747,6 +748,8 @@ function blockedUnknown(detail: IssueDetail): boolean {
 export async function showIssue(
 	ports: LookupPorts & {
 		readonly seals: ReviewSeals;
+		/** Whether a decision given here whose file is missing is named: not off the home branch (ADR 0008). */
+		readonly nameMissing: boolean;
 		readonly check: GitLinkCheck;
 		/** Where other projects are (ADR 0013): for cross-project prerequisites and what the issue blocks there. */
 		readonly registry?: RegistryReader;
@@ -777,10 +780,13 @@ async function showFound(
 		content,
 		index,
 		seals,
+		nameMissing,
 		check,
 		registry,
 	}: LookupPorts & {
 		readonly seals: ReviewSeals;
+		/** Whether a decision given here whose file is missing is named: not off the home branch (ADR 0008). */
+		readonly nameMissing: boolean;
 		readonly check: GitLinkCheck;
 		readonly registry?: RegistryReader;
 	},
@@ -924,7 +930,7 @@ async function showFound(
 	// Only the issue's review files (ADR 0026), each seal checked; a folder that can't be read is a warning too.
 	const planRevision = match.detail.plan?.revision ?? null;
 	const reviewFiles = await loadIssueReviews(
-		{ content, seals },
+		{ content, seals, runtime: claims.reader },
 		project.path,
 		project,
 		match.detail,
@@ -943,11 +949,11 @@ async function showFound(
 			];
 	// Only the issue's evidence files, judged against its criteria, plan and verified reopens now (ADR 0026).
 	const evidence = await loadEvidenceOf(
-		{ content, seals },
+		{ content, seals, runtime: claims.reader },
 		project,
 		match.detail,
 		planRevision,
-		reviewFiles.ok ? reviewFiles.value : [],
+		reviewFiles.ok ? reviewFiles.value : NO_REVIEWS,
 		gitLinks.ok ? gitLinks.value.current : [],
 	);
 	const evidenceWarnings = evidence.ok
@@ -959,6 +965,16 @@ async function showFound(
 					message: evidence.error.message,
 				},
 			];
+	// Decisions given here whose files are missing or altered (ADR 0026), while they still matter.
+	const missing =
+		nameMissing && reviewFiles.ok && reviews.ok && match.detail.id !== null
+			? missingReviewsOf(
+					reviewFiles.value,
+					{ revision: planRevision, state: reviews.value.state },
+					evidence.ok ? evidence.value : null,
+					match.detail.id,
+				)
+			: [];
 	const epic = epicLinkOf(epics.files, match.detail.epic_uid ?? null);
 	const cycle = cycleLinkOf(cycles.files, match.detail.cycle_uid ?? null, localToday(claims.clock));
 	// The release it is planned for, and each release that shipped it: a reopened issue shows both (ADR 0031).
@@ -989,7 +1005,9 @@ async function showFound(
 			git_links: gitLinks.ok
 				? gitLinks.value
 				: { current: [], records: 0, invalid: [], derived: [] },
-			...(reviews.ok ? { reviews: reviews.value } : {}),
+			...(reviews.ok
+				? { reviews: { ...reviews.value, ...(missing.length === 0 ? {} : { missing }) } }
+				: {}),
 			...(evidence.ok ? { evidence: evidence.value } : {}),
 			// Pending, and resolved since the execution before the live one started (an answer the live session may not
 			// have read); all of them when none runs or none came before it.
@@ -1026,6 +1044,7 @@ async function showFound(
 			...commentWarnings,
 			...gitLinkWarnings,
 			...reviewWarnings,
+			...missingWarnings(missing),
 			...evidenceWarnings,
 			...requestWarnings,
 		],

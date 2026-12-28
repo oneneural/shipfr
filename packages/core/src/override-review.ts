@@ -38,17 +38,18 @@ export async function nextReviewIdNow(
 	content: ContentReader,
 	project: ProjectDetail,
 	issueId: string,
+	/** The IDs of the decisions given here: a number is never used again, though its file is missing. */
+	recorded: readonly string[],
 ): Promise<Outcome<string>> {
 	const listed = await content.listReviewFiles(project.path);
 	if (listed.kind === "unreadable") {
 		return folderFailure(REVIEWS_FOLDER, project.path, listed);
 	}
 	return success(
-		nextReviewId(
-			issueId,
-			listed.names,
-			await frontmatterIds(content, project, issueId, listed.names),
-		),
+		nextReviewId(issueId, listed.names, [
+			...(await frontmatterIds(content, project, issueId, listed.names)),
+			...recorded,
+		]),
 	);
 }
 

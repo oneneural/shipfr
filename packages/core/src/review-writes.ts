@@ -58,7 +58,8 @@ const encoder = new TextEncoder();
  * service accepts it only from a token call carrying that mark); anything else is `review.person_required`. Under the
  * project lock, core reads the issue's plan: a revision other than the one shown is `conflict.stale_revision` and
  * nothing is written. Then it takes the issue's next number (`<issue ID>-r<n>`), seals the review with the data
- * folder's key and creates the file, never over another; the issue file is not written. With an idempotency key, a
+ * folder's key and creates the file, never over another; the issue file is not written. The runtime store records the
+ * decision with the end of the write, so it still holds when its file is gone. With an idempotency key, a
  * repeated call returns the first one's result.
  */
 export async function reviewPlan(
@@ -138,12 +139,14 @@ export async function reviewPlan(
 						},
 					);
 				}
+				const given = await ports.runtime.readDecisions({ projectUid: current.uid, issueUid });
+				const recorded = given.kind === "read" ? given.decisions.map((one) => one.id) : [];
 				const uid = ports.ids.uuid();
 				const createdAt = wholeSeconds(ports.clock.now());
 				const body = `${plan.text}\n`;
 				let name = "";
 				for (let attempt = 0; attempt < ATTEMPTS; attempt += 1) {
-					const next = await nextReviewIdNow(ports.content, current, issueId);
+					const next = await nextReviewIdNow(ports.content, current, issueId, recorded);
 					if (!next.ok) return next;
 					const id = next.value;
 					name = `${id}.md`;
@@ -199,6 +202,18 @@ export async function reviewPlan(
 							issueId,
 							expectedRevision: null,
 							planned: (written) => planned(written.newRevision),
+							decided: [
+								{
+									projectUid: current.uid,
+									uid,
+									issueUid,
+									id,
+									decision: decision.value,
+									planRevision: shown,
+									actor: author.value.actor,
+									createdAt,
+								},
+							],
 						}),
 					);
 					if (write.kind === "exists") {

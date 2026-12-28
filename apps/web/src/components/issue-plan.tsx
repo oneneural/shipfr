@@ -2,6 +2,7 @@ import { answerLost } from "@shipfr/client";
 import type {
 	IssuePlan,
 	IssueReviews,
+	MissingReview,
 	PlanDecision,
 	PlanState,
 	ReviewPlanInput,
@@ -15,6 +16,7 @@ import { newKey } from "../edits.ts";
 import { useHeldSubject } from "../form-revision.ts";
 import { fullTime, shortTime } from "../issues.ts";
 import { cn } from "../lib/cn.ts";
+import { fixOf } from "../settings.ts";
 import { statusLabel, useStates } from "../statuses.ts";
 import { typedIn, useUnsaved } from "../unsaved.ts";
 import { Button } from "./ui/button.tsx";
@@ -166,6 +168,11 @@ export function IssuePlanReview({
 				)}
 			</h3>
 			{unreadable === undefined ? null : <Notice>The reviews can't be read: {unreadable}</Notice>}
+			{(reviews.missing ?? []).map((one) => (
+				<Notice key={one.uid} data="missing">
+					<Missing one={one} here={writable && plan !== null} />
+				</Notice>
+			))}
 			{reviews.state === "stale" ? (
 				<p className="text-sm text-status-progress">
 					The plan changed since it was last reviewed: a review counts only for the revision it
@@ -303,6 +310,43 @@ export function IssuePlanReview({
 				</ol>
 			)}
 		</section>
+	);
+}
+
+/** A decision given on this computer whose file is missing or altered (ADR 0026): what happened, and what to do next. */
+function Missing({
+	one,
+	here,
+}: {
+	one: MissingReview;
+	/** Whether this page's own buttons decide on the plan again. */
+	here: boolean;
+}): ReactElement {
+	if (here && one.decision !== "reopened") {
+		return (
+			<>
+				{one.message} Decide again with Approve or Request changes. If the file comes back as it
+				was, it counts again by itself.
+			</>
+		);
+	}
+	const next = fixOf(one.next);
+	return (
+		<>
+			{one.message}{" "}
+			{next.kind === "command"
+				? next.command
+				: next.parts.map((part, index) =>
+						part.kind === "code" ? (
+							// biome-ignore lint/suspicious/noArrayIndexKey: the parts of one sentence are positional.
+							<code key={index} className="break-words font-mono text-[12px]">
+								{part.text}
+							</code>
+						) : (
+							part.text
+						),
+					)}
+		</>
 	);
 }
 

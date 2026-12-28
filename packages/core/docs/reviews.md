@@ -9,6 +9,8 @@ Core decides every rule; the store lists, reads and creates files, and holds the
 - `reviews.ts`: the rules.
   `loadIssueReviews` reads an issue's review files (the names `<ID>-r<n>.md`, `namesIssueReview`), keeps those whose `issue_uid` is the issue's and judges each (`REVIEW_RULES`, the cross-key rules, then the seal).
   `nextReviewId` numbers a new one; `issueReviewsOf` gives `issue show`'s `reviews`; `planDiffOf` gives the difference since the last approval.
+  It also reads the decisions given on this machine (`ReviewReads.runtime`) and gives those no verified file holds as `lost`.
+- `missing-reviews.ts`: what a lost decision says to people and agents, and when it still matters.
 - `review-writes.ts`: `reviewPlan`.
 - `review-reads.ts`: `listReviews`.
 - `@shipfr/markdown`'s `reviewSealMessage` is the text a seal covers, so the store and core seal and check the same bytes.
@@ -25,13 +27,15 @@ Then, under the project lock, inside `journaledWrite` (operation `review.add`, e
 
 1. The project must be writable, and the issue is found as `issue show` finds it, with a valid `uid` and `id`.
 2. The plan is read from the issue file. No plan, or a plan whose revision isn't `plan_revision`, is `conflict.stale_revision` with `details: { field: "plan", current_revision }` (null for no plan), and nothing is written.
-3. The number is one more than the highest among the issue's review names and IDs (`nextReviewId`).
+3. The number is one more than the highest among the issue's review names and IDs and the decisions recorded here (`nextReviewId`).
 4. The fields are laid out in ADR 0026's order, the file is formatted and parsed back as it will be read, and `reviewSealMessage` of that reading is sealed (`ports.seals.seal`); the seal is the last field. The body is the plan text.
 5. If the name exists, the attempt is discarded and the next number is tried, three times in all.
 6. `review.added` is published with the review's ID, file and decision.
 
 The issue file is never written, so a review can't make an edit stale.
 The journal settles a stopped review write as it settles a comment write.
+The attempt names the decision (`decided`), and the runtime store records it in the transaction that ends the entry, only when the file was put in place.
+A stopped write that landed is recorded when it is settled, from the file; a reopen's review, whose revision the entry doesn't hold, only when its seal checks.
 
 ## An override's review
 
@@ -57,6 +61,18 @@ Each review gets a `standing`:
 
 The plan's `state` is read from the verified reviews only, newest first by `created_at`, then number: `no_plan`, `unreviewed`, `approved`, `changes_requested` or `stale`.
 A file written or edited by hand, or an `approved_by` key anywhere, never makes a plan approved.
+
+## A decision given here whose file is gone
+
+A pull can remove or alter a review's file. The decisions given on this machine are also rows in the runtime store ([ADR 0026](../../../docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-28-a-decision-given-here-outlives-its-file-ship-710)), and a row can only hold a gate or take evidence away:
+
+- **The plan's state:** when the newest decision on the plan's revision is a lost `changes_requested`, the state stays `changes_requested`. A lost approval approves nothing (`newestLost`, `planStateOf`).
+- **`plan_approval`** then adds the reason `decision_missing`, naming the review.
+- **Evidence:** a lost reopen still counts in `evidenceBasis`.
+- **Reads** carry `missing` and the warning `review.missing` (`missingReviewsOf`) only while it matters: the newest decision on the plan unless the plan is approved all the same, and a reopen while a criterion has only evidence that this reopen alone makes stale. Off the home branch they name none (`nameMissing`).
+- **An issue renumbered by hand:** a file under the name it was given isn't lost, so nothing is named (`renamed`). A request for changes there still holds the gate (`newestCounting`) and a reopen still makes earlier evidence stale; an approval there counts for nothing. An altered copy under the new ID doesn't stand for it.
+- **`problem`** is `missing`, `altered` (a file has its name or its UID and isn't the review ShipFR sealed) or `no_key`.
+- **A runtime store that can't be read** leaves the plan and evidence gates unjudged: `loadCompletionFiles` fails with `store.runtime_invalid`.
 
 ## Reading them
 

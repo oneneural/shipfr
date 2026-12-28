@@ -36,13 +36,16 @@ import {
 	type Clock,
 	type ContentStore,
 	type CredentialSource,
+	type DecisionRecord,
 	type EventSink,
 	type InterruptedWrite,
 	type KeyedOperation,
 	type Ports,
 	type ProjectLocks,
 	REVIEW_TEMP_PREFIX,
+	type ReviewSeals,
 	type RuntimeStore,
+	type SourceRead,
 	type WriteEntry,
 	type WriteJournal,
 	type WritePlan,
@@ -50,6 +53,7 @@ import {
 import { DESCRIPTOR_FILE, entryOf, viewProject } from "./project-view.ts";
 import { createdRelease } from "./release-views.ts";
 import { isToTell, settleRename } from "./rename-plan.ts";
+import { decisionRecordOf, reviewFileOf, viewReview } from "./reviews.ts";
 import { checkWrittenText, policyOf, type SecretPolicy } from "./secret-writes.ts";
 import { createdView } from "./view-reads.ts";
 import { beforeFirstChange, withGate } from "./worktree.ts";
@@ -63,6 +67,8 @@ interface JournalPorts {
 	/** The call's secret policy (ADR 0033); none: a secret a write would add refuses it. */
 	readonly secrets?: SecretPolicy;
 	readonly credentials?: CredentialSource;
+	/** To know a reopen's review as ShipFR's own when an interrupted move is settled (ADR 0026). */
+	readonly seals?: ReviewSeals;
 }
 
 /** The issue one attempt writes, and for a keyed edit what its receipt holds before the write. */
@@ -80,6 +86,8 @@ interface AttemptTarget {
 	readonly operation?: KeyedOperation;
 	/** Text the write moves rather than adds (a document's rename): its secrets aren't new (ADR 0033). */
 	readonly held?: Uint8Array | null;
+	/** The decisions whose reviews this attempt writes (ADR 0026): recorded with its end, only once it is in place. */
+	readonly decided?: readonly DecisionRecord[];
 }
 
 /** One journaled write, as the command running it sees it. */
@@ -206,11 +214,16 @@ async function journaled<T>(
 
 	let open: string | null = null;
 	let wrote = false;
+	/** The open attempt's decisions, and whether its files are in place: only then are they recorded. */
+	let decided: readonly DecisionRecord[] = [];
+	let landed = false;
+	const decisions = (): { decided?: readonly DecisionRecord[] } =>
+		landed && decided.length > 0 ? { decided } : {};
 	const end = async (): Promise<void> => {
 		if (open === null) return;
 		const id = open;
 		open = null;
-		await runtime.endWrite(id, { key: null, receipt: null }, clock.now());
+		await runtime.endWrite(id, { key: null, receipt: null, ...decisions() }, clock.now());
 	};
 	const session: WriteSession = {
 		blocked,
@@ -225,6 +238,8 @@ async function journaled<T>(
 				for (const other of plan.also ?? []) {
 					checkWrittenText(secrets, other, { issueId: target.issueId });
 				}
+				landed = false;
+				decided = target.decided ?? [];
 				open = await runtime.beginWrite({
 					projectUid: project.uid,
 					operation: target.operation ?? operation,
@@ -243,6 +258,7 @@ async function journaled<T>(
 		}),
 		wrote: () => {
 			wrote = true;
+			landed = true;
 		},
 		discard: end,
 		finish: end,
@@ -270,7 +286,11 @@ async function journaled<T>(
 	const id: string | null = open;
 	// Without a key there is no one to answer, so no receipt is kept.
 	if (id !== null) {
-		await runtime.endWrite(id, { key, receipt: key === null ? null : receipt }, clock.now());
+		await runtime.endWrite(
+			id,
+			{ key, receipt: key === null ? null : receipt, ...decisions() },
+			clock.now(),
+		);
 	} else if (key !== null) {
 		if (receipt !== null) await runtime.completeKey(key, receipt, clock.now());
 		else await runtime.releaseKey(key);
@@ -673,7 +693,17 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 							entry.operation === "view.remove"
 						? success(entry.planned)
 						: await receiptOf(ports, project, entry, read.kind === "read" ? read.modifiedAt : null);
-			await runtime.endWrite(entry.id, { key: entry.key, receipt }, clock.now());
+			const decided = await decidedBy(
+				ports,
+				project,
+				review ? { name: entry.file, read } : null,
+				companions,
+			);
+			await runtime.endWrite(
+				entry.id,
+				{ key: entry.key, receipt, ...(decided.length === 0 ? {} : { decided }) },
+				clock.now(),
+			);
 		} else if (before) {
 			await settle("back");
 			for (const companion of companions) await content.undoReviewWrite(project.path, companion);
@@ -721,6 +751,30 @@ function reviewsOf(entry: WriteEntry): { readonly file: string; readonly temps: 
 		if (file !== undefined) files.set(file, [...(files.get(file) ?? []), temp]);
 	}
 	return [...files].map(([file, own]) => ({ file, temps: own }));
+}
+
+/**
+ * The decisions of a landed write, from its review files (ADR 0026): what the write itself would have recorded. `own` is
+ * a review's own file, which holds the bytes the journal names; a review written with an issue edit has no revision of its
+ * own there, so it counts only when its seal checks.
+ */
+async function decidedBy(
+	{ content, seals }: JournalPorts,
+	project: ProjectDetail,
+	own: { readonly name: string; readonly read: SourceRead } | null,
+	companions: readonly { readonly file: string }[],
+): Promise<DecisionRecord[]> {
+	const decided: (DecisionRecord | null)[] = [];
+	if (own !== null && own.read.kind !== "missing") {
+		decided.push(decisionRecordOf(project.uid, reviewFileOf(own.name, own.read, project)));
+	}
+	for (const { file } of seals === undefined ? [] : companions) {
+		const read = await content.readReviewFile(project.path, file);
+		if (read.kind === "missing" || seals === undefined) continue;
+		const review = await viewReview(file, read, project, seals);
+		if (review.unverified === null) decided.push(decisionRecordOf(project.uid, review));
+	}
+	return decided.filter((one) => one !== null);
 }
 
 const REVIEW_TEMP = /^\.(.+\.md)\.\d+\.[0-9a-f]{8}\.tmp$/;

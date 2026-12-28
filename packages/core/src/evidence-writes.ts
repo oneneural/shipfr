@@ -50,7 +50,7 @@ import type {
 } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
 import { refuseTranscripts } from "./retention.ts";
-import { loadIssueReviews } from "./reviews.ts";
+import { loadIssueReviews, NO_REVIEWS } from "./reviews.ts";
 import { wholeSeconds } from "./time.ts";
 import { isSingleLine } from "./values.ts";
 import { decorate, withWriteLock } from "./worktree.ts";
@@ -225,7 +225,7 @@ export async function addEvidence(
 						const basis = evidenceBasis(
 							issueBody,
 							planRevision,
-							reviews.ok ? reviews.value : [],
+							reviews.ok ? reviews.value : NO_REVIEWS,
 							links,
 						);
 						const view =

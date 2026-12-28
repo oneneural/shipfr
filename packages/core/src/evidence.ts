@@ -31,10 +31,9 @@ import { ISSUE_ID_SOURCE } from "./issue-ids.ts";
 import { unreadableDiagnostic } from "./limits.ts";
 import { folderFailure } from "./link-out.ts";
 import { success } from "./outcome.ts";
-import type { ContentReader, ReviewSeals, SourceRead } from "./ports.ts";
+import type { ContentReader, SourceRead } from "./ports.ts";
 import { recordNameCheck } from "./record-names.ts";
-import type { ReviewFile } from "./reviews.ts";
-import { loadIssueReviews } from "./reviews.ts";
+import { type LoadedReviews, loadIssueReviews, NO_REVIEWS, type ReviewReads } from "./reviews.ts";
 import { extensions, oneOf, singleLine, timestamp, uid, type ValueCheck } from "./values.ts";
 
 /** An evidence record's ID as ShipFR writes it (ADR 0026): the issue's readable ID, `-ev` and a number: `ATL-44-ev2`. */
@@ -510,7 +509,7 @@ export function commitCheckOf(
 export function evidenceBasis(
 	body: string,
 	planRevision: string | null,
-	reviews: readonly ReviewFile[],
+	reviews: LoadedReviews,
 	links: readonly GitLinkView[],
 ): EvidenceBasis {
 	const criteria = new Map<
@@ -541,15 +540,25 @@ export function evidenceBasis(
 			checked: item.checked,
 		});
 	}
-	let reopenedAt: string | null = null;
-	for (const review of reviews) {
-		if (!review.valid || review.unverified !== null || review.decision !== "reopened") continue;
-		if (review.createdAt === null) continue;
-		if (reopenedAt === null || Date.parse(review.createdAt) > Date.parse(reopenedAt)) {
-			reopenedAt = review.createdAt;
-		}
-	}
+	// A reopen made here still counts when its file is missing or altered, or has the issue's former ID.
+	const reopenedAt = newestReopen([
+		...reviews.files.filter((review) => review.valid && review.unverified === null),
+		...reviews.lost,
+		...reviews.renamed,
+	]);
 	return { planRevision, criteria, reopenedAt, gitCommit: newestGitCommit(links) };
+}
+
+/** When the newest reopen among these reviews was made; null when none is one. */
+export function newestReopen(
+	reviews: readonly { readonly decision: string | null; readonly createdAt: string | null }[],
+): string | null {
+	let newest: string | null = null;
+	for (const { decision, createdAt } of reviews) {
+		if (decision !== "reopened" || createdAt === null) continue;
+		if (newest === null || Date.parse(createdAt) > Date.parse(newest)) newest = createdAt;
+	}
+	return newest;
 }
 
 /** Why a record is stale for one criterion it covers, in the ADR's order; empty while it stands. */
@@ -687,7 +696,7 @@ function issueEvidenceOf(files: readonly EvidenceFile[], basis: EvidenceBasis): 
  * otherwise they are read, and links that can't be read count as none.
  */
 export async function loadEvidenceOf(
-	ports: { readonly content: ContentReader; readonly seals: ReviewSeals },
+	ports: ReviewReads,
 	project: ProjectDetail,
 	issue: {
 		readonly uid: string | null;
@@ -695,7 +704,7 @@ export async function loadEvidenceOf(
 		readonly body: string | null;
 	},
 	planRevision: string | null,
-	reviews?: readonly ReviewFile[],
+	reviews?: LoadedReviews,
 	links?: readonly GitLinkView[],
 ): Promise<Outcome<IssueEvidence>> {
 	const loaded = await loadIssueEvidence(ports.content, project.path, project, issue);
@@ -703,7 +712,7 @@ export async function loadEvidenceOf(
 	let known = reviews;
 	if (known === undefined) {
 		const read = await loadIssueReviews(ports, project.path, project, issue);
-		known = read.ok ? read.value : [];
+		known = read.ok ? read.value : NO_REVIEWS;
 	}
 	const current = links ?? (await readCurrentGitLinks(ports.content, project, issue));
 	return success(

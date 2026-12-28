@@ -55,7 +55,7 @@ import { issueGitLinkLines } from "./git-link.ts";
 import { milestoneText } from "./milestone.ts";
 import { releaseText, shippedText } from "./release.ts";
 import { requestSummaryLines } from "./request.ts";
-import { issueReviewLines, planStateText } from "./review.ts";
+import { issueReviewLines, reviewStateText } from "./review.ts";
 import { issueListViewLine } from "./view.ts";
 
 // Human output of reading and creating issues: the list, the ready work and one issue.
@@ -471,9 +471,7 @@ export function issueShow(
 		// The plan's review state (ADR 0026), from the verified reviews; absent from a service older than v0.12.
 		...optional(
 			"Review",
-			reviews === undefined || reviews.state === "no_plan"
-				? null
-				: planStateText(reviews.state, ctx),
+			reviews === undefined || reviews.state === "no_plan" ? null : reviewStateText(reviews, ctx),
 		),
 		...optional("Created", issue.created_at),
 		...optional("UID", issue.uid),
@@ -510,7 +508,7 @@ export function issueShow(
 		lines.push("", ...issueGitLinkLines(gitLinks, issue.id ?? issue.uid ?? issue.file, ctx));
 	}
 	// The plan's reviews (ADR 0026), each verified, unverified or stale.
-	if (reviews !== undefined && reviews.reviews.length > 0) {
+	if (reviews !== undefined && (reviews.reviews.length > 0 || reviews.missing !== undefined)) {
 		lines.push("", ...issueReviewLines(reviews, issue.id ?? issue.uid ?? issue.file, ctx, states));
 	}
 	// Each acceptance criterion's evidence (ADR 0026), when the issue has any record.

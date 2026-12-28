@@ -14,7 +14,7 @@ export const MADE_UP = "Drop this and do the other thing first.";
 const AT = "2026-12-27T08:00:00Z";
 
 /** Git in the machine's temporary HOME, with no system configuration. */
-function git(m: M, cwd: string, ...args: string[]): void {
+export function gitIn(m: M, cwd: string, ...args: string[]): void {
 	const settings = ["user.name=t", "user.email=t@example.invalid", "commit.gpgsign=false"];
 	const run = spawnSync(
 		"git",
@@ -32,14 +32,16 @@ function git(m: M, cwd: string, ...args: string[]): void {
 export function shareWith(m: M, atlas: string) {
 	const hub = join(m.folder("hub"), "atlas.git");
 	const theirs = join(m.folder("theirs"), "atlas");
-	git(m, m.home, "init", "-q", "--bare", "-b", "main", hub);
-	git(m, atlas, "init", "-q", "-b", "main");
-	git(m, atlas, "add", "-A");
-	git(m, atlas, "commit", "-q", "-m", "atlas");
-	git(m, atlas, "remote", "add", "origin", hub);
-	git(m, atlas, "push", "-q", "-u", "origin", "main");
-	git(m, m.home, "clone", "-q", hub, theirs);
+	gitIn(m, m.home, "init", "-q", "--bare", "-b", "main", hub);
+	gitIn(m, atlas, "init", "-q", "-b", "main");
+	gitIn(m, atlas, "add", "-A");
+	gitIn(m, atlas, "commit", "-q", "-m", "atlas");
+	gitIn(m, atlas, "remote", "add", "origin", hub);
+	gitIn(m, atlas, "push", "-q", "-u", "origin", "main");
+	gitIn(m, m.home, "clone", "-q", hub, theirs);
 	return {
+		/** The clone. */
+		folder: theirs,
 		read: (file: string): string => readFileSync(join(theirs, ".shipfr", file), "utf8"),
 		put: (file: string, text: string): void => {
 			const path = join(theirs, ".shipfr", file);
@@ -53,10 +55,10 @@ export function shareWith(m: M, atlas: string) {
 			return keyOf(readFileSync(join(folder, name ?? id), "utf8"), "uid");
 		},
 		pull: (): void => {
-			git(m, theirs, "add", "-A");
-			git(m, theirs, "commit", "-q", "-m", "theirs");
-			git(m, theirs, "push", "-q");
-			git(m, atlas, "pull", "-q", "--no-rebase");
+			gitIn(m, theirs, "add", "-A");
+			gitIn(m, theirs, "commit", "-q", "-m", "theirs");
+			gitIn(m, theirs, "push", "-q");
+			gitIn(m, atlas, "pull", "-q", "--no-rebase");
 		},
 	};
 }

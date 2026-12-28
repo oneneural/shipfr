@@ -41,6 +41,8 @@ import type {
 	ClaimsRead,
 	CommitRead,
 	ContentStore,
+	DecisionRecord,
+	DecisionsRead,
 	DescriptorField,
 	DescriptorFieldsEdit,
 	DescriptorFieldsWrite,
@@ -2793,10 +2795,28 @@ export class MemoryRuntime implements RuntimeStore {
 		return id;
 	}
 
+	/** The decisions given here by review UID (ADR 0026). */
+	readonly decisions = new Map<string, DecisionRecord>();
+
+	async readDecisions(key: ClaimKey): Promise<DecisionsRead> {
+		this.calls.push(`read decisions ${key.issueUid}`);
+		if (this.unreadable !== undefined) return { kind: "unavailable", message: this.unreadable };
+		return {
+			kind: "read",
+			decisions: [...this.decisions.values()]
+				.filter((row) => row.projectUid === key.projectUid && row.issueUid === key.issueUid)
+				.map((row) => structuredClone(row))
+				.sort((a, b) => (a.createdAt < b.createdAt ? -1 : a.createdAt > b.createdAt ? 1 : 0)),
+		};
+	}
+
 	async endWrite(id: string, end: WriteEnd): Promise<void> {
 		this.calls.push(`end ${id}${end.receipt === null ? "" : " with receipt"}`);
 		if (this.failure !== undefined) throw this.failure;
 		if (this.endFailure !== undefined) throw this.endFailure;
+		if (this.writes.has(id)) {
+			for (const row of end.decided ?? []) this.decisions.set(row.uid, structuredClone(row));
+		}
 		this.writes.delete(id);
 		if (end.key === null) return;
 		const row = this.keys.get(end.key);

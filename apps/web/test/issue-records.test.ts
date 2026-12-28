@@ -104,6 +104,18 @@ describe("a plan's line (SHIP-433.2)", () => {
 		expect(
 			planLine(plan, reviews("unreviewed", [{ standing: "unverified" }]), undefined).warnings,
 		).toStrictEqual(["1 review not counted"]);
+		// A decision given here whose file was altered is said once, and a person decides again.
+		const altered = { id: "ATL-1-r2", decision: "changes_requested" } as const;
+		const lost = {
+			...reviews("changes_requested", [{ id: "ATL-1-r2", standing: "unverified" }]),
+			missing: [altered],
+		} as unknown as IssueReviews;
+		expect(planLine(plan, lost, undefined).warnings).toStrictEqual([
+			"changes requested",
+			"1 review missing or altered",
+		]);
+		expect(planWaits(lost)).toBe(true);
+		expect(planWaits(reviews("changes_requested"))).toBe(false);
 		expect(planLine(plan, null, "EACCES")).toStrictEqual({
 			text: "3 steps",
 			warnings: ["its reviews can't be read"],

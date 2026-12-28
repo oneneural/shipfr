@@ -287,7 +287,8 @@ function buildShipfr(ports: Ports): Shipfr {
 	const inProject = async <T>(
 		scope: Scope,
 		mode: "read" | "write",
-		work: (project: ProjectDetail) => Promise<Outcome<T>>,
+		/** `atHome`: the registered checkout isn't known to be off its home branch (a read only). */
+		work: (project: ProjectDetail, atHome: boolean) => Promise<Outcome<T>>,
 		/** ShipFR's live credentials, for a show that warns of them in the descriptor (ADR 0033). */
 		credentials: readonly string[] = [],
 	): Promise<Outcome<T>> => {
@@ -317,7 +318,7 @@ function buildShipfr(ports: Ports): Shipfr {
 				? [...(await readWarnings(git, project)), ...(await upgradeNote(ports, project))]
 				: [];
 		return decorate(
-			await work(project),
+			await work(project, !warnings.some((one) => one.code === "project.branch_switched")),
 			warnings,
 			resolved.worktree,
 			resolved.binding,
@@ -613,13 +614,14 @@ function buildShipfr(ports: Ports): Shipfr {
 		// the rows of files read here are brought up to date; never a project file or the runtime store.
 		showIssue: ({ scope, ref }) =>
 			guard(() =>
-				inProject(scope, "read", (project) =>
+				inProject(scope, "read", (project, atHome) =>
 					showIssue(
 						{
 							content: reader.content,
 							index: ports.index,
 							clock: ports.clock,
 							seals: ports.seals,
+							nameMissing: atHome,
 							check: { git: reader.git, folder: scope.cwd },
 							registry: ports.registry,
 							// ShipFR's live credentials written outside it (ADR 0033): warned in the views it reads.
@@ -635,7 +637,7 @@ function buildShipfr(ports: Ports): Shipfr {
 		// through the lookup, as issue show's issues are.
 		issueContext: ({ scope, ...ask }) =>
 			guard(() =>
-				inProject(scope, "read", async (project) =>
+				inProject(scope, "read", async (project, atHome) =>
 					noticed(
 						project,
 						ask.holder,
@@ -645,6 +647,7 @@ function buildShipfr(ports: Ports): Shipfr {
 								index: ports.index,
 								claims,
 								seals: ports.seals,
+								nameMissing: atHome,
 								check: { git: reader.git },
 								registry: ports.registry,
 								credentials: ports.credentials?.live() ?? [],
@@ -757,8 +760,17 @@ function buildShipfr(ports: Ports): Shipfr {
 			guard(() => inProject(scope, "write", (project) => reviewPlan(ports, project, input))),
 		listReviews: ({ scope, ...input }) =>
 			guard(() =>
-				inProject(scope, "read", (project) =>
-					listReviews({ content: reader.content, seals: ports.seals }, project, input),
+				inProject(scope, "read", (project, atHome) =>
+					listReviews(
+						{
+							content: reader.content,
+							seals: ports.seals,
+							runtime: claims.reader,
+							nameMissing: atHome,
+						},
+						project,
+						input,
+					),
 				),
 			),
 		// Evidence is a new file in `.shipfr/evidence/` (ADR 0026), written as a comment is, its provenance derived here.
@@ -767,7 +779,11 @@ function buildShipfr(ports: Ports): Shipfr {
 		listEvidence: ({ scope, ...input }) =>
 			guard(() =>
 				inProject(scope, "read", (project) =>
-					listEvidence({ content: reader.content, seals: ports.seals }, project, input),
+					listEvidence(
+						{ content: reader.content, seals: ports.seals, runtime: claims.reader },
+						project,
+						input,
+					),
 				),
 			),
 		// A request is a new file in `.shipfr/requests/`, and its resolution one beside it, sealed (ADR 0029).
@@ -1422,6 +1438,8 @@ function buildShipfr(ports: Ports): Shipfr {
 						index: ports.index,
 						clock: ports.clock,
 						seals: ports.seals,
+						// A site is for others: what this machine misses is told where its people work.
+						nameMissing: false,
 						check: { git: reader.git, folder: scope.cwd },
 						registry: ports.registry,
 						credentials: ports.credentials?.live() ?? [],

@@ -43,7 +43,7 @@ A valid record is **stale** for a criterion it covers, with every reason that ho
 | --- | --- |
 | `plan_changed` | Its `plan_revision` isn't the plan's now (null and null are equal) |
 | `criterion_changed` | The criterion's digest differs, or it is struck through, gone, or has two live lines |
-| `reopened` | It was recorded before the newest verified `reopened` review; an unverified one counts for nothing |
+| `reopened` | It was recorded before the newest verified `reopened` review, or before a reopen made on this machine whose review file is missing or altered ([reviews](reviews.md#a-decision-given-here-whose-file-is-gone)); any other unverified one counts for nothing |
 
 Staleness is computed on every read and never written.
 

@@ -16,6 +16,12 @@ export type ReviewDecision = "approved" | "changes_requested" | "override" | "re
 export type PlanDecision = "approved" | "changes_requested";
 
 /**
+ * The decisions this machine also records in its data folder when they are given here (ADR 0026): those a gate reads. An
+ * override decides nothing after its move, so it isn't one.
+ */
+export type RecordedDecision = Exclude<ReviewDecision, "override">;
+
+/**
  * How a person's review reaches ShipFR (ADR 0026): `web` from the web issue page (a browser call), `terminal` from the
  * CLI with a terminal on standard input and output, and no `--json`. Nothing else may approve or request changes.
  */
@@ -74,11 +80,41 @@ export interface ReviewView {
 	readonly diagnostics: readonly Diagnostic[];
 }
 
+/**
+ * What happened to the file of a decision given on this machine: `missing` (no file holds it), `altered` (a file is
+ * there, but it isn't the review ShipFR sealed) or `no_key` (its file is there, and no key here can check it).
+ */
+export type MissingReviewProblem = "missing" | "altered" | "no_key";
+
+/** A decision given on this machine whose review file is missing or altered now, while it still matters (ADR 0026). */
+export interface MissingReview {
+	/** `<issue ID>-r<n>`, as the review was named. */
+	readonly id: string;
+	readonly uid: string;
+	/** Where its file was, relative to the project root. */
+	readonly file: string;
+	readonly decision: RecordedDecision;
+	readonly plan_revision: string | null;
+	readonly actor: string;
+	readonly created_at: string;
+	readonly problem: MissingReviewProblem;
+	/** Who decided what, and what happened to its file, as one or two sentences. */
+	readonly message: string;
+	/** What a person does next. */
+	readonly next: string;
+}
+
 /** An issue's plan with its state, as `issue show` and `listReviews` carry it. */
 export interface IssueReviews {
 	readonly state: PlanState;
 	/** Every review of the issue, oldest first (by `created_at`, then number). */
 	readonly reviews: readonly ReviewView[];
+	/**
+	 * Decisions given on this machine whose files are missing or altered: the newest on the plan as it stands, while the
+	 * plan isn't approved, and a reopen while evidence is stale by it alone. Only when there is one, and never while the
+	 * checkout is off its home branch. `state` already holds to them.
+	 */
+	readonly missing?: readonly MissingReview[];
 }
 
 /** One line of the difference between two plan texts: kept (` `), removed (`-`) or added (`+`). */
