@@ -33,6 +33,23 @@ export function MenuSubmenuTrigger({
 	);
 }
 
+/**
+ * Gives the marked item focus as soon as it is marked, while the button that opened the menu still has it. Base UI marks
+ * the first item at once but moves focus in the next frame: until then letters move the mark and Enter goes to the button,
+ * which closes the menu and loses the choice (SHIP-736).
+ */
+function focusMarked(popup: HTMLElement | null): (() => void) | undefined {
+	if (popup === null) return undefined;
+	const focus = (): void => {
+		const active = document.activeElement;
+		if (popup.id === "" || active?.getAttribute("aria-controls") !== popup.id) return;
+		popup.querySelector<HTMLElement>("[data-highlighted]")?.focus({ preventScroll: true });
+	};
+	const marks = new MutationObserver(focus);
+	marks.observe(popup, { subtree: true, attributeFilter: ["data-highlighted"] });
+	return () => marks.disconnect();
+}
+
 /** The floating list: fades and scales in from its trigger, 4 px towards where it opens (150 ms in, 100 ms out). */
 export function MenuContent({
 	className,
@@ -41,7 +58,7 @@ export function MenuContent({
 	sideOffset = 4,
 	anchor,
 	...props
-}: ComponentProps<typeof BaseMenu.Popup> & {
+}: Omit<ComponentProps<typeof BaseMenu.Popup>, "ref"> & {
 	/** For a menu with no trigger of its own: the element it opens beside. */
 	anchor?: Element | null;
 	/** `inline-end` for a submenu, beside its item. */
@@ -59,6 +76,7 @@ export function MenuContent({
 				{...(anchor === undefined ? {} : { anchor })}
 			>
 				<BaseMenu.Popup
+					ref={focusMarked}
 					data-slot="menu-content"
 					className={cn(
 						"min-w-(--anchor-width) origin-(--transform-origin) rounded-md border border-border bg-popover p-1 text-popover-foreground shadow-popover outline-none",

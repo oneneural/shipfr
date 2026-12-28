@@ -2,7 +2,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "playwright-core";
 import { type FullIssue, openAtlas, tabTo } from "./issue-harness.ts";
-import { shows } from "./web-harness.ts";
+import { js, shows } from "./web-harness.ts";
 
 // What the tests of an issue's fields share (SHIP-430.1): the ways a person gets to a field, on the page and in the
 // pane, and the issue's file on disk.
@@ -56,30 +56,71 @@ export async function properties(page: Page, view: View): Promise<void> {
 	await page.waitForSelector("[data-properties] [data-add-property]");
 }
 
+/** Where the focus is, which menus and pickers are open, and which lines the properties have (SHIP-736). */
+const STATE = `(() => {
+	const names = ["data-edit", "data-add-property", "data-add-property-option", "data-picker", "data-property", "data-properties-open", "data-option"];
+	const name = (element) => {
+		if (element === null) return "nothing";
+		const data = names.filter((each) => element.hasAttribute(each)).map((each) => "[" + each + '="' + element.getAttribute(each) + '"]');
+		return element.tagName.toLowerCase() + data.join("") + (element.isConnected ? "" : " (gone)");
+	};
+	const all = (selector) => [...document.querySelectorAll(selector)];
+	const within = document.activeElement?.closest("[data-picker], [role=menu], [data-property]") ?? null;
+	return [
+		"focus: " + name(document.activeElement) + (within === null || within === document.activeElement ? "" : " in " + (within.role === "menu" ? "a menu" : name(within))),
+		"menus: " + (all("[role=menu]").map((menu) => (menu.hasAttribute("data-open") ? "open" : "closing") + ", marked " + (name(menu.querySelector("[data-highlighted]")))).join("; ") || "none"),
+		"pickers: " + (all("[data-picker]").map((picker) => picker.dataset.picker + (picker.inert ? " (closing)" : "")).join(", ") || "none"),
+		"lines: " + (all("[data-properties] [data-property]").map((line) => line.dataset.property).join(", ") || "none"),
+	].join("\\n");
+})()`;
+
+const state = (page: Page): Promise<string> => js<string>(page, STATE);
+
+/** Waits for `arrival`; when it doesn't come, the failure says what the page showed instead. */
+async function arrives(page: Page, what: string, arrival: Promise<unknown>): Promise<void> {
+	try {
+		await arrival;
+	} catch (error) {
+		throw new Error(`${what}\n${await state(page)}`, { cause: error });
+	}
+}
+
+/** Waits until a picker can be used. */
+const opens = (page: Page, field: string): Promise<void> =>
+	arrives(
+		page,
+		`The ${field} picker didn't open.`,
+		page.waitForSelector(`[data-picker="${field}"]:not([inert])`),
+	);
+
 /** Adds an empty property as a person at the keyboard does: Add property, the first letters of its name, Enter. */
 export async function add(page: Page, name: string, field: string): Promise<void> {
 	await tabTo(page, "[data-add-property]");
 	await page.keyboard.press("Enter");
 	await page.waitForSelector(`[data-add-property-option="${field}"]`);
 	await page.keyboard.type(name);
-	await shows(
+	await arrives(
 		page,
-		`${at(`[data-add-property-option="${field}"]`)}?.hasAttribute("data-highlighted") === true`,
+		`"${name}" didn't mark ${field} under Add property.`,
+		shows(
+			page,
+			`${at(`[data-add-property-option="${field}"]`)}?.hasAttribute("data-highlighted") === true`,
+		),
 	);
 	await page.keyboard.press("Enter");
-	await page.waitForSelector(`[data-picker="${field}"]:not([inert])`);
+	await opens(page, field);
 }
 
 /** Opens a set property's editor from the keyboard. */
 export async function change(page: Page, field: string): Promise<void> {
 	await tabTo(page, edit(field), "Shift+Tab");
 	await page.keyboard.press("Enter");
-	await page.waitForSelector(`[data-picker="${field}"]:not([inert])`);
+	await opens(page, field);
 }
 
 /** Opens an empty property's editor from Add property. */
 export async function addByMouse(page: Page, field: string): Promise<void> {
 	await page.click("[data-properties] [data-add-property]");
 	await page.click(`[data-add-property-option="${field}"]`);
-	await page.waitForSelector(`[data-picker="${field}"]:not([inert])`);
+	await opens(page, field);
 }
