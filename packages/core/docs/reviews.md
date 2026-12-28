@@ -70,7 +70,7 @@ A pull can remove or alter a review's file. The decisions given on this machine 
 - **`plan_approval`** then adds the reason `decision_missing`, naming the review.
 - **Evidence:** a lost reopen still counts in `evidenceBasis`.
 - **Reads** carry `missing` and the warning `review.missing` (`missingReviewsOf`) only while it matters: the newest decision on the plan unless the plan is approved all the same, and a reopen while a criterion has only evidence that this reopen alone makes stale. Off the home branch they name none (`nameMissing`).
-- **An issue renumbered by hand:** a file under the name it was given isn't lost, so nothing is named (`renamed`). It counts for the new ID no more than before, except that a reopen still makes earlier evidence stale.
+- **An issue renumbered by hand:** a file under the name it was given isn't lost, so nothing is named (`renamed`). A request for changes there still holds the gate (`newestCounting`) and a reopen still makes earlier evidence stale; an approval there counts for nothing. An altered copy under the new ID doesn't stand for it.
 - **`problem`** is `missing`, `altered` (a file has its name or its UID and isn't the review ShipFR sealed) or `no_key`.
 - **A runtime store that can't be read** leaves the plan and evidence gates unjudged: `loadCompletionFiles` fails with `store.runtime_invalid`.
 

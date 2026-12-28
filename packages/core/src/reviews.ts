@@ -394,7 +394,10 @@ export interface LostDecision extends DecisionRecord {
 export interface LoadedReviews {
 	readonly files: readonly ReviewFile[];
 	readonly lost: readonly LostDecision[];
-	/** The decisions given here whose verified file has another issue ID's name: an issue renumbered by hand. */
+	/**
+	 * The decisions given here whose verified file is only under another issue ID's name: an issue renumbered by hand, or
+	 * by a pull. A request for changes and a reopen among them still hold; an approval counts for nothing.
+	 */
 	readonly renamed: readonly DecisionRecord[];
 	/** Why the decisions given here can't be read; null when they were. */
 	readonly unread: string | null;
@@ -407,8 +410,7 @@ export const NO_REVIEWS: LoadedReviews = { files: [], lost: [], renamed: [], unr
  * The review files whose names may belong to the issue, read and checked on their own, oldest first, and the decisions
  * given here that none of them holds. A file removed meanwhile is left out, and so is one whose `issue_uid` names
  * another issue (it is that issue's, under a wrong name). A decision's file is also looked for under the name it was
- * given, so an issue renumbered by hand misses none; such a file counts for nothing more than it did, since a record
- * here never makes a review count.
+ * given, so an issue renumbered by hand misses none (`renamed`); a record here never makes an approval count.
  */
 export async function loadIssueReviews(
 	ports: ReviewReads,
@@ -448,7 +450,8 @@ export async function loadIssueReviews(
 		files,
 		renamed: decisions.filter(
 			({ uid }) =>
-				!files.some((file) => file.uid === uid) &&
+				// A copy that was altered is no copy.
+				!files.some((file) => file.uid === uid && counts(file)) &&
 				found.some((file) => file.uid === uid && counts(file)),
 		),
 		lost: decisions.flatMap((decision) => {
@@ -550,36 +553,52 @@ function after(
 	return byTime === 0 ? (numberOf(a.id) ?? 0) > (numberOf(b.id) ?? 0) : byTime > 0;
 }
 
-/** The newest decision on the plan's revision now, when it was given here and its file is missing or altered. */
-export function newestLost(
-	{ files, lost }: LoadedReviews,
+/** The newest of these decisions on this revision of the plan. */
+function newestOn<T extends Pick<ReviewFile, "decision" | "planRevision" | "createdAt" | "id">>(
+	decisions: readonly T[],
+	revision: string,
+): T | null {
+	return decisions
+		.filter((one) => onPlan(one.decision) && one.planRevision === revision)
+		.reduce<T | null>((a, b) => (a === null || after(b, a) ? b : a), null);
+}
+
+/**
+ * The newest decision on the plan's revision now that counts: a verified review of the issue, or a request for changes
+ * given here whose verified file still has the issue's former ID. An approval under a former ID counts for nothing.
+ */
+export function newestCounting(
+	{ files, renamed }: LoadedReviews,
 	current: string | null,
-): LostDecision | null {
+): Pick<ReviewFile, "id" | "decision" | "actor" | "createdAt" | "planRevision"> | null {
 	if (current === null) return null;
-	const onIt = (one: Pick<ReviewFile, "decision" | "planRevision">): boolean =>
-		onPlan(one.decision) && one.planRevision === current;
-	const newest = lost
-		.filter(onIt)
-		.reduce<LostDecision | null>((a, b) => (a === null || after(b, a) ? b : a), null);
-	if (newest === null) return null;
-	return files.some((file) => counts(file) && onIt(file) && after(file, newest)) ? null : newest;
+	return newestOn(
+		[...files.filter(counts), ...renamed.filter((one) => one.decision === "changes_requested")],
+		current,
+	);
+}
+
+/** The newest decision on the plan's revision now, when it was given here and its file is missing or altered. */
+export function newestLost(loaded: LoadedReviews, current: string | null): LostDecision | null {
+	if (current === null) return null;
+	const lost = newestOn(loaded.lost, current);
+	const counting = newestCounting(loaded, current);
+	return lost !== null && counting !== null && after(counting, lost) ? null : lost;
 }
 
 /**
  * The plan's state (ADR 0026), from the verified reviews of the plan, newest first: the newest of the current
  * revision decides; with none, `stale` if an earlier revision was reviewed, else `unreviewed`. Changes requested here
- * stand while they are the newest decision, though their file is missing or altered; a lost approval approves nothing.
+ * stand while they are the newest decision, though their file is missing, altered or under the issue's former ID; a
+ * lost approval approves nothing.
  */
 function planStateOf(loaded: LoadedReviews, current: string | null): PlanState {
 	if (current === null) return "no_plan";
 	if (newestLost(loaded, current)?.decision === "changes_requested") return "changes_requested";
-	const { files } = loaded;
-	const reviewed = files.filter((file) => counts(file) && onPlan(file.decision));
-	const newest = [...reviewed].reverse();
-	const ofCurrent = newest.find((file) => file.planRevision === current);
-	if (ofCurrent !== undefined)
-		return ofCurrent.decision === "approved" ? "approved" : "changes_requested";
-	return reviewed.length > 0 ? "stale" : "unreviewed";
+	const newest = newestCounting(loaded, current);
+	if (newest !== null) return newest.decision === "approved" ? "approved" : "changes_requested";
+	const reviewed = loaded.files.some((file) => counts(file) && onPlan(file.decision));
+	return reviewed ? "stale" : "unreviewed";
 }
 
 /** A review as results show it, standing against the plan's revision now. */

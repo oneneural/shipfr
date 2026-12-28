@@ -26,6 +26,7 @@ import {
 	type LoadedReviews,
 	loadIssueReviews,
 	NO_REVIEWS,
+	newestCounting,
 	newestLost,
 	type ReviewReads,
 } from "./reviews.ts";
@@ -111,18 +112,15 @@ export function planApprovalReasons(
 	const lost = newestLost(files.reviews, current);
 	// Changes requested here decide the state by themselves; a lost approval is named beside the state's own reason.
 	const lostRequest = lost?.decision === "changes_requested";
-	if (state === "changes_requested" && !lostRequest) {
-		const asked = newest(
-			(view) =>
-				view.standing === "verified" &&
-				view.decision === "changes_requested" &&
-				view.plan_revision === current,
-		);
+	// Null unless a request that counts decides, whatever name its file has.
+	const asked =
+		state === "changes_requested" && !lostRequest ? newestCounting(files.reviews, current) : null;
+	if (asked !== null) {
 		reasons.push(
 			reason(
 				"changes_requested",
-				`${asked?.actor ?? "Someone"} requested changes to the plan${asked === null ? "" : ` (${asked.id})`}`,
-				asked,
+				`${asked.actor ?? "Someone"} requested changes to the plan (${asked.id})`,
+				{ id: asked.id ?? "", unverified: null },
 			),
 		);
 	} else if (!lostRequest) {
@@ -146,9 +144,11 @@ export function planApprovalReasons(
 			reason("decision_missing", lostText(shown, lost), { id: lost.id, unverified: null }),
 		);
 	}
-	// A review of this revision that doesn't count is named, so nobody wonders why their approval is ignored.
+	// A review of this revision that doesn't count is named, so nobody wonders why their approval is ignored; not an
+	// altered copy of the one named above.
 	for (const view of reviews) {
-		if (!onPlan(view) || view.plan_revision !== current || view.id === lost?.id) continue;
+		if (!onPlan(view) || view.plan_revision !== current) continue;
+		if (view.id === lost?.id || view.id === asked?.id) continue;
 		if (view.standing === "unverified") {
 			reasons.push(reason("unverified", `${view.id} is unverified, so it doesn't count`, view));
 		} else if (view.standing === "invalid") {

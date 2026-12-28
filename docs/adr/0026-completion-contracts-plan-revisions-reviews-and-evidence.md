@@ -670,7 +670,7 @@ A review is a file in Git, so a pull can take it away or alter it. A seal shows 
 **No false alarm:**
 
 - **Off the home branch** ([ADR 0008](0008-worktrees-share-the-registered-checkout.md)) no review is named as missing: the files are that branch's, and every read already says so.
-- **An issue renumbered by hand** has no review named as missing: rows go by the issue's UID, and a review is also looked for under the name it was given. A review found only there doesn't count for the new ID, as before, except that a reopen still keeps the evidence from before it stale.
+- **An issue renumbered by hand** has no review named as missing: rows go by the issue's UID, and a review is also looked for under the name it was given. An approval found only there doesn't count for the new ID, as before. A request for changes and a reopen found only there still hold: the refusal names the request as any other, and the evidence from before the reopen stays stale. So a pull that renumbers the issue and renames only the approval with it doesn't make the plan read Approved.
 - **`shipfr prune`** never removes a review, and judges evidence by the files alone.
 - **A fork** has a new UID, so it starts with no rows. A project removed from the registry keeps its rows, and they apply again when it is added again.
 

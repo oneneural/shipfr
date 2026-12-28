@@ -230,7 +230,86 @@ describe("an issue renumbered by hand", () => {
 		expect((await shown(t)).reviews).toStrictEqual({ state: "unreviewed", reviews: [] });
 	});
 
-	it("keeps the evidence from before its reopen stale", async () => {
+	/** Copies a review to the issue's new ID, as a pull could, with one word changed when `altered`. */
+	const copied = (t: T, n: number, altered = false): void => {
+		const file = t.content.reviews.get(ROOT)?.get(`ATL-1-r${n}.md`);
+		const given = typeof file === "string" ? file : new TextDecoder().decode(file);
+		const lee = given.replace(/^actor: .*$/m, 'actor: "lee"');
+		expect(lee).not.toBe(given);
+		t.content.review(ROOT, `ATL-9-r${n}.md`, altered ? lee : given);
+	};
+	const refused = async (t: T): Promise<string[]> => {
+		const moved = await t.api.editIssue({ scope, ref: "ATL-9", status: "doing", check: true });
+		if (moved.ok) return [];
+		const reasons = (moved.error.details?.reasons ?? []) as { problem: string; message: string }[];
+		return reasons.map((one) => `${one.problem}: ${one.message}`);
+	};
+	const ASKED = "changes_requested: dana requested changes to the plan (ATL-1-r2)";
+
+	it.each([
+		["with only the approval renamed", false],
+		["and a copy of the request that was altered", true],
+	])("holds the gate for the request left under its old name, %s", async (_what, altered) => {
+		const t = atlas();
+		await t.decide("approved");
+		await t.decide("changes_requested");
+		renumbered(t);
+		copied(t, 1);
+		if (altered) copied(t, 2, true);
+		const { reviews } = await shown(t);
+		expect(reviews?.state).toBe("changes_requested");
+		expect(reviews).not.toHaveProperty("missing");
+		expect(await refused(t)).toStrictEqual([ASKED]);
+		// Its file gone as well, it is missing like any other.
+		t.lose("ATL-1-r2");
+		expect((await shown(t)).reviews).toMatchObject({
+			state: "changes_requested",
+			missing: [{ id: "ATL-1-r2", problem: altered ? "altered" : "missing" }],
+		});
+	});
+
+	it("goes by the newest decision that counts: an approval left under its old name lifts no request", async () => {
+		const t = atlas();
+		await t.decide("approved");
+		await t.decide("changes_requested");
+		await t.decide("approved");
+		renumbered(t);
+		copied(t, 1);
+		expect((await shown(t)).reviews?.state).toBe("changes_requested");
+		t.lose("ATL-1-r3");
+		expect((await shown(t)).reviews).toMatchObject({
+			state: "changes_requested",
+			missing: [{ id: "ATL-1-r3", decision: "approved" }],
+		});
+		expect(await refused(t)).toStrictEqual([
+			ASKED,
+			"decision_missing: dana approved the plan (ATL-1-r3), and the file of that review is missing here",
+		]);
+	});
+
+	it("goes by a decision given under the new ID", async () => {
+		const t = atlas();
+		await t.decide("changes_requested");
+		renumbered(t);
+		const revision = (await shown(t)).issue.plan?.revision ?? "";
+		t.later();
+		value(
+			await t.api.reviewPlan({
+				scope,
+				ref: "ATL-9",
+				decision: "approved",
+				plan_revision: revision,
+				author: { actor: "dana", via: "terminal" },
+			}),
+		);
+		expect((await shown(t)).reviews?.state).toBe("approved");
+		expect(await refused(t)).toStrictEqual([]);
+	});
+
+	it.each([
+		["", false],
+		[", beside a copy that was altered", true],
+	])("keeps the evidence from before its reopen stale%s", async (_what, altered) => {
 		const t = atlas();
 		t.content.issue(ROOT, "ATL-1-one.md", text(1).replace("status: todo", "status: done"));
 		value(
@@ -247,6 +326,7 @@ describe("an issue renumbered by hand", () => {
 		value(await t.api.editIssue({ scope, ref: "ATL-1", status: "todo", actor: "dana" }));
 		const file = t.content.evidenceText(ROOT, "ATL-1-ev1.md");
 		renumbered(t);
+		if (altered) copied(t, 1, true);
 		t.content.evidenceFile(ROOT, "ATL-9-ev1.md", file.replaceAll("ATL-1-ev1", "ATL-9-ev1"));
 		const { reviews, evidence } = await shown(t);
 		expect(reviews).not.toHaveProperty("missing");

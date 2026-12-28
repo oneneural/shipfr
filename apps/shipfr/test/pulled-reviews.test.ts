@@ -346,6 +346,53 @@ describe("an issue renumbered by hand", () => {
 	});
 });
 
+describe("a pull that renumbers the issue and renames only the approval with it", () => {
+	it("holds the gate for the changes dana requested, named as any other request", async () => {
+		const { m, atlas, run, agent, dana } = await setup();
+		dana("issue", "approve", "ATL-41");
+		dana("issue", "request-changes", "ATL-41", "--reason", "Keep the old table");
+		const theirs = shareReviews(m, atlas);
+		const issue = "issues/ATL-41-plan-the-trip-page.md";
+		theirs.put(
+			"issues/ATL-77-plan-the-trip-page.md",
+			theirs.read(issue).replace(/^id: .*$/m, 'id: "ATL-77"'),
+		);
+		theirs.remove(issue);
+		theirs.put("reviews/ATL-77-r1.md", theirs.read(R1));
+		theirs.pull();
+
+		const shown = await agent<IssueShow>("issue_show", { ref: "ATL-77" });
+		expect(data(shown).reviews?.state).toBe("changes_requested");
+		// Its file is there as dana left it: nothing is missing.
+		expect(warned(shown)).toStrictEqual([]);
+		expect(data(shown).reviews).not.toHaveProperty("missing");
+		expect(data(await run<ReviewList>("issue", "plan", "ATL-77")).state).toBe("changes_requested");
+		const refused = refusal(
+			await agent<unknown>("issue_move", {
+				ref: "ATL-77",
+				to: "in_progress",
+				check: true,
+				expected_revision: data(shown).issue.revision as string,
+			}),
+		);
+		expect(reasonsOf(refused)).toStrictEqual([
+			{
+				code: "plan_approval",
+				message: "dana requested changes to the plan (ATL-41-r2)",
+				problem: "changes_requested",
+				state: "changes_requested",
+				review: "ATL-41-r2",
+				unverified: null,
+			},
+		]);
+
+		dana("issue", "approve", "ATL-77");
+		expect(data(await agent<IssueShow>("issue_show", { ref: "ATL-77" })).reviews?.state).toBe(
+			"approved",
+		);
+	});
+});
+
 describe("a fork of the project", () => {
 	it("starts with no decisions of its own: its reviews count by their files, and one that is gone is not named", async () => {
 		const { m, atlas, dana } = await setup();
