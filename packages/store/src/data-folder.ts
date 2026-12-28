@@ -8,7 +8,7 @@ export interface DataFolderInput {
 	readonly platform: NodeJS.Platform;
 	/** The user's home folder; empty when the system knows none. */
 	readonly home: string;
-	/** The working folder, only to find and name the data that a relative path has led to until now. */
+	/** The working folder, only to find and name the data that a relative path leads to. */
 	readonly cwd?: string;
 }
 
@@ -58,7 +58,7 @@ export function leftByEmptyHome(input: DataFolderInput): string | null {
 	const folder = platformFolder({ ...input, home: "" });
 	const left = isAbsolutePath(folder, platform) ? null : usedFolder(input, folder);
 	if (left === null) return null;
-	return `${variable} is empty, so ShipFR uses your account's own home folder. What it wrote before with ${variable} empty is in ${left}, claims and keys included: set SHIPFR_HOME to that folder to go on with it, or delete it when you no longer need it.${inRepository(left, platform)}`;
+	return `${variable} is empty, so ShipFR uses your account's own home folder. ${whoseFiles(left, platform)}`;
 }
 
 /** The platform's own folder: relative when the home is. */
@@ -76,7 +76,7 @@ function platformFolder({ env, platform, home }: DataFolderInput): string {
 	);
 }
 
-/** The refusal, which names the data that `folder` has led to from here, so that nobody loses sight of it. */
+/** The refusal, which names the files that `folder` leads to from here, so that nobody loses sight of their data. */
 function refused(
 	input: DataFolderInput,
 	variable: string,
@@ -97,9 +97,7 @@ function refused(
 		? ` ShipFR expands no ~: for the folder in your home, write ${pathOf(platform).join(home, value.slice(1))}.`
 		: "";
 	const kept =
-		left === null
-			? ""
-			: ` Until now this value led to ${left}, where ShipFR's data is, claims and keys included: set SHIPFR_HOME to that path to go on with it.${inRepository(left, platform)}`;
+		left === null ? "" : ` This value leads to a folder here. ${whoseFiles(left, platform)}`;
 	return {
 		ok: false,
 		error: {
@@ -119,8 +117,19 @@ function found(folder: string): Outcome<string> {
 }
 
 /**
- * Where a relative folder leads from the working folder, when ShipFR's own files are there. It only looks, one entry at
- * a time until one isn't there, and through no link: a repository can bring one that leads anywhere.
+ * What can be said of files like ShipFR's own in the working folder. They are the person's when ShipFR ran here with
+ * that value before, but a repository or an archive can bring such a folder too, with claims of its maker's and a review
+ * key that somebody else knows. So it never says that they are the person's.
+ */
+function whoseFiles(folder: string, platform: NodeJS.Platform): string {
+	return `Files like ShipFR's own data are in ${folder}. Only if you ran ShipFR here like this before are they yours, claims and keys included: then set SHIPFR_HOME to that path to go on with them. If they came with a repository or a download, or you can't tell, don't use them: somebody else can know their keys.${inRepository(folder, platform)}`;
+}
+
+/**
+ * Where a relative folder leads from the working folder, when files like ShipFR's own are there. It only looks, one entry
+ * at a time until one isn't there, and through no link: a repository can bring one that leads anywhere. ShipFR makes
+ * these files for their owner alone (0600), and a clone makes them readable by others, so such ones aren't ShipFR's. On
+ * Windows a mode says nothing.
  */
 function usedFolder({ cwd, platform }: DataFolderInput, folder: string): string | null {
 	if (cwd === undefined) return null;
@@ -130,8 +139,13 @@ function usedFolder({ cwd, platform }: DataFolderInput, folder: string): string 
 		at = path.join(at, part);
 		if (part !== ".." && look(at)?.isDirectory() !== true) return null;
 	}
-	const files = ["activity.sqlite", "runtime.sqlite", "review.key"];
-	return files.some((name) => look(path.join(at, name))?.isFile() === true) ? at : null;
+	const files = ["activity.sqlite", "runtime.sqlite", "review.key"]
+		.map((name) => look(path.join(at, name)))
+		.filter((file) => file?.isFile() === true);
+	const ownerOnly = files.every(
+		(file) => platform === "win32" || (Number(file?.mode) & 0o077) === 0,
+	);
+	return files.length > 0 && ownerOnly ? at : null;
 }
 
 /** What is at a path itself, a link not followed; undefined when nothing is, or it can't be told. */
@@ -148,7 +162,7 @@ function inRepository(folder: string, platform: NodeJS.Platform): string {
 	const path = pathOf(platform);
 	for (let at = path.dirname(folder); ; at = path.dirname(at)) {
 		if (existsSync(path.join(at, ".git"))) {
-			return ` It is in the Git repository ${at}: don't commit it, and better move it out, since its tokens and keys are yours alone.`;
+			return ` The folder is in the Git repository ${at}: don't commit your own, and better move it out.`;
 		}
 		if (path.dirname(at) === at) return "";
 	}

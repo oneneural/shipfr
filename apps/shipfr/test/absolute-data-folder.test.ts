@@ -1,4 +1,5 @@
-import { mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
+import { spawnSync } from "node:child_process";
+import { chmodSync, mkdirSync, readdirSync, symlinkSync, writeFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import process from "node:process";
 import { Client } from "@modelcontextprotocol/client";
@@ -7,7 +8,7 @@ import type { Envelope, FailureEnvelope, ServerInfo } from "@shipfr/contracts";
 import { resolveDataFolder } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
-import { machine } from "./harness.ts";
+import { machine, NO_GIT_MAINTENANCE } from "./harness.ts";
 import { bin, type Machine, type Ran, shipfr, startService } from "./service-harness.ts";
 
 // SHIP-653, SHIP-646: the data folder, with its claim tokens and the review key, never lands in the folder a command
@@ -29,8 +30,41 @@ function repository() {
 /** Files as ShipFR leaves them in a data folder. */
 function used(folder: string): string {
 	mkdirSync(folder, { recursive: true });
-	writeFileSync(join(folder, "runtime.sqlite"), "");
+	writeFileSync(join(folder, "runtime.sqlite"), "", { mode: 0o600 });
 	return folder;
+}
+
+/** The run's variables with an empty HOME, for an account whose home is `account`; empty for none. */
+const homeless = (account: string) => ({
+	HOME: "",
+	USERPROFILE: "",
+	LOCALAPPDATA: undefined,
+	XDG_DATA_HOME: undefined,
+	XDG_CACHE_HOME: undefined,
+	SHIPFR_HOME: undefined,
+	NODE_COMPILE_CACHE: undefined,
+	NODE_OPTIONS: PRELOAD,
+	SHIPFR_TEST_ACCOUNT_HOME: account,
+});
+const dataIn = (home: string): string => {
+	const folder = resolveDataFolder({ env: {}, platform, home });
+	if (!folder.ok) throw new Error(folder.error.message);
+	return folder.value;
+};
+
+/** Git in the machine's temporary HOME, with no system configuration. */
+function git(m: Machine, cwd: string, ...args: string[]): void {
+	const settings = ["user.name=t", "user.email=t@example.invalid", "commit.gpgsign=false"];
+	const run = spawnSync(
+		"git",
+		[...settings.flatMap((setting) => ["-c", setting]), ...NO_GIT_MAINTENANCE, ...args],
+		{
+			cwd,
+			env: childEnv({ PATH: process.env.PATH, HOME: m.home, GIT_CONFIG_NOSYSTEM: "1" }),
+			encoding: "utf8",
+		},
+	);
+	if (run.status !== 0) throw new Error(`git ${args.join(" ")}: ${run.stderr}`);
 }
 
 function refusal(run: Ran): FailureEnvelope["error"] {
@@ -85,15 +119,15 @@ describe("a SHIPFR_HOME that isn't an absolute path", () => {
 		expect(files()).toStrictEqual(before);
 	});
 
-	it("names the data that the value led to until now, and the repository it is in", () => {
+	it("names the data that the value leads to here, and the repository it is in", () => {
 		const { m, root } = repository();
 		const folder = used(join(root, "data"));
 		const { hint, details } = refusal(
 			shipfr(["workspace", "--json"], root, m, { SHIPFR_HOME: "data" }),
 		);
-		expect(hint).toContain(`set SHIPFR_HOME to that path to go on with it`);
-		expect(hint).toContain(`led to ${folder}, where ShipFR's data is`);
-		expect(hint).toContain(`in the Git repository ${root}: don't commit it`);
+		expect(hint).toContain(`Files like ShipFR's own data are in ${folder}.`);
+		expect(hint).toContain("then set SHIPFR_HOME to that path to go on with them");
+		expect(hint).toContain(`in the Git repository ${root}: don't commit your own`);
 		expect(details).toMatchObject({ data_folder: folder });
 		// Written so, it goes on working.
 		expect(shipfr(["workspace"], root, m, { SHIPFR_HOME: folder }).code).toBe(0);
@@ -108,8 +142,41 @@ describe("a SHIPFR_HOME that isn't an absolute path", () => {
 		expect(hint).not.toContain("Git repository");
 		const other = m.folder("other");
 		m.folder("other/data");
-		expect(refusal(shipfr(["workspace", "--json"], other, m, env)).hint).not.toContain("led to");
+		expect(refusal(shipfr(["workspace", "--json"], other, m, env)).hint).not.toContain(
+			"leads to a folder here",
+		);
 	});
+
+	it.each(["data", "~", ""])(
+		"never says that a folder a clone brought is the person's: SHIPFR_HOME=%s",
+		(value) => {
+			const m = machine();
+			const theirs = m.folder("theirs");
+			// Without a SHIPFR_HOME it is the folder an empty HOME led to.
+			const own = value === "" ? relative(m.home, dataIn(m.home)) : value;
+			mkdirSync(join(theirs, own), { recursive: true });
+			writeFileSync(join(theirs, own, "review.key"), "a key that somebody else knows");
+			writeFileSync(join(theirs, "README.md"), "theirs");
+			git(m, theirs, "init", "-q");
+			git(m, theirs, "add", "-A", "-f");
+			git(m, theirs, "commit", "-q", "-m", "theirs");
+			git(m, m.home, "clone", "-q", theirs, "clone");
+			const root = join(m.home, "clone");
+			const env = value === "" ? homeless(m.folder("account")) : { SHIPFR_HOME: value };
+			const said = (): string => shipfr(["project", "list"], root, m, env).stderr;
+			const key = join(root, own, "review.key");
+			// As a clone makes a file, others can read it: ShipFR's own never is, so nothing leads there. Windows has no modes.
+			chmodSync(key, 0o644);
+			if (platform !== "win32") expect(said()).not.toContain(join(root, own));
+			// A clone under umask 077 makes one like ShipFR's: whose it is can't be told, and the words say so.
+			chmodSync(key, 0o600);
+			expect(said()).toContain(join(root, own));
+			expect(said()).toContain("Only if you ran ShipFR here like this before are they yours");
+			expect(said()).toContain(
+				"If they came with a repository or a download, or you can't tell, don't",
+			);
+		},
+	);
 
 	it("follows no link to look for that data", () => {
 		const { m, root } = repository();
@@ -117,7 +184,7 @@ describe("a SHIPFR_HOME that isn't an absolute path", () => {
 		// A junction on Windows, which needs no right to make; the word means nothing elsewhere.
 		symlinkSync(away, join(root, "data"), "junction");
 		const { hint } = refusal(shipfr(["workspace", "--json"], root, m, { SHIPFR_HOME: "data" }));
-		expect(hint).not.toContain("led to");
+		expect(hint).not.toContain("leads to a folder here");
 	});
 
 	it("gives a ~ written out, and prints a value's control characters escaped", () => {
@@ -182,24 +249,6 @@ describe("a SHIPFR_HOME that isn't an absolute path", () => {
 });
 
 describe("an empty HOME", () => {
-	/** The run's variables with an empty HOME, for an account whose home is `account`; empty for none. */
-	const homeless = (account: string) => ({
-		HOME: "",
-		USERPROFILE: "",
-		LOCALAPPDATA: undefined,
-		XDG_DATA_HOME: undefined,
-		XDG_CACHE_HOME: undefined,
-		SHIPFR_HOME: undefined,
-		NODE_COMPILE_CACHE: undefined,
-		NODE_OPTIONS: PRELOAD,
-		SHIPFR_TEST_ACCOUNT_HOME: account,
-	});
-	const dataIn = (home: string): string => {
-		const folder = resolveDataFolder({ env: {}, platform, home });
-		if (!folder.ok) throw new Error(folder.error.message);
-		return folder.value;
-	};
-
 	it("counts as not set: the data, the cache and the service are in the account's own home", async () => {
 		const { m, root, files, before } = repository();
 		const account = m.folder("account");

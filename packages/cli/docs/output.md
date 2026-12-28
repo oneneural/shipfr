@@ -34,7 +34,7 @@ The CLI's command table (`src/commands/table.ts`) gives each command its name, s
   ```
 
   An unknown word at the top is `Unknown command 'bogus'.`, with the hint ``Run `shipfr --help`.``, under `command: "shipfr"`.
-- **A data folder that isn't an absolute path** (`SHIPFR_HOME=~/x` where no shell expands it, `SHIPFR_HOME=data`) is `invalid_input`, exit 2, for every command that needs it, and nothing is written. `details` has `variable`, `value` and, when ShipFR's data is where the value led from this folder, `data_folder` ([the data folder](../../store/docs/data-folder.md#where-it-is)).
+- **A data folder that isn't an absolute path** (`SHIPFR_HOME=~/x` where no shell expands it, `SHIPFR_HOME=data`) is `invalid_input`, exit 2, for every command that needs it, and nothing is written. `details` has `variable`, `value` and, when files like ShipFR's own are where the value leads from this folder, `data_folder`: a path to look at, not one to trust, since a repository can bring such a folder ([the data folder](../../store/docs/data-folder.md#where-it-is)).
 - **A noun without its verb** (`shipfr issue`, `shipfr issue dep`) stays a usage error, exit 2: its help goes to stdout.
   With `--json`, stdout holds only the failure envelope, under `command: "shipfr"`: ``"message": "`shipfr issue` needs a command, such as `shipfr issue list`."``, ``"hint": "Run `shipfr issue --help`."``.
 - **Bare `shipfr`** prints where to start and exits 0: three commands to start with, then `No projects yet.` or `2 projects; you are in ATL.` (`this folder is in none of them` outside one).
