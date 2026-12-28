@@ -18,7 +18,16 @@ import { bindTestPort } from "../../../test/ports.ts";
 import { skipped } from "../../../test/skips.ts";
 import { handoverEnv } from "../src/service-control.ts";
 import { machine, snapshot, VERSION } from "./harness.ts";
-import { alive, bin, serviceFiles, shipfr, startService, track, until } from "./service-harness.ts";
+import {
+	alive,
+	bin,
+	serviceFiles,
+	shipfr,
+	startLogged,
+	startService,
+	track,
+	until,
+} from "./service-harness.ts";
 
 // SHIP-421 (ADR 0004, ADR 0035): this shipfr beside a service of another release. The service is this build's, run by
 // its own binary, and its record is rewritten to say another version, which is all a client judges it by.
@@ -124,6 +133,7 @@ describe("an agent that finds an older service", () => {
 			projects_home: homes,
 			home: m.home,
 		});
+		await startLogged(m, now);
 		expect(readFileSync(serviceFiles(m).log, "utf8")).toContain(
 			`replaced shipfr ${OLD} (pid ${old.pid}), asked for by shipfr mcp start (agent-1)`,
 		);
@@ -298,6 +308,7 @@ describe("shipfr's commands and an older service", () => {
 			stdout: `Restarted the ShipFR service at ${old.address} (pid ${now.pid}): version ${VERSION} replaced ${OLD}.\n`,
 			stderr: "",
 		});
+		await startLogged(m, now);
 		expect(readFileSync(serviceFiles(m).log, "utf8")).toContain(
 			`replaced shipfr ${OLD} (pid ${old.pid}), asked for by shipfr service start`,
 		);
@@ -383,6 +394,8 @@ describe("a replacement under way", () => {
 			const now = running(m);
 			expect(now.port).not.toBe(taken);
 			expect(now.started?.idle_ms).toBe(7_654_321);
+			// The service answers before it logs who asked and removes the note; its start lines come after both.
+			await startLogged(m, now);
 			expect(readFileSync(serviceFiles(m).log, "utf8")).toContain("asked for by shipfr open");
 			expect(readdirSync(serviceFiles(m).folder)).not.toContain("replacing.json");
 		} finally {

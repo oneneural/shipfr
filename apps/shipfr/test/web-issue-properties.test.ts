@@ -1,7 +1,7 @@
 import type { Page, Route } from "playwright-core";
 import { describe, expect, it } from "vitest";
 import { accessible, openAtlas, tabTo } from "./issue-harness.ts";
-import { browser, js, shows } from "./web-harness.ts";
+import { browser, holdableFrames, js, shows } from "./web-harness.ts";
 
 // SHIP-433.2: an issue's properties, in a real browser (web-harness.ts) against the built binary and web build. While an
 // epic, a cycle or a release is still being read nothing false is said of it; one the project really lacks is named so.
@@ -174,17 +174,7 @@ describe.skipIf(browser === null)("an issue's properties (SHIP-433.2)", () => {
 		await page.goto(`${address}/projects/ATL/issues/ATL-43`);
 		await page.waitForSelector("[data-properties] [data-add-property]");
 		// A busy page's next frame comes late: here, not before the choice is made.
-		await js(
-			page,
-			`(() => {
-				const real = window.requestAnimationFrame.bind(window), cancel = window.cancelAnimationFrame.bind(window);
-				let held = null, last = 1e6;
-				window.requestAnimationFrame = (frame) => held === null ? real(frame) : (held.set(++last, frame), last);
-				window.cancelAnimationFrame = (id) => { if (held?.delete(id) !== true) cancel(id); };
-				window.holdFrames = () => { held = new Map(); };
-				window.letFramesGo = () => { const frames = [...held.values()]; held = null; frames.forEach(real); };
-			})()`,
-		);
+		await holdableFrames(page);
 		const choose = async (button: string, typed: string, option: string): Promise<void> => {
 			await tabTo(page, button);
 			await js(page, "holdFrames()");

@@ -130,6 +130,24 @@ export async function shows(page: Page, expression: string, ms = ARRIVAL_MS): Pr
 }
 
 /**
+ * Lets a test hold back the page's animation frames, as a busy page does: `holdFrames()` in the page keeps each one asked
+ * for from then on, and `letFramesGo()` runs them.
+ */
+export async function holdableFrames(page: Page): Promise<void> {
+	await js(
+		page,
+		`(() => {
+			const real = window.requestAnimationFrame.bind(window), cancel = window.cancelAnimationFrame.bind(window);
+			let held = null, last = 1e6;
+			window.requestAnimationFrame = (frame) => held === null ? real(frame) : (held.set(++last, frame), last);
+			window.cancelAnimationFrame = (id) => { if (held?.delete(id) !== true) cancel(id); };
+			window.holdFrames = () => { held = new Map(); };
+			window.letFramesGo = () => { const frames = [...held.values()]; held = null; frames.forEach(real); };
+		})()`,
+	);
+}
+
+/**
  * What the page copied: does `copy` (a press, and a wait until the page says "Copied"), checks that the clipboard holds
  * the text the page gave it, and answers that text. On Windows, Chrome writes the clipboard's lines with CRLF,
  * whatever the page gave, so the text read back there can't tell which line ends the page copied (SHIP-364.25).

@@ -2,7 +2,7 @@ import { describe, expect, it } from "vitest";
 import { add, at } from "./fields-harness.ts";
 import { FORM, inField, inForm, openForm, openList, property } from "./new-issue-harness.ts";
 import { accessible, asksOn } from "./unsaved-harness.ts";
-import { browser, js, shows } from "./web-harness.ts";
+import { browser, holdableFrames, js, shows } from "./web-harness.ts";
 
 // SHIP-430.2: leaving the full create form with something in it asks first, whichever way it is left, and the form and
 // its question are accessible in both themes.
@@ -76,6 +76,32 @@ describe.skipIf(browser === null)("leaving the full create form", () => {
 		await page.click("[data-unsaved-drop]");
 		await shows(page, `location.pathname === "/projects/ATL/milestones"`);
 		await shows(page, gone);
+	});
+
+	it("writes nothing for an Enter before the question's first frame, with Create focused (SHIP-743)", async () => {
+		const { page, address, files } = await openList();
+		const before = files();
+		await page.goto(`${address}/projects/ATL/milestones`);
+		await page.waitForSelector("main h1");
+		await page.click('a[href="/projects/ATL"]');
+		await page.waitForSelector('[data-issue="ATL-42"]');
+		await openForm(page);
+		await page.keyboard.type("Half done");
+		await holdableFrames(page);
+		// Back asks the page's own question, and Esc the form's.
+		for (const leave of [() => js(page, "history.back()"), () => page.keyboard.press("Escape")]) {
+			await page.focus(inForm("[data-new-create]"));
+			await js(page, "holdFrames()");
+			await leave();
+			await shows(page, asks);
+			await page.keyboard.press("Enter");
+			await js(page, "letFramesGo()");
+			// That Enter keeps editing: the question goes, and the focus is on Create again.
+			await shows(page, `!(${asks})`);
+			await shows(page, inField("[data-new-create]"));
+			expect(await js(page, title)).toBe("Half done");
+		}
+		expect(files()).toStrictEqual(before);
 	});
 
 	it.each(["light", "dark"] as const)(

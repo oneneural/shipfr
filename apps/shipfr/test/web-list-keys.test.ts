@@ -131,8 +131,13 @@ interface List {
 	readonly path: string;
 	/** Its rows, in the order shown: the element J and K focus. */
 	readonly rows: string;
-	/** How many the fixture has, at least. */
+	/** How many the fixture has, at least: for a list whose rows all come from one read, so are drawn at once. */
 	readonly least?: number;
+	/**
+	 * For a list of several reads: the rows of each part, as many as the fixture has. The walk starts once all are there,
+	 * since a part drawn later moves the rows it is counting.
+	 */
+	readonly parts?: Readonly<Record<string, number>>;
 	/** The first row counts as selected before any key: J goes to the second. */
 	readonly first?: true;
 	/** Opens a project where the person last was in it, as a click does (SHIP-337.12). */
@@ -142,8 +147,21 @@ interface List {
 }
 
 const LISTS: readonly List[] = [
-	{ name: "Home", path: "/", rows: "[data-section] a[data-row]" },
-	{ name: "My work", path: "/my-work", rows: "[data-section] a[data-row]" },
+	{
+		name: "Home",
+		path: "/",
+		rows: "[data-section] a[data-row]",
+		parts: { '[data-section="recent"] a[data-row]': 7 },
+	},
+	{
+		name: "My work",
+		path: "/my-work",
+		rows: "[data-section] a[data-row]",
+		parts: {
+			'[data-section="started"] a[data-row]': 1,
+			'[data-section="unstarted"] a[data-row]': 2,
+		},
+	},
 	{
 		name: "Projects",
 		path: "/projects",
@@ -151,18 +169,24 @@ const LISTS: readonly List[] = [
 		first: true,
 		recovers: true,
 	},
-	{ name: "Inbox", path: "/inbox", rows: "article[data-request]" },
+	{
+		name: "Inbox",
+		path: "/inbox",
+		rows: "article[data-request]",
+		parts: { "article[data-request]": 2 },
+	},
 	{
 		name: "every project's agents",
 		path: "/agents",
 		rows: "a[data-agent-issue], a[data-recent-record]",
+		parts: { "a[data-agent-issue]": 2, "a[data-recent-record]": 0 },
 	},
 	{ name: "every project's activity", path: "/activity", rows: "a[data-activity-item]", least: 5 },
 	{
 		name: "Overview",
 		path: "/projects/ATL/overview",
 		rows: "a[data-goal], a[data-progress-row]",
-		least: 5,
+		parts: { "a[data-goal]": 3, "a[data-progress-row]": 7 },
 	},
 	{ name: "Issues", path: "/projects/ATL", rows: "a[data-issue]", least: 5 },
 	{ name: "Backlog", path: "/projects/ATL/backlog", rows: "a[data-issue]" },
@@ -185,7 +209,12 @@ const LISTS: readonly List[] = [
 		path: "/projects/ATL/releases/0.1.0",
 		rows: "a[data-shipped-issue]",
 	},
-	{ name: "a project's agents", path: "/projects/ATL/agents", rows: "a[data-agent-issue]" },
+	{
+		name: "a project's agents",
+		path: "/projects/ATL/agents",
+		rows: "a[data-agent-issue]",
+		parts: { "a[data-agent-issue]": 2 },
+	},
 	{
 		name: "a project's activity",
 		path: "/projects/ATL/activity",
@@ -196,7 +225,7 @@ const LISTS: readonly List[] = [
 		name: "Docs",
 		path: "/projects/ATL/docs/docs/README.md",
 		rows: "[data-decision], [data-tree-row]",
-		least: 6,
+		parts: { "[data-decision]": 1, "[data-tree-row]": 6 },
 		ownPlace: true,
 	},
 ];
@@ -205,6 +234,19 @@ const LISTS: readonly List[] = [
 const at = (rows: string): string =>
 	`[...document.querySelectorAll(${JSON.stringify(rows)})].indexOf(document.activeElement)`;
 const total = (rows: string): string => `document.querySelectorAll(${JSON.stringify(rows)}).length`;
+/** Waits until every row of the list is there: each part's own, or for a list of one read at least its number. */
+async function drawn(page: Page, { name, rows, least = 2, parts }: List): Promise<void> {
+	const wanted =
+		parts === undefined
+			? `${total(rows)} >= ${least}`
+			: Object.entries(parts)
+					.map(([part, count]) => `${total(part)} === ${count}`)
+					.join(" && ");
+	await shows(page, wanted).catch(async () => {
+		const there = await js<number>(page, total(rows));
+		throw new Error(`${name}: ${there} rows, and not yet ${wanted}`);
+	});
+}
 /** Where the row with focus goes: its own link, or the one a card opens. */
 const target = `(() => {
 	const row = document.activeElement;
@@ -237,14 +279,11 @@ describe.skipIf(browser === null)("J, K and Enter in every list (SHIP-433.3)", (
 			await page.click('[data-suggested-name="dana"]');
 			await shows(page, `${total("[data-section] a[data-row]")} >= 2`);
 			for (const list of LISTS) {
-				const least = list.least ?? 2;
 				// A project opens where the person was in it (SHIP-337.12): here each list starts afresh.
 				await page.goto("about:blank");
 				await page.context().clearCookies({ name: "shipfr_recent_views_sealed" });
 				await page.goto(`${w.address}${list.path}`);
-				await shows(page, `${total(list.rows)} >= ${least}`).catch(() => {
-					throw new Error(`${list.name}: fewer than ${least} rows`);
-				});
+				await drawn(page, list);
 				/** Waits for focus on the row at `index`: the issue list, which draws in steps, moves it a frame later. */
 				const on = (index: number, after: string): Promise<void> =>
 					shows(page, `${at(list.rows)} === ${index}`).catch(async () => {

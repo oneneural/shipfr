@@ -228,6 +228,44 @@ describe.skipIf(browser === null)("the milestones page as the order of work (SHI
 		expect(errors()).toStrictEqual([]);
 	});
 
+	it("moves again at once after a move is answered, before the page has drawn the answer (SHIP-487)", async () => {
+		const { open, errors, cli } = await openAtlas();
+		const page = await open({ live: false });
+		let answer = (): void => undefined;
+		await page.route("**/v1/rankMilestone", async (route) => {
+			const response = await route.fetch();
+			await new Promise<void>((resolve) => {
+				answer = resolve;
+			});
+			await route.fulfill({ response });
+		});
+		// What the query cache tells the page waits for a timer, which comes late on a busy page.
+		await js(
+			page,
+			`(() => {
+				const real = window.setTimeout.bind(window);
+				let held = null;
+				window.setTimeout = (run, ms = 0, ...rest) => held === null || ms > 0 ? real(run, ms, ...rest) : (held.push(run), 0);
+				window.holdTimers = () => { held = []; };
+				window.letTimersGo = () => { const runs = held; held = null; runs.forEach((run) => real(run)); };
+			})()`,
+		);
+		await page.focus('[data-milestone-row="m-5"]');
+		await page.keyboard.press("Alt+ArrowUp");
+		await showsOpen(page, "m-2,m-5,m-4,m-7");
+		await until(() => cli() === "m-1,m-2,m-3,m-5,m-4,m-6,m-7");
+		await js(page, "holdTimers()");
+		answer();
+		await shows(page, `document.querySelector("[data-save-state]")?.dataset.saveState === "saved"`);
+		await page.unroute("**/v1/rankMilestone");
+		await page.keyboard.press("Alt+Shift+ArrowDown");
+		await js(page, "letTimersGo()");
+		await until(() => cli() === "m-1,m-2,m-3,m-4,m-6,m-7,m-5");
+		await showsOpen(page, "m-2,m-4,m-7,m-5");
+		expect(await js<string>(page, notice)).toBe("");
+		expect(errors().filter((text) => !refusedStatus(text))).toStrictEqual([]);
+	});
+
 	it("moves with the keys and from the row's menu, and keeps focus", async () => {
 		const { open, errors, cli } = await openAtlas();
 		const page = await open();
