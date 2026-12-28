@@ -1,6 +1,6 @@
 # ADR 0034: First run: help, completion, doctor, guided screens, settings, copied projects, Markdown import and static sites
 
-- **Status:** Accepted, 2026-12-09, with the coordinator's go on SHIP-357's plan (calls 1-A to 12-A, as recommended, and the go note's three additions). Each part names the subtask that builds it. The grammar and help built 2026-12-09 by SHIP-357.2 ([as built](#2026-12-09-the-grammar-and-help-as-built-ship-3572)). The Markdown import built 2026-12-09 by SHIP-357.7 ([as built](#2026-12-09-the-markdown-import-as-built-ship-3577)). Completion built 2026-12-09 by SHIP-357.3 ([as built](#2026-12-09-shell-completion-as-built-ship-3573)). The empty screens and their three browser writes built 2026-12-09 by SHIP-357.9 ([as built](#2026-12-09-empty-screens-as-built-ship-3579)). Amended 2026-12-28 by SHIP-585 and SHIP-586 ([every secret named, and excluded pictures left out of a site](#2026-12-28-every-secret-named-and-excluded-pictures-left-out-of-a-site-ship-585-ship-586)).
+- **Status:** Accepted, 2026-12-09, with the coordinator's go on SHIP-357's plan (calls 1-A to 12-A, as recommended, and the go note's three additions). Each part names the subtask that builds it. The grammar and help built 2026-12-09 by SHIP-357.2 ([as built](#2026-12-09-the-grammar-and-help-as-built-ship-3572)). The Markdown import built 2026-12-09 by SHIP-357.7 ([as built](#2026-12-09-the-markdown-import-as-built-ship-3577)). Completion built 2026-12-09 by SHIP-357.3 ([as built](#2026-12-09-shell-completion-as-built-ship-3573)). The empty screens and their three browser writes built 2026-12-09 by SHIP-357.9 ([as built](#2026-12-09-empty-screens-as-built-ship-3579)). Amended 2026-12-28 by SHIP-585 and SHIP-586 ([every secret named, and excluded pictures left out of a site](#2026-12-28-every-secret-named-and-excluded-pictures-left-out-of-a-site-ship-585-ship-586)). Amended 2026-12-29 by SHIP-711 ([a body nested too deep is shown as its text](#2026-12-29-a-body-nested-too-deep-is-shown-as-its-text-ship-711)).
 - **Date:** 2026-12-09
 - **Task:** SHIP-357.1, the first subtask of M5 slice 3, first run (SHIP-357); the format for SHIP-357.2 to SHIP-357.11 and catalog items SHIP-99, SHIP-147, SHIP-192, SHIP-193, SHIP-73, SHIP-232 and SHIP-202
 - **Deciders:** the maintainers
@@ -877,6 +877,16 @@ Built as [decided](#calm-errors-that-name-the-next-step-ship-99), with these cho
 - **With `--allow-secret`** each is a `content.secret_allowed` warning and an entry of the answer's `allowed_secrets`: `path` and `pattern` as before, with `field`, `line`, `source` (the project file, or null) and `count` when a line holds several of the kind.
 - **A picture that a mount excludes** is left out ([ADR 0010](0010-documents-are-mounted-in-place-and-linked-by-path.md#2026-12-28-a-mounts-exclusions-hold-for-every-picture-that-leaves-the-project-ship-586)), and its entry in the answer's `left_out` has `reason: "excluded"`, as one the default exclusions leave out has.
 - **The answer and the manifest differ on purpose.** `shipfr-site.json` lies in the site's folder and is published with it. It lists every kind of secret of each page, as `path` and `pattern` alone, and `left_out` with its three keys. A visitor learns neither the line and project file of a secret, nor that a name is one its owner keeps private. The person who runs the command gets both from its answer.
+
+## 2026-12-29: A body nested too deep is shown as its text (SHIP-711)
+
+[Rendering and links](#rendering-and-links-call-10) has the web app's `Markdown` component draw every body. Its library calls itself for each level of nesting, so one document with thousands of nested quotes, lists or emphasis failed the whole export, or kept it busy for minutes.
+
+- **A body nested more than 100 levels deep is not drawn.** Its page shows its text, without formatting, links or pictures. The levels are counted before anything is drawn (`nestingOf`): quotes, list items, emphasis and brackets.
+- **The count decides, never the time,** so the same selection still gives the same bytes. The limit is no setting: a text people write has fewer than ten levels.
+- **A page the library fails on for another reason** is shown the same way, and the others are drawn.
+- **What the text leaves out:** the addresses of the links, pictures and definitions that ShipFR reads in the body are cut from it. What the site leaves out is in `left_out`, as for a drawn page, and every secret check runs on the text.
+- **The person is told:** one `file.unreadable` warning names the files. The manifest has nothing new.
 
 ## Sources
 

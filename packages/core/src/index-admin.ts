@@ -1,4 +1,5 @@
 import type {
+	Diagnostic,
 	IndexProjectView,
 	IndexRebuild,
 	IndexStatus,
@@ -17,6 +18,7 @@ import { refOf } from "./issues.ts";
 import { success } from "./outcome.ts";
 import type { Clock, IndexUpdate } from "./ports.ts";
 import { noteWarning } from "./search.ts";
+import { UnreadFiles } from "./unread.ts";
 
 /**
  * How current the index is for each project (`index status`, SHIP-69). A read: the index is only inspected, never
@@ -37,7 +39,7 @@ export async function indexStatus(
 			views.push({ ...base, state: "unavailable", out_of_date: 0 });
 			continue;
 		}
-		const differ = outOfDate(files, stored?.stamps ?? new Map());
+		const differ = outOfDate(files, stored?.stamps ?? new Map(), ports.index.version);
 		const state = stored === undefined ? "empty" : differ === 0 ? "fresh" : "stale";
 		views.push({ ...base, state, out_of_date: differ });
 	}
@@ -58,10 +60,15 @@ export async function rebuildIndex(
 	const indexedAt = ports.clock.now().toISOString();
 	const updates: IndexUpdate[] = [];
 	const built: ProjectDetail[] = [];
+	const warnings: Diagnostic[] = [];
 	for (const project of projects) {
 		const files = await currentFiles(ports.content, project);
 		if (files.kind !== "listed" || project.state === "missing") continue;
-		updates.push(await updateOf(project.uid, files, new Map(), indexedAt));
+		const unread = new UnreadFiles();
+		updates.push(
+			await updateOf(project.uid, files, new Map(), indexedAt, ports.index.version, unread),
+		);
+		warnings.push(...unread.warnings(project));
 		built.push(project);
 	}
 	await session.commit({
@@ -82,6 +89,6 @@ export async function rebuildIndex(
 			projects: counted,
 			took_ms: Math.max(0, ports.clock.now().getTime() - started),
 		},
-		session.notes.map(noteWarning),
+		[...session.notes.map(noteWarning), ...warnings],
 	);
 }

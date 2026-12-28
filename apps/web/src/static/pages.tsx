@@ -9,7 +9,7 @@ import type {
 	SitePageLinks,
 } from "@shipfr/contracts";
 import { SITE_LEFT_OUT_TITLE } from "@shipfr/contracts";
-import type { ReactElement, ReactNode } from "react";
+import type { ComponentProps, ReactElement, ReactNode } from "react";
 import { Markdown, type StaticRendering } from "../components/markdown.tsx";
 import { bodyCriteria } from "../criteria.ts";
 
@@ -21,6 +21,24 @@ export type LeftOutSink = (kind: SiteLeftOutKind, target: string) => void;
 
 function rendering(links: SitePageLinks, leftOut: LeftOutSink): StaticRendering {
 	return { links, leftOut };
+}
+
+/** A body: drawn as Markdown, or as the text core gives for one that can't be. */
+function Body({
+	text,
+	links,
+	leftOut,
+	...drawn
+}: {
+	text: string;
+	links: SitePageLinks;
+	leftOut: LeftOutSink;
+} & Pick<ComponentProps<typeof Markdown>, "variant" | "criteria">): ReactElement {
+	if (links.undrawn === undefined) {
+		return <Markdown text={text} {...drawn} site={rendering(links, leftOut)} />;
+	}
+	for (const { kind, target } of links.undrawn) leftOut(kind, target);
+	return <div className="undrawn">{text}</div>;
 }
 
 /** The bar on every page: the site's title, linking to the index, where search is. */
@@ -130,7 +148,7 @@ export function IssuePage({
 					{page.body === null || page.body.trim() === "" ? (
 						<p className="left-out">No description.</p>
 					) : (
-						<Markdown text={page.body} criteria={criteria} site={rendering(page.links, leftOut)} />
+						<Body text={page.body} criteria={criteria} links={page.links} leftOut={leftOut} />
 					)}
 				</div>
 				{page.comments === null ? null : <Comments comments={page.comments} leftOut={leftOut} />}
@@ -160,7 +178,7 @@ function Comments({
 						{comment.created_at === null ? "" : ` · ${comment.created_at}`}
 					</header>
 					<div className="body">
-						<Markdown text={comment.body} site={rendering(comment.links, leftOut)} />
+						<Body text={comment.body} links={comment.links} leftOut={leftOut} />
 					</div>
 				</article>
 			))}
@@ -186,7 +204,7 @@ export function DocumentPage({
 				<h1 className="title">{page.title}</h1>
 				{facts.length === 0 ? null : <p className="subtitle">{facts.join(" · ")}</p>}
 				<div className="body document">
-					<Markdown text={page.body} variant="document" site={rendering(page.links, leftOut)} />
+					<Body text={page.body} variant="document" links={page.links} leftOut={leftOut} />
 				</div>
 			</main>
 			<Foot />

@@ -225,6 +225,11 @@ export interface SitePageLinks {
 	readonly wiki: Readonly<Record<string, SiteTarget>>;
 	/** Image addresses, as written. */
 	readonly images: Readonly<Record<string, SiteImage>>;
+	/**
+	 * Set when the body can't be drawn: it is then plain text, to show as it is with no link, and these are the records and
+	 * images it leaves out.
+	 */
+	readonly undrawn?: readonly { readonly kind: SiteLeftOutKind; readonly target: string }[];
 }
 
 /** An issue another issue names (parent, child, prerequisite): a link when the site holds it. */
@@ -324,4 +329,6 @@ export interface SiteRendered {
 	readonly html: string;
 	/** Each record or image the page shows as text because the site doesn't hold it, as rendered. */
 	readonly left_out: readonly { readonly kind: SiteLeftOutKind; readonly target: string }[];
+	/** The renderer failed on this page, so it has no HTML: core gives it again with its bodies as text. */
+	readonly undrawn?: true;
 }

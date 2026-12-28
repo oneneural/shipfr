@@ -91,7 +91,10 @@ export function snippetHead(
 	title: string | null,
 ): Snippet {
 	const lead = headings[0];
-	const from = lead !== undefined && lead.at === 0 && lead.text === title ? Math.min(lead.end, head.length) : 0;
+	const from =
+		lead !== undefined && lead.at === 0 && lead.text === title
+			? Math.min(lead.end, head.length)
+			: 0;
 	const line = oneLine(head, from, head.length, []).text;
 	if (line.length <= SNIPPET_CHARS) return { text: line, highlights: [], heading: null };
 	const at = line.lastIndexOf(" ", SNIPPET_CHARS);

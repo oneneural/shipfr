@@ -24,6 +24,9 @@ A document contributes its path, title and body, its mount key, and its `archive
 An issue's and a document's body links to document paths (`bodyDocumentLinks`, [documents](documents.md#links-between-documents)) are kept too, each with its kind (`documents` or `body`) and a body link's first line (schema 8), and so are its wiki links' targets, raw, of kind `wiki` (`bodyWikiTargets`, schema 9). Since schema 10 a link's line is the file's, frontmatter counted, so `doc links` and the warnings name the line an editor shows.
 Every body is indexed as plain text (`plainText` from `@shipfr/markdown`, in NFC): no Markdown syntax, each line of text a line, with its headings as a column of their own and their places in the body (schema 6).
 A file that can't be read or is too large is kept with its stamp and no text, so it isn't read again until it changes.
+A file on which ShipFR's own reading fails never stops the update of the others: it is kept without its text, found by its path, and each search or rebuild gives one `file.unreadable` warning for each project, which names the first five such files and counts the rest (`src/unread.ts`).
+Its row's stamp is `unread <version> <stamp>` (`unreadStamp`), never the file's own, so no reader takes the row for the file; it is read again when it changes or when another version of ShipFR updates the index, and `index status` counts it as current until then.
+The reads beside the index (`issue show`, `doc show`, `doc list`, `doc links`) leave such a file out with the same warning, and `viewIssue` shows an issue file whose reading fails as one that can't be read. A port's failure, such as a busy lock, is never taken for a file's.
 
 A comment file ([comments](comments.md)) is an entry of kind `comment`, listed and stamped with the issue files (`stampCommentFiles`; while a comments folder can't be listed, the index's comments stay as they are).
 A folder that is a link out of the project holds nothing: its rows go, and the search warns with the link's name (`file.unreadable`).
@@ -57,7 +60,7 @@ Tested on fixed fixtures in `packages/store/test/index-store.test.ts` and `apps/
 **Snippets** (`snippetAround`, `snippetHead`): plain text on one line, at most about 160 characters (`SEARCH_SNIPPET_CHARS`).
 For a text hit, the store gives the whole plain body and title with every match marked, and core takes the window of the body holding the most matches (the earliest on a tie), kept inside the section the match is in (it never runs across a heading), cut at words, with `…` on a side it cut and the ranges moved to match.
 `heading` names that section's heading (the matched heading itself when the match is in one); it is null above every heading and when the heading is the title.
-With no match in the body, the snippet is the title when it matched, else the start of the body; an exact hit's is the start of the body, leaving out a first heading that is the title.
+With no match in the body, the snippet is the title when it matched, else the start of the body; an exact hit's is the start of the body, leaving out a first heading that is the title. A heading longer than that start leaves the snippet empty.
 
 An issue hit's `status_label` and `status_category` are its state's in its project's workflow (`readWorkflow`, read only for the projects with issue hits on the page); null when the status isn't one of its states or the workflow can't be read.
 

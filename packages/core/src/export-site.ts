@@ -35,18 +35,14 @@ import {
 	type SiteTarget,
 	type WorkflowState,
 } from "@shipfr/contracts";
-import {
-	plainText,
-	readLinks,
-	readWikiLinks,
-	resolveWikiTarget,
-	wikiIndex,
-} from "@shipfr/markdown";
+import { readLinks, readWikiLinks, resolveWikiTarget, wikiIndex } from "@shipfr/markdown";
 import { compare, digestOf, inShipfrFolder } from "./export-archive.ts";
 import { failure, success } from "./outcome.ts";
 import type { MachinePaths, ShipfrFilesReader, SitePorts, SiteSink } from "./ports.ts";
 import { resolveAddress } from "./relative-address.ts";
 import { checkSiteSecrets, type SiteSource } from "./site-secrets.ts";
+import { isTooDeep, SITE_NESTING_MAX, searchText, undrawnText } from "./site-text.ts";
+import { namesOf } from "./unread.ts";
 import { checkProjectReadable } from "./writable.ts";
 
 /**
@@ -192,7 +188,11 @@ async function writeSite(
 	if (!pickedDocs.ok) return pickedDocs;
 	const docs: ReadDoc[] = [];
 	const pages = new Set<string>();
-	const skipped: Diagnostic[] = [];
+	const wantsDocs = selection.docs.length > 0 || selection.decisions;
+	// A document whose reading failed is in no list, so what brought it in can't tell of it.
+	const skipped: Diagnostic[] = wantsDocs
+		? everyDoc.warnings.filter(({ code }) => code === "file.unreadable")
+		: [];
 	for (const path of pickedDocs.value) {
 		const shown = await reads.showDoc(path);
 		if (!shown.ok) {
@@ -211,19 +211,33 @@ async function writeSite(
 		docs.push({ show: shown.value, page });
 	}
 
-	const context = linkContext(project, everyIssue.value.issues, everyDoc.value, issues, docs);
-	const assets = new Map<string, Asset>();
 	const states = issues[0]?.show.states ?? [];
-	const sitePages: SitePage[] = [];
-	for (const issue of issues) {
-		sitePages.push(await issuePage(reads, context, assets, issue, states, selection.comments));
-	}
-	for (const doc of docs) sitePages.push(await documentPage(reads, context, assets, doc));
-	sitePages.push(
-		indexPage(project, title, selection, issues, docs, states, searchEntries(issues, docs)),
-	);
+	/** The pages the renderer failed on: made again, they show their text. */
+	const failed = new Set<string>();
+	const make = async () => {
+		const context: LinkContext = {
+			...linkContext(project, everyIssue.value.issues, everyDoc.value, issues, docs),
+			failed,
+		};
+		const assets = new Map<string, Asset>();
+		const sitePages: SitePage[] = [];
+		for (const issue of issues) {
+			sitePages.push(await issuePage(reads, context, assets, issue, states, selection.comments));
+		}
+		for (const doc of docs) sitePages.push(await documentPage(reads, context, assets, doc));
+		const search = searchEntries(sitePages);
+		sitePages.push(indexPage(project, title, selection, issues, docs, states, search));
+		return { context, assets, sitePages };
+	};
 	const renderer = await site.renderer();
-	const rendered = await renderer.render(sitePages);
+	let made = await make();
+	let rendered = await renderer.render(made.sitePages);
+	for (const page of rendered) if (page.undrawn === true) failed.add(page.path);
+	if (failed.size > 0) {
+		made = await make();
+		rendered = await renderer.render(made.sitePages);
+	}
+	const { context, assets, sitePages } = made;
 	// Secrets before anything is written (ADR 0034, call 12): in the files, in every field of a page from whatever file
 	// it came (a milestone's title, the site's own, the search index), and in the pages as a reader sees them.
 	const secrets = checkSiteSecrets(
@@ -331,8 +345,21 @@ async function writeSite(
 			},
 			newest,
 		},
-		[...skipped, ...secrets.value.warnings],
+		[...skipped, ...undrawnWarning(context.undrawn), ...secrets.value.warnings],
 	);
+}
+
+/** One warning for every file whose text the site shows without its formatting. */
+function undrawnWarning(files: ReadonlySet<string>): Diagnostic[] {
+	if (files.size === 0) return [];
+	const one = files.size === 1;
+	return [
+		{
+			code: "file.unreadable",
+			severity: "warning",
+			message: `${namesOf([...files])} can't be drawn, most often because quotes, lists, emphasis or images are nested more than ${SITE_NESTING_MAX} levels deep. The site shows ${one ? "its" : "their"} text without formatting, links and pictures.`,
+		},
+	];
 }
 
 /** The selection as the flags gave it; none at all is refused, so nothing is shared by accident. */
@@ -522,6 +549,10 @@ interface LinkContext {
 	readonly wiki: ReturnType<typeof wikiIndex>;
 	/** `<page>\n<address>` of each image the exclusions leave out, noted as the pages' links are decided. */
 	readonly excludedImages: Set<string>;
+	/** The pages the renderer failed on. */
+	readonly failed: ReadonlySet<string>;
+	/** The files whose body is shown as its text, noted as the pages are made. */
+	readonly undrawn: Set<string>;
 }
 
 function linkContext(
@@ -530,7 +561,7 @@ function linkContext(
 	allDocs: readonly DocumentSummary[],
 	issues: readonly ReadIssue[],
 	docs: readonly ReadDoc[],
-): LinkContext {
+): Omit<LinkContext, "failed"> {
 	const states = issues[0]?.show.states ?? [];
 	const issuePages = new Map(issues.map((issue) => [issue.id, issue.page]));
 	const docPages = new Map(docs.map((doc) => [doc.show.document.path, doc.page]));
@@ -560,6 +591,7 @@ function linkContext(
 		records,
 		wiki: wikiIndex(allDocs.map((doc) => ({ path: doc.path, id: doc.id }))),
 		excludedImages: new Set(),
+		undrawn: new Set(),
 	};
 }
 
@@ -668,6 +700,37 @@ async function pageLinks(
 	};
 }
 
+/** A body as its page shows it, with its links: Markdown to draw, or its text when it can't be drawn. */
+async function pageBody(
+	reads: SiteReads,
+	context: LinkContext,
+	assets: Map<string, Asset>,
+	page: string,
+	file: string,
+	body: string,
+	document: string | null,
+): Promise<{ readonly body: string; readonly links: SitePageLinks }> {
+	if (!context.failed.has(page) && !isTooDeep(body)) {
+		return { body, links: await pageLinks(reads, context, assets, page, body, document) };
+	}
+	context.undrawn.add(file);
+	// Judged as a drawn page's are, but no image is copied: none is shown.
+	const links = await pageLinks(reads, context, new Map(), page, body, document);
+	const left = new Map<string, NonNullable<SitePageLinks["undrawn"]>[number]>();
+	const add = (kind: SiteLeftOutKind, target: string): void => {
+		left.set(`${kind}\n${target}`, { kind, target });
+	};
+	for (const map of [links.issues, links.records, links.addresses, links.wiki]) {
+		for (const target of Object.values(map)) {
+			if (target.kind === "left_out") add(target.what, target.target);
+		}
+	}
+	for (const { kind, url } of readLinks(body, { images: true })) {
+		if (kind === "image" && url.trim() !== "") add("image", url);
+	}
+	return { body: undrawnText(body), links: { ...links, images: {}, undrawn: [...left.values()] } };
+}
+
 /**
  * Copies a local image the rules allow into `assets/`, once; null for any other (shown as its alt text), or `excluded`
  * for one the exclusions leave out, its mount's among them.
@@ -726,12 +789,11 @@ async function issuePage(
 			comments.push({
 				author: comment.actor ?? comment.agent,
 				created_at: comment.created_at,
-				body,
-				links: await pageLinks(reads, context, assets, page, body, null),
+				...(await pageBody(reads, context, assets, page, comment.file, body, null)),
 			});
 		}
 	}
-	const body = detail.body ?? "";
+	const shown = await pageBody(reads, context, assets, page, detail.file, detail.body ?? "", null);
 	return {
 		kind: "issue",
 		path: page,
@@ -750,10 +812,10 @@ async function issuePage(
 			blocker.project_uid === undefined ? (link(blocker) ?? []) : [],
 		),
 		criteria: detail.criteria,
-		body: detail.body,
+		body: detail.body === null ? null : shown.body,
 		body_line: detail.body_line,
 		comments: withComments ? comments : null,
-		links: await pageLinks(reads, context, assets, page, body, null),
+		links: shown.links,
 	};
 }
 
@@ -765,6 +827,7 @@ async function documentPage(
 ): Promise<SiteDocumentPage> {
 	const { document } = doc.show;
 	const date = document.frontmatter?.date;
+	const { path: file, body } = document;
 	return {
 		kind: "document",
 		path: doc.page,
@@ -772,9 +835,8 @@ async function documentPage(
 		title: document.title,
 		status: document.status,
 		date: typeof date === "string" ? date : null,
-		source: document.path,
-		body: document.body,
-		links: await pageLinks(reads, context, assets, doc.page, document.body, document.path),
+		source: file,
+		...(await pageBody(reads, context, assets, doc.page, file, body, file)),
 	};
 }
 
@@ -826,35 +888,19 @@ function indexPage(
 }
 
 /** Each page's search entry: its ID, title and up to `SITE_SEARCH_TEXT_MAX` bytes of plain text. */
-function searchEntries(issues: readonly ReadIssue[], docs: readonly ReadDoc[]): SiteSearchEntry[] {
-	return [
-		...issues.map((issue) => ({
-			id: issue.id,
-			kind: "issue" as const,
-			title: issue.show.issue.title ?? issue.id,
-			page: relativeHref("index.html", issue.page),
-			text: capped(searchText(issue.show.issue.body ?? "")),
-		})),
-		...docs.map((doc) => ({
-			id: doc.show.document.id,
-			kind: "document" as const,
-			title: doc.show.document.title,
-			page: relativeHref("index.html", doc.page),
-			text: capped(searchText(doc.show.document.body)),
-		})),
-	];
-}
-
-/** A character no Markdown parser reads as markup, standing in for `<` while `plainText` runs. */
-const LESS_THAN = "\uE000";
-
-/**
- * A body's text as its page shows it: `plainText`, except that raw HTML (a tag, `<!--` closed or not) stays text, as
- * the static pages render it, rather than being dropped.
- */
-function searchText(body: string): string {
-	const text = plainText(body.replaceAll("<", LESS_THAN)).text;
-	return text.replaceAll(LESS_THAN, "<");
+function searchEntries(pages: readonly SitePage[]): SiteSearchEntry[] {
+	return pages.flatMap((page) => {
+		if (page.kind === "index") return [];
+		const { id, kind, title, links } = page;
+		const body = page.body ?? "";
+		return {
+			id,
+			kind,
+			title,
+			page: relativeHref("index.html", page.path),
+			text: capped(links.undrawn === undefined ? searchText(body) : body),
+		};
+	});
 }
 
 /** At most `SITE_SEARCH_TEXT_MAX` bytes of UTF-8, cut at a character. */

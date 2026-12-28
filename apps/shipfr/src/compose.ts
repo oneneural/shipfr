@@ -222,7 +222,7 @@ function realPorts(
 	const retention = createFileRetention(dataFolder);
 	// The running service's token and read token, which no project file, index row or snippet may hold (ADR 0033, 0035).
 	const credentials = createLiveCredentials(dataFolder);
-	const index = createFileSearchIndex(dataFolder, { credentials });
+	const index = createFileSearchIndex(dataFolder, { credentials, version: VERSION });
 	const activity = createFileActivityStore(dataFolder, {
 		retention: () => {
 			const chosen = retention.current();

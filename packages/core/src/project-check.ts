@@ -56,6 +56,7 @@ import {
 import { viewReview } from "./reviews.ts";
 import { resolveProject } from "./scope.ts";
 import { suspectedInSource } from "./secret-writes.ts";
+import { UNREAD_WHY } from "./unread.ts";
 import { fileDiagnostics } from "./upgrade-rules.ts";
 import { validateDescriptor } from "./validate-descriptor.ts";
 import { validateWorkflow } from "./validate-workflow.ts";
@@ -214,6 +215,10 @@ export async function checkProjectFiles(
 		const document = await walk.read(path, mount.mount, file);
 		// A listed file that is no document (too large, not text, gone meanwhile) has no kind: `doc list` skips it.
 		if (document.kind === "skipped") continue;
+		if (document.kind === "unread") {
+			add(path, "document", [unreadableDiagnostic(path, { message: UNREAD_WHY })]);
+			continue;
+		}
 		const shown = await checkedDocument(content, project, document.document, walk);
 		const decision = parseRecordId(shown.id ?? "")?.series === "decision";
 		add(path, decision ? "decision" : "document", shown.diagnostics);

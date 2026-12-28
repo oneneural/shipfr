@@ -92,6 +92,34 @@ describe("shipfr export site", () => {
 		}
 	});
 
+	it.each([
+		["quotes", `${">".repeat(8000)} [plan](guide.md)`],
+		["lists", `${"- ".repeat(4000)}[plan](guide.md)`],
+		["emphasis", `${"*a ".repeat(4000)}${"b* ".repeat(4000)}`],
+	])(
+		"writes a document of very many nested %s as its text, and names it (SHIP-711)",
+		async (_, body) => {
+			const m = machine();
+			const root = await siteProject(m);
+			writeFileSync(join(root, "docs", "deep.md"), `# Deep\n\n${body}\n\nThe <b>end</b>.\n`);
+			const target = join(m.root, "site");
+			const run = await m.run(
+				["export", "site", "--docs", "docs/deep.md", "docs/guide.md", "--output", target, "--json"],
+				root,
+			);
+			expect(run.code, run.stderr).toBe(0);
+			expect(success<SiteExport>(run).meta.warnings.map((each) => each.message)).toEqual([
+				expect.stringMatching(/^docs\/deep\.md can't be drawn/),
+			]);
+			const page = readFileSync(join(target, "docs", "docs", "deep.html"), "utf8");
+			expect(page).toContain("The &lt;b&gt;end&lt;/b&gt;.</div>");
+			expect(page).toContain('<div class="undrawn">');
+			expect(readFileSync(join(target, "docs", "docs", "guide.html"), "utf8")).not.toContain(
+				'<div class="undrawn">',
+			);
+		},
+	);
+
 	it("gives the same bytes for the same selection, each file the newest record's time (AC-3)", async () => {
 		const m = machine();
 		await siteProject(m);

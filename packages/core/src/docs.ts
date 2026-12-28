@@ -37,6 +37,7 @@ import {
 } from "./ports.ts";
 import { isSeries, parseRecordId, readRecordKeys } from "./record-ids.ts";
 import { suspectedInText } from "./secret-writes.ts";
+import { UNREAD_WHY, UnreadFiles } from "./unread.ts";
 import { checkProjectReadable } from "./writable.ts";
 
 /** A mount with what its path holds on disk now. */
@@ -99,13 +100,19 @@ export async function listDocs(
 	const skipped: SkippedFile[] = [...collected.skipped];
 
 	const documents: DocumentSummary[] = [];
+	const unread = new UnreadFiles();
 	const counts = new Map<string, number>();
 	const records = new Map<string, string[]>();
 	const supersededBy: [string, string][] = [];
 	for (const [path, { mount, file }] of owner) {
 		const shownMount = only === undefined || mount.mount.key === only;
 		// Records are read in every mount: an ID is unique in the project, not in one mount.
-		const read = await readDocumentFile(content, project, mount.mount, file);
+		const read = await unread.of(
+			path,
+			() => readDocumentFile(content, project, mount.mount, file),
+			null,
+		);
+		if (read === null) continue;
 		if (read.kind === "skipped") {
 			if (read.reason !== "missing" && shownMount)
 				skipped.push({
@@ -143,6 +150,7 @@ export async function listDocs(
 			new Set(owner.keys()),
 		),
 	);
+	warnings.push(...unread.warnings(project));
 	const kept = skipped.filter((file) => shown(file.mount));
 	kept.sort((a, b) => compare(a.path, b.path));
 
@@ -252,7 +260,7 @@ export async function showDoc(
 	// One matcher for both, on the call's walk, so each wiki target is decided once.
 	const wiki = wikiMatcher(ports, project, document, walk);
 	const [linked, documents] = await Promise.all([
-		linkedIssues(ports, project, document.path, wiki),
+		linkedIssues(ports, project, document.path, wiki, walk.unread),
 		linkedDocuments(ports, project, document.path, wiki, walk),
 	]);
 	return success(
@@ -262,7 +270,12 @@ export async function showDoc(
 			linked_documents: documents,
 			linked_issues: linked.issues,
 		},
-		linked.link === undefined ? [] : [linkOutWarning(project.key ?? project.path, linked.link)],
+		[
+			...(linked.link === undefined
+				? []
+				: [linkOutWarning(project.key ?? project.path, linked.link)]),
+			...walk.unread.warnings(project),
+		],
 	);
 }
 
@@ -317,7 +330,9 @@ export interface DocumentWalk {
 	documents(): Promise<CollectedDocuments>;
 	records(): Promise<Records>;
 	/** Reads one listed document, as `readDocumentFile` does, and notes what it found. */
-	read(path: string, mount: DocMount, file: DocumentFile): Promise<ReadOne>;
+	read(path: string, mount: DocMount, file: DocumentFile): Promise<ReadOne | UnreadOne>;
+	/** The files whose reading failed: each is left out, and the call warns of them. */
+	readonly unread: UnreadFiles;
 	/** Notes a document the call read another way (`doc show`'s own). */
 	note(document: DocumentDetail): void;
 	/** What the call found of a listed path already: its record keys, or why it isn't a document; undefined, not read. */
@@ -335,7 +350,13 @@ type NotedRead =
 			readonly supersededBy: string | null;
 			readonly links: NotedLinks | null;
 	  }
-	| Extract<ReadOne, { kind: "skipped" }>;
+	| Extract<ReadOne, { kind: "skipped" }>
+	| UnreadOne;
+
+/** A document whose reading failed (`UnreadFiles`): it is one, but nothing of its text is known. */
+interface UnreadOne {
+	readonly kind: "unread";
+}
 
 /** A read document's title and link targets, as the backlinks match them (`linkedDocuments`). */
 export interface NotedLinks {
@@ -361,6 +382,7 @@ export function documentWalk(
 	let documents: Promise<CollectedDocuments> | null = null;
 	let records: Promise<Records> | null = null;
 	const notes = new Map<string, NotedRead>();
+	const unread = new UnreadFiles();
 	const noteRead = (path: string, read: ReadOne, withLinks = false): void => {
 		notes.set(
 			path,
@@ -383,13 +405,19 @@ export function documentWalk(
 		);
 	};
 	const walk: DocumentWalk = {
+		unread,
 		async read(path, mount, file) {
-			const read = await readDocumentFile(content, project, mount, file);
-			const withLinks =
-				read.kind === "read" &&
-				options.linksFor !== undefined &&
-				(await options.linksFor(path, file));
-			noteRead(path, read, withLinks);
+			const readNow = async (): Promise<ReadOne> => {
+				const read = await readDocumentFile(content, project, mount, file);
+				const withLinks =
+					read.kind === "read" &&
+					options.linksFor !== undefined &&
+					(await options.linksFor(path, file));
+				noteRead(path, read, withLinks);
+				return read;
+			};
+			const read = await unread.of(path, readNow, { kind: "unread" } as const);
+			if (read.kind === "unread") notes.set(path, read);
 			return read;
 		},
 		note(document) {
@@ -440,7 +468,7 @@ async function recordsOf(walk: DocumentWalk, owner: CollectedDocuments["owner"])
 			await walk.read(path, mount.mount, file);
 			found = walk.noted(path);
 		}
-		if (found === undefined || found.kind === "skipped") continue;
+		if (found?.kind !== "read") continue;
 		if (found.id !== null) ids.set(found.id, [...(ids.get(found.id) ?? []), path]);
 		if (found.supersededBy !== null) supersededBy.push([path, found.supersededBy]);
 	}
@@ -611,7 +639,10 @@ export async function findDocument(
 		return refused("excluded", "its mount's exclusions leave it out");
 	}
 	if (!isMarkdownName(listed)) return refused("not_markdown", "it is not a .md or .markdown file");
-	const read = await readDocumentFile(content, project, mount, located.file, max);
+	const { file } = located;
+	const readNow = () => readDocumentFile(content, project, mount, file, max);
+	const read = await new UnreadFiles().of(file.path, readNow, null);
+	if (read === null) return refused("not_markdown", UNREAD_WHY);
 	if (read.kind === "skipped") {
 		if (read.limit !== undefined) {
 			return {

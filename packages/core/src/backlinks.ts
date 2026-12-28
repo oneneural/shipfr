@@ -4,7 +4,7 @@ import { inBatches } from "./batches.ts";
 import { bodyDocumentLinks, bodyWikiTargets, folderOf } from "./doc-links.ts";
 import { type DocumentWalk, documentWalk, type NotedLinks } from "./docs.ts";
 import { compareIssueIds, fileNameId } from "./issue-ids.ts";
-import { ISSUES_FOLDER, viewIssue } from "./issue-view.ts";
+import { ISSUES_FOLDER, readIssueView } from "./issue-view.ts";
 import type {
 	ContentReader,
 	IndexedDocument,
@@ -13,6 +13,7 @@ import type {
 	SearchIndex,
 } from "./ports.ts";
 import { PortFailure } from "./ports.ts";
+import type { UnreadFiles } from "./unread.ts";
 import { isStateSlug } from "./values.ts";
 
 /**
@@ -88,6 +89,7 @@ export async function linkedIssues(
 	project: ProjectDetail,
 	path: string,
 	wiki: WikiMatch,
+	unread: UnreadFiles,
 ): Promise<{ readonly issues: readonly LinkedIssue[]; readonly link?: LinkOut }> {
 	const stamped = await ports.content.stampIssueFiles(project.path);
 	if (stamped.kind !== "read") {
@@ -111,14 +113,18 @@ export async function linkedIssues(
 		}
 		const read = await ports.content.readIssueFile(project.path, name);
 		if (read.kind === "missing") return null;
-		if (read.kind === "read") ports.content.workingOn?.(project.path, `.shipfr/issues/${name}`);
-		const { detail } = viewIssue(name, read, project.uid);
-		const body = detail.body ?? "";
-		const linked =
-			detail.documents.some((entry) => entry.normalize("NFC") === path) ||
-			bodyDocumentLinks(body, "").some((link) => link.path === path) ||
-			(await wiki(bodyWikiTargets(body).map((link) => link.target)));
-		return linked ? linkedOf(name, detail) : null;
+		const file = `${ISSUES_FOLDER}/${name}`;
+		const linksIt = async (): Promise<LinkedIssue | null> => {
+			if (read.kind === "read") ports.content.workingOn?.(project.path, file);
+			const { detail } = readIssueView(name, read, project.uid);
+			const body = detail.body ?? "";
+			const linked =
+				detail.documents.some((entry) => entry.normalize("NFC") === path) ||
+				bodyDocumentLinks(body, "").some((link) => link.path === path) ||
+				(await wiki(bodyWikiTargets(body).map((link) => link.target)));
+			return linked ? linkedOf(name, detail) : null;
+		};
+		return unread.of(file, linksIt, null);
 	});
 	const issues = found.filter((issue): issue is LinkedIssue => issue !== null);
 	return { issues: issues.sort(byNumber) };
@@ -156,20 +162,28 @@ export async function linkedDocuments(
 			}
 			// A file the call found is no document (not text, too large) has no links to follow.
 			const noted = walk.noted(from);
-			if (noted?.kind === "skipped") return null;
+			if (noted?.kind === "skipped" || noted?.kind === "unread") return null;
 			// One the call read already (for the record IDs, say) has its links noted: not a second read. One it
 			// hasn't is read now, and a walk that notes links notes them at that read: not a second parse.
 			let links: NotedLinks | null = noted?.kind === "read" ? noted.links : null;
 			if (links === null) {
 				const read = await walk.read(from, mount.mount, file);
-				if (read.kind === "skipped") return null;
+				if (read.kind !== "read") return null;
 				const now = walk.noted(from);
 				ports.content.workingOn?.(project.path, from);
-				links = (now?.kind === "read" ? now.links : null) ?? {
-					title: read.document.title,
-					paths: bodyDocumentLinks(read.document.body, folderOf(from)).map((link) => link.path),
-					wiki: bodyWikiTargets(read.document.body).map((link) => link.target),
-				};
+				const { title, body } = read.document;
+				links =
+					(now?.kind === "read" ? now.links : null) ??
+					(await walk.unread.of(
+						from,
+						() => ({
+							title,
+							paths: bodyDocumentLinks(body, folderOf(from)).map((link) => link.path),
+							wiki: bodyWikiTargets(body).map((link) => link.target),
+						}),
+						null,
+					));
+				if (links === null) return null;
 			}
 			const { title, paths, wiki: targets } = links;
 			return paths.includes(path) || (await wiki(targets))

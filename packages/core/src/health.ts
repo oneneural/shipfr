@@ -1532,6 +1532,11 @@ async function linkChecks(
 	} else {
 		const { unresolved, ambiguous, links: total } = read.value.checked;
 		const listed = read.value.links.slice(0, DETAILS_MAX).map(linkFact);
+		// Files whose links could not be read (SHIP-711): the counts below are without them.
+		for (const { code, message } of read.warnings) {
+			const fix = "Look at the last change of each file; it is read again once it changes.";
+			checks.push(check("links", "documents", "warn", code, message, fix, about));
+		}
 		if (unresolved + ambiguous === 0) {
 			checks.push(
 				check(

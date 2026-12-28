@@ -59,6 +59,7 @@ In this order, each `{ group, name, status, code, message, fix, details }`; `cod
 | `project/reviews` | warn, in a fork | `doctor.fork_reviews` (`details.reviews`) | Approve again in the fork |
 | `project/fork` | warn, one per record, in a fork | `doctor.fork_after` (`details.file`, `from`, `created_at`, `at`) | Remove it, or recreate it in the fork |
 | `links/documents` | warn | `link.document_unresolved`, `link.document_ambiguous` | `shipfr doc links --problems --project <KEY>` |
+| `links/documents` | warn, beside the finding above, when ShipFR fails to read a file | `file.unreadable` | Look at the file's last change |
 | `links/records` | warn, one per link (`--links` only) | `doctor.link_unresolved` (`details.from`, `key`, `to`) | The file and key to fix |
 | `index/index` | fail when damaged, foreign, newer, unreadable or without FTS5; warn when missing (ok with no project), older or behind | `store.index_unavailable`, `index.bypassed` | `shipfr index rebuild` |
 
