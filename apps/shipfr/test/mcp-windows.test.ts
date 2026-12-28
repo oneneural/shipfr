@@ -257,11 +257,12 @@ describe("mcp doctor's client check on Windows", () => {
 			claudeFiles(at, { local });
 			expect(await readClaude("win32", at)).toMatchObject({ status: "ok" });
 		}
-		// On macOS and Linux, a cmd entry starts nothing: the shared one is what runs.
+		// On macOS and Linux a cmd entry starts nothing, and Claude Code still uses it before the shared one (SHIP-680).
 		claudeFiles(at, { local: THROUGH_CMD });
 		expect(await readClaude("linux", at)).toMatchObject({
-			status: "ok",
-			details: { path: join(at.project, ".mcp.json") },
+			status: "warn",
+			code: "mcp.client_entry_differs",
+			details: { path: join(at.home, ".claude.json") },
 		});
 	});
 

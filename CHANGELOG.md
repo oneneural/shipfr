@@ -8,6 +8,8 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - `shipfr mcp setup` takes `--actor <name>`, and says when `--replace` would let a read-only agent write.
 - Fixed: a `git pull` that changes the agent or the actor in the file of an attempt running on your computer no longer lets another agent take it over, or stops yours from resuming and reporting. Your computer's own record decides, and `shipfr issue show` and `shipfr execution show` warn when the file says something else.
 - Fixed: an agent session that is open while an upgrade removes its Node or its ShipFR folder, as Homebrew, mise, nvm, fnm and pnpm can, goes on with the ShipFR you have installed now and keeps its claim. Before, its ShipFR tools crashed or failed on every call. If it can't find the installed one, it says what is gone and to run `shipfr service start` in a new terminal.
+- Fixed: `shipfr mcp doctor --client` checks every ShipFR entry your client starts, and says "Ready" and "read-only" only when they hold for all of them. Before, a second entry that writes could go unnoticed, and so could an entry that can't start while another scope had one that could. `shipfr mcp setup claude-code --actor` warns that everyone who shares the file would work under that name.
+- Fixed: `shipfr doctor` and `shipfr mcp doctor` read a project's own Codex settings (`.codex/config.toml`) as Codex does. If a pull brings an entry that starts another program in ShipFR's place, or takes read-only away, they say so and name the file, also before you trust the project in Codex.
 
 ## 0.13.0-beta.11 (2026-12-28)
 

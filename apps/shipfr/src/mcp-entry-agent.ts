@@ -103,6 +103,22 @@ export function startOptions(args: readonly string[]): StartOptions {
 	return { ...found, readOnly, others };
 }
 
+/**
+ * What an entry's words make of the access: `--read-only` as a word of its own reads. As the value of `--agent` or
+ * `--actor`, or after `--`, `mcp start` refuses it and doesn't start.
+ */
+export function startAccess(args: readonly string[]): "read" | "write" | "refused" {
+	for (let at = 0; at < args.length; at += 1) {
+		const arg = args[at];
+		if (arg === "--read-only") return "read";
+		const next = arg === "--" ? args.slice(at + 1) : args.slice(at + 1, at + 2);
+		if (arg !== "--" && arg !== "--agent" && arg !== "--actor") continue;
+		if (next.includes("--read-only")) return "refused";
+		at += next.length;
+	}
+	return "write";
+}
+
 /** Whether Codex's `env_vars` lists the variable: by its name, or as a table with that `name`. */
 function lists(vars: unknown, name: string): boolean {
 	return (

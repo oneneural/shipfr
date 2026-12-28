@@ -117,6 +117,19 @@ describe("shipfr mcp setup claude-code", () => {
 		expect(run.meta.warnings).toMatchObject([{ code: "setup.agent_shared" }]);
 	});
 
+	it("warns that an actor in .mcp.json is everyone's, and not in Codex's own file (SHIP-680)", async () => {
+		const { m, atlas } = await registered();
+		for (const flags of [[], ["--write"]]) {
+			const args = ["mcp", "setup", "claude-code", "--actor", "dana", ...flags, "--json"];
+			const { meta } = success<McpSetup>(await m.run(args, atlas));
+			expect(meta.warnings).toMatchObject([{ code: "setup.agent_shared" }]);
+			expect(meta.warnings[0]?.message).toContain("work as dana");
+			expect(meta.warnings[0]?.message).toContain("Set SHIPFR_ACTOR in your own launcher");
+		}
+		const codex = await m.run(["mcp", "setup", "codex", "--actor", "dana", "--json"], atlas);
+		expect(success<McpSetup>(codex).meta.warnings).toStrictEqual([]);
+	});
+
 	it("needs a project", async () => {
 		const m = machine();
 		const run = await m.run(
@@ -258,6 +271,21 @@ describe("shipfr mcp doctor", () => {
 		expect(text.stdout).toContain(
 			`Ready: a client started here gets ShipFR's 78 tools for ATL over MCP ${data.protocol_version}.`,
 		);
+	});
+
+	it("never says read-only of a client with a second entry that writes (SHIP-680)", async () => {
+		const { m, atlas, env } = await onPath();
+		const setup = (...flags: string[]) =>
+			shipfr(["mcp", "setup", "codex", ...flags], atlas, m, env);
+		expect(setup("--read-only", "--write", "--name", "shipfr-ro").code).toBe(0);
+		const doctor = () =>
+			shipfr(["mcp", "doctor", "--read-only", "--client", "codex"], atlas, m, env);
+		expect(doctor().stdout).toMatch(/\nReady: .*, read-only\.\n$/);
+		expect(setup("--write").code).toBe(0);
+		const both = doctor();
+		expect(both.stdout).toMatch(/^warn\s+client\s+codex's entry shipfr in .* can write\.$/m);
+		expect(both.stdout).toMatch(/^ok\s+client\s+codex has the entry shipfr-ro in /m);
+		expect(both.stdout).toMatch(/\nReady: .*, but its agent can write\.\n$/);
 	});
 
 	it("fails outside a project, showing every check (exit 3)", async () => {

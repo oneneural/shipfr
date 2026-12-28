@@ -2,14 +2,8 @@ import { dirname, join, resolve } from "node:path";
 import type { McpClientName, McpEntry } from "@shipfr/contracts";
 import { MCP_ENTRY_NAME } from "@shipfr/contracts";
 import type { McpClientRead, McpClientsAsk } from "@shipfr/core";
-import {
-	type ClientConfigFormat,
-	entryOf,
-	missingEnv,
-	readClientConfig,
-	serversAt,
-	shownEntry,
-} from "@shipfr/store";
+import { entryOf, missingEnv, readClientConfig, serversAt, shownEntry } from "@shipfr/store";
+import { type CodexEntry, type CodexFile, codexEntries, readCodexFiles } from "./mcp-codex.ts";
 import {
 	type ClaudeOwnScope,
 	claudeLocalCommand,
@@ -20,7 +14,7 @@ import {
 	throughCmd,
 	windowsEntry,
 } from "./mcp-entry.ts";
-import { type EntryAgent, entryAgent } from "./mcp-entry-agent.ts";
+import { type EntryAgent, entryAgent, startAccess } from "./mcp-entry-agent.ts";
 import {
 	asStarted,
 	type EntryProgramDeps,
@@ -48,6 +42,12 @@ import {
 /** A client's entry, judged, and for one that starts ShipFR's server the agent profile it starts under, if any. */
 export interface McpEntryRead extends McpClientRead {
 	readonly agent?: EntryAgent;
+	/** `<client>'s entry <name> in <file>`, as every sentence about it starts; none when no entry was found. */
+	readonly subject?: string;
+	/** The file that names its agent profile, to change it there. */
+	readonly agentFile?: string;
+	/** For an entry that starts ShipFR's server: what `--read-only` in its args does, `refused` where `mcp start` takes none. */
+	readonly access?: "read" | "write" | "refused";
 	/** Windows: the scope of Claude Code's that holds an older ShipFR's entry, to be renewed there (SHIP-518). */
 	readonly older?: ClaudeOwnScope;
 	/** The hint that gives the entry found what is asked beside what it has. */
@@ -59,9 +59,14 @@ export interface McpEntryRead extends McpClientRead {
 /** On Windows, the system the client runs on, only an entry through `cmd /c` starts (ADR 0036). */
 export interface McpClientsDeps extends EntryProgramDeps {
 	readonly home: string;
+	/** The folder of the machine's own Codex files; the system's when left out. */
+	readonly codexSystem?: string;
 }
 
-/** Claude Code's entry for the project the folder resolves to (when there is one), then Codex's. */
+/**
+ * Claude Code's entries for the project the folder resolves to (when there is one), then Codex's: one answer for each
+ * client, its worst entry's.
+ */
 export async function readMcpClients(
 	given: Omit<McpClientsDeps, "cwd">,
 	ask: McpClientsAsk,
@@ -108,21 +113,32 @@ function foldersUp(from: string, root: string): string[] {
 	}
 }
 
+/** Where Claude Code keeps servers. */
 interface Place {
 	readonly path: string;
-	readonly format: ClientConfigFormat;
 	readonly at: string[];
-	/** Claude Code's scope this place is, for the command that changes an entry there; none for Codex. */
-	readonly scope?: "project" | "local" | "user";
-	/** For Claude Code's local scope: the folder its `projects` key names, matched as Windows matches folders there. */
+	/** Claude Code's scope this place is, for the command that changes an entry there. */
+	readonly scope: "project" | "local" | "user";
+	/** For its local scope: the folder its `projects` key names, matched as Windows matches folders there. */
 	readonly folder?: string;
 }
 
-interface Found {
+/** An entry the client starts under its name, before it is known whether it is ShipFR's. */
+interface Candidate {
+	readonly name: string;
+	readonly value: unknown;
+	/** The file it is in; of several Codex puts it together from, the strongest. */
+	readonly path: string;
+	readonly scope?: Place["scope"];
+	/** Codex: each file that holds a part of it, strongest first. */
+	readonly parts?: CodexEntry["parts"];
+	/** Codex: the project that the person has yet to trust before Codex starts it. */
+	readonly once?: string;
+}
+
+interface Found extends Candidate {
 	/** What starting it runs on this system: ShipFR's MCP server, ShipFR in another way, or another program. */
 	readonly runs: "server" | "shipfr" | "other";
-	readonly place: Place;
-	readonly name: string;
 	/** Its `command` and `args` as the file has them, for what is shown. */
 	readonly entry: McpEntry;
 	/** The entry as the file has it. Never shown: its `env` can hold a secret. */
@@ -136,120 +152,291 @@ interface Found {
 type Fields = Readonly<Record<string, unknown>>;
 
 /**
- * ShipFR's entry in these files: the first that starts `shipfr mcp start` on this system, else the first other entry
- * that is ShipFR's. An entry is ShipFR's only when its command is `shipfr` (through `cmd /c` too) or its name is the
- * one setup writes (SHIP-287): another tool's server, such as `backlog mcp start`, is never ShipFR's, whatever its args.
- *
- * One that stands for ShipFR and starts another program goes before both (SHIP-678): the client starts it, whatever
- * else the files hold. One of a name that an earlier place has is never started, so it doesn't count.
+ * Claude Code's entries in these places: of each name the first, in its own order, whatever it is (SHIP-680). A later
+ * one of that name is never started, so it says nothing, even where the first can't start.
  */
-async function findEntry(
-	deps: McpClientsDeps,
-	client: McpClientName,
+async function claudeCandidates(
 	places: readonly Place[],
-): Promise<Found | null> {
-	const { platform } = deps;
-	const names = new Set<string>();
-	let server: Found | null = null;
-	let other: Found | null = null;
+	platform: NodeJS.Platform,
+): Promise<Candidate[]> {
+	const found = new Map<string, Candidate>();
 	for (const place of places) {
-		const read = await readClientConfig(place.path, place.format);
+		const read = await readClientConfig(place.path, "json");
 		// A missing or broken file holds no entry; it is the client's, and the doctor only reads it.
 		if (!read.ok) continue;
-		const servers = serversIn(read.value.value, place, platform) ?? {};
-		for (const [name, value] of Object.entries(servers)) {
-			const first = !names.has(name);
-			names.add(name);
-			const entry = entryOf(value);
-			if (entry === null) continue;
-			const raw = value as Fields;
-			const started = asStarted(client, raw, deps.env);
-			const start = entryOf(started) ?? entry;
-			const run = throughCmd(start) ?? start;
-			if (!(isShipfr(run.command) || name === MCP_ENTRY_NAME)) continue;
-			const found = { place, name, entry, raw, started };
-			const why = await notShipfr(deps, started);
-			if (why !== null) {
-				const standsForIt = name === MCP_ENTRY_NAME || startsMcp(run.args);
-				if (first && standsForIt) return { runs: "other", ...found, why };
-				other ??= { runs: "other", ...found, why };
-			} else if (startsHere(start, platform)) server ??= { runs: "server", ...found };
-			else other ??= { runs: "shipfr", ...found };
+		for (const [name, value] of Object.entries(
+			serversIn(read.value.value, place, platform) ?? {},
+		)) {
+			if (!found.has(name)) found.set(name, { name, value, path: place.path, scope: place.scope });
 		}
 	}
-	return server ?? other;
+	return [...found.values()];
 }
 
 /**
- * Read-only: does the client's file hold ShipFR's entry, running `shipfr mcp start`? `folders` are Claude Code's;
- * null reads Codex's file.
+ * The entry, when it is ShipFR's: its command is `shipfr` (through `cmd /c` too) or its name is the one setup writes
+ * (SHIP-287). Another tool's server, such as `backlog mcp start`, is never ShipFR's, whatever its args. One that stands
+ * for ShipFR and starts another program is told as that (SHIP-678).
  */
+async function foundIn(
+	deps: McpClientsDeps,
+	client: McpClientName,
+	candidate: Candidate,
+): Promise<Found | null> {
+	const { name, value } = candidate;
+	const entry = entryOf(value);
+	if (entry === null) return null;
+	const raw = value as Fields;
+	const started = asStarted(client, raw, deps.env);
+	const start = entryOf(started) ?? entry;
+	const run = throughCmd(start) ?? start;
+	if (!(isShipfr(run.command) || name === MCP_ENTRY_NAME)) return null;
+	const found = { ...candidate, entry, raw, started };
+	const why = await notShipfr(deps, started);
+	if (why !== null) return { ...found, runs: "other", why };
+	return { ...found, runs: startsHere(start, deps.platform) ? "server" : "shipfr" };
+}
+
+async function allFound(
+	deps: McpClientsDeps,
+	client: McpClientName,
+	candidates: readonly Candidate[],
+): Promise<Found[]> {
+	const found = await Promise.all(candidates.map((one) => foundIn(deps, client, one)));
+	return found.filter((one) => one !== null);
+}
+
+/** How much an answer about an entry asks for: another program first, then one that can't start, then any warning. */
+export function severity(status: string, details: Readonly<Record<string, unknown>>): number {
+	if (status === "fail") return 0;
+	if (status !== "warn") return 4;
+	if (details.other_program === true || details.code_variables !== undefined) return 1;
+	return details.starts === false ? 2 : 3;
+}
+
+/** The worst of `readMcpEntries`' answers, the first of those alike. */
 export async function readMcpClient(
 	deps: McpClientsDeps,
 	client: McpClientName,
 	folders: ClaudeCodeFolders | null,
 ): Promise<McpEntryRead> {
+	const [first, ...rest] = await readMcpEntries(deps, client, folders);
+	return rest.reduce(
+		(worst, read) =>
+			severity(read.status, read.details) < severity(worst.status, worst.details) ? read : worst,
+		first,
+	);
+}
+
+/**
+ * Read-only: every entry for ShipFR that the client would start, judged, in its own order; or one answer that it has
+ * none. `folders` are Claude Code's; null reads Codex's files.
+ */
+export async function readMcpEntries(
+	deps: McpClientsDeps,
+	client: McpClientName,
+	folders: ClaudeCodeFolders | null,
+): Promise<[McpEntryRead, ...McpEntryRead[]]> {
+	const reads =
+		folders === null ? await codexReads(deps) : await claudeReads(deps, client, folders);
+	const [first, ...rest] = reads;
+	if (first === undefined) throw new Error("a client's reader gave no answer");
+	return [first, ...rest];
+}
+
+async function claudeReads(
+	deps: McpClientsDeps,
+	client: McpClientName,
+	folders: ClaudeCodeFolders,
+): Promise<McpEntryRead[]> {
 	const claude = join(deps.home, ".claude.json");
-	const places: Place[] =
-		folders === null
-			? [{ path: codexConfigPath(deps.env, deps.home), format: "toml", at: ["mcp_servers"] }]
-			: [
-					// As Claude Code picks one of two entries with a name: its local scope, the project's file, its user scope.
-					// `~/.claude.json` is Claude Code's own file, read only; its local scope is under the folder it starts in.
-					...folders.reads.map((folder) => ({
-						path: claude,
-						format: "json" as const,
-						at: ["projects", folder, "mcpServers"],
-						scope: "local" as const,
-						folder,
-					})),
-					...folders.reads.map((folder) => ({
-						path: join(folder, ".mcp.json"),
-						format: "json" as const,
-						at: ["mcpServers"],
-						scope: "project" as const,
-					})),
-					{ path: claude, format: "json", at: ["mcpServers"], scope: "user" },
-				];
-	const windows = deps.platform === "win32";
-	const project = folders?.reads.at(-1);
+	const places: Place[] = [
+		// As Claude Code picks one of two entries with a name: its local scope, the project's file, its user scope.
+		// `~/.claude.json` is Claude Code's own file, read only; its local scope is under the folder it starts in.
+		...folders.reads.map((folder) => ({
+			path: claude,
+			at: ["projects", folder, "mcpServers"],
+			scope: "local" as const,
+			folder,
+		})),
+		...folders.reads.map((folder) => ({
+			path: join(folder, ".mcp.json"),
+			at: ["mcpServers"],
+			scope: "project" as const,
+		})),
+		{ path: claude, at: ["mcpServers"], scope: "user" },
+	];
+	const project = folders.reads.at(-1);
 	const at = project === undefined ? deps : { ...deps, project };
-	const found = await findEntry(at, client, places);
-	if (found !== null) {
-		return {
-			...judged(deps, client, found),
-			repair: (asked) => repairOf(deps, client, found, asked).hint,
-			own: (scope, asked) =>
-				claudeRepair(heldEntry(deps, client, found), scope, ownProgram(deps, found), asked),
-		};
-	}
+	const found = await allFound(at, client, await claudeCandidates(places, deps.platform));
+	if (found.length > 0) return found.map((one) => answered(deps, client, one));
 	const paths = places.map((p) => p.path).filter((p, i, all) => all.indexOf(p) === i);
 	// The file setup wrote, in a checkout this worktree gets it from only through Git.
-	if (folders !== null && !folders.reads.includes(resolve(folders.written))) {
-		const written: Place = {
-			path: join(folders.written, ".mcp.json"),
-			format: "json",
-			at: ["mcpServers"],
-		};
-		const there = await findEntry(at, client, [written]);
-		if (there?.runs === "server") {
+	if (!folders.reads.includes(resolve(folders.written))) {
+		const written = join(folders.written, ".mcp.json");
+		const place: Place = { path: written, at: ["mcpServers"], scope: "project" };
+		const there = await allFound(at, client, await claudeCandidates([place], deps.platform));
+		const server = there.find(({ runs }) => runs === "server");
+		if (server !== undefined) {
 			const here = join(folders.reads.at(-1) ?? ".", ".mcp.json");
-			return {
-				client,
-				status: "warn",
-				code: "mcp.client_not_configured",
-				message: `${client} has the entry ${there.name} in ${written.path}, the ${folders.checkout} checkout's, but started here it reads ${here}, which has none.`,
-				hint: `Commit ${written.path} and bring that commit into this worktree: a worktree gets .mcp.json only through Git.`,
-				details: { client, paths, written: written.path },
-			};
+			return [
+				{
+					client,
+					status: "warn",
+					code: "mcp.client_not_configured",
+					message: `${client} has the entry ${server.name} in ${written}, the ${folders.checkout} checkout's, but started here it reads ${here}, which has none.`,
+					hint: `Commit ${written} and bring that commit into this worktree: a worktree gets .mcp.json only through Git.`,
+					details: { client, paths, written },
+				},
+			];
 		}
 	}
+	return [notConfigured(deps, client, paths)];
+}
+
+/**
+ * Codex's entries, put together from every file it reads in the folder. A project's file counts once the person trusts
+ * the project: until they have said, what Codex would start then is judged too, and told as that.
+ */
+async function codexReads(deps: McpClientsDeps): Promise<McpEntryRead[]> {
+	const client = "codex";
+	const { files, root } = await readCodexFiles(deps);
+	const undecided = (file: CodexFile): boolean => file.kind === "project" && file.trust === null;
+	const now = files.filter((file) => file.kind !== "project" || file.trust === "trusted");
+	const later = files.filter((file) => file.trust !== "untrusted");
+	const leftOut = files.filter((file) => file.trust === "untrusted");
+
+	const candidates = (from: readonly CodexFile[]): Candidate[] =>
+		codexEntries(from).flatMap(({ name, value, parts }) => {
+			const path = parts[0]?.file.path;
+			// One turned off is never started.
+			if (path === undefined || isOff(value)) return [];
+			const once = parts.some(({ file }) => undecided(file)) ? { once: root } : {};
+			return [{ name, value, path, parts, ...once }];
+		});
+	const judge = async (these: readonly Candidate[]): Promise<McpEntryRead[]> => {
+		const unusable = these.filter(isUnusable);
+		const usable = these.filter((one) => !unusable.includes(one));
+		const ofProject = usable.map(async (one) => {
+			const brought = one.parts?.some(({ file }) => file.kind === "project");
+			return foundIn(brought ? { ...deps, project: root } : deps, client, one);
+		});
+		const found = (await Promise.all(ofProject)).filter((one) => one !== null);
+		return [
+			...unusable.map((one) => cannotLoad(client, one)),
+			...found.map((one) => answered(deps, client, one)),
+		];
+	};
+	const started = await judge(candidates(now));
+	const reads = [
+		...now.flatMap((file) => unread(client, file)),
+		...(started.length === 0
+			? [
+					notConfigured(
+						deps,
+						client,
+						now.map(({ path }) => path),
+						turnedOff(now),
+					),
+				]
+			: started),
+		...later.filter(undecided).flatMap((file) => unread(client, file, root)),
+		...(await judge(candidates(later).filter(({ once }) => once !== undefined))),
+	];
+	const also = leftOut.filter(({ servers }) =>
+		Object.entries(servers ?? {}).some(([name, value]) => {
+			const entry = entryOf(value);
+			return (
+				name === MCP_ENTRY_NAME ||
+				(entry !== null && isShipfr((throughCmd(entry) ?? entry).command))
+			);
+		}),
+	);
+	if (also.length === 0) return reads;
+	const paths = also.map(({ path }) => path);
+	return reads.map((read, i) =>
+		i > 0
+			? read
+			: {
+					...read,
+					message: `${read.message} ${paths.join(" and ")} has one too, which ${client} leaves out: the project is marked untrusted.`,
+					details: { ...read.details, left_out: paths },
+				},
+	);
+}
+
+function isOff(value: unknown): boolean {
+	return (
+		typeof value === "object" && value !== null && "enabled" in value && value.enabled === false
+	);
+}
+
+/** The files that turn ShipFR's own name off, for an answer that finds no entry. */
+function turnedOff(files: readonly CodexFile[]): string {
+	const off = codexEntries(files).filter(
+		({ name, value }) => name === MCP_ENTRY_NAME && isOff(value),
+	);
+	const file = off[0]?.parts.find(({ raw }) => isOff(raw))?.file;
+	return file === undefined
+		? ""
+		: ` ${file.path} turns its entry ${MCP_ENTRY_NAME} off (enabled = false).`;
+}
+
+/** Codex: whether files that don't fit together make an entry of ShipFR's that Codex refuses, and doesn't start with. */
+function isUnusable({ name, value, parts = [] }: Candidate): boolean {
+	const entry = entryOf(value);
+	const ours = name === MCP_ENTRY_NAME || (entry !== null && isShipfr(entry.command));
+	if (!ours || parts.every(({ file }) => file.kind === "own")) return false;
+	if (entry === null) return true;
+	const { url, command, args } = value as Fields;
+	return (
+		(url !== undefined && command !== undefined) ||
+		(command !== undefined && typeof command !== "string") ||
+		(args !== undefined && !Array.isArray(args))
+	);
+}
+
+function cannotLoad(client: McpClientName, one: Candidate): McpEntryRead {
+	return {
+		client,
+		status: "warn",
+		code: "mcp.client_entry_differs",
+		message: sentence(
+			`${subjectOf(client, one)} isn't one ${client} takes, such as a url beside a command, and ${client} doesn't start with it.`,
+		),
+		hint: `Change it in ${one.path}.`,
+		details: { ...namedIn(client, one), starts: false },
+	};
+}
+
+/** A file of Codex's that ShipFR couldn't read: what Codex starts from it isn't known, so nothing is called ready. */
+function unread(client: McpClientName, file: CodexFile, once?: string): McpEntryRead[] {
+	if (file.unread === null) return [];
+	return [
+		{
+			client,
+			status: "warn",
+			code: "mcp.client_entry_differs",
+			message: `${file.path} ${file.unread}${once === undefined ? "" : `. ${client} reads it once you trust ${once}`}, so what ${client} starts from it isn't known.`,
+			hint: `Look at the file yourself before you start ${client} here.`,
+			details: { client, path: file.path, unread: true, starts: false },
+		},
+	];
+}
+
+function notConfigured(
+	deps: McpClientsDeps,
+	client: McpClientName,
+	paths: readonly string[],
+	more = "",
+): McpEntryRead {
+	const windows = deps.platform === "win32";
 	const local = claudeLocalCommand(MCP_ENTRY_NAME, windowsEntry(SHIPFR_MCP_START, deps.env));
 	return {
 		client,
 		status: "warn",
 		code: "mcp.client_not_configured",
-		message: `${client} has no entry that starts shipfr mcp start${windows ? " on Windows" : ""} (looked in ${paths.join(", ")}).`,
+		message: `${client} has no entry that starts shipfr mcp start${windows ? " on Windows" : ""} (looked in ${paths.join(", ")}).${more}`,
 		hint:
 			windows && client === "claude-code"
 				? `Run \`${local.join(" ")}\` here to add your own entry; \`shipfr mcp setup claude-code\` prints it.`
@@ -262,25 +449,72 @@ export async function readMcpClient(
 	};
 }
 
+/** `<client>'s entry <name> in <file>`, with every file Codex puts it together from. */
+function subjectOf(client: McpClientName, one: Candidate): string {
+	const once = one.once === undefined ? "" : `once you trust ${one.once}, `;
+	return `${once}${client}'s entry ${one.name} in ${whereOf(one)}`;
+}
+
+function whereOf({ path, parts = [] }: Candidate): string {
+	return parts.length < 2 ? path : parts.map(({ file }) => file.path).join(" and ");
+}
+
+/** The entry's client, file and name, as `details` have them. */
+function namedIn(client: McpClientName, one: Candidate): Readonly<Record<string, unknown>> {
+	const { path, name, once, parts = [] } = one;
+	return {
+		client,
+		path,
+		name,
+		...(parts.length < 2 ? {} : { files: parts.map(({ file }) => file.path) }),
+		...(once === undefined ? {} : { once_trusted: once }),
+	};
+}
+
+/** The entry's answer, with what repairs it and what the doctors ask of it beside. */
+function answered(deps: McpClientsDeps, client: McpClientName, found: Found): McpEntryRead {
+	const agent = found.runs === "server" ? entryAgent(client, found.raw, deps.env) : null;
+	return {
+		...judged(deps, client, found),
+		subject: subjectOf(client, found),
+		...(agent === null
+			? {}
+			: { agent, agentFile: agent.from === "client" ? found.path : fileWith(found, agent.from) }),
+		...(found.runs === "server" ? { access: startAccess(found.entry.args) } : {}),
+		repair: (asked) => repairOf(deps, client, found, asked).hint,
+		own: (scope, asked) =>
+			claudeRepair(heldEntry(deps, client, found), scope, ownProgram(deps, found), asked),
+	};
+}
+
+/** The strongest file that sets one of these keys of the entry. */
+function fileWith({ path, parts = [] }: Candidate, ...keys: string[]): string {
+	return partWith(parts, keys)?.file.path ?? path;
+}
+
+function partWith(
+	parts: NonNullable<Candidate["parts"]>,
+	keys: readonly string[],
+): NonNullable<Candidate["parts"]>[number] | undefined {
+	return parts.find(
+		({ raw }) =>
+			typeof raw === "object" && raw !== null && keys.some((key) => Object.hasOwn(raw, key)),
+	);
+}
+
 /** What the doctors say of the entry found. */
 function judged(deps: McpClientsDeps, client: McpClientName, found: Found): McpEntryRead {
 	const windows = deps.platform === "win32";
 	if (found.runs === "server") {
-		const agent = entryAgent(client, found.raw, deps.env);
-		if (windows && !onlyOnPath(found)) return outdated(deps, client, found, agent);
+		if (windows && !onlyOnPath(found)) return outdated(deps, client, found);
+		const once = found.once === undefined ? "" : `Once you trust ${found.once}, `;
 		return {
 			client,
 			status: "ok",
 			code: null,
-			message: `${client} has the entry ${found.name} in ${found.place.path}.`,
+			message: `${once}${client} has the entry ${found.name} in ${whereOf(found)}.`,
 			hint: null,
-			details: {
-				client,
-				path: found.place.path,
-				name: found.name,
-				entry: shownEntry(found.entry),
-			},
-			...(agent === null ? {} : { agent }),
+			details: { ...namedIn(client, found), entry: shownEntry(found.entry) },
 		};
 	}
 	if (found.why !== undefined) return otherProgram(deps, client, found, found.why);
@@ -295,16 +529,15 @@ function judged(deps: McpClientsDeps, client: McpClientName, found: Found): McpE
 		client,
 		status: "warn",
 		code: "mcp.client_entry_differs",
-		message: `${client}'s entry ${found.name} in ${found.place.path} runs \`${runs}\`, not \`shipfr mcp start\`.`,
+		message: sentence(`${subjectOf(client, found)} runs \`${runs}\`, not \`shipfr mcp start\`.`),
 		hint,
-		details: {
-			client,
-			path: found.place.path,
-			name: found.name,
-			command: shown.command,
-			...local,
-		},
+		details: { ...namedIn(client, found), command: shown.command, starts: false, ...local },
 	};
+}
+
+/** The text with its first letter raised when it starts as one of ShipFR's own words, not a client's name. */
+export function sentence(text: string): string {
+	return text.replace(/^once you trust /, "Once you trust ");
 }
 
 const SHIPFR_MCP_START: McpEntry = { command: "shipfr", args: ["mcp", "start"] };
@@ -349,7 +582,6 @@ function otherProgram(
 	found: Found,
 	why: NotShipfr,
 ): McpEntryRead {
-	const { name, place } = found;
 	const shown = shownEntry(found.entry);
 	const runs = `\`${[shown.command, ...shown.args].join(" ")}\``;
 	const start = startOf(found);
@@ -361,23 +593,33 @@ function otherProgram(
 				? `runs ${runs} ${ownVariables.does}`
 				: `runs ${runs}, which is neither the shipfr on your PATH nor this one`;
 	const { hint: change, ...local } = ownVariables
-		? { hint: `Take ${ownVariables.names} out of its env in ${place.path}.` }
+		? { hint: `Take ${ownVariables.names} out of its env in ${envFile(found, why)}.` }
 		: repairOf(deps, client, found, {}, "to point it at shipfr");
 	return {
 		client,
 		status: "warn",
 		code: "mcp.client_entry_differs",
-		message: `${client}'s entry ${name} in ${place.path} ${does}.`,
+		message: sentence(`${subjectOf(client, found)} ${does}.`),
 		hint: `Don't let ${client} start it unless ${ownVariables ? "you set that yourself" : "it is a ShipFR of your own, such as a checkout's build"}. ${change}`,
 		details: {
-			client,
-			path: place.path,
-			name,
+			...namedIn(client, found),
 			command: shown.command,
 			...(why.kind === "variables" ? { code_variables: why.names } : { other_program: true }),
 			...local,
 		},
 	};
+}
+
+/** The file whose `env` holds the `PATH` or the variables that make the entry run other code. */
+function envFile({ path, parts = [] }: Found, why: NotShipfr): string {
+	const names = why.kind === "variables" ? why.names : ["PATH"];
+	const holds = ({ raw }: { readonly raw: unknown }): boolean => {
+		const env = typeof raw === "object" && raw !== null && "env" in raw ? raw.env : null;
+		if (typeof env !== "object" || env === null) return false;
+		const set = Object.keys(env).map((name) => name.toUpperCase());
+		return names.some((name) => set.includes(name.toUpperCase()));
+	};
+	return parts.find(holds)?.file.path ?? path;
 }
 
 /**
@@ -389,19 +631,14 @@ function otherProgram(
 function needsShell(deps: McpClientsDeps, client: McpClientName, found: Found): McpEntryRead {
 	const shown = shownEntry(found.entry);
 	const runs = [shown.command, ...shown.args].join(" ");
-	const message = `${client}'s entry ${found.name} in ${found.place.path} runs \`${runs}\`, which ${client} can't start on Windows: npm's shipfr.cmd needs a shell, as \`cmd /c ${runs}\` gives it.`;
-	const details = {
-		client,
-		path: found.place.path,
-		name: found.name,
-		command: shown.command,
-	};
+	const message = `${subjectOf(client, found)} runs \`${runs}\`, which ${client} can't start on Windows: npm's shipfr.cmd needs a shell, as \`cmd /c ${runs}\` gives it.`;
+	const details = { ...namedIn(client, found), command: shown.command, starts: false };
 	const { hint, ...local } = repairOf(deps, client, found, {}, "to give it `cmd /c`");
 	return {
 		client,
 		status: "warn",
 		code: "mcp.client_entry_differs",
-		message,
+		message: sentence(message),
 		hint,
 		details: { ...details, ...local },
 	};
@@ -437,14 +674,16 @@ function repairOf(
 	readonly local_command?: readonly string[];
 	readonly leaves_out?: readonly string[];
 } {
-	const { name, place } = found;
+	const { name, path, scope } = found;
+	// `mcp setup codex` writes the person's own file, which changes nothing that a stronger one sets (SHIP-702).
+	const stronger = strongerFile(found, asked);
+	if (stronger !== null) return { hint: strongerHint(deps, client, found, stronger, asked) };
 	// A name from the file goes into a command only when it stays a name there: the command is one to paste.
-	if (!nameCarries(name)) return { hint: `Change it in ${place.path}.` };
+	if (!nameCarries(name)) return { hint: `Change it in ${path}.` };
 	const held = heldEntry(deps, client, found);
 	const line = (words: readonly string[]): string => `\`${commandLine(words, deps.platform)}\``;
 	const without = ({ leavesOut }: Repair) =>
 		leavesOut.length === 0 ? {} : { leaves_out: leavesOut };
-	const { scope } = place;
 	const shared =
 		scope === "project" &&
 		deps.platform === "win32" &&
@@ -461,7 +700,7 @@ function repairOf(
 		return {
 			hint: `${
 				shared
-					? `Keep ${place.path} as it is for teammates on other systems, and run ${add} here to add your own entry, which Claude Code uses instead.`
+					? `Keep ${path} as it is for teammates on other systems, and run ${add} here to add your own entry, which Claude Code uses instead.`
 					: `Run ${line(claudeRemoveCommand(name, scope))}, then ${add}.`
 			}${leftOut(repair.leavesOut, client)}${takesNothing(held, asked, false)}`,
 			scope,
@@ -476,6 +715,31 @@ function repairOf(
 	};
 }
 
+/** Codex: the project's or the administrator's file that sets the part to repair, before the person's own. */
+function strongerFile({ parts = [] }: Found, asked: AskedSettings): CodexFile | null {
+	const keys = asked.read_only === true ? ["args"] : ["command", "args"];
+	const file = partWith(parts, keys)?.file;
+	return file?.kind === "project" || file?.kind === "managed" ? file : null;
+}
+
+/** What the person does about a file ShipFR never writes. No text of the file is in it. */
+function strongerHint(
+	deps: McpClientsDeps,
+	client: McpClientName,
+	found: Found,
+	file: CodexFile,
+	asked: AskedSettings,
+): string {
+	const before = `${file.path}, which ${client} uses before your own file`;
+	if (asked.read_only === true) return `Add --read-only to its args in ${before}.`;
+	if (file.kind === "managed") return `Have it changed in ${before}.`;
+	const keep =
+		found.once === undefined
+			? `mark the project untrusted in ${codexConfigPath(deps.env, deps.home)}`
+			: `don't trust the project when ${client} asks`;
+	return `Change it or take it out in ${before}, or ${keep}. \`shipfr mcp setup ${client} --write\` adds an entry of your own.`;
+}
+
 /**
  * Windows: whether an entry that starts through cmd leaves no program to the folder it starts in (SHIP-518): cmd by
  * its full path, and the variable that has cmd look only on the PATH.
@@ -486,24 +750,20 @@ function onlyOnPath(found: Found): boolean {
 }
 
 /** Windows: ShipFR's entry as an older ShipFR wrote it. It starts, but a program in the project's folder could too. */
-function outdated(
-	deps: McpClientsDeps,
-	client: McpClientName,
-	found: Found,
-	agent: EntryAgent | null,
-): McpEntryRead {
-	const { entry, name, place } = found;
+function outdated(deps: McpClientsDeps, client: McpClientName, found: Found): McpEntryRead {
+	const { entry, scope } = found;
 	const { hint, ...local } = repairOf(deps, client, found, {}, "to renew it");
 	return {
 		client,
 		status: "warn",
 		code: "mcp.client_entry_differs",
-		message: `${client}'s entry ${name} in ${place.path} is an older ShipFR's: on Windows it can start a program from the project's folder, such as a shipfr.cmd there, in place of ShipFR.`,
-		...(agent === null ? {} : { agent }),
+		message: sentence(
+			`${subjectOf(client, found)} is an older ShipFR's: on Windows it can start a program from the project's folder, such as a shipfr.cmd there, in place of ShipFR.`,
+		),
 		hint,
-		details: { client, path: place.path, name, command: shownEntry(entry).command, ...local },
+		details: { ...namedIn(client, found), command: shownEntry(entry).command, ...local },
 		// Renewed in the scope it has; one in the shared file stays, and the person's own local one goes before it.
-		...(place.scope === "local" || place.scope === "user" ? { older: place.scope } : {}),
+		...(scope === "local" || scope === "user" ? { older: scope } : {}),
 	};
 }
 

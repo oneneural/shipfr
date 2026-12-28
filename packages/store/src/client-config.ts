@@ -1,5 +1,6 @@
-import { lstat, mkdir, readFile, realpath, stat } from "node:fs/promises";
-import { dirname } from "node:path";
+import { type BigIntStats, constants } from "node:fs";
+import { lstat, mkdir, open, readFile, realpath, stat } from "node:fs/promises";
+import { dirname, join } from "node:path";
 import type {
 	McpConfigState,
 	McpEntry,
@@ -67,6 +68,65 @@ export async function readClientConfig(
 	const parsed = parseConfig(decodeText(bytes), format);
 	if (!parsed.ok) return invalid(path, parsed.line, parsed.message);
 	return ok({ path, format, bytes, revision: revisionOf(bytes), value: parsed.value });
+}
+
+/** The most a project's own client file may hold: far above any real one, and nothing a doctor has to wait on. */
+export const PROJECT_CONFIG_MAX_BYTES: number = 1024 * 1024;
+
+/** A project's own client file: its parsed value, no such file, or why ShipFR doesn't read it, never quoting it. */
+export type ProjectClientConfig =
+	| { readonly kind: "none" }
+	| { readonly kind: "file"; readonly value: Readonly<Record<string, unknown>> }
+	| { readonly kind: "unread"; readonly why: "link" | "not_regular" | "too_large" | "unreadable" }
+	| { readonly kind: "invalid"; readonly line: number };
+
+const OPEN_FLAGS = constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0);
+
+/**
+ * Reads `<folder>/<inside>/<name>`, a client's TOML file that came with a repository (SHIP-702). Git can bring a link
+ * there, so neither the file nor the folder it is in may be one, and only a regular file of a bounded size is read:
+ * never a device, a pipe or a file of the person's outside the project. Windows has no `O_NOFOLLOW`, so the path is
+ * looked at first, and the file opened must be the one looked at.
+ */
+export async function readProjectClientConfig(
+	folder: string,
+	inside: string,
+	name: string,
+): Promise<ProjectClientConfig> {
+	const path = join(folder, inside, name);
+	try {
+		const parent = await lstat(join(folder, inside));
+		const seen: BigIntStats = await lstat(path, { bigint: true });
+		if (parent.isSymbolicLink() || seen.isSymbolicLink()) return { kind: "unread", why: "link" };
+		if (!seen.isFile()) return { kind: "unread", why: "not_regular" };
+		const handle = await open(path, OPEN_FLAGS);
+		try {
+			const info = await handle.stat({ bigint: true });
+			if (!info.isFile() || info.ino !== seen.ino || info.dev !== seen.dev) {
+				return { kind: "unread", why: "not_regular" };
+			}
+			// One byte more than the limit, so a file that grew since is caught too.
+			const buffer = Buffer.alloc(Math.min(Number(info.size), PROJECT_CONFIG_MAX_BYTES) + 1);
+			let length = 0;
+			for (;;) {
+				const { bytesRead } = await handle.read(buffer, length, buffer.length - length, length);
+				length += bytesRead;
+				if (bytesRead === 0 || length === buffer.length) break;
+			}
+			if (length === buffer.length) return { kind: "unread", why: "too_large" };
+			const parsed = parseConfig(decodeText(buffer.subarray(0, length)), "toml");
+			return parsed.ok
+				? { kind: "file", value: parsed.value }
+				: { kind: "invalid", line: parsed.line };
+		} finally {
+			await handle.close();
+		}
+	} catch (error) {
+		const code = errorCode(error);
+		if (code === "ENOENT" || code === "ENOTDIR") return { kind: "none" };
+		if (code === "ELOOP" || code === "EMLINK") return { kind: "unread", why: "link" };
+		return { kind: "unread", why: "unreadable" };
+	}
 }
 
 /** The servers table of a parsed file, at `at` (`mcpServers`, `mcp_servers`, or a path into `~/.claude.json`). */
