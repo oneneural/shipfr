@@ -1,4 +1,4 @@
-# Pushing a tag v<version> that matches apps/shipfr's version, on a commit of main, runs the Linux checks CI runs
+# Pushing a tag v<version> that matches apps/shipfr's version, on a commit of main, runs the Linux checks
 # (check.yml: `pnpm check`'s steps with the tests in 10 shards, the Info-ZIP check, the pack, once, on the contributor
 # toolchain's Node (.node-version), and the smoke test of that tarball on Ubuntu on the package's minimum Node and the
 # toolchain's), then smoke-tests the tarball on Windows on both Nodes and on macOS on the toolchain's (smoke.yml), and

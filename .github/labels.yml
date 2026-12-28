@@ -118,7 +118,8 @@
   color: "FCEFC7"
   description: "Waiting for a maintainer decision"
 
-# CI, added by hand by a maintainer: each runs a platform suite on the pull request (workflows/ci.yml)
+# CI, added by hand by a maintainer: each runs a platform suite on the pull request while workflows/ci.yml is switched on
+# (docs/releasing.md, "CI is switched off")
 - name: "ci: windows"
   color: "D6E9F8"
   description: "Runs the Windows platform suite on this PR, and on each push while the label stays"

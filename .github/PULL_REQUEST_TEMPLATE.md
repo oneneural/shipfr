@@ -12,7 +12,7 @@ Closes #
 
 ## Windows and macOS
 
-<!-- Does the change behave differently on Windows or macOS (paths, processes, the file system, the network)? Say which, so a maintainer can add the ci: windows or ci: macos label to run that platform suite. Otherwise: no. -->
+<!-- Does the change behave differently on Windows or macOS (paths, processes, the file system, the network)? Say which, and on which of them you tried it: no test runs there on GitHub before a release. Otherwise: no. -->
 
 ## Checks
 
