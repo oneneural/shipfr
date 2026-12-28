@@ -83,7 +83,7 @@ export function snippetAround(
 
 /**
  * The start of a plain body as a snippet: for a hit with no match in its body (an exact ID or path). A first heading
- * that is the title is left out, since the hit shows the title already.
+ * that is the title is left out, since the hit shows the title already. `head` may end inside that heading.
  */
 export function snippetHead(
 	head: string,
@@ -91,7 +91,7 @@ export function snippetHead(
 	title: string | null,
 ): Snippet {
 	const lead = headings[0];
-	const from = lead !== undefined && lead.at === 0 && lead.text === title ? lead.end : 0;
+	const from = lead !== undefined && lead.at === 0 && lead.text === title ? Math.min(lead.end, head.length) : 0;
 	const line = oneLine(head, from, head.length, []).text;
 	if (line.length <= SNIPPET_CHARS) return { text: line, highlights: [], heading: null };
 	const at = line.lastIndexOf(" ", SNIPPET_CHARS);
