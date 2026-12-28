@@ -1876,11 +1876,11 @@ Lists that contain broken projects or issues still succeed and show them; so doe
 
 - `internal` (`internal`): a bug in ShipFR. The message ends with `This is a bug in ShipFR.` and the hint is ``Run `shipfr diagnostics` and include the file in a report; nothing is sent.``; no stack trace is printed.
 - `mcp.no_tools` (`internal`): `mcp doctor`: the MCP server listed no tools.
-- **A Node that is too old.** On a Node below the package's minimum (`engines.node`), no command runs. One line on stderr names the minimum, the Node it ran on and what to do, and nothing is written.
+- **A Node ShipFR doesn't run on.** On a Node outside the package's `engines.node` (too old, 25, or 26.0), no command runs. One line on stderr names the ones it runs on, the Node it ran on and what to do, and nothing is written.
   Stdout stays empty, `--json` and `mcp start` included: there is no envelope and no error code, because the check runs before ShipFR loads.
 
   ```text
-  error: ShipFR needs Node 24.16.0 or later, and this is Node 22.24.0. Install a newer Node from https://nodejs.org, then run shipfr again.
+  error: ShipFR needs Node 24 (24.16.0 or later) or Node 26.1.0 or later, and this is Node 25.9.0. Install one of these from https://nodejs.org, then run shipfr again.
   ```
 
   Node 14 and later print it; an older one can't read the entry and fails with a `SyntaxError`.

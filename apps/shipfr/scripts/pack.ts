@@ -158,9 +158,10 @@ function checkAscii(file: string, code: string): void {
 }
 
 /**
- * Bundles into two files, and the watching thread's own (`bundleThread`): `dist/bin.js`, the entry, holds only bin.ts, compile-cache.ts and node-version.ts, so it
- * says when Node is too old and turns on Node's compile cache before it imports `dist/compose.js`, everything else,
- * which an old Node can't link and the cache then covers (ADR 0002's 2026-12-06 and 2026-12-25 amendments).
+ * Bundles into two files, and the watching thread's own (`bundleThread`): `dist/bin.js`, the entry, holds only bin.ts,
+ * compile-cache.ts and node-version.ts, so it says when ShipFR doesn't run on this Node and turns on Node's compile
+ * cache before it imports `dist/compose.js`, everything else, which such a Node can't link and the cache then covers
+ * (ADR 0002's 2026-12-06 and 2026-12-25 amendments).
  */
 async function bundle(target: string): Promise<ThirdParty[]> {
 	const build = await rolldown({

@@ -62,8 +62,13 @@ import { readWarnings } from "./worktree.ts";
 // reads only. It writes no file, starts or stops no service, rebuilds no index, settles no journal and removes no stale
 // file: reads never write (SHIP-45).
 
-/** The oldest Node the installed package runs on (`engines`, ADR 0002). */
-export const NODE_MIN = "24.16.0";
+/** The oldest Node the installed package runs on, and the oldest after Node 25, which it doesn't (ADR 0002). */
+const NODE_MIN = "24.16.0";
+const NODE_MIN_NEXT = "26.1.0";
+/** The Nodes the installed package runs on: its `engines.node`, which a test in apps/shipfr holds this to. */
+export const NODE_RANGE = `^${NODE_MIN} || >=${NODE_MIN_NEXT}`;
+/** The same in words, as the entry's own line says them. */
+export const NODE_WORDS = `Node 24 (${NODE_MIN} or later) or Node ${NODE_MIN_NEXT} or later`;
 
 /** How many of a check's items (links, files) its details list; the count says how many there are. */
 const DETAILS_MAX = 20;
@@ -269,7 +274,7 @@ function notHere(name: "node" | "path" | "mcp"): string {
 	return `Not checked in the service: its ${what} aren't your terminal's.`;
 }
 
-/** `install/node`: the Node this process runs on, against the oldest the package supports. */
+/** `install/node`: the Node this process runs on, against the ones the package supports. */
 export function nodeCheck(node: string | null): HealthCheck {
 	if (node === null) {
 		return check("install", "node", "skipped", null, "Node's version isn't known here.", null, {
@@ -277,21 +282,22 @@ export function nodeCheck(node: string | null): HealthCheck {
 		});
 	}
 	const version = node.replace(/^v/, "");
-	if (compareVersions(version, NODE_MIN) < 0) {
+	const details = { node: version, minimum: NODE_MIN, range: NODE_RANGE };
+	const runs =
+		compareVersions(version, NODE_MIN_NEXT) >= 0 ||
+		(compareVersions(version, NODE_MIN) >= 0 && compareVersions(version, "25.0.0") < 0);
+	if (!runs) {
 		return check(
 			"install",
 			"node",
 			"fail",
 			"doctor.node_old",
-			`ShipFR runs on Node ${version}, older than ${NODE_MIN}, the oldest it supports.`,
-			`Install Node ${NODE_MIN} or later.`,
-			{ node: version, minimum: NODE_MIN },
+			`ShipFR runs on Node ${version}, which it doesn't support.`,
+			`Install ${NODE_WORDS}.`,
+			details,
 		);
 	}
-	return check("install", "node", "ok", null, `Node ${version}.`, null, {
-		node: version,
-		minimum: NODE_MIN,
-	});
+	return check("install", "node", "ok", null, `Node ${version}.`, null, details);
 }
 
 /**
@@ -1663,7 +1669,7 @@ async function indexChecks(
 				"fail",
 				"store.index_unavailable",
 				"This Node's SQLite has no FTS5, so ShipFR can't search.",
-				`Install Node ${NODE_MIN} or later from nodejs.org, whose SQLite has FTS5.`,
+				"Install an official Node.js build from nodejs.org: its SQLite has FTS5.",
 				facts,
 			),
 		];

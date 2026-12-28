@@ -378,7 +378,7 @@ It uses a temporary HOME, npm prefix, npm cache and `SHIPFR_HOME`, a dead regist
 
 ### Smoke test on the oldest supported Node
 
-The installed package supports Node 24.16.0 or later (`engines.node` in `apps/shipfr/package.json`, [ADR 0002](adr/0002-ship-shipfr-as-one-bundled-file.md)); contributors build on 26.13.1 (`.node-version`).
+The installed package runs on Node 24 (24.16.0 or later) or Node 26.1.0 or later (`engines.node`, `^24.16.0 || >=26.1.0`, in `apps/shipfr/package.json`, [ADR 0002](adr/0002-ship-shipfr-as-one-bundled-file.md)); contributors build on 26.13.1 (`.node-version`).
 The smoke test installs and runs the tarball with the Node that runs it (it puts that Node first on PATH, so npm comes from it too), so run it with an official build of the minimum.
 Pack on the toolchain Node first, then, on macOS on Apple silicon (pick another file from the same folder elsewhere):
 
@@ -393,12 +393,12 @@ cd - && "$DIR/$FILE/bin/node" apps/shipfr/scripts/smoke.ts   # or pass a tarball
 
 Its first line names the tarball; it must end with `Smoke test passed`. The machine's own Node and global npm are untouched.
 The Release workflow does the same: it packs once on the toolchain Node, then smoke-tests that tarball on Ubuntu and on Windows, on the toolchain Node and on the minimum, each in a job of its own, and on macOS on the toolchain Node, both read from those files (`.github/workflows/smoke.yml`).
-When the minimum changes, change `engines.node` (the bundle's build target, `apps/shipfr/scripts/node-target.ts`, and the line an older Node gets follow it), `NODE_MIN` in core (`shipfr doctor`'s; a test keeps the two equal), this section's example and the docs that name it, and smoke on the new minimum.
+When the range changes, change `engines.node` (the bundle's build target, `apps/shipfr/scripts/node-target.ts`, and the line any other Node gets follow it), core's `NODE_RANGE` (`shipfr doctor`'s) and this section's example. `node-target.test.ts` then fails on every page that still says the old one. Smoke on the oldest Node of each part of the range, and run `shipfr --version` on a real one from each gap.
 
 ### What the smoke test runs
 
 First it installs the tarball, offline: the prefix holds only `@oneneural/shipfr`, with no dependencies, its manifest is public with the `shipfr` command, and `npm publish --dry-run --tag latest --access public` passes on it (to the dead registry, so nothing leaves the machine).
-On a Node that is too old, `--version`, `project list --json` and `mcp start` each print the one line that names the minimum on stderr, nothing on stdout, exit 1 and write nothing. The Node running the smoke test reports itself as 22.0.0 for this, so nothing is downloaded; each real older Node in a GitHub runner's tool cache (`RUNNER_TOOL_CACHE`) runs it too, and without one the test says so.
+On a Node it doesn't run on, `--version`, `project list --json` and `mcp start` each print the one line that names the ones it runs on, on stderr, nothing on stdout, exit 1 and write nothing. The Node running the smoke test reports itself as 22.0.0, 25.9.0 and 26.0.0 for this, so nothing is downloaded; each real one in a GitHub runner's tool cache (`RUNNER_TOOL_CACHE`) runs it too, and without one the test says so.
 Then, in this order, against the installed package:
 
 1. **Reads and ready work.** The read commands and `export site`, then Atlas's ready work (`issue ready`: `ATL-43` alone, with 3 left out by state and 1 blocked, and its `--json` row without a body).

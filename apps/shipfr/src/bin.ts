@@ -3,10 +3,10 @@ import fs from "node:fs";
 import os from "node:os";
 import process from "node:process";
 import { startCompileCache } from "./compile-cache.ts";
-import { oldNodeLine, ownPackage } from "./node-version.ts";
+import { ownPackage, unsupportedNodeLine } from "./node-version.ts";
 
 // The one file that reads the process; everything else gets these values passed in.
-// It says which Node ShipFR needs when this one is too old (SHIP-309), then turns on Node's compile cache before it
+// It says which Node ShipFR needs when this isn't one (SHIP-309, SHIP-697), then turns on Node's compile cache before it
 // imports the rest of shipfr, which the cache then covers (SHIP-148.4). So it imports nothing else statically, and
 // Node's modules by default import only (node-version.ts says why): the pack fails if the entry grows past this file,
 // compile-cache.ts and node-version.ts, or names an import.
@@ -14,10 +14,10 @@ import { oldNodeLine, ownPackage } from "./node-version.ts";
 /** Standard error written at once: a pipe's stream would write it after the exit. */
 const writeError = (text: string): number => fs.writeSync(2, text);
 const own = ownPackage();
-const tooOld = oldNodeLine(process.versions.node, own.node);
-if (tooOld !== undefined) {
+const unsupported = unsupportedNodeLine(process.versions.node, own.node);
+if (unsupported !== undefined) {
 	try {
-		writeError(`${tooOld}\n`);
+		writeError(`${unsupported}\n`);
 	} finally {
 		process.exit(1);
 	}

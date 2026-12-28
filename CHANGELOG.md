@@ -15,6 +15,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - Fixed: when somebody else changed the same field, the box with Keep mine and Take theirs is whole beside the issue at every width, however long the value.
 - Fixed: in the web app's menus, such as Add property, status and priority, a choice typed with Enter right after the menu opens is taken. On a busy page the menu could close with nothing chosen.
 - Fixed: when an issue was removed just as you sent a comment on it, leaving its page could drop your text without asking. It always asks first now.
+- Fixed: on Node 25 and 26.0, where every command and `shipfr mcp start` died with a `SyntaxError`, ShipFR now says in one line which Node it needs, and npm warns when you install it there. Install Node 24 (24.16.0 or later) or Node 26.1.0 or later, then install ShipFR again on it. Nothing changes on those.
 
 ## 0.13.0-beta.10 (2026-12-27)
 

@@ -7,7 +7,7 @@ import { Steps } from "@astrojs/starlight/components";
 
 One install gives you the `shipfr` command: the CLI, an MCP server for your coding agents and a web app.
 
-Needs Node 24.16 or later, on macOS, Linux or Windows 10 and 11 on x64. WSL counts as Linux.
+ShipFR needs Node 24 (24.16.0 or later) or Node 26.1.0 or later, on macOS, Linux or Windows 10 and 11 on x64. WSL counts as Linux.
 Windows is supported from version `0.13.0-beta.2`: an earlier one installs there, but isn't supported.
 ShipFR is tested on all three, and every release is installed and run end to end on each before it is published.
 
@@ -20,19 +20,19 @@ Git is optional. With it, use Git 2.31 or later (March 2021): `git --version` pr
 
 <Steps>
 
-1. Check your Node version. It must print `v24.16.0` or later.
+1. Check your Node version. ShipFR runs on `v24.16.0` and every later 24, and on `v26.1.0` and everything after it. Node 25 and Node 26.0 lack something it needs.
 
    ```sh
    node --version
    ```
 
-   On an older Node, npm warns with `EBADENGINE` but still installs ShipFR, and every `shipfr` command stops with one line:
+   On any other Node, npm warns with `EBADENGINE` but still installs ShipFR, and every `shipfr` command stops with one line:
 
    ```text
-   error: ShipFR needs Node 24.16.0 or later, and this is Node 22.24.0. Install a newer Node from https://nodejs.org, then run shipfr again.
+   error: ShipFR needs Node 24 (24.16.0 or later) or Node 26.1.0 or later, and this is Node 25.9.0. Install one of these from https://nodejs.org, then run shipfr again.
    ```
 
-   With a version manager such as nvm, each Node has its own global packages: switch to the newer Node, then install ShipFR there.
+   With a version manager such as nvm, each Node has its own global packages: switch to one ShipFR runs on, then install it there.
 
 2. Install the package from npm.
 

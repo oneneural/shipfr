@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vitest";
-import { folderCheck, NODE_MIN, nodeCheck, pathCheck } from "../src/index.ts";
+import { folderCheck, NODE_RANGE, nodeCheck, pathCheck } from "../src/index.ts";
 
 // SHIP-357.5, ADR 0034: the install checks that need no file, judged the same by `shipfr doctor` and `mcp doctor`.
 
@@ -7,8 +7,11 @@ describe("nodeCheck", () => {
 	it.each([
 		["v24.15.9", "fail"],
 		["v22.12.0", "fail"],
+		["v25.9.0", "fail"],
+		["v26.0.0", "fail"],
 		["v24.16.0", "ok"],
 		["24.16.1", "ok"],
+		["v26.1.0", "ok"],
 		["v26.13.1", "ok"],
 		["v100.0.0", "ok"],
 	] as const)("judges Node %s %s against %s", (node, status) => {
@@ -17,8 +20,8 @@ describe("nodeCheck", () => {
 		if (status === "fail") {
 			expect(found).toMatchObject({
 				code: "doctor.node_old",
-				fix: `Install Node ${NODE_MIN} or later.`,
-				details: { node: node.replace(/^v/, ""), minimum: NODE_MIN },
+				fix: "Install Node 24 (24.16.0 or later) or Node 26.1.0 or later.",
+				details: { node: node.replace(/^v/, ""), minimum: "24.16.0", range: NODE_RANGE },
 			});
 		} else {
 			expect(found).toMatchObject({ code: null, fix: null });

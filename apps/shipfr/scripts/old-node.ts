@@ -1,13 +1,14 @@
-// What the tests and the smoke test share to show what `shipfr` says on a Node older than the package's minimum
-// (SHIP-309), without downloading one: a preload that has this Node report an older version, and the older Nodes a
-// GitHub runner already holds.
+// What the tests and the smoke test share to show what `shipfr` says on a Node the package doesn't run on (SHIP-309,
+// SHIP-697), without downloading one: a preload that has this Node report another version, and the Nodes a GitHub runner
+// already holds.
 import { existsSync, readdirSync } from "node:fs";
 import { join } from "node:path";
 import process from "node:process";
+import { unsupportedNodeLine } from "../src/node-version.ts";
 
 /**
  * `NODE_OPTIONS` that make a process report itself as Node `version`, and fail if it then loads the rest of shipfr
- * (`compose.js`), which a real one that old can't link.
+ * (`compose.js`), which such a Node can't link.
  */
 export function reportsNode(version: string): string {
 	const preload = `import { registerHooks } from "node:module";
@@ -22,17 +23,17 @@ registerHooks({
 	return `--import=data:text/javascript,${encodeURIComponent(preload)}`;
 }
 
-/** An older Node on this machine. */
+/** A Node on this machine that the package doesn't run on. */
 export interface OldNode {
 	readonly version: string;
 	readonly path: string;
 }
 
 /**
- * The newest Node of each major below `minimum` in a runner's tool cache (`RUNNER_TOOL_CACHE`, laid out as
- * `node/<version>/<arch>/`); none without one.
+ * The newest Node of each major that `range` (`engines.node`) leaves out, in a runner's tool cache
+ * (`RUNNER_TOOL_CACHE`, laid out as `node/<version>/<arch>/`); none without one.
  */
-export function cachedOldNodes(toolCache: string | undefined, minimum: string): OldNode[] {
+export function cachedOldNodes(toolCache: string | undefined, range: string): OldNode[] {
 	const folder = join(toolCache ?? "", "node");
 	if (toolCache === undefined || toolCache === "" || !existsSync(folder)) return [];
 	const order = (a: string, b: string): number => a.localeCompare(b, "en", { numeric: true });
@@ -42,7 +43,7 @@ export function cachedOldNodes(toolCache: string | undefined, minimum: string): 
 		.sort(order)) {
 		const base = join(folder, version, process.arch);
 		const path = process.platform === "win32" ? join(base, "node.exe") : join(base, "bin", "node");
-		if (order(version, minimum) < 0 && existsSync(path))
+		if (unsupportedNodeLine(version, range) !== undefined && existsSync(path))
 			newest.set(version.split(".")[0] ?? "", { version, path });
 	}
 	return [...newest.values()];
