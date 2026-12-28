@@ -180,7 +180,7 @@ On Atlas, with a mounted doc and an issue full of remote images, links, raw HTML
 - `claims.test.ts`, `fencing.test.ts` (with `test/clock-entry.ts`, a test-only clock), `idempotency.test.ts` and `worktrees.test.ts` cover claims, stale owners, keyed retries and Git worktrees.
 - `docs.test.ts`, `doc-links.test.ts`, `wiki-links.test.ts` and `search.test.ts` cover mounted documents, links (wiki links too) and search with its index.
 - `reopen.test.ts` reopens a Done issue from `issue move`, `issue edit --status` and MCP's `issue_move`: the `reopened` review written with the move, the consequences each prints or answers, `issue show` and activity.
-- `test/release-tag.test.ts` covers the tag check.
+- `test/release-tag.test.ts` covers the tag check, and the check of its commit in temporary Git repositories: a branch's head, a commit never pushed, main's head and an older commit of it, an annotated tag, and histories too short to tell.
 - `test/third-party.test.ts` covers the pack's license judgement: SPDX `OR` and `AND`, the license-field fixes, the code mermaid and its parser carry inside their files, the pack refusing elkjs if it ever entered the build, and (once `pnpm build:web` has run) the web build bringing in mermaid without elkjs or KaTeX.
 - `test/private-refs.test.ts` covers the private-reference check: each rule and allowlist entry, the one rule source files get, a reference added to a temporary Git repository, and this repository passing.
 - `test/own-keys.test.ts` covers the own-keys check: the tables it finds and leaves out, each kind of lookup, the guards it accepts, a lookup added to a temporary Git repository, and this repository passing.

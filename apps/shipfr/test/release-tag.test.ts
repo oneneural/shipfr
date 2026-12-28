@@ -1,9 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { fileURLToPath } from "node:url";
-import { describe, expect, it } from "vitest";
+import { fileURLToPath, pathToFileURL } from "node:url";
+import { describe, expect, it, onTestFinished } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { checkReleaseTag, compareVersions, releaseKind } from "../scripts/release-tag.ts";
 
@@ -89,42 +89,189 @@ describe("compareVersions", () => {
 	});
 });
 
-describe("the release-tag script", () => {
-	const run = (tag: string, env: Record<string, string> = {}) =>
-		spawnSync(process.execPath, [script, tag], {
-			encoding: "utf8",
-			env: childEnv({ PATH: process.env.PATH, ...env }),
-		});
+/**
+ * The script in Git repositories of its own, as a maintainer and the Release workflow run it: `origin`, a bare
+ * repository whose `main` holds the script and the package's version, and `work`, a maintainer's clone of it. The
+ * script reads the repository it is in, so each checkout runs its own copy. CI's checkout of this one is shallow.
+ */
+function repositories() {
+	const root = mkdtempSync(join(tmpdir(), "release-tag-"));
+	onTestFinished(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+	const env = childEnv({
+		PATH: process.env.PATH,
+		HOME: root,
+		GIT_CONFIG_NOSYSTEM: "1",
+		GIT_AUTHOR_NAME: "Dana",
+		GIT_AUTHOR_EMAIL: "dana@example.com",
+		GIT_COMMITTER_NAME: "Dana",
+		GIT_COMMITTER_EMAIL: "dana@example.com",
+	});
+	const git = (folder: string, ...args: string[]): string => {
+		const result = spawnSync("git", args, { cwd: join(root, folder), env, encoding: "utf8" });
+		if (result.status !== 0) throw new Error(`git ${args.join(" ")}: ${result.stderr}`);
+		return result.stdout.trim();
+	};
+	/** Commits a change in `work` and answers the commit's ID. */
+	const commit = (message: string): string => {
+		git("work", "commit", "-q", "--allow-empty", "-m", message);
+		return git("work", "rev-parse", "HEAD");
+	};
+	const url = pathToFileURL(join(root, "origin.git")).href;
 
-	it("exits 0 for the package's own version", () => {
-		expect(run(`v${version}`)).toMatchObject({
+	git(".", "init", "-q", "--bare", "-b", "main", "origin.git");
+	git(".", "init", "-q", "-b", "main", "work");
+	git("work", "remote", "add", "origin", url);
+	mkdirSync(join(root, "work/apps/shipfr/scripts"), { recursive: true });
+	copyFileSync(script, join(root, "work/apps/shipfr/scripts/release-tag.ts"));
+	writeFileSync(
+		join(root, "work/apps/shipfr/package.json"),
+		JSON.stringify({ type: "module", version }),
+	);
+	git("work", "add", ".");
+	const first = commit("the release");
+	git("work", "push", "-q", "-u", "origin", "main");
+
+	return {
+		root,
+		first,
+		commit,
+		git,
+		/** Runs the script in a checkout, `work` or one `checkout` made. */
+		run: (tag: string, more: Record<string, string> = {}, folder = "work") =>
+			spawnSync(process.execPath, [join(root, folder, "apps/shipfr/scripts/release-tag.ts"), tag], {
+				encoding: "utf8",
+				env: childEnv({ ...env, ...more }),
+			}),
+		/** Pushes the package's tag and checks it out as actions/checkout does, after fetching `refs`. */
+		checkout: (refs: readonly string[] = WHOLE_HISTORY): string => {
+			git("work", "push", "-q", "origin", tag);
+			git(".", "init", "-q", "runner");
+			git("runner", "remote", "add", "origin", url);
+			git("runner", "fetch", "-q", "--no-tags", ...refs);
+			git("runner", "checkout", "-q", "--force", `refs/tags/${tag}`);
+			return "runner";
+		},
+	};
+}
+
+const tag = `v${version}`;
+/** What actions/checkout fetches with `fetch-depth: 0`, and without it. */
+const WHOLE_HISTORY = ["origin", "+refs/heads/*:refs/remotes/origin/*", "+refs/tags/*:refs/tags/*"];
+const ONE_COMMIT = ["--depth=1", "origin", `+refs/tags/${tag}:refs/tags/${tag}`];
+
+describe("the release-tag script", () => {
+	it("exits 0 for the package's own version on main's head", () => {
+		const { first, run } = repositories();
+		expect(run(tag)).toMatchObject({
 			status: 0,
-			stdout: `v${version} matches shipfr ${version}\n`,
+			stdout: `${tag} matches shipfr ${version}\ncommit ${first} is on origin/main\n`,
+			stderr: "",
 		});
 	});
 
 	it("accepts v0.13.0-beta.10 for this release and refuses the last one's tag", () => {
+		const { run } = repositories();
 		expect(run("v0.13.0-beta.10")).toMatchObject({ status: 0 });
 		expect(run("v0.13.0-beta.9")).toMatchObject({ status: 1 });
 	});
 
 	it("exits 1 for any other tag, naming the expected one", () => {
-		const result = run("v9.9.9");
+		const result = repositories().run("v9.9.9");
 		expect(result.status).toBe(1);
 		expect(result.stderr).toContain(`expected v${version}`);
 	});
 
-	it("writes the release's kind to GITHUB_OUTPUT, for the Release workflow", () => {
-		const folder = mkdtempSync(join(tmpdir(), "release-tag-"));
-		try {
-			const output = join(folder, "output");
-			writeFileSync(output, "earlier=1\n");
-			expect(run(`v${version}`, { GITHUB_OUTPUT: output })).toMatchObject({ status: 0 });
-			expect(readFileSync(output, "utf8")).toBe(`earlier=1\nkind=${releaseKind(version)}\n`);
-			expect(run("v9.9.9", { GITHUB_OUTPUT: output })).toMatchObject({ status: 1 });
-			expect(readFileSync(output, "utf8")).toBe(`earlier=1\nkind=${releaseKind(version)}\n`);
-		} finally {
-			rmSync(folder, { recursive: true, force: true });
-		}
+	it("writes the release's kind to GITHUB_OUTPUT, for the Release workflow, only when both checks pass", () => {
+		const { root, commit, run } = repositories();
+		const output = join(root, "output");
+		writeFileSync(output, "earlier=1\n");
+		expect(run(tag, { GITHUB_OUTPUT: output })).toMatchObject({ status: 0 });
+		const written = `earlier=1\nkind=${releaseKind(version)}\n`;
+		expect(readFileSync(output, "utf8")).toBe(written);
+		expect(run("v9.9.9", { GITHUB_OUTPUT: output })).toMatchObject({ status: 1 });
+		commit("never pushed");
+		expect(run(tag, { GITHUB_OUTPUT: output })).toMatchObject({ status: 1 });
+		expect(readFileSync(output, "utf8")).toBe(written);
+	});
+});
+
+describe("the tag's commit", () => {
+	const refused = (commit: string) => ({
+		status: 1,
+		stdout: "",
+		stderr: `release-tag: commit ${commit} isn't on origin/main, so it can't be released\n`,
+	});
+	const passed = (commit: string) => ({
+		status: 0,
+		stdout: expect.stringContaining(`commit ${commit} is on origin/main\n`),
+	});
+
+	it("is refused when it is a branch's head, in the workflow and before the tag is made", () => {
+		const { git, commit, run, checkout } = repositories();
+		git("work", "switch", "-q", "-c", "release");
+		const head = commit("pushed after the merge");
+		git("work", "push", "-q", "origin", "release");
+		expect(run(tag)).toMatchObject(refused(head));
+		git("work", "tag", tag);
+		expect(run(tag, {}, checkout())).toMatchObject(refused(head));
+	});
+
+	it("is refused when it is on the local main and was never pushed", () => {
+		const { git, commit, run, checkout } = repositories();
+		const local = commit("local only");
+		expect(run(tag)).toMatchObject(refused(local));
+		git("work", "tag", tag);
+		expect(run(tag, {}, checkout())).toMatchObject(refused(local));
+	});
+
+	it("passes on main's head, under an annotated tag too", () => {
+		const { first, git, run, checkout } = repositories();
+		git("work", "tag", "-a", "-m", "the release", tag);
+		expect(git("work", "rev-parse", tag)).not.toBe(first);
+		expect(run(tag, {}, checkout())).toMatchObject(passed(first));
+	});
+
+	it("passes on an older commit of main, once main has moved on", () => {
+		const { first, git, commit, run, checkout } = repositories();
+		git("work", "tag", tag);
+		commit("the next change");
+		git("work", "push", "-q", "origin", "main");
+		expect(run(tag, {}, checkout())).toMatchObject(passed(first));
+	});
+
+	it("can't be told without main, as in a checkout of one commit", () => {
+		const { first, git, run, checkout } = repositories();
+		git("work", "tag", tag);
+		const result = run(tag, {}, checkout(ONE_COMMIT));
+		expect(result).toMatchObject({ status: 1, stdout: "" });
+		expect(result.stderr).toMatch(
+			new RegExp(`^release-tag: can't tell whether commit ${first} is on origin/main: .+\\n$`),
+		);
+		expect(result.stderr).toContain("refs/remotes/origin/main");
+	});
+
+	it("can't be told when a shallow history has main and not the way to it", () => {
+		const { first, git, commit, run, checkout } = repositories();
+		git("work", "tag", tag);
+		commit("the next change");
+		git("work", "push", "-q", "origin", "main");
+		const shallow = checkout([...ONE_COMMIT, "+refs/heads/main:refs/remotes/origin/main"]);
+		expect(run(tag, {}, shallow)).toMatchObject({
+			status: 1,
+			stdout: "",
+			stderr: `release-tag: can't tell whether commit ${first} is on origin/main: this checkout's history is shallow\n`,
+		});
+		git("runner", "fetch", "-q", "--unshallow", "origin");
+		expect(run(tag, {}, shallow)).toMatchObject(passed(first));
+	});
+
+	it("has its whole history in the Release workflow's first job", () => {
+		const workflow = readFileSync(
+			new URL("../../../.github/workflows/release.yml", import.meta.url),
+			"utf8",
+		);
+		const job = /^ {2}tag:\n(?:(?: {4}.*)?\n)+/m.exec(workflow)?.[0];
+		expect(job).toContain("fetch-depth: 0\n");
+		expect(job).toContain('release-tag.ts "$GITHUB_REF_NAME"');
 	});
 });
