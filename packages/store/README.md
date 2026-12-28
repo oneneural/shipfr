@@ -17,7 +17,8 @@ The filesystem and SQLite adapters core runs on: the user data folder, the proje
 import { createFileContentStore, createFileRegistry, resolveDataFolder } from "@shipfr/store";
 
 const dataFolder = resolveDataFolder({ env, platform, home }); // `SHIPFR_HOME`, or the platform's folder
-const registry = createFileRegistry(dataFolder); // core's `Registry` port, over `config.json`
+if (!dataFolder.ok) throw new Error(dataFolder.error.message); // not an absolute path
+const registry = createFileRegistry(dataFolder.value); // core's `Registry` port, over `config.json`
 const content = createFileContentStore(); // core's `ContentStore` port, over project folders
 ```
 

@@ -50,7 +50,7 @@ The CLI in-process gets no sink and no watching.
 
 The adapters:
 
-- the data folder, from `SHIPFR_HOME` or the platform default;
+- the data folder, from `SHIPFR_HOME` or the platform default, asked for once; when it isn't an absolute path, `main` runs the command with an api, a service control and a token store that answer every call with that refusal, and `mcp start` serves so that its client can show it;
 - the home, from `SHIPFR_PROJECTS_HOME` or `~/ShipFR` (with the variable set, the home's calls run in-process, so it is always the command's own);
 - the file registry, the content store and the project locks;
 - the system clock and UUIDv7 IDs.

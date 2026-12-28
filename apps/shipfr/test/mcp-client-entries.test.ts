@@ -131,6 +131,59 @@ function here() {
 const states = (clients: readonly McpCheck[]): unknown[] =>
 	clients.map((c) => [c.status, c.details.name]);
 
+describe("an entry with a data folder that ShipFR refuses", () => {
+	const bad = { ...starts(), env: { ...starts().env, SHIPFR_HOME: "~/shipfr-data" } };
+
+	it("is named with its variable and its file, for either client", async () => {
+		const at = here();
+		at.claude({ shared: { shipfr: bad } });
+		write(at.own, toml("shipfr", bad));
+		for (const [client, file] of [
+			["claude-code", join(at.root, ".mcp.json")],
+			["codex", at.own],
+		] as const) {
+			const { clients } = await at.run(client);
+			expect(clients).toMatchObject([
+				{
+					status: "warn",
+					message: `${client}'s entry shipfr in ${file} sets SHIPFR_HOME to a path that is not absolute, so ShipFR refuses every call of its agent.`,
+					hint: `Write SHIPFR_HOME as an absolute path in its env in ${file}: neither ${client} nor ShipFR expands a ~.`,
+					details: { variable: "SHIPFR_HOME", starts: false },
+				},
+			]);
+		}
+	});
+
+	it("is fine with an absolute one, an empty one, and one the client expands", async () => {
+		const at = here();
+		for (const value of [
+			join(at.root, "..", "data"),
+			"",
+			`\${${WINDOWS ? "USERPROFILE" : "HOME"}}/data`,
+		]) {
+			at.claude({ user: { shipfr: { ...bad, env: { ...bad.env, SHIPFR_HOME: value } } } });
+			expect(states((await at.run("claude-code")).clients)).toStrictEqual([["ok", "shipfr"]]);
+		}
+	});
+
+	it("isn't judged by a variable that only Claude Code's own shell may have; Codex expands none", async () => {
+		const at = here();
+		const entry = { ...bad, env: { ...bad.env, SHIPFR_HOME: `\${NOT_SET_HERE}/ship` } };
+		at.claude({ user: { shipfr: entry } });
+		expect(states((await at.run("claude-code")).clients)).toStrictEqual([["ok", "shipfr"]]);
+		write(at.own, toml("shipfr", entry));
+		expect(states((await at.run("codex")).clients)).toStrictEqual([["warn", "shipfr"]]);
+	});
+
+	it("names the variable and never its value", async () => {
+		const at = here();
+		at.claude({ user: { shipfr: { ...bad, env: { ...bad.env, SHIPFR_HOME: "x/s3cr3t" } } } });
+		const { clients, all } = await at.run("claude-code");
+		expect(clients).toMatchObject([{ status: "warn", details: { variable: "SHIPFR_HOME" } }]);
+		expect(all).not.toContain("s3cr3t");
+	});
+});
+
 describe("a client with more than one ShipFR entry", () => {
 	const reads = starts(RO);
 	const writes = starts();

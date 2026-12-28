@@ -371,6 +371,18 @@ describe("the tests' setup on Windows, faked here", () => {
 		expect(refused("spawn", [node, ["bin.js"], { env: made }])).toBe(false);
 		expect(refused("spawn", [node, ["bin.js"], { env: { ...made, NO_COLOR: "1" } }])).toBe(false);
 		expect(refused("fork", ["entry.js", { env: made }])).toBe(false);
+		// An empty HOME, for which ShipFR asks the system, only with the stand-in for the account's home (SHIP-646).
+		const empty = { ...made, HOME: "" };
+		const standIn = {
+			NODE_OPTIONS: "--import file:///D:/a/apps/shipfr/test/account-home-preload.ts",
+			SHIPFR_TEST_ACCOUNT_HOME: "D:\\t\\account",
+		};
+		expect(unmarkedChild("spawn", [node, [], { env: empty }], node)).toContain("empty HOME");
+		expect(refused("spawn", [node, [], { env: { ...made, USERPROFILE: "" } }])).toBe(true);
+		expect(
+			refused("spawn", [node, [], { env: { ...empty, SHIPFR_TEST_ACCOUNT_HOME: "D:\\t" } }]),
+		).toBe(true);
+		expect(refused("spawn", [node, [], { env: { ...empty, ...standIn } }])).toBe(false);
 		// The worker's own environment, or a program other than node: Git takes HOME on Windows too.
 		expect(refused("spawn", [node, ["bin.js"]])).toBe(false);
 		expect(refused("spawn", [node, ["bin.js"], { cwd: "D:\\t" }])).toBe(false);

@@ -2,7 +2,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import process from "node:process";
-import { startCompileCache } from "./compile-cache.ts";
+import { homeFolder, startCompileCache } from "./compile-cache.ts";
 import { ownPackage, unsupportedNodeLine } from "./node-version.ts";
 
 // The one file that reads the process; everything else gets these values passed in.
@@ -22,7 +22,7 @@ if (unsupported !== undefined) {
 		process.exit(1);
 	}
 }
-const home = os.homedir();
+const home = homeFolder(process.env, process.platform);
 startCompileCache({ env: process.env, platform: process.platform, home, version: own.version });
 const { main, createLogFunnel, logModeOf, routeConsole } = await import("./compose.ts");
 // Every line ShipFR logs goes through one funnel (ADR 0033), uncaught errors too: one bounded, redacted line with the

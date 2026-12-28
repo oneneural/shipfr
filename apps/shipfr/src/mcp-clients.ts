@@ -2,7 +2,14 @@ import { dirname, join, resolve } from "node:path";
 import type { McpClientName, McpEntry, ShipfrError } from "@shipfr/contracts";
 import { MCP_ENTRY_NAME } from "@shipfr/contracts";
 import type { McpClientRead, McpClientsAsk } from "@shipfr/core";
-import { entryOf, missingEnv, readClientConfig, serversAt, shownEntry } from "@shipfr/store";
+import {
+	entryOf,
+	missingEnv,
+	readClientConfig,
+	resolveDataFolder,
+	serversAt,
+	shownEntry,
+} from "@shipfr/store";
 import { type CodexEntry, type CodexFile, codexEntries, readCodexFiles } from "./mcp-codex.ts";
 import {
 	type ClaudeOwnScope,
@@ -34,6 +41,8 @@ import {
 	type Repair,
 	setupRepair,
 	takesNothing,
+	unknownHere,
+	variables,
 } from "./mcp-entry-repair.ts";
 import { placesOf } from "./places.ts";
 
@@ -542,6 +551,8 @@ function partWith(
 function judged(deps: McpClientsDeps, client: McpClientName, found: Found): McpEntryRead {
 	const windows = deps.platform === "win32";
 	if (found.runs === "server") {
+		const homeless = noDataFolder(deps, client, found);
+		if (homeless !== null) return homeless;
 		if (windows && !onlyOnPath(found)) return outdated(deps, client, found);
 		const once = found.once === undefined ? "" : `Once you trust ${found.once}, `;
 		return {
@@ -569,6 +580,48 @@ function judged(deps: McpClientsDeps, client: McpClientName, found: Found): McpE
 		hint,
 		details: { ...namedIn(client, found), command: shown.command, starts: false, ...local },
 	};
+}
+
+/**
+ * An entry whose own `env` gives ShipFR a data folder it refuses, such as `~/shipfr-data`, which no client expands
+ * (SHIP-653): the server starts, and every call of its agent answers with that. Null when the folder is fine, or when
+ * this shell can't tell. The variable is named, never its value.
+ */
+function noDataFolder(
+	deps: McpClientsDeps,
+	client: McpClientName,
+	found: Found,
+): McpEntryRead | null {
+	const { platform } = deps;
+	const own = variables(found.started.env, platform);
+	const folder = resolveDataFolder({
+		env: { ...deps.env, ...Object.fromEntries(own.map(({ name, value }) => [name, value])) },
+		platform,
+		home:
+			own.find(({ name, value }) => name === homeName(platform) && value !== "")?.value ??
+			deps.home,
+	});
+	if (folder.ok) return null;
+	const variable = String(folder.error.details?.variable);
+	const written = variables(found.raw.env, platform).find(({ name }) => name === variable);
+	// Not the entry's doing: the doctor's own shell has it, and says so itself.
+	if (written === undefined) return null;
+	if (unknownHere(client, own.find(({ name }) => name === variable)?.value ?? "")) return null;
+	const tilde = written.value.startsWith("~") ? `: neither ${client} nor ShipFR expands a ~` : "";
+	return {
+		client,
+		status: "warn",
+		code: "mcp.client_entry_differs",
+		message: sentence(
+			`${subjectOf(client, found)} sets ${variable} to a path that is not absolute, so ShipFR refuses every call of its agent.`,
+		),
+		hint: `Write ${variable} as an absolute path in its env in ${envFile(found, [variable])}${tilde}.`,
+		details: { ...namedIn(client, found), variable, starts: false },
+	};
+}
+
+function homeName(platform: NodeJS.Platform): string {
+	return platform === "win32" ? "USERPROFILE" : "HOME";
 }
 
 /** The text with its first letter raised when it starts as one of ShipFR's own words, not a client's name. */
@@ -629,7 +682,9 @@ function otherProgram(
 				? `runs ${runs} ${ownVariables.does}`
 				: `runs ${runs}, which is neither the shipfr on your PATH nor this one`;
 	const { hint: change, ...local } = ownVariables
-		? { hint: `Take ${ownVariables.names} out of its env in ${envFile(found, why)}.` }
+		? {
+				hint: `Take ${ownVariables.names} out of its env in ${envFile(found, why.kind === "variables" ? why.names : ["PATH"])}.`,
+			}
 		: repairOf(deps, client, found, {}, "to point it at shipfr");
 	return {
 		client,
@@ -646,9 +701,8 @@ function otherProgram(
 	};
 }
 
-/** The file whose `env` holds the `PATH` or the variables that make the entry run other code. */
-function envFile({ path, parts = [] }: Found, why: NotShipfr): string {
-	const names = why.kind === "variables" ? why.names : ["PATH"];
+/** The file whose `env` holds one of these variables. */
+function envFile({ path, parts = [] }: Found, names: readonly string[]): string {
 	const holds = ({ raw }: { readonly raw: unknown }): boolean => {
 		const env = typeof raw === "object" && raw !== null && "env" in raw ? raw.env : null;
 		if (typeof env !== "object" || env === null) return false;
