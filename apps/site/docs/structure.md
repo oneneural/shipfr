@@ -27,7 +27,7 @@
 
 The build generates the reference and changelog first, then runs `astro build --force`, which clears Astro's content cache (`node_modules/.astro`) first. That cache keeps the `.md` pages as they were rendered, and Astro clears it only when the config outside the integrations changes: a change to Starlight's or Expressive Code's settings would leave those pages linking a code-block stylesheet the build no longer writes. `astro dev` keeps the cache, so restart it with `--force` after such a change.
 
-`pnpm check` at the root builds, typechecks, lints and tests the site with everything else. The typecheck is `astro sync && tsc`, because `astro check` refuses TypeScript 7: `tsc` checks the `.ts` and `.tsx` files and the tests, and the TypeScript inside `.astro` files is only compiled, by the build. The browser tests (`test/*.e2e.test.ts`) drive the installed Google Chrome against `dist`, served compressed as Cloudflare serves it (`test/harness.ts`), and share axe with the web app's (`test/axe.ts` at the root).
+`pnpm check` at the root builds, typechecks, lints and tests the site with everything else. The typecheck is `astro sync && tsc`, because `astro check` refuses TypeScript 7: `tsc` checks the `.ts` and `.tsx` files and the tests, and the TypeScript inside `.astro` files is only compiled, by the build. The browser tests (`test/*.e2e.test.ts`) drive the installed Google Chrome against `dist`, served compressed as Cloudflare serves it (`test/harness.ts`), and share Chrome's start and axe with the web app's (`test/chrome.ts` and `test/axe.ts` at the root).
 
 ## Reference and changelog
 

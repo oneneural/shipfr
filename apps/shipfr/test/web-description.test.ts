@@ -99,7 +99,9 @@ describe.skipIf(browser === null)(
 			await stillRead("a code block's Copy");
 			await page.click("[data-description-text] input[type=checkbox]");
 			await stillRead("a box");
-			await expect.poll(file.read).toBe(before.replace("- [ ] Ask", "- [x] Ask"));
+			await expect
+				.poll(file.read, { message: "the tick in the file" })
+				.toBe(before.replace("- [ ] Ask", "- [x] Ask"));
 			await page.context().route("https://example.com/**", (route) => route.fulfill({ body: "" }));
 			const [opened] = await Promise.all([
 				page.context().waitForEvent("page"),

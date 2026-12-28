@@ -479,7 +479,9 @@ describe.skipIf(browser === null)("your tools and your prompt (SHIP-420)", () =>
 			});
 			await page.keyboard.press("o");
 			await page.waitForSelector('[data-open-in-said="opened"]');
-			await expect.poll(() => followed.length).toBe(1);
+			await expect
+				.poll(() => followed, { message: "the link Chrome was asked to open" })
+				.toHaveLength(1);
 			expect(followed[0]).toMatch(/^claude-cli:\/\/open\?cwd=/);
 			expect(lines.filter((line) => line.includes("Not allowed to launch"))).toStrictEqual([]);
 			expect(await js(page, "location.pathname")).toBe(ISSUE);

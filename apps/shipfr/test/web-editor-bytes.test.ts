@@ -75,11 +75,15 @@ describe.skipIf(browser === null)("a document's bytes through the editor (SHIP-2
 			await page.keyboard.press("ControlOrMeta+a");
 			await page.keyboard.press("Delete");
 			await page.keyboard.press("ControlOrMeta+s");
-			await expect.poll(now).toBe(before.startsWith(BOM) ? BOM : "");
+			await expect
+				.poll(now, { message: `${name} emptied` })
+				.toBe(before.startsWith(BOM) ? BOM : "");
 			await shows(page, `document.querySelector("[data-doc-unsaved]") === null`);
 			await page.keyboard.press("ControlOrMeta+z");
 			await page.keyboard.press("ControlOrMeta+s");
-			await expect.poll(now, { message: name }).not.toBe(before.startsWith(BOM) ? BOM : "");
+			await expect
+				.poll(now, { message: `${name} written back` })
+				.not.toBe(before.startsWith(BOM) ? BOM : "");
 			expect(now(), name).toBe(before);
 		}
 		await context.close();
@@ -110,7 +114,9 @@ describe.skipIf(browser === null)("a document's bytes through the editor (SHIP-2
 		await page.keyboard.press("ControlOrMeta+s");
 		letGo();
 		await expect
-			.poll(() => readFileSync(join(folder, "guide.md"), "utf8"))
+			.poll(() => readFileSync(join(folder, "guide.md"), "utf8"), {
+				message: "both saves in the file",
+			})
 			.toBe("One. Two. Three.\r\n");
 		await shows(page, `document.querySelector("[data-doc-unsaved]") === null`);
 		expect(sent).toBe(2);

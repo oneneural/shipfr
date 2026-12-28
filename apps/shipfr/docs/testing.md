@@ -19,7 +19,8 @@ Their 2 s live checks are the product's budget, with the documented 5 s for a ch
 
 A wait in an end-to-end test is one of two kinds:
 
-- **An arrival check** only says the result came: `until` in `service-harness.ts` and `shows` in `web-harness.ts` wait up to 10 s.
+- **An arrival check** only says the result came: `until` in `service-harness.ts`, `shows` in `web-harness.ts` and `expect.poll` wait up to 10 s.
+  `expect.poll` gets that from `processProject` (`test/timeouts.ts`), not Vitest's 1 s; give one that waits for a write a `message` that says what it waits for.
 - **A speed budget** is a product promise checked on the wall clock: a change reaches a client within 2 s (`liveChange`, `showsLive`, `showsFileChange`), or 5 s when the system was late with it.
 
 A budget holds as written on a machine with a core to spare.
@@ -131,6 +132,10 @@ The browser tests drive the built web app in the installed Google Chrome through
 - `web-claims`, `web-worktrees` and `web-search` cover claims, worktrees and search in the browser; `web-search` runs axe on the search page in light and dark, with nothing typed, results, no matches and the scope menu open.
 
 They share Chrome, `mcpCall`, the pane cookie and `forgetPlaces` (a test that loads a project's plain address for its fresh list first forgets where the browser was, ADR 0031's view recovery) through `web-harness.ts`; the root [`test/axe.ts`](../../../test/axe.ts) (shared with the site's tests) puts axe-core (a dev dependency) into a page and returns its serious and critical violations, once the animations that end have finished; if one began while axe ran (an element mounting with a fade), it checks again.
+The root's [`test/chrome.ts`](../../../test/chrome.ts) starts that Chrome, for the site's browser tests too, with each context's requests intercepted from the start.
+Turned on by a loaded page's first `page.route` instead, interception reaches the page a moment after the call returns, and a key pressed right then could send its request past the route.
+So take a context from the harness's `browser`.
+Chrome's HTTP cache is off in it, and a command the test waits for (`shipfr`) holds the page's requests until it ends: a test that can't have that, and routes nothing, calls `context.unrouteAll()` before its first page, as `web-unsaved-address.test.ts` does.
 Wait for every read a screen makes before checking it, as `web-settings.test.ts` waits for each overview section's count.
 Without Chrome they are skipped, except in CI where they fail.
 `SHIPFR_TEST_CHROME` names another Chrome.

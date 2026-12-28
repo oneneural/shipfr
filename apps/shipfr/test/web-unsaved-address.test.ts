@@ -31,6 +31,9 @@ describe.skipIf(browser === null)("unsaved text and what answers next (SHIP-517)
 			const at = project();
 			const { address, port } = await startService(at.m);
 			const context = await pagesOf();
+			// Interception off (test/chrome.ts): the page still reads its other screens' code as the service stops, and a
+			// request held here through that blocking command would go out to the program that is there after it.
+			await context.unrouteAll();
 			const title = await typeTitle(context, address);
 			await js(title, `document.querySelector("[data-create-title]").focus()`);
 			const saveNow = async (): Promise<void> => {
