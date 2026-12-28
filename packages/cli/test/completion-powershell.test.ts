@@ -1,10 +1,10 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { COMPLETION_SHELLS, MCP_CLIENTS, SETTING_NAMES } from "@shipfr/contracts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { skipped } from "../../../test/skips.ts";
-import { tempRoot } from "../../../test/temp.ts";
+import { removeFolder, tempRoot } from "../../../test/temp.ts";
 import { PROCESS_TIMEOUT, spawns } from "../../../test/timeouts.ts";
 import type { CommandTable } from "../src/commands/table.ts";
 import { completionScript } from "../src/completion.ts";
@@ -439,9 +439,7 @@ beforeAll(() => {
 	);
 });
 
-afterAll(() => {
-	rmSync(root, { recursive: true, force: true });
-});
+afterAll(() => removeFolder(root));
 
 /** This environment with another PATH, under whatever case Windows spells it in. */
 function withPath(path: string): NodeJS.ProcessEnv {

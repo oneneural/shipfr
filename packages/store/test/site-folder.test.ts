@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import {
 	mkdirSync,
 	readdirSync,
@@ -11,7 +10,7 @@ import { join } from "node:path";
 import process from "node:process";
 import { PortFailure } from "@shipfr/core";
 import { describe, expect, it } from "vitest";
-import { spawns } from "../../../test/timeouts.ts";
+import { NO_PROCESS } from "../../../test/processes.ts";
 import { createSiteFolderWriter } from "../src/index.ts";
 import { tempFolder } from "./temp.ts";
 
@@ -71,24 +70,19 @@ describe("the site folder writer", () => {
 		expect(readFileSync(join(target, "index.html"), "utf8")).toBe("first");
 	});
 
-	it(
-		"removes what a killed export left beside the target, and never one whose process still runs",
-		spawns,
-		async () => {
-			const parent = tempFolder();
-			const dead = spawnSync(process.execPath, ["-e", ""]).pid;
-			const stale = join(parent, `.site.${dead}.0badf00d.tmp`);
-			const running = join(parent, `.site.${process.pid}.0badf00d.tmp`);
-			const other = join(parent, `.other.${dead}.0badf00d.tmp`);
-			for (const folder of [stale, running, other])
-				mkdirSync(join(folder, "issues"), { recursive: true });
-			const sink = await opened(join(parent, "site"));
-			await sink.abort();
-			expect(readdirSync(parent).sort()).toEqual(
-				[`.other.${dead}.0badf00d.tmp`, `.site.${process.pid}.0badf00d.tmp`].sort(),
-			);
-		},
-	);
+	it("removes what a killed export left beside the target, and never one whose process still runs", async () => {
+		const parent = tempFolder();
+		const stale = join(parent, `.site.${NO_PROCESS}.0badf00d.tmp`);
+		const running = join(parent, `.site.${process.pid}.0badf00d.tmp`);
+		const other = join(parent, `.other.${NO_PROCESS}.0badf00d.tmp`);
+		for (const folder of [stale, running, other])
+			mkdirSync(join(folder, "issues"), { recursive: true });
+		const sink = await opened(join(parent, "site"));
+		await sink.abort();
+		expect(readdirSync(parent).sort()).toEqual(
+			[`.other.${NO_PROCESS}.0badf00d.tmp`, `.site.${process.pid}.0badf00d.tmp`].sort(),
+		);
+	});
 
 	it("removes its hidden folder on SIGINT and SIGTERM", async () => {
 		for (const signal of ["SIGINT", "SIGTERM"] as const) {

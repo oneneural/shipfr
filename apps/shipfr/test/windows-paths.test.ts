@@ -25,9 +25,10 @@ import type {
 	ProjectDetail,
 	ProjectList,
 } from "@shipfr/contracts";
-import { describe, expect, it } from "vitest";
+import { afterAll, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { skipped } from "../../../test/skips.ts";
+import { removeFolder } from "../../../test/temp.ts";
 import { failed, machine, type Run, snapshot, success } from "./harness.ts";
 
 // Paths on Windows (SHIP-364.3, ADR 0036): one registered project from every spelling of its path, an issue whose
@@ -366,7 +367,7 @@ function caseSensitive(folder: string): string | undefined {
 describe("a case-only rename (SHIP-364.13, AC-4)", () => {
 	const probed = mkdtempSync(join(tmpdir(), "shipfr-case-"));
 	const why = caseSensitive(probed);
-	rmSync(probed, { recursive: true });
+	afterAll(() => removeFolder(probed));
 	it.skipIf(why !== undefined)(
 		skipped("renames docs/Guide.md to docs/guide.md, and the links and the listing follow", why),
 		async () => {

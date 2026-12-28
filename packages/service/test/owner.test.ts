@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { readFile } from "node:fs/promises";
 import { createConnection, createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
@@ -10,6 +10,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { bindTestPort } from "../../../test/ports.ts";
 import { program } from "../../../test/program.ts";
 import { skipped } from "../../../test/skips.ts";
+import { removeFolder, removeFolders } from "../../../test/temp.ts";
 import { PROCESS_TIMEOUT, spawns } from "../../../test/timeouts.ts";
 import {
 	type ConnectionEnds,
@@ -301,9 +302,7 @@ describe("the owner check on Linux, from /proc/net/tcp and tcp6", () => {
 
 describe("the owner check's cost (AC-4)", () => {
 	const folders: string[] = [];
-	afterEach(() => {
-		for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
-	});
+	afterEach(() => removeFolders(folders));
 
 	it("checks a new connection in under 2 ms of CPU with 5,000 sockets in /proc/net/tcp", async () => {
 		// 5,000 rows, the connection's own last, read from a file as /proc/net/tcp is. The check is set against a plain
@@ -569,7 +568,7 @@ describe("the owner check on Windows, from netstat and tasklist (ADR 0036)", () 
 					});
 				}
 			} finally {
-				rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+				await removeFolder(root);
 			}
 		},
 	);
@@ -611,7 +610,7 @@ describe("the owner check on Windows, from netstat and tasklist (ADR 0036)", () 
 				expect(existsSync(planted)).toBe(false);
 			} finally {
 				vi.unstubAllEnvs();
-				rmSync(root, { recursive: true, force: true, maxRetries: 5 });
+				await removeFolder(root);
 			}
 		},
 	);
@@ -1178,7 +1177,7 @@ describe("a running service and a connection reset after its request (ADR 0033)"
 			service.stop("asked");
 			await service.stopped;
 		}
-		for (const folder of folders.splice(0)) rmSync(folder, { recursive: true, force: true });
+		await removeFolders(folders);
 	});
 
 	/**

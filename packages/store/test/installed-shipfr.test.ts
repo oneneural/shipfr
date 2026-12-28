@@ -2,16 +2,14 @@ import { chmodSync, mkdirSync, rmSync, symlinkSync, writeFileSync } from "node:f
 import { delimiter, dirname, join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
 import { skipped } from "../../../test/skips.ts";
-import { tempRoot } from "../../../test/temp.ts";
+import { removeFolders, tempRoot } from "../../../test/temp.ts";
 import { installedShipfr, isGone } from "../src/index.ts";
 
 // Which `shipfr` stands in for one whose files an upgrade removed (SHIP-685): the person's, by the rule of SHIP-678, and
 // never one that the repository a session runs in can bring. The platform is injected where Windows' lookup differs.
 
 const roots: string[] = [];
-afterEach(() => {
-	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true });
-});
+afterEach(() => removeFolders(roots));
 
 /** A person's home, a repository in it, and a folder an install left on the PATH, which has a `shipfr`. */
 function person() {

@@ -4,7 +4,7 @@ import { dirname, join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { machine, NO_GIT_MAINTENANCE } from "./harness.ts";
-import { alive, ranAs, shipfr, startService } from "./service-harness.ts";
+import { alive, ranAs, serviceFiles, shipfr, startService } from "./service-harness.ts";
 
 // SHIP-707: a file that arrives by `git pull` in one project never holds up another one, or the service. Each file
 // here took the reads before it minutes, so a command got no answer in its 30 s and the harness ended it: no time is
@@ -94,11 +94,12 @@ type Pulled = Awaited<ReturnType<typeof pulledProject>>;
 async function goesOn({ m, ran, mine, other, service }: Pulled): Promise<void> {
 	expect(ran(mine, "issue", "list")).toContain("One");
 	expect(ran(other, "issue", "list")).toContain("Somewhere else");
+	const token = serviceFiles(m).read()?.token;
 	ran(other, "service", "stop");
 	expect(alive(service.pid)).toBe(false);
 	expect(ran(other, "issue", "list")).toContain("Somewhere else");
-	const next = await startService(m);
-	expect(next.pid).not.toBe(service.pid);
+	await startService(m);
+	expect(serviceFiles(m).read()?.token).not.toBe(token);
 	expect(ran(other, "issue", "list")).toContain("Somewhere else");
 }
 

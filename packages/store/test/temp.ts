@@ -1,8 +1,8 @@
 import { createHash } from "node:crypto";
-import { lstatSync, readdirSync, readFileSync, rmSync } from "node:fs";
+import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { afterEach } from "vitest";
-import { tempRoot } from "../../../test/temp.ts";
+import { removeFolders, tempRoot } from "../../../test/temp.ts";
 
 const made: string[] = [];
 
@@ -13,9 +13,7 @@ export function tempFolder(): string {
 	return folder;
 }
 
-afterEach(() => {
-	for (const folder of made.splice(0)) rmSync(folder, { recursive: true, force: true });
-});
+afterEach(() => removeFolders(made));
 
 /** Every path under `root` with its type, size, mtime and content hash, to prove nothing changed. */
 export function snapshot(root: string): Record<string, string> {

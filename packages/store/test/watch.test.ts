@@ -3,7 +3,7 @@ import { join } from "node:path";
 import { type WatchMount, watchMountOf } from "@shipfr/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { ARRIVAL_MS, diagnosed, waitsForFileEvents } from "../../../test/file-events.ts";
-import { tempRoot } from "../../../test/temp.ts";
+import { removeFolders, tempRoot } from "../../../test/temp.ts";
 import {
 	createFileContentStore,
 	type FolderHint,
@@ -19,9 +19,9 @@ import {
 
 const made: string[] = [];
 const open: FolderWatch[] = [];
-afterEach(() => {
+afterEach(async () => {
 	for (const watch of open.splice(0)) watch.close();
-	for (const folder of made.splice(0)) rmSync(folder, { recursive: true, force: true });
+	await removeFolders(made);
 });
 
 function project(withIssues = true): { root: string; issues: string } {

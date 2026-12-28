@@ -16,6 +16,7 @@ import { PortFailure } from "@shipfr/core";
 import { describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { holdFile, NO_HELD_FILES } from "../../../test/held-file.ts";
+import { NO_PROCESS } from "../../../test/processes.ts";
 import { skipped } from "../../../test/skips.ts";
 import { spawns } from "../../../test/timeouts.ts";
 import { type FileOps, plainFileOps } from "../src/file-ops.ts";
@@ -51,13 +52,6 @@ async function holder(lock: string): Promise<ChildProcessWithoutNullStreams> {
 		child.once("exit", (code) => reject(new Error(`the holder exited (${code})`)));
 	});
 	return child;
-}
-
-/** The pid of a process that has exited (the system may give it to a new process soon after, rarely within a test). */
-async function deadPid(): Promise<number> {
-	const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
-	await once(child, "exit");
-	return child.pid ?? 0;
 }
 
 function locks(): { data: string; folder: string; lock: string } {
@@ -120,7 +114,7 @@ describe("a project lock and its holder", spawns, () => {
 	it("never breaks another host's lock, even when its pid is gone here", async () => {
 		const { data, lock } = locks();
 		const theirs = JSON.stringify({
-			pid: await deadPid(),
+			pid: NO_PROCESS,
 			host: `${hostname()}-elsewhere`,
 			created_at: "2026-11-29T12:00:00Z",
 			token: "theirs",
@@ -138,7 +132,7 @@ describe("a project lock and its holder", spawns, () => {
 		writeFileSync(
 			lock,
 			JSON.stringify({
-				pid: await deadPid(),
+				pid: NO_PROCESS,
 				host: hostname(),
 				created_at: "2026-11-29T12:00:00Z",
 				token: "dead",
@@ -179,7 +173,7 @@ describe("a project lock and its holder", spawns, () => {
 		async () => {
 			const { data, folder, lock } = locks();
 			const stale = JSON.stringify({
-				pid: await deadPid(),
+				pid: NO_PROCESS,
 				host: hostname(),
 				created_at: "2026-11-29T12:00:00Z",
 				token: "dead",

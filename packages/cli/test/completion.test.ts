@@ -5,7 +5,6 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	readFileSync,
-	rmSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
@@ -20,6 +19,7 @@ import {
 	type ShipfrApi,
 } from "@shipfr/contracts";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
+import { removeFolder } from "../../../test/temp.ts";
 import { spawns } from "../../../test/timeouts.ts";
 import { DOC_CLEARABLE } from "../src/commands/doc.ts";
 import { CLEARABLE } from "../src/commands/issue-input.ts";
@@ -103,9 +103,9 @@ beforeAll(() => {
 	}
 });
 
-afterAll(() => {
+afterAll(async () => {
 	expect(existsSync(mark), "a completion ran shipfr").toBe(false);
-	rmSync(root, { recursive: true, force: true });
+	await removeFolder(root);
 });
 
 const shQuote = (word: string): string => `'${word.replaceAll("'", "'\\''")}'`;

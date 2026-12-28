@@ -1,13 +1,5 @@
 import { createHash } from "node:crypto";
-import {
-	cpSync,
-	existsSync,
-	lstatSync,
-	mkdirSync,
-	readdirSync,
-	readFileSync,
-	rmSync,
-} from "node:fs";
+import { cpSync, existsSync, lstatSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { fileURLToPath } from "node:url";
 import type { Envelope, FailureEnvelope, SuccessEnvelope } from "@shipfr/contracts";
@@ -15,7 +7,7 @@ import type { UpgradePorts } from "@shipfr/core";
 import type { FileOps } from "@shipfr/store";
 import { afterAll, afterEach, expect } from "vitest";
 import { logMachine, type StopOptions, stopServices } from "../../../test/services.ts";
-import { tempRoot } from "../../../test/temp.ts";
+import { removeFolder, tempRoot } from "../../../test/temp.ts";
 import { main } from "../src/compose.ts";
 import { TEST_STEP } from "./upgrade-step.ts";
 
@@ -43,10 +35,7 @@ export async function clear(folders: readonly string[], options?: StopOptions): 
 		folders.map((folder) => join(folder, "home", "shipfr-data")),
 		options,
 	);
-	for (const folder of folders) {
-		// Retried: on Windows a process just stopped can hold the folder for a moment (EPERM, EBUSY).
-		rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
-	}
+	for (const folder of folders) await removeFolder(folder);
 }
 
 afterEach(() => clear(made.splice(0)));

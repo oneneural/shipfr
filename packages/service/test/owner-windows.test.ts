@@ -1,6 +1,6 @@
 import { spawn, spawnSync } from "node:child_process";
 import { randomBytes } from "node:crypto";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { createServer, type Server, type Socket } from "node:net";
 import { tmpdir } from "node:os";
 import { isAbsolute, join } from "node:path";
@@ -9,6 +9,7 @@ import { createServiceFiles } from "@shipfr/store";
 import { afterAll, describe, expect, it } from "vitest";
 import { bindTestPort } from "../../../test/ports.ts";
 import { skipped } from "../../../test/skips.ts";
+import { removeFolder } from "../../../test/temp.ts";
 import { type RunServiceResult, windowsAccount } from "../src/index.ts";
 import { onTestPort } from "./listen.ts";
 
@@ -85,7 +86,8 @@ function run(
 			resolve({ code, stdout, stderr, ms: Math.round(performance.now() - start) });
 		};
 		const timer = setTimeout(() => {
-			if (child.pid !== undefined) killTree(child.pid);
+			// Not once it has ended and only its pipes are awaited: another process can have its pid then.
+			if (child.pid !== undefined && child.exitCode === null) killTree(child.pid);
 			finish("timeout");
 		}, timeoutMs);
 		child.stdout?.setEncoding("utf8").on("data", (text: string) => {
@@ -187,7 +189,7 @@ describe("the owner check on Windows (ADR 0036)", () => {
 		for (const socket of sockets) socket.destroy();
 		// Not awaited: a connection nobody here holds must not keep the hook waiting.
 		for (const server of servers) server.close();
-		for (const folder of folders) rmSync(folder, { recursive: true, force: true });
+		for (const folder of folders) await removeFolder(folder);
 		if (skip !== undefined) return;
 		await new Promise<void>((resolve) => setImmediate(resolve));
 		note("afterAll", {
@@ -353,17 +355,12 @@ describe("the owner check on Windows (ADR 0036)", () => {
 					{ timeoutMs: 15_000 },
 				);
 				const listedNow = pidsIn(all.stdout);
-				// A process of the ledger that hasn't ended (not the listing itself, which lists itself), and the second.
-				const mineLeft = [
-					...new Set(
-						[
-							...ledger
-								.filter((started) => started.ended === undefined)
-								.map((started) => started.pid),
-							second,
-						].filter((pid): pid is number => pid !== undefined && listedNow.has(pid)),
-					),
-				];
+				// A process of the ledger that hasn't ended (not the listing itself, which lists itself). The second is among
+				// `theirs` while it runs: once it ended, its pid can be another process's.
+				const mineLeft = ledger
+					.filter((started) => started.ended === undefined)
+					.map((started) => started.pid)
+					.filter((pid): pid is number => pid !== undefined && listedNow.has(pid));
 				const theirsLeft = [...pidsIn(theirs.stdout)];
 				for (const pid of new Set([...mineLeft, ...theirsLeft])) killTree(pid);
 				const removed = await powershell(

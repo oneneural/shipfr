@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { copyFileSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { fileURLToPath, pathToFileURL } from "node:url";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
+import { removeFolder } from "../../../test/temp.ts";
 import { checkReleaseTag, compareVersions, releaseKind } from "../scripts/release-tag.ts";
 
 const script = fileURLToPath(new URL("../scripts/release-tag.ts", import.meta.url));
@@ -96,7 +97,7 @@ describe("compareVersions", () => {
  */
 function repositories() {
 	const root = mkdtempSync(join(tmpdir(), "release-tag-"));
-	onTestFinished(() => rmSync(root, { recursive: true, force: true, maxRetries: 5 }));
+	onTestFinished(() => removeFolder(root));
 	const env = childEnv({
 		PATH: process.env.PATH,
 		HOME: root,

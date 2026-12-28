@@ -1,4 +1,3 @@
-import { rmSync } from "node:fs";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import {
@@ -12,7 +11,7 @@ import {
 } from "@shipfr/contracts";
 import { createServiceFiles } from "@shipfr/store";
 import { afterEach, describe, expect, it, vi } from "vitest";
-import { tempRoot } from "../../../test/temp.ts";
+import { removeFolders, tempRoot } from "../../../test/temp.ts";
 import {
 	createEventLog,
 	createServiceApp,
@@ -203,7 +202,7 @@ describe("the event stream of a running service", () => {
 			service.stop("asked");
 			await service.stopped;
 		}
-		for (const folder of made.splice(0)) rmSync(folder, { recursive: true, force: true });
+		await removeFolders(made);
 	});
 
 	async function start(options: { idleMs?: number; keep?: number } = {}) {

@@ -1,6 +1,7 @@
-import { existsSync, mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join } from "node:path";
+import { removeFolder } from "./temp.ts";
 
 // No test may resolve the real ShipFR home, ~/ShipFR (ADR 0016, SHIP-282.3): every test runs with a temporary HOME,
 // and a process a test starts gets that HOME in its environment. Two parts hold it:
@@ -19,11 +20,11 @@ export const REAL_HOME_LOG = "SHIPFR_TEST_REAL_HOME_LOG";
 export const REAL_HOME = join(homedir(), "ShipFR");
 
 /** Vitest globalSetup: makes the log, and returns the end-of-run check. */
-export function setup(): () => void {
+export function setup(): () => Promise<void> {
 	const folder = mkdtempSync(join(tmpdir(), "shipfr-test-home-"));
 	const log = join(folder, "real-home.log");
 	process.env[REAL_HOME_LOG] = log;
-	return () => {
+	return async () => {
 		try {
 			if (!existsSync(log)) return;
 			const lines = readFileSync(log, "utf8").split("\n").filter(Boolean);
@@ -40,7 +41,7 @@ export function setup(): () => void {
 				`Tests reached the real ShipFR home ${REAL_HOME}, or started node with an environment not from childEnv, which on Windows finds the runner's own profile; every test uses a temporary HOME (apps/shipfr test/harness.ts, test/child-env.ts):\n${named.join("\n")}`,
 			);
 		} finally {
-			rmSync(folder, { recursive: true, force: true });
+			await removeFolder(folder);
 		}
 	};
 }

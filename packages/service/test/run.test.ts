@@ -1,5 +1,5 @@
 import { spawn } from "node:child_process";
-import { readdirSync, rmSync } from "node:fs";
+import { readdirSync } from "node:fs";
 import { networkInterfaces } from "node:os";
 import { join } from "node:path";
 import { API_ROUTES, type ShipfrApi } from "@shipfr/contracts";
@@ -8,7 +8,7 @@ import { afterEach, describe, expect, it } from "vitest";
 import { excludedPort, lowPortWhy, sharedPorts } from "../../../test/ports.ts";
 import { expectPrivate } from "../../../test/private.ts";
 import { skipped } from "../../../test/skips.ts";
-import { tempRoot } from "../../../test/temp.ts";
+import { removeFolders, tempRoot } from "../../../test/temp.ts";
 import { spawns } from "../../../test/timeouts.ts";
 import { portReserved, type RunServiceResult, runService } from "../src/index.ts";
 import { onTestPort } from "./listen.ts";
@@ -22,7 +22,7 @@ afterEach(async () => {
 		service.stop("asked");
 		await service.stopped;
 	}
-	for (const folder of made.splice(0)) rmSync(folder, { recursive: true, force: true });
+	await removeFolders(made);
 });
 
 function files(): ServiceFiles {

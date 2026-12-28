@@ -1,10 +1,11 @@
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
+import { removeFolder } from "../../../test/temp.ts";
 import { checkRepo, findLookups, tablesIn } from "../scripts/own-keys.ts";
 
 // A plain-object table looked up by text a person or a file gives must check the key is its own: `constructor`,
@@ -97,8 +98,8 @@ describe("findLookups", () => {
 
 describe("the own-keys script", () => {
 	let folder: string | undefined;
-	afterEach(() => {
-		if (folder) rmSync(folder, { recursive: true, force: true });
+	afterEach(async () => {
+		if (folder) await removeFolder(folder);
 		folder = undefined;
 	});
 

@@ -7,12 +7,12 @@ import {
 	mkdirSync,
 	mkdtempSync,
 	renameSync,
-	rmSync,
 	writeFileSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { childEnv } from "./child-env.ts";
+import { removeFolder } from "./temp.ts";
 
 // A test that stands in for a program ShipFR starts (Git, the person's browser) writes it in JavaScript here. ShipFR
 // starts such a program by its path and without a shell, which on Windows runs only an .exe: an sh script fails with
@@ -28,12 +28,12 @@ import { childEnv } from "./child-env.ts";
 const PROGRAMS = "SHIPFR_TEST_PROGRAMS";
 
 /** Vitest globalSetup: makes the run's folder for the single executable, and returns its removal. */
-export function setup(): () => void {
+export function setup(): () => Promise<void> {
 	const folder = mkdtempSync(join(tmpdir(), "shipfr-test-programs-"));
 	process.env[PROGRAMS] = folder;
-	return () => {
+	return async () => {
 		delete process.env[PROGRAMS];
-		rmSync(folder, { recursive: true, force: true, maxRetries: 5 });
+		await removeFolder(folder);
 	};
 }
 

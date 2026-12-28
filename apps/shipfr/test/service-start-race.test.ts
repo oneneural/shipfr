@@ -1,4 +1,4 @@
-import { existsSync, rmSync } from "node:fs";
+import { existsSync } from "node:fs";
 import { link, open, rename, unlink } from "node:fs/promises";
 import { join } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
@@ -6,7 +6,7 @@ import { API_ROUTES, type ShipfrApi } from "@shipfr/contracts";
 import { createServiceFiles, createServiceSettings, type FileOps } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { testPorts } from "../../../test/ports.ts";
-import { tempRoot } from "../../../test/temp.ts";
+import { removeFolders, tempRoot } from "../../../test/temp.ts";
 import { createServiceControl } from "../src/service-control.ts";
 import { portInUse } from "./service-harness.ts";
 
@@ -14,7 +14,7 @@ const made: string[] = [];
 const stops: (() => Promise<unknown>)[] = [];
 afterEach(async () => {
 	for (const stop of stops.splice(0)) await stop();
-	for (const folder of made.splice(0)) rmSync(folder, { recursive: true, force: true });
+	await removeFolders(made);
 });
 
 const api = Object.fromEntries(

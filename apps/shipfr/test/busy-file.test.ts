@@ -4,10 +4,12 @@ import { createServiceClient } from "@shipfr/client";
 import { createStallWatch } from "@shipfr/service";
 import type { ServiceFiles } from "@shipfr/store";
 import { describe, expect, it } from "vitest";
+import { NO_PROCESS } from "../../../test/processes.ts";
 import { whyBusy } from "../src/busy.ts";
 import { machine } from "./harness.ts";
 import {
 	alive,
+	killService,
 	type Machine,
 	type Ran,
 	ranAs,
@@ -109,10 +111,12 @@ describe("a file that keeps the service busy", () => {
 				await new Promise((done) => setTimeout(done, 1_150 + round * 90));
 				for (let n = 0; n < 30_000; n += 1) watch.working("/atlas", `.shipfr/issues/ATL-${n}.md`);
 				watch.working("/atlas", "docs/held.md");
-				// This thread is held as the service's is, until the note is there.
-				for (let look = 0; look < 1_000 && !existsSync(notePath); look += 1)
+				// This thread is held as the service's is, until the note names the file it is held on. One of the burst's may
+				// stand there first: this thread too can stand still on a busy machine, for longer than the watching one waits.
+				const note = (): string => (existsSync(notePath) ? readFileSync(notePath, "utf8") : "");
+				for (let look = 0; look < 1_000 && !note().includes("docs/held.md"); look += 1)
 					Atomics.wait(cell, 0, 0, 20);
-				expect(readFileSync(notePath, "utf8")).toContain("docs/held.md");
+				expect(note()).toContain("docs/held.md");
 			} finally {
 				await watch.close();
 			}
@@ -138,16 +142,15 @@ describe("a file that keeps the service busy", () => {
 		const m = machine();
 		const { service, waiting, release } = await heldService(m);
 		await until(() => existsSync(notePath(m)), 20_000);
-		process.kill(service.pid, "SIGKILL");
+		await killService(m, service);
 		await waiting;
-		await until(() => !alive(service.pid));
 		expect(existsSync(notePath(m))).toBe(true);
 		const status = shipfr(["service", "status"], m.home, m);
 		expect(said(status)).not.toContain(FILE);
 		// The next one starts, and clears it away.
 		release();
 		const next = await startService(m);
-		expect(next.pid).not.toBe(service.pid);
+		expect(next.pid).not.toBe(NO_PROCESS);
 		expect(existsSync(notePath(m))).toBe(false);
 	});
 

@@ -35,6 +35,7 @@ import type {
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { bindTestPort, testPorts } from "../../../test/ports.ts";
+import { NO_PROCESS } from "../../../test/processes.ts";
 import { parentOf, runningServices } from "../../../test/services.ts";
 import { machine, snapshot, VERSION } from "./harness.ts";
 import { IN_ZONE, localDate } from "./noon-zone.ts";
@@ -42,6 +43,7 @@ import { turn } from "./racing.ts";
 import {
 	alive,
 	bin,
+	killService,
 	type Machine,
 	portTaken,
 	ranAs,
@@ -756,11 +758,9 @@ describe("one service for every agent (AC4)", () => {
 			const agent = await connect(m, project);
 			data(await call(agent, "project_show"));
 			const first = await servicePid(m);
-			process.kill(first, "SIGKILL");
-			await until(() => !alive(first));
+			await killService(m, { pid: first });
 			data(await call(agent, "issue_list"));
-			const second = await servicePid(m);
-			expect(second).not.toBe(first);
+			expect(await servicePid(m)).not.toBe(NO_PROCESS);
 		}));
 
 	it("starts the service again after it stopped for being idle", () =>
@@ -769,9 +769,11 @@ describe("one service for every agent (AC4)", () => {
 			const agent = await connect(m, project, { SHIPFR_SERVICE_IDLE_MS: "1000" });
 			data(await call(agent, "project_show"));
 			const first = await servicePid(m);
+			const token = serviceFiles(m).read()?.token;
 			await until(() => !alive(first) && serviceFiles(m).read() === null, 10_000);
 			data(await call(agent, "project_show"));
-			expect(await servicePid(m)).not.toBe(first);
+			await servicePid(m);
+			expect(serviceFiles(m).read()?.token).not.toBe(token);
 		}));
 
 	it("refuses to use a service of another API major, writing nothing", async () => {

@@ -1,7 +1,8 @@
-import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, resolve } from "node:path";
 import { describe, expect, it, onTestFinished } from "vitest";
+import { removeFolder } from "../../../test/temp.ts";
 import { createFolderCheck } from "../src/folder-check.ts";
 
 // SHIP-418: whether a folder is on the disk now, never waiting for a disk that doesn't answer, and never holding more
@@ -12,7 +13,7 @@ const silent = (): Promise<null> => new Promise(() => undefined);
 describe("a folder on the disk now", () => {
 	it("is its real path, gone when nothing or a file is there, and unknown when it can't be read", async () => {
 		const root = realpathSync(mkdtempSync(join(tmpdir(), "shipfr-folder-check-")));
-		onTestFinished(() => rmSync(root, { recursive: true }));
+		onTestFinished(() => removeFolder(root));
 		mkdirSync(join(root, "code"));
 		writeFileSync(join(root, "file"), "");
 		const check = createFolderCheck({ timeoutMs: 60_000 });

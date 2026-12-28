@@ -15,6 +15,7 @@ import type { ServiceHandover, ServiceRecord } from "@shipfr/store";
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { bindTestPort } from "../../../test/ports.ts";
+import { noted, stillRuns } from "../../../test/processes.ts";
 import { skipped } from "../../../test/skips.ts";
 import { handoverEnv } from "../src/service-control.ts";
 import { machine, snapshot, VERSION } from "./harness.ts";
@@ -59,7 +60,8 @@ async function older(
 	const project = m.project("atlas");
 	expect(shipfr(["project", "add"], project, m).code).toBe(0);
 	const service = await startService(m, env);
-	return { m, project, service, old: pretend(m, { version: OLD, ...change }) };
+	const process = noted(service.pid);
+	return { m, project, service, process, old: pretend(m, { version: OLD, ...change }) };
 }
 
 /** The running service, tracked so it is stopped after the test. */
@@ -107,7 +109,7 @@ const start = (m: M) => json<ServiceStart>(shipfr(["service", "start", "--json"]
 describe("an agent that finds an older service", () => {
 	it("replaces it when no claim is live, keeping its port and settings, not the agent's, and logs who asked", async () => {
 		const homes = machine().folder("projects");
-		const { m, project, old } = await older(
+		const { m, project, process, old } = await older(
 			{},
 			{ SHIPFR_SERVICE_IDLE_MS: "1234567", SHIPFR_PROJECTS_HOME: homes },
 		);
@@ -124,8 +126,8 @@ describe("an agent that finds an older service", () => {
 		expect([shown.ok, warningsOf(shown)]).toStrictEqual([true, []]);
 		const now = running(m);
 		expect(now.version).toBe(VERSION);
-		expect(now.pid).not.toBe(old.pid);
-		expect(alive(old.pid)).toBe(false);
+		expect(now.token).not.toBe(old.token);
+		expect(stillRuns(process)).toBe(false);
 		expect(now.port).toBe(old.port);
 		expect(now.started).toStrictEqual({
 			background: true,
@@ -257,7 +259,7 @@ describe("an agent that finds an older service", () => {
 	});
 
 	it("replaces it once for several agents that call at the same moment, and loses none of their calls", async () => {
-		const { m, project, old } = await older();
+		const { m, project, process, old } = await older();
 		const agents = await Promise.all([1, 2, 3].map(() => connect(m, project)));
 		const answers = await Promise.all(
 			agents.flatMap((agent) =>
@@ -267,7 +269,7 @@ describe("an agent that finds an older service", () => {
 		const now = running(m);
 		expect(answers.filter(({ ok }) => !ok)).toStrictEqual([]);
 		expect([now.version, now.port]).toStrictEqual([VERSION, old.port]);
-		expect(alive(old.pid)).toBe(false);
+		expect(stillRuns(process)).toBe(false);
 	});
 });
 

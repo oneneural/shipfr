@@ -63,7 +63,9 @@ describe("a released agent session against this build's service", () => {
 			m.folder("atlas/docs");
 			const add = ["project", "add", "--init", "--key", "ATL", "--name", "Atlas"];
 			expect(shipfr(add, project, m).code).toBe(0);
-			const first = await startService(m);
+			await startService(m);
+			const token = (): string | undefined => serviceFiles(m).read()?.token;
+			const first = token();
 			const problems: string[] = [];
 			const now = new Map<string, string>();
 			const claim = recorded.calls.findIndex(({ path }) => path === "/v1/claimIssue");
@@ -71,7 +73,8 @@ describe("a released agent session against this build's service", () => {
 			for (const [index, { path, api, body, answer }] of recorded.calls.entries()) {
 				if (index === claim + 2) {
 					expect(shipfr(["service", "stop"], m.home, m).code).toBe(0);
-					expect((await startService(m)).pid).not.toBe(first.pid);
+					await startService(m);
+					expect(token()).not.toBe(first);
 				}
 				const service = serviceFiles(m).read();
 				if (service === null) throw new Error("no service");

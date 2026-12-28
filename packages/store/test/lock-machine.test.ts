@@ -1,12 +1,10 @@
-import { spawn } from "node:child_process";
-import { once } from "node:events";
 import { existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { hostname, platform } from "node:os";
 import { join } from "node:path";
 import { PortFailure } from "@shipfr/core";
-import { beforeAll, describe, expect, it } from "vitest";
-import { childEnv } from "../../../test/child-env.ts";
-import { PROCESS_TIMEOUT, spawns } from "../../../test/timeouts.ts";
+import { describe, expect, it } from "vitest";
+import { NO_PROCESS } from "../../../test/processes.ts";
+import { spawns } from "../../../test/timeouts.ts";
 import { plainFileOps } from "../src/file-ops.ts";
 import { createFileProjectLocks, createServiceFiles, elsewhere } from "../src/index.ts";
 import {
@@ -33,14 +31,8 @@ const MINE: LockMachine = { id: "computer-a", boot: "boot-2", pids: FIRST_PIDS, 
 /** A container's process table, as the coordinator's `unshare` case showed one. */
 const CONTAINER = "pid:[4026533070]";
 
-/** A process that has ended, and one that runs. */
-let gone = 0;
+/** A process that runs. A lock's owner that is gone is `NO_PROCESS`. */
 const running = process.pid;
-beforeAll(async () => {
-	const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore", env: childEnv({}) });
-	await once(child, "exit");
-	gone = child.pid ?? 0;
-}, PROCESS_TIMEOUT);
 
 /** This computer as a test says it is, counting what it had to look up. */
 function fake(
@@ -64,7 +56,7 @@ interface Case {
 	readonly name: string;
 	readonly lock: {
 		readonly host?: string;
-		readonly pid?: () => number;
+		readonly pid?: number;
 		readonly machine?: LockMachine;
 	};
 	readonly me?: LockMachine | null;
@@ -89,19 +81,19 @@ const CASES: readonly Case[] = [
 	},
 	{
 		name: "renamed and restarted, its pid another process's now",
-		lock: { host: OLD_NAME, pid: () => running, machine: { ...MINE, boot: "boot-1" } },
+		lock: { host: OLD_NAME, pid: running, machine: { ...MINE, boot: "boot-1" } },
 		result: "broken",
 	},
 	{
 		name: "restarted under one name, its pid another process's now",
-		lock: { pid: () => running, machine: { ...MINE, boot: "boot-1" } },
+		lock: { pid: running, machine: { ...MINE, boot: "boot-1" } },
 		result: "broken",
 	},
 	{
 		name: "a renamed and restarted Mac, which has one process table",
 		lock: {
 			host: OLD_NAME,
-			pid: () => running,
+			pid: running,
 			machine: { id: "computer-a", boot: "boot-1", pids: null, net: null },
 		},
 		me: { ...MINE, pids: null },
@@ -119,7 +111,7 @@ const CASES: readonly Case[] = [
 	// A WSL2 distribution and a container get another process table at each start.
 	{
 		name: "WSL2's after a restart, its pid another process's now",
-		lock: { pid: () => running, machine: { ...MINE, boot: "boot-1", pids: "pid:[4026532255]" } },
+		lock: { pid: running, machine: { ...MINE, boot: "boot-1", pids: "pid:[4026532255]" } },
 		me: { ...MINE, pids: "pid:[4026532281]" },
 		result: "broken",
 	},
@@ -145,7 +137,7 @@ const CASES: readonly Case[] = [
 	// Live, or not known to be gone.
 	{
 		name: "renamed while it runs",
-		lock: { host: OLD_NAME, pid: () => running, machine: MINE },
+		lock: { host: OLD_NAME, pid: running, machine: MINE },
 		result: HOLDS,
 	},
 	{
@@ -214,7 +206,7 @@ const CASES: readonly Case[] = [
 	// Today's rule where a lock or this computer can't say (old locks, Windows, no machine id): the name and the pid.
 	{ name: "an older ShipFR's under another name", lock: { host: OLD_NAME }, result: NAME },
 	{ name: "an older ShipFR's under this name", lock: {}, result: "broken" },
-	{ name: "an older ShipFR's that runs", lock: { pid: () => running }, result: HOLDS },
+	{ name: "an older ShipFR's that runs", lock: { pid: running }, result: HOLDS },
 	{
 		name: "a renamed computer's that can't say what it is",
 		lock: { host: OLD_NAME, machine: MINE },
@@ -236,7 +228,7 @@ const CASES: readonly Case[] = [
 	},
 	{
 		name: "restarted under one name on a network's disk, its pid in use",
-		lock: { pid: () => running, machine: { ...MINE, boot: "boot-1" } },
+		lock: { pid: running, machine: { ...MINE, boot: "boot-1" } },
 		ownDisk: false,
 		result: HOLDS,
 	},
@@ -256,7 +248,7 @@ describe("a lock's owner, by the computer that wrote it (SHIP-399)", () => {
 		const data = join(tempFolder(), "data");
 		mkdirSync(join(data, "locks"), { recursive: true });
 		const path = join(data, "locks", `${UID}.lock`);
-		const pid = (lock.pid ?? (() => gone))();
+		const pid = lock.pid ?? NO_PROCESS;
 		const { machine } = lock;
 		const host = lock.host ?? hostname();
 		const bytes = JSON.stringify({
@@ -300,7 +292,7 @@ describe("a lock's owner, by the computer that wrote it (SHIP-399)", () => {
 		const { machine } = lock;
 		const bytes = JSON.stringify({
 			session: "theirs",
-			pid: (lock.pid ?? (() => gone))(),
+			pid: lock.pid ?? NO_PROCESS,
 			host: lock.host ?? hostname(),
 			started_at: "2026-12-20T10:00:00.000Z",
 			...(machine === undefined ? {} : { machine }),

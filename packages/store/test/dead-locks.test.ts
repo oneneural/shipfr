@@ -19,6 +19,7 @@ import type { ShipfrApi } from "@shipfr/contracts";
 import { createShipfr } from "@shipfr/core";
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
+import { NO_PROCESS } from "../../../test/processes.ts";
 import { spawns } from "../../../test/timeouts.ts";
 import { type FileOps, plainFileOps } from "../src/file-ops.ts";
 import {
@@ -102,11 +103,9 @@ async function meetAtDeadLocks(of: LockKind, dir: string, rounds: number): Promi
 }
 
 /** The text of a lock whose process is gone. */
-async function deadLock(token = "dead"): Promise<string> {
-	const child = spawn(process.execPath, ["-e", ""], { stdio: "ignore" });
-	await once(child, "exit");
+function deadLock(token = "dead"): string {
 	const created_at = "2026-12-26T00:00:00.000Z";
-	return JSON.stringify({ pid: child.pid ?? 0, host: hostname(), created_at, token });
+	return JSON.stringify({ pid: NO_PROCESS, host: hostname(), created_at, token });
 }
 
 /** Lock options that stop a writer the first time it reaches `step` of breaking a dead lock, until `go`. */
@@ -167,7 +166,7 @@ describe("the lock of a process that was killed", spawns, () => {
 
 	it.each(STEPS)("keeps a second writer out while the first is stopped %s", async (step) => {
 		const path = join(tempFolder(), "a.lock");
-		writeFileSync(path, await deadLock());
+		writeFileSync(path, deadLock());
 		let inside = 0;
 		let most = 0;
 		const work = async (hold: Promise<unknown>): Promise<void> => {
@@ -205,7 +204,7 @@ describe("the lock of a process that was killed", spawns, () => {
 	it.each(STEPS)("is broken by the next writer when a second is killed %s", async (step) => {
 		const dir = tempFolder();
 		const path = join(dir, "a.lock");
-		writeFileSync(path, await deadLock());
+		writeFileSync(path, deadLock());
 		const { child, said } = await start(dir, { do: "break", path, step });
 		expect(said).toBe(step);
 		await kill(child);
@@ -229,7 +228,7 @@ describe("the lock of a process that was killed", spawns, () => {
 			start: 0,
 			gap: 0,
 		});
-		const lock = JSON.stringify({ ...JSON.parse(await deadLock()), pid: child.pid });
+		const lock = JSON.stringify({ ...JSON.parse(deadLock()), pid: child.pid });
 		writeFileSync(path, lock);
 		await expect(
 			withLock(path, async () => "never", { timeoutMs: 50, retryMs: 5 }),
@@ -260,7 +259,7 @@ describe("the turn dead locks are removed in", () => {
 	it("is refused where its file can't be made, and the dead lock then stays, as store.locked", async () => {
 		const dir = tempFolder();
 		const path = join(dir, "a.lock");
-		const lock = await deadLock();
+		const lock = deadLock();
 		writeFileSync(path, lock);
 		// Something that is no file is in its place.
 		mkdirSync(join(dir, STALE_LOCKS_FILE));
@@ -526,7 +525,7 @@ describe("two writes that meet at the lock of a killed one", spawns, () => {
 		expect(await plain.claimIssue({ scope, ref: "ATL-1", holder })).toMatchObject({ ok: true });
 		const uid: string = JSON.parse(readFileSync(join(data, "config.json"), "utf8")).projects[0].uid;
 		mkdirSync(join(data, "locks"), { recursive: true });
-		writeFileSync(join(data, "locks", `${uid}.lock`), await deadLock());
+		writeFileSync(join(data, "locks", `${uid}.lock`), deadLock());
 
 		const slow = stoppedAt("about to unlink");
 		const firstDone = Promise.withResolvers<void>();

@@ -1,5 +1,5 @@
 import { spawnSync } from "node:child_process";
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createServiceClient } from "@shipfr/client";
@@ -15,6 +15,7 @@ import { afterEach } from "vitest";
 import { budget, describeBudget } from "../../../test/budgets.ts";
 import { childEnv } from "../../../test/child-env.ts";
 import { bindTestPort, portRefused, portUnavailable, testPorts } from "../../../test/ports.ts";
+import { alive, end, NO_PROCESS, type Noted, noted } from "../../../test/processes.ts";
 import { compileCacheFolder } from "../src/compile-cache.ts";
 import type { Ended } from "./crash-point.ts";
 
@@ -193,24 +194,32 @@ export function revisionNow(noun: string, ref: string, cwd: string, m: Machine):
 	return revision;
 }
 
-/** The pids of services the tests started, stopped after each test. */
-const started: { pid: number; m: Machine }[] = [];
+/** The services the tests started, stopped after each test. */
+const started: { service: Noted; m: Machine }[] = [];
 
-afterEach(() => {
-	for (const { pid, m } of started.splice(0)) {
-		if (!alive(pid)) continue;
+afterEach(async () => {
+	for (const { service, m } of started.splice(0)) {
+		if (!alive(service.pid)) continue;
 		shipfr(["service", "stop"], m.home, m);
-		// Only a pid this test started, and only if asking it to stop didn't work.
-		if (alive(pid)) process.kill(pid, "SIGKILL");
+		// Only the service this test started, never a process that has its id now, and only if asking it to stop didn't work.
+		await end(service);
 	}
 });
 
-export function alive(pid: number): boolean {
-	try {
-		process.kill(pid, 0);
-		return true;
-	} catch {
-		return false;
+export { alive };
+
+/**
+ * Ends a service as a crash does and waits until it is gone. Its lock and record stay as it left them but for its id: on
+ * Windows another process can have that within the test, and the dead service would look alive, so they get one no
+ * process has.
+ */
+export async function killService(m: Machine, { pid }: { readonly pid: number }): Promise<void> {
+	await end(noted(pid));
+	const { lock, record } = serviceFiles(m);
+	for (const file of [lock, record]) {
+		if (!existsSync(file)) continue;
+		const text = readFileSync(file, "utf8");
+		writeFileSync(file, text.replace(`"pid":${pid}`, `"pid":${NO_PROCESS}`));
 	}
 }
 
@@ -235,7 +244,7 @@ export async function startService(
 		}
 		const { status } = envelope.data;
 		if (status.pid === null || status.address === null) throw new Error(ranAs(run));
-		started.push({ pid: status.pid, m });
+		started.push({ service: noted(status.pid), m });
 		const bound = Number(new URL(status.address).port);
 		return { ...status, pid: status.pid, address: status.address, port: bound };
 	}, ports);
@@ -304,7 +313,7 @@ afterEach(() => {
 
 /** Tracks a service pid started some other way, so it is stopped after the test. */
 export function track(pid: number, m: Machine): void {
-	started.push({ pid, m });
+	started.push({ service: noted(pid), m });
 }
 
 export function serviceFiles(m: Machine) {

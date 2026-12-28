@@ -1,10 +1,9 @@
-import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { hostname } from "node:os";
 import { join } from "node:path";
 import { errorText, type RegistryEntry } from "@shipfr/core";
 import { describe, expect, it } from "vitest";
-import { spawns } from "../../../test/timeouts.ts";
+import { NO_PROCESS } from "../../../test/processes.ts";
 import { createFileRegistry } from "../src/index.ts";
 import { failing, type Step } from "./failing-ops.ts";
 import { QUEUED_LOCK, queues } from "./queued.ts";
@@ -242,16 +241,12 @@ describe("updating the registry", () => {
 		);
 	});
 
-	it("breaks a lock left by a process that is gone", spawns, async () => {
+	it("breaks a lock left by a process that is gone", async () => {
 		const data = tempFolder();
-		const dead = spawnSync(process.execPath, [
-			"-e",
-			"process.stdout.write(String(process.pid))",
-		]).stdout.toString();
 		writeFileSync(
 			join(data, "config.lock"),
 			JSON.stringify({
-				pid: Number(dead),
+				pid: NO_PROCESS,
 				host: hostname(),
 				created_at: "2026-11-29T10:00:00Z",
 				token: "old",

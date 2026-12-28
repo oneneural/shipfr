@@ -5,6 +5,7 @@ import type { DocLinks, DocList, DocRenameResult, IssueCreate } from "@shipfr/co
 import { type FileOps, nodeFileOps } from "@shipfr/store";
 import { describe, expect, it } from "vitest";
 import { skipped } from "../../../test/skips.ts";
+import { removeFolder } from "../../../test/temp.ts";
 import { failed, machine, type Run, snapshot, success } from "./harness.ts";
 
 // A case-only rename (SHIP-364.13, ADR 0027): `doc rename docs/Guide.md docs/guide.md`. On a volume that finds a name
@@ -21,17 +22,17 @@ const GUIDE = "# Guide\n\nBack to [the top](Guide.md#guide).\n";
 const SETUP = "Read the [guide](Guide.md#start) and [[Guide]].\n";
 
 /** Whether the file system under the temporary folder finds a file made under one case under another. */
-function caseInsensitive(): boolean {
+async function caseInsensitive(): Promise<boolean> {
 	const folder = mkdtempSync(join(tmpdir(), "shipfr-case-"));
 	try {
 		writeFileSync(join(folder, "Case-Probe.txt"), "");
 		return existsSync(join(folder, "case-probe.txt"));
 	} finally {
-		rmSync(folder, { recursive: true });
+		await removeFolder(folder);
 	}
 }
 
-const insensitive = caseInsensitive();
+const insensitive = await caseInsensitive();
 const needsInsensitive = insensitive
 	? undefined
 	: "this file system tells names apart by case, so a case-only rename is an ordinary rename here";

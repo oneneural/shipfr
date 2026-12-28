@@ -1,6 +1,7 @@
-import { mkdtempSync, rmSync, watch, writeFileSync } from "node:fs";
+import { mkdtempSync, watch, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
+import { removeFolder } from "./temp.ts";
 
 // Tests that wait for a file event (`fs.watch`: FSEvents on macOS, inotify on Linux) run last and one file at a time
 // (vitest.config.ts), since the rest of the suite's writes make a busy macOS fseventsd slow or drop events (SHIP-13.10).
@@ -39,7 +40,7 @@ async function fileEventCanary(ms = 5_000): Promise<string> {
 			? `file-event canary: seen after ${took} ms`
 			: `file-event canary: not seen in ${ms} ms, so the system is dropping file events (on macOS, fseventsd is busy); not a ShipFR failure`;
 	} finally {
-		rmSync(folder, { recursive: true, force: true });
+		await removeFolder(folder);
 	}
 }
 

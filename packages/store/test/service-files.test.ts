@@ -1,4 +1,3 @@
-import { spawnSync } from "node:child_process";
 import {
 	appendFileSync,
 	chmodSync,
@@ -15,8 +14,8 @@ import { hostname } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
 import { expectPrivate, NO_MODE_TO_LOOSEN } from "../../../test/private.ts";
+import { NO_PROCESS } from "../../../test/processes.ts";
 import { skipped } from "../../../test/skips.ts";
-import { spawns } from "../../../test/timeouts.ts";
 import { type FileOps, nodeFileOps } from "../src/file-ops.ts";
 import {
 	createLiveCredentials,
@@ -36,15 +35,6 @@ import { failing, type Step } from "./failing-ops.ts";
 import { tempFolder } from "./temp.ts";
 
 const mode = (path: string): number => statSync(path).mode & 0o777;
-
-function deadPid(): number {
-	return Number(
-		spawnSync(process.execPath, [
-			"-e",
-			"process.stdout.write(String(process.pid))",
-		]).stdout.toString(),
-	);
-}
 
 const lockOf = (session: string, pid = process.pid): ServiceLock => ({
 	session,
@@ -187,7 +177,7 @@ describe("the service files", () => {
 		await files.releaseLock("s1");
 		expect(await files.readBusy()).toBeNull();
 		// The service that left it was killed: its lock names a process that is gone.
-		await files.claim(lockOf("s1", deadPid()));
+		await files.claim(lockOf("s1", NO_PROCESS));
 		expect(await files.readBusy()).toBeNull();
 	});
 
@@ -294,20 +284,20 @@ describe("the service files", () => {
 		});
 	});
 
-	it("break a lock whose holder on this host is gone", spawns, async () => {
+	it("break a lock whose holder on this host is gone", async () => {
 		const files = createServiceFiles(join(tempFolder(), "data"));
-		await files.claim(lockOf("s1", deadPid()));
+		await files.claim(lockOf("s1", NO_PROCESS));
 		expect((await files.read()).lockDead).toBe(true);
 		expect(await files.claim(lockOf("s2"))).toStrictEqual({ claimed: true });
 		expect((await files.read()).lock?.session).toBe("s2");
 	});
 
-	it("keep a lock held on another host, which can't be checked", spawns, async () => {
+	it("keep a lock held on another host, which can't be checked", async () => {
 		const files = createServiceFiles(join(tempFolder(), "data"));
 		mkdirSync(files.folder, { recursive: true });
 		writeFileSync(
 			files.lockPath,
-			JSON.stringify({ ...lockOf("s1", deadPid()), host: "another-host" }),
+			JSON.stringify({ ...lockOf("s1", NO_PROCESS), host: "another-host" }),
 		);
 		expect((await files.read()).lockDead).toBe(false);
 		expect((await files.claim(lockOf("s2"))).claimed).toBe(false);
@@ -405,25 +395,21 @@ describe("the service files", () => {
 		expect(readFileSync(files.logPath, "utf8")).toBe("");
 	});
 
-	it(
-		"empty the log a killed service left, so it never grows from one start to the next",
-		spawns,
-		async () => {
-			const files = createServiceFiles(join(tempFolder(), "data"));
-			for (const session of ["s1", "s2", "s3"]) {
-				// As a start does it: what the last one left goes first.
-				await files.removeStale({ unreachable: false });
-				const log = await files.openLog();
-				expect(readFileSync(files.logPath, "utf8")).toBe("");
-				await log.writeFile(`${session} started\n`);
-				await log.close();
-				// Its service takes the lock and is killed: the lock stays.
-				expect(await files.claim(lockOf(session, deadPid()))).toStrictEqual({ claimed: true });
-				expect(existsSync(files.lockPath)).toBe(true);
-			}
-			expect(readFileSync(files.logPath, "utf8")).toBe("s3 started\n");
-		},
-	);
+	it("empty the log a killed service left, so it never grows from one start to the next", async () => {
+		const files = createServiceFiles(join(tempFolder(), "data"));
+		for (const session of ["s1", "s2", "s3"]) {
+			// As a start does it: what the last one left goes first.
+			await files.removeStale({ unreachable: false });
+			const log = await files.openLog();
+			expect(readFileSync(files.logPath, "utf8")).toBe("");
+			await log.writeFile(`${session} started\n`);
+			await log.close();
+			// Its service takes the lock and is killed: the lock stays.
+			expect(await files.claim(lockOf(session, NO_PROCESS))).toStrictEqual({ claimed: true });
+			expect(existsSync(files.lockPath)).toBe(true);
+		}
+		expect(readFileSync(files.logPath, "utf8")).toBe("s3 started\n");
+	});
 
 	it("name the lock this process takes", () => {
 		const at = new Date("2026-11-30T10:00:00Z");
@@ -506,9 +492,9 @@ describe("stale service files", () => {
 		expect(readdirSync(files.folder)).toStrictEqual([STALE_LOCKS_FILE]);
 	});
 
-	it("are removed when their holder died", spawns, async () => {
+	it("are removed when their holder died", async () => {
 		const files = createServiceFiles(join(tempFolder(), "data"));
-		const dead = lockOf("s1", deadPid());
+		const dead = lockOf("s1", NO_PROCESS);
 		await files.claim(dead);
 		await files.writeRecord(recordOf(dead));
 		expect(await files.removeStale({ unreachable: false })).toBe(true);

@@ -1,15 +1,10 @@
 import { execFileSync } from "node:child_process";
-import {
-	appendFileSync,
-	existsSync,
-	mkdtempSync,
-	readFileSync,
-	realpathSync,
-	rmSync,
-} from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, realpathSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
+import { end, type Listed, noted, processesIn, processesNow, startedBy } from "./processes.ts";
+import { removeFolder } from "./temp.ts";
 
 // A ShipFR service a test starts runs on its own (detached, stopping only after 30 minutes idle), so a test that fails
 // or times out before stopping it leaves it running after the run, its temporary folder gone (SHIP-280). Two things
@@ -32,62 +27,6 @@ const MACHINE_LOG = "SHIPFR_TEST_MACHINE_LOG";
 export interface Service {
 	readonly pid: number;
 	readonly command: string;
-}
-
-/**
- * A process in a listing. On Windows also its parent's pid and when it started (milliseconds since 1601), which a
- * teardown there needs (`descendantsOf`); elsewhere those are null.
- */
-export interface Listed extends Service {
-	readonly parent: number | null;
-	readonly started: number | null;
-}
-
-/** The program and arguments that run a PowerShell script, encoded so no quoting reaches it. */
-function powershell(script: string): [string, string[]] {
-	// No progress records: they would reach the run's log as CLIXML ("Preparing modules for first use").
-	const quiet = `$ProgressPreference = 'SilentlyContinue'; ${script}`;
-	return [
-		"powershell.exe",
-		[
-			"-NoProfile",
-			"-NonInteractive",
-			"-EncodedCommand",
-			Buffer.from(quiet, "utf16le").toString("base64"),
-		],
-	];
-}
-
-/**
- * The program and arguments that list the running processes: `<pid> <command line>` lines from `ps` on macOS and
- * Linux; on Windows, which has no `ps`, the node processes from CIM, as `<pid> <parent pid> <start> <command line>`.
- */
-export function processListing(platform: NodeJS.Platform): [string, string[]] {
-	if (platform !== "win32") return ["ps", ["-A", "-ww", "-o", "pid=", "-o", "args="]];
-	return powershell(
-		"Get-CimInstance Win32_Process -Filter \"Name = 'node.exe'\" | ForEach-Object { '{0} {1} {2} {3}' -f $_.ProcessId, $_.ParentProcessId, $(if ($_.CreationDate) { [long][math]::Floor($_.CreationDate.ToFileTimeUtc() / 10000) } else { 0 }), $_.CommandLine }",
-	);
-}
-
-/** The processes in a listing `processListing` printed for `platform`. */
-export function processesIn(listing: string, platform: NodeJS.Platform): Listed[] {
-	const windows = platform === "win32";
-	const line = windows ? /^\s*(\d+)\s+(\d+)\s+(\d+) ?(.*)$/ : /^\s*(\d+)\s+(.*)$/;
-	const found: Listed[] = [];
-	for (const text of listing.split(/\r?\n/)) {
-		const match = line.exec(text);
-		if (match === null) continue;
-		const [pid, parent, started, command] = windows
-			? match.slice(1)
-			: [match[1], undefined, undefined, match[2]];
-		found.push({
-			pid: Number(pid),
-			parent: parent === undefined ? null : Number(parent),
-			started: started === undefined || started === "0" ? null : Number(started),
-			command: command ?? "",
-		});
-	}
-	return found;
 }
 
 /** The services of the checkout at `checkoutApp` (its apps/shipfr) in a listing `processListing` printed. */
@@ -140,25 +79,6 @@ export function isService(
 	);
 }
 
-/** The processes now running, as `processListing` lists them on this platform. */
-export function processesNow(): Listed[] {
-	const [program, args] = processListing(process.platform);
-	// Its standard error is kept, not passed on, so nothing the listing prints reaches the run's report.
-	const listing = execFileSync(program, args, {
-		encoding: "utf8",
-		windowsHide: true,
-		stdio: ["ignore", "pipe", "pipe"],
-		// A listing that hangs fails (and the check is left out), never holding the run open.
-		timeout: 60_000,
-		// Windows PowerShell 5.1 started from PowerShell 7 (the workflow's shell) would inherit 7's module path and fail
-		// to load its own CIM cmdlets: without it, 5.1 uses its own.
-		env: Object.fromEntries(
-			Object.entries(process.env).filter(([name]) => name.toLowerCase() !== "psmodulepath"),
-		),
-	});
-	return processesIn(listing, process.platform);
-}
-
 /** Every service of this checkout now running. */
 export function runningServices(): Service[] {
 	return processesNow().filter((listed) => isService(listed.command, app, process.platform));
@@ -175,60 +95,23 @@ export function parentOf(pid: number): number | null {
 	return parent === "" ? null : Number(parent);
 }
 
-/**
- * Whether `pid` is now a service of this checkout (a pid in a stale lock may have gone to another process), asked of
- * `ps` on macOS and Linux.
- */
-function isOurService(pid: number): boolean {
+/** The process with this pid as `ps` lists it on macOS and Linux, or none when it is gone. */
+function listedAlone(pid: number): Listed[] {
 	try {
 		const command = execFileSync("ps", ["-ww", "-o", "args=", "-p", String(pid)], {
 			encoding: "utf8",
 		});
-		return isService(command.trim(), app, process.platform);
+		return [{ pid, parent: null, started: null, command: command.trim() }];
 	} catch {
-		return false;
+		return [];
 	}
 }
 
-function alive(pid: number): boolean {
+/** The pid a service file names and when its service started, or null when it is missing or not (yet) readable. */
+function namedIn(path: string): { readonly pid: number; readonly at: number } | null {
 	try {
-		process.kill(pid, 0);
-		return true;
-	} catch {
-		return false;
-	}
-}
-
-const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
-
-/**
- * Stops a service: SIGTERM (it removes its record and lock), then SIGKILL if it is still running after `ms`, and waits
- * up to `ms` more for it to be gone.
- */
-async function stop(pid: number, ms = 5_000): Promise<void> {
-	try {
-		process.kill(pid, "SIGTERM");
-	} catch {
-		return;
-	}
-	const deadline = Date.now() + ms;
-	while (alive(pid) && Date.now() < deadline) await sleep(25);
-	if (alive(pid)) {
-		try {
-			process.kill(pid, "SIGKILL");
-		} catch {
-			// It exited just now.
-		}
-		const killed = Date.now() + ms;
-		while (alive(pid) && Date.now() < killed) await sleep(25);
-	}
-}
-
-/** The pid a service file names, or null when it is missing or not (yet) readable. */
-function pidIn(path: string): number | null {
-	try {
-		const { pid } = JSON.parse(readFileSync(path, "utf8")) as { pid?: unknown };
-		return typeof pid === "number" ? pid : null;
+		const { pid, started_at } = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown>;
+		return typeof pid === "number" ? { pid, at: Date.parse(String(started_at)) } : null;
 	} catch {
 		return null;
 	}
@@ -251,6 +134,10 @@ export interface StopOptions {
  * service this test worker started, directly or through processes still running: a worker runs one test file, a test
  * at a time, and its teardown is for that test's machines.
  *
+ * A pid in a lock or record that a killed service left may be another process's by now, another test's service even
+ * (SHIP-739): it counts only for a service whose SHIPFR_HOME is one of the folders, and on Windows for one that had
+ * started by the time the file gives.
+ *
  * The process list is read once for all the folders: on Windows each read is a PowerShell process, so a file's
  * afterAll over 30 machines makes one, not 30.
  *
@@ -264,42 +151,41 @@ export async function stopServices(
 ): Promise<void> {
 	const folders = typeof dataFolders === "string" ? [dataFolders] : dataFolders;
 	const deadline = Date.now() + ms;
-	const pids = new Set<number>();
+	const named = new Map<number, number>();
 	for (const dataFolder of folders) {
 		const folder = join(dataFolder, "service");
 		const lock = join(folder, "service.lock");
-		while (existsSync(lock) && pidIn(lock) === null && Date.now() < deadline) await sleep(25);
-		for (const pid of [pidIn(lock), pidIn(join(folder, "service.json"))]) {
-			if (pid !== null) pids.add(pid);
+		while (existsSync(lock) && namedIn(lock) === null && Date.now() < deadline) await sleep(25);
+		for (const by of [namedIn(lock), namedIn(join(folder, "service.json"))]) {
+			if (by !== null) named.set(by.pid, by.at);
 		}
 	}
+	const windows = platform === "win32";
 	// A process list that can't be read now (ENOMEM or EAGAIN on a loaded machine) leaves the pids the files name, each
-	// still checked as this checkout's service before it is stopped (on macOS and Linux), so the harness goes on to its
-	// next machine; the run's end check catches anything left. On Windows a start that lost the race to a service whose
-	// starter has exited is in no file and no longer this worker's: the end check catches it if it is still running then.
-	let listed: Listed[] | null = null;
+	// asked of `ps` alone (on macOS and Linux), so the harness goes on to its next machine; the run's end check catches
+	// anything left. On Windows a start that lost the race to a service whose starter has exited is in no file and no
+	// longer this worker's: the end check catches it if it is still running then.
+	let listed: Listed[];
 	try {
 		listed = list();
 	} catch {
-		// The files' pids alone.
+		listed = windows ? [] : [...named.keys()].flatMap(listedAlone);
 	}
-	const windows = platform === "win32";
-	const ours = listed?.filter((service) => isService(service.command, app, platform)) ?? [];
-	if (windows && listed !== null) {
-		const started = descendantsOf(process.pid, listed);
-		for (const service of ours) if (started.has(service.pid)) pids.add(service.pid);
-	} else if (!windows) {
-		const wanted = new Set(folders);
-		for (const service of ours) {
-			const data = dataFolderOf(service.pid);
-			if (data !== null && wanted.has(data)) pids.add(service.pid);
-		}
-	}
-	// On Windows the listing just read tells which pids are services, with no second read; elsewhere `ps` asks for each.
-	const isOurs = (pid: number): boolean =>
-		windows ? ours.some((service) => service.pid === pid) : isOurService(pid);
-	await Promise.all([...pids].filter((pid) => alive(pid) && isOurs(pid)).map((pid) => stop(pid)));
+	const mine = windows ? descendantsOf(process.pid, listed) : new Set<number>();
+	const wanted = new Set(folders);
+	const theirs = (service: Listed): boolean => {
+		if (windows) return mine.has(service.pid) || startedBy(service, named.get(service.pid) ?? 0);
+		const data = dataFolderOf(service.pid);
+		return data === null ? named.has(service.pid) : wanted.has(data);
+	};
+	const ours = listed.filter((service) => isService(service.command, app, platform));
+	await Promise.all(ours.filter(theirs).map(({ pid }) => stop(pid)));
 }
+
+/** Stops a service just seen in the process list: asked first, so it removes its record and lock. */
+const stop = (pid: number): Promise<void> => end(noted(pid), { ask: true, seen: true });
+
+const sleep = (ms: number): Promise<void> => new Promise((resolve) => setTimeout(resolve, ms));
 
 /** Notes that the test now running made a machine at `folder`, so a service left there can be named after it. */
 export function logMachine(folder: string, test: string): void {
@@ -371,7 +257,7 @@ export function setup(): () => Promise<void> {
 				`The run left ${left.length} ShipFR service${left.length === 1 ? "" : "s"} running (now stopped). Every test stops the services it starts (apps/shipfr test/harness.ts):\n${named.join("\n")}`,
 			);
 		} finally {
-			rmSync(folder, { recursive: true, force: true });
+			await removeFolder(folder);
 		}
 	};
 }

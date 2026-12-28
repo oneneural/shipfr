@@ -1,8 +1,9 @@
 import { spawnSync } from "node:child_process";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { removeFolder } from "../../../test/temp.ts";
 import { mcpPrompt, PROMPT_TARGETS, quotedTitle } from "../src/issue-prompt.ts";
 import {
 	folderCommand,
@@ -221,7 +222,7 @@ describe("a folder's URI", () => {
 describe("the command that opens a folder", () => {
 	it.skipIf(process.platform === "win32")(
 		"is quoted for a POSIX shell: one command, one argument, whatever the folder's name",
-		() => {
+		async () => {
 			const home = mkdtempSync(join(tmpdir(), "shipfr-open-links-"));
 			try {
 				for (const text of HOSTILE) {
@@ -242,7 +243,7 @@ describe("the command that opens a folder", () => {
 					expect(run.stdout.split("\0")).toEqual(["1", folder, "2", "--cd", folder, ""]);
 				}
 			} finally {
-				rmSync(home, { recursive: true, force: true });
+				await removeFolder(home);
 			}
 		},
 	);

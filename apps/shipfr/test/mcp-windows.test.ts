@@ -17,7 +17,7 @@ import { afterEach, describe, expect, it, vi } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { program } from "../../../test/program.ts";
 import { skipped } from "../../../test/skips.ts";
-import { tempRoot } from "../../../test/temp.ts";
+import { removeFolders, tempRoot } from "../../../test/temp.ts";
 import { spawns } from "../../../test/timeouts.ts";
 import { claudeCodeFolders, readMcpClient } from "../src/mcp-clients.ts";
 import { doctorCommand, mcpDoctor } from "../src/mcp-doctor.ts";
@@ -35,9 +35,7 @@ const UID = "019b3fa1-2ce8-7000-8000-000000000001";
 const fake = fileURLToPath(new URL("./fake-mcp-entry.ts", import.meta.url));
 
 const roots: string[] = [];
-afterEach(() => {
-	for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true, maxRetries: 5 });
-});
+afterEach(() => removeFolders(roots));
 
 /** A temporary home, a project folder in it, and Codex's folder. */
 function folders(): { home: string; project: string; codex: string } {
