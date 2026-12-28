@@ -23,11 +23,11 @@ import {
 	type ViewEdit,
 } from "@shipfr/contracts";
 import { claimsReset, recordSubmittedEnd } from "./claims.ts";
-import { controlWrittenBy, startWrittenBy } from "./control-records.ts";
+import { controlWrittenBy } from "./control-records.ts";
 import { createdCycle } from "./cycle-views.ts";
 import { findDocument } from "./docs.ts";
 import { createdEpic } from "./epic-views.ts";
-import { submittedBy, viewExecution } from "./executions.ts";
+import { startWrittenBy, submittedBy, viewExecution } from "./executions.ts";
 import { type KeyedWrite, takeKey } from "./idempotency.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
 import { loadIssues, refOf } from "./issues.ts";
@@ -49,7 +49,7 @@ import {
 	type ReviewSeals,
 	type RuntimeStore,
 	type SourceRead,
-	type WriteEnd,
+	type StartWritten,
 	type WriteEntry,
 	type WriteJournal,
 	type WritePlan,
@@ -94,6 +94,8 @@ interface AttemptTarget {
 	readonly decided?: readonly DecisionRecord[];
 	/** What this attempt writes about a control (ADR 0030): recorded with its end, only once it is in place. */
 	readonly controlled?: ControlWritten;
+	/** The attempt whose new file this writes (ADR 0014): recorded with its end, only once it is in place. */
+	readonly started?: StartWritten;
 }
 
 /** One journaled write, as the command running it sees it. */
@@ -228,9 +230,9 @@ async function journaled<T>(
 	let open: string | null = null;
 	let wrote = false;
 	/** What the open attempt records beside its files, and whether they are in place: only then is it recorded. */
-	let records: Pick<AttemptTarget, "decided" | "controlled"> = {};
+	let records: Pick<AttemptTarget, "decided" | "controlled" | "started"> = {};
 	let landed = false;
-	const recorded = (): Pick<WriteEnd, "decided" | "controlled"> => (landed ? records : {});
+	const recorded = (): typeof records => (landed ? records : {});
 	let held = false;
 	const end = async (): Promise<void> => {
 		if (open === null) return;
@@ -256,6 +258,7 @@ async function journaled<T>(
 				records = {
 					...(target.decided === undefined ? {} : { decided: target.decided }),
 					...(target.controlled === undefined ? {} : { controlled: target.controlled }),
+					...(target.started === undefined ? {} : { started: target.started }),
 				};
 				open = await runtime.beginWrite({
 					projectUid: project.uid,
@@ -732,9 +735,9 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 				companions,
 			);
 			// The file has the bytes the journal names, so what it says is what the write would have recorded (ADR 0030).
-			const controlled = control
-				? controlWrittenBy(entry.file, read, project)
-				: execution && entry.expectedRevision === null
+			const controlled = control ? controlWrittenBy(entry.file, read, project) : null;
+			const started =
+				execution && entry.expectedRevision === null
 					? startWrittenBy(entry.file, read, project)
 					: null;
 			await runtime.endWrite(
@@ -744,6 +747,7 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 					receipt,
 					...(decided.length === 0 ? {} : { decided }),
 					...(controlled === null ? {} : { controlled }),
+					...(started === null ? {} : { started }),
 				},
 				clock.now(),
 			);

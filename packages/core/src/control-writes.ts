@@ -28,6 +28,7 @@ import {
 import {
 	type AttemptFacts,
 	ackName,
+	attemptsNamed,
 	blockedOnCreate,
 	type ControlContext,
 	type ControlRecord,
@@ -229,7 +230,9 @@ async function createControl(
 							// A number given here is never given again, also when its file is gone: a retry's ID is a dispatch key.
 							[
 								...(await frontmatterIds(ports, current, listed.names)),
-								...(await recordedIds(ports.runtime, current, issueUid)),
+								...(await recordedIds(ports.runtime, current)),
+								// Nor a dispatch key that an attempt has already: a start with it would answer with that attempt.
+								...context.value.keys,
 							],
 						);
 						name = `${id}.md`;
@@ -308,7 +311,6 @@ async function createControl(
 										agent: author.value.agent ?? null,
 										via: author.value.via,
 										createdAt,
-										startedAs: null,
 									},
 								},
 							}),
@@ -632,14 +634,13 @@ function findAttempt(
 	given: string,
 	kind: ControlKind,
 ): Outcome<AttemptFacts> {
-	const all = [...context.attempts.values()];
 	const ref = parseExecutionRef(given);
 	if (ref.kind === "uid") {
 		const hit = context.attempts.get(ref.uid);
 		if (hit !== undefined) return success(hit);
 	}
 	if (ref.kind === "id") {
-		const hits = all.filter((one) => one.id === ref.id);
+		const hits = attemptsNamed(context, ref.id);
 		if (hits.length === 1) return success(hits[0] as AttemptFacts);
 		if (hits.length > 1) {
 			return failure(
@@ -671,6 +672,7 @@ function findAttempt(
 		return found;
 	}
 	const issueUid = found.value.detail.uid;
+	const all = [...context.attempts.values()].filter((one) => !one.lost || one.live);
 	const mine = all.filter((one) => issueUid !== null && one.issueUid === issueUid);
 	const live = mine.find((one) => one.live);
 	if (live !== undefined) return success(live);

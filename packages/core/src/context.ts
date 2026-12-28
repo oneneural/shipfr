@@ -62,11 +62,12 @@ import { findDocument } from "./docs.ts";
 import { epicLinkOf, readEpicsForLinks } from "./epics.ts";
 import { loadEvidenceOf } from "./evidence.ts";
 import { overlapsNow } from "./execution-overlap.ts";
+import { liveExecutionOf } from "./execution-reads.ts";
 import {
 	type ExecutionFile,
 	type Liveness,
 	latestWorkspace,
-	loadExecutions,
+	loadAttempts,
 	namesIssue,
 	splitExecutionId,
 	summarize,
@@ -406,7 +407,23 @@ async function packIssue(
 	);
 
 	// The last handoff: this issue's latest execution that has one.
-	const liveness = livenessFrom(read, now, askingOf(requestViews.ok ? requestViews.value : []));
+	const asking = askingOf(requestViews.ok ? requestViews.value : []);
+	const liveness = livenessFrom(read, now, asking);
+	// An attempt that runs here and whose file is gone or altered (ADR 0014): its reports aren't in the pack.
+	const live =
+		read === null
+			? null
+			: await liveExecutionOf(
+					content,
+					project,
+					detail.id,
+					read,
+					shown.claim,
+					now,
+					asking,
+					nameMissing,
+				);
+	warnings.push(...(live?.warnings ?? []).filter(({ code }) => code === "execution.missing"));
 	const handoff =
 		detail.uid === null || detail.id === null
 			? null
@@ -1178,7 +1195,10 @@ async function lastHandoff(
 		readonly summary: string;
 	} | null>
 > {
-	const loaded = await loadExecutions(content, project.path, project, namesIssue(issueId));
+	const loaded = await loadAttempts(content, project, liveness ?? { kind: "unavailable" }, {
+		keep: namesIssue(issueId),
+		issueUid,
+	});
 	if (!loaded.ok) return loaded;
 	const files = loaded.value
 		.filter((file) => file.issueUid === issueUid && file.body !== null)

@@ -1108,7 +1108,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "execution_show",
 		title: "Show an execution",
 		description:
-			"One execution by its ID or UID, or an issue's live execution (else its latest) by the issue's ID (as `shipfr execution show --json`): its state and last update, the last handoff in full, and its entries newest first (progress, handoffs, resumes, the submission and the end), each with its facts, text and fields. Paged: pass next_cursor back as cursor for older entries. Reads only.",
+			"One execution by its ID or UID, or an issue's live execution (else its latest) by the issue's ID (as `shipfr execution show --json`): its state and last update, the last handoff in full, and its entries newest first (progress, handoffs, resumes, the submission and the end), each with its facts, text and fields. missing says its file is gone or altered here, as after a git pull: it still runs, and execution.missing says what to do. Paged: pass next_cursor back as cursor for older entries. Reads only.",
 		schema: executionShowSchema,
 		command: "execution.show",
 		readOnly: true,

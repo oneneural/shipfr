@@ -1,6 +1,6 @@
 # ADR 0030: Runs: runners, workspaces, dispatch keys and controls
 
-- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-335 (calls 1 to 11 accepted as proposed, option A each). Runner and workspace built 2026-12-07 (SHIP-335.1); dispatch keys and `retry_of` built 2026-12-07 (SHIP-335.3); overlap and the worktree path built 2026-12-07 (SHIP-335.2); controls from the CLI and the service built 2026-12-07 (SHIP-335.4); MCP control tools, the pending-control warning, runner check-ins and `blocked` built 2026-12-07 (SHIP-335.5); cancel and retry from the web built 2026-12-07 (SHIP-335.6). Amended 2026-12-27 ([seals](#2026-12-27-a-control-counts-when-this-machine-can-verify-it-ship-708)) and 2026-12-28 ([a control outlives its file](#2026-12-28-a-control-given-here-outlives-its-file-ship-749)).
+- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-335 (calls 1 to 11 accepted as proposed, option A each). Runner and workspace built 2026-12-07 (SHIP-335.1); dispatch keys and `retry_of` built 2026-12-07 (SHIP-335.3); overlap and the worktree path built 2026-12-07 (SHIP-335.2); controls from the CLI and the service built 2026-12-07 (SHIP-335.4); MCP control tools, the pending-control warning, runner check-ins and `blocked` built 2026-12-07 (SHIP-335.5); cancel and retry from the web built 2026-12-07 (SHIP-335.6). Amended 2026-12-27 ([seals](#2026-12-27-a-control-counts-when-this-machine-can-verify-it-ship-708)) and 2026-12-28 ([a control outlives its file](#2026-12-28-a-control-given-here-outlives-its-file-ship-749), [a dispatch key names one attempt for good](#2026-12-28-a-dispatch-key-used-here-names-one-attempt-for-good-ship-751)).
 - **Date:** 2026-12-07
 - **Task:** SHIP-335.1, in M4 (slice 5, SHIP-335); the format for SHIP-335.2 to SHIP-335.6 and catalog items SHIP-184, SHIP-186 and SHIP-187
 - **Deciders:** the maintainers
@@ -311,3 +311,16 @@ It is recorded with the attempt's file, not with the claim before it. A start ki
 **When `runtime.sqlite` can't be read,** a list has the files alone and says so (`claims.unavailable`).
 
 The tables don't raise the schema version, for the reason given for the decisions.
+
+## 2026-12-28: A dispatch key used here names one attempt for good (SHIP-751)
+
+[The dispatch key](#the-dispatch-key-ship-3353) made the files the authority. A pull, `shipfr prune`, `git clean` or another branch can take an attempt's file away, and the same start sent again then opened a second attempt.
+
+- **The record is asked first,** then the files. It has the key of every attempt started on this machine ([ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md#2026-12-28-an-attempt-started-here-outlives-its-file-ship-751)). The files still answer for attempts that came from elsewhere.
+- **A used key answers with its attempt,** `dispatched: true`, in whatever state it is, with `missing` when its file is gone. This replaces the `not_found.execution` that a retry's key had ([above](#2026-12-28-a-control-given-here-outlives-its-file-ship-749)). Nothing is claimed or written, for the holder either: the holder's next report makes the file again.
+- **`claim` is the caller's own or null,** as before, so the answer never lets anyone act as the holder.
+- **A key is asked by project, not by issue.** Sent for another issue, it answers with the attempt it named first, and that attempt's issue.
+- **When `runtime.sqlite` can't be read,** a start with a key is refused as every start is (`store.runtime_invalid`). It is never taken for unused from the files alone.
+- **A start with another key** never takes over the caller's live attempt because its file is gone: `invalid_input`, `live_execution`.
+- **A retry is `done`** by the first start made with its ID as key after it was given; of two retries with one ID, the one of the start's own issue. So an older attempt whose key happens to be that ID leaves it open. A start that isn't on record counts by its file: on the retry's issue, and not started before the retry was given. A new control's ID also passes over every key already used here.
+- **An issue that a pull renumbered** keeps its retry's key: the ID its runner was given still starts it, once.

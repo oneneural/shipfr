@@ -14,6 +14,7 @@ import type {
 	DiagnosticsShipfr,
 	EditableField,
 	ExecutionOutcome,
+	ExecutionRunner,
 	ExportSkipReason,
 	HealthRanIn,
 	HomeGit,
@@ -1744,6 +1745,16 @@ export interface WriteEnd {
 	readonly decided?: readonly DecisionRecord[];
 	/** What the write put in place about a control (ADR 0030); nothing when left out. */
 	readonly controlled?: ControlWritten;
+	/** The attempt whose new file the write put in place (ADR 0014); none when left out. */
+	readonly started?: StartWritten;
+}
+
+/** An attempt whose file ShipFR put in place here: what its row keeps, and which attempt it is. */
+export interface StartWritten extends ExecutionStartRecord {
+	readonly projectUid: string;
+	readonly issueUid: string;
+	/** The attempt's UID. */
+	readonly uid: string;
 }
 
 /** What a write that reached its file tells the runtime store of a control (ADR 0030). */
@@ -1751,16 +1762,7 @@ export type ControlWritten =
 	/** A cancel or a retry given here. */
 	| { readonly kind: "control"; readonly control: ControlRow }
 	/** The answer to one, given here. */
-	| { readonly kind: "answer"; readonly answer: ControlAnswerRow }
-	/** The file of an attempt started with a dispatch key: the retry that has this ID, if one does, was started. */
-	| {
-			readonly kind: "start";
-			readonly projectUid: string;
-			/** The dispatch key. */
-			readonly id: string;
-			/** The attempt's ID. */
-			readonly startedAs: string;
-	  };
+	| { readonly kind: "answer"; readonly answer: ControlAnswerRow };
 
 /**
  * A cancel or a retry given on this machine, as the runtime store keeps it (ADR 0030): one row per control ShipFR sealed
@@ -1779,7 +1781,14 @@ export interface ControlRow {
 	readonly agent: string | null;
 	readonly via: string;
 	readonly createdAt: string;
-	/** The ID of the attempt a start with this retry's key opened: it never starts again. Null until then. */
+}
+
+/** A recorded control as it is read: for a retry, with the attempt that was started with its ID as dispatch key. */
+export interface ControlRead extends ControlRow {
+	/**
+	 * The ID of the attempt a start made after this retry opened with its key: it never starts again. Null until then,
+	 * also when an attempt from before the retry has the same key.
+	 */
 	readonly startedAs: string | null;
 }
 
@@ -1806,7 +1815,7 @@ export interface ControlAnswerRow {
 export type ControlsRead =
 	| {
 			readonly kind: "read";
-			readonly controls: readonly ControlRow[];
+			readonly controls: readonly ControlRead[];
 			readonly answers: readonly ControlAnswerRow[];
 	  }
 	| { readonly kind: "unavailable"; readonly message: string };
@@ -1927,6 +1936,25 @@ export interface ExecutionRecord {
 	 */
 	readonly worktreePath: string | null;
 	readonly commonDir: string | null;
+	/**
+	 * What it was started with, recorded once its file was in place. Absent for one an older ShipFR started, and for a
+	 * start killed before its file landed.
+	 */
+	readonly started?: ExecutionStartRecord;
+}
+
+/**
+ * What an attempt was started with on this machine, as the runtime store keeps it (ADR 0014): with the attempt's row it
+ * says who runs it and for which dispatch key when a pull, a prune or another branch took its file. Never its reports.
+ */
+export interface ExecutionStartRecord {
+	readonly actor: string;
+	readonly via: string;
+	readonly runner: ExecutionRunner | null;
+	/** The dispatch key, used for good (ADR 0030). */
+	readonly dispatchKey: string | null;
+	/** The attempt it retries, by ID. */
+	readonly retryOf: string | null;
 }
 
 /** Where an execution works on this machine, as the runtime store keeps it (ADR 0030); never written to a file. */

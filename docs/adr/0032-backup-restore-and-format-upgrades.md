@@ -295,14 +295,14 @@ Exactly one of `--dry-run` and `--apply` is given, as for `import bundle`.
 | Claims, the claim epoch, executions | Kept, machine paths nulled | Imported, then the epoch moves on: no claim live, executions `reset` |
 | Agent profiles they name | Kept | Added when missing |
 | `archived_at` | Kept | Set |
-| `claim_holders`, holder tokens, receipts, the journal, runner check-ins, the decisions given on this machine ([ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-28-a-decision-given-here-outlives-its-file-ship-710)) and the controls ([ADR 0030](0030-runs-runners-workspaces-dispatch-and-controls.md#2026-12-28-a-control-given-here-outlives-its-file-ship-749)) | Left out | Start empty |
+| `claim_holders`, holder tokens, receipts, the journal, runner check-ins, the decisions given on this machine ([ADR 0026](0026-completion-contracts-plan-revisions-reviews-and-evidence.md#2026-12-28-a-decision-given-here-outlives-its-file-ship-710)) and the controls ([ADR 0030](0030-runs-runners-workspaces-dispatch-and-controls.md#2026-12-28-a-control-given-here-outlives-its-file-ship-749)) and what attempts were started with ([ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md#2026-12-28-an-attempt-started-here-outlives-its-file-ship-751)) | Left out | Start empty |
 | Activity | Left out (call 5) | One `project.restored` entry |
 | The search index | Left out | Rebuilt |
 | Paths, `git`, bindings | Left out; repository keys listed | `git` read here; a `project bind` command per key |
 | `browser.key` (ADR 0033) | Left out | Made again by the web app; two preferences reset |
 | The service's files, the compile cache, Git history | Left out | |
 
-`left_out` names, in this order: `claim_holders`, `holder_tokens`, `receipts`, `journal`, `runner_checkins`, `decisions` (since 2026-12-28, the controls given here too), `activity`, `search_index`, `machine_paths`, `browser_key`, `service`, `git`, `other_mount_files`, `bound_repository_documents`, each with why. An open journal entry adds one item per issue, `journal` with the issue's ID.
+`left_out` names, in this order: `claim_holders`, `holder_tokens`, `receipts`, `journal`, `runner_checkins`, `decisions` (since 2026-12-28, the controls given and the attempts started here too), `activity`, `search_index`, `machine_paths`, `browser_key`, `service`, `git`, `other_mount_files`, `bound_repository_documents`, each with why. An open journal entry adds one item per issue, `journal` with the issue's ID.
 
 ### Versioning: project files stay at `schema_version: 1`
 

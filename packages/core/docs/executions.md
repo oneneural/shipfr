@@ -9,6 +9,7 @@ An execution is the record of one claim's work on an issue: a file in `.shipfr/e
   `viewExecution` checks a file's frontmatter against `EXECUTION_RULES` (`validateFrontmatter`, as for issues) and its body through `@shipfr/markdown`'s `readExecutionBody`, and gives an `ExecutionFile`.
   It keeps that view beside the parse the store keeps, so a file whose bytes are the same is checked once ([ADR 0006](../../../docs/adr/0006-watching-project-files.md#2026-12-26-an-execution-files-parse-and-view-are-kept-too-ship-4102)).
   `stateOf` and `summarize` combine it with the runtime store's row and claim into an `ExecutionSummary`; `livenessOf` also takes the executions pending requests name ([requests](requests.md#what-agents-read)), which are `waiting`, the request's title their `blocker` unless the last entry has one.
+  `loadAttempts` joins the files with the record of the attempts started here, and `findAttempts` finds the ones a reference names ([Started here](#started-here)).
   `parseExecutionRef` reads `ATL-44-e1` in any case, a UID, or neither (then an issue reference).
 - `execution-writes.ts`: `startExecution`, `claimAndRecord` (a claim call that may open or end executions), `appendEntry`, and `recordSubmit` (a submit's execution steps).
 - `execution-posts.ts`: `postProgress` and `postHandoff`: the text an agent sends, checked, then `appendEntry`; `checkSubmitText`, a submit's summary and facts.
@@ -21,9 +22,9 @@ An execution is the record of one claim's work on an issue: a file in `.shipfr/e
 `startExecution`, and `claimIssue` or `nextIssue` with `start`, run under the project lock inside `journaledWrite` (operation `execution.start`):
 
 1. The issue is found as `issue claim` finds it; it needs a valid `id`, since the execution is named by it.
-2. The number is one more than the highest among the issue's file names, the `id`s in those files and this machine's rows, so a file someone deleted never gives its number again on this machine.
+2. The number is one more than the highest among the issue's file names, the `id`s in those files and every row of the project under that issue number, so an ID given here is never given again, on another issue with the same number either.
 3. `claimWithExecutions` grants or renews the claim and, in the same `updateClaim` transaction, inserts the row at the claim's generation. A live row under the caller's claim is returned instead (`unchanged`) and touched.
-4. The file is created (hard link, never replacing one) with the frontmatter and no entries, or with `## Workspace 1` when the start read or was told a place. A live execution whose file went missing gets it again, without the start's runner or place.
+4. The file is created (hard link, never replacing one) with the frontmatter and no entries, or with `## Workspace 1` when the start read or was told a place. A live execution whose file went missing gets it again, with what it was started with and without its place.
 5. `execution.started` is published after the file is in place.
 
 ## Ending one
@@ -65,8 +66,8 @@ Release now takes the project lock, since it may write the `## Ended` entry.
 `dispatch.ts` and `execution-writes.ts` make a start idempotent for whoever dispatches the work ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md)):
 
 - `parseDispatch` checks a start's `dispatch_key` (`DISPATCH_KEY`, 1 to 200 characters of `A-Z a-z 0-9 . _ : / -`) and `retry_of` (an execution ID); either without a start is `invalid_input` (`shipfr.ts`'s `prepareStart`).
-- `dispatchedFirst`, under the project lock and before any claim, runs `findDispatched`: it reads every execution file's text (`readExecutionTexts`) and parses only those that could name the key, so the files stay the authority without a cache. A match is returned as it is (`dispatched: true`, `change: "unchanged"`), with the caller's live claim on its issue or null, and nothing is written; `startExecution`, `claimIssue` and `nextIssue` each check it first.
-- `openExecution` refuses a keyed start over the caller's live attempt whose file lacks the key (`liveUnkeyed`, `reason: "live_execution"`), unless that file is missing: `writeExecutions` then makes it again with the key. `checkRetryOf` checks `retry_of` against the issue's executions under the lock.
+- `dispatchedFirst`, under the project lock and before any claim, looks for the key among the attempts started here, and refuses the start (`store.runtime_invalid`) when their record can't be read. Then `findDispatched` looks for attempts from elsewhere: it reads every execution file's text (`readExecutionTexts`) and parses only those that could name the key. A match is returned as it is (`dispatched: true`, `change: "unchanged"`), with the caller's live claim on its issue or null, and nothing is written; `startExecution`, `claimIssue` and `nextIssue` each check it first.
+- `openExecution` refuses a keyed start over the caller's live attempt that has another key or none (`liveUnkeyed`, `reason: "live_execution"`), unless that attempt is a start killed before its file landed: `writeExecutions` then makes the file with the key. `checkRetryOf` checks `retry_of` against the issue's executions under the lock.
 - Reading a file, `readDispatch` takes a key or `retry_of` that breaks the form as absent with the warning `execution.dispatch_ignored`. `attemptChain` gives `execution show` its `attempts`: the executions linked to the shown one through `retry_of`, oldest first.
 
 ## Progress and handoffs
@@ -150,6 +151,15 @@ The old session is fenced by the generation: `renew` and fenced edits already an
 Its `agent` is the row's too, null included, and its `actor` a live attempt's claim's; the file's stand only without a row, and its `actor` for an ended attempt ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#2026-12-28-this-computers-record-says-who-runs-a-live-attempt-ship-713)).
 `summarize` adds the warning `execution.holder_mismatch` to a live attempt whose file says otherwise (`holderMismatch`), and `liveExecutionOf` hands it to `issue show`.
 `stateOf` goes by the row, then the claim, and by the file only without a row. A file whose end differs is the warning `execution.state_mismatch`: on a live attempt everywhere, handed on the same way, and on an ended one in `showExecution` alone (`endedMismatch`). `recordedEntries` leaves out the ends only the file has, and `shownEntries` marks them `unrecorded` ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#2026-12-28-an-attempt-ends-where-it-runs-ship-747-ship-570)).
+
+## Started here
+
+What an attempt was started with here (`ExecutionStartRecord`: actor, surface, runner, dispatch key, `retry_of`) comes with its row ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#2026-12-28-an-attempt-started-here-outlives-its-file-ship-751), [the table](../../store/docs/data-folder.md#starts-made-here)). `loadAttempts` joins the two:
+
+- **An attempt is held by the file with its UID,** under any name. Its issue, runner, key and `retry_of` are the record's (`byRecord`); a file that differs is `execution.holder_mismatch`.
+- **Without such a file** it comes from the record (`lostAttempt`), with `missing` on its summary: `missing`, or `altered` when the file of its name can't be read. A readable file with another UID is another attempt, listed for itself.
+- **`execution.missing`** is on it while it runs, with what ends it. Not off the home branch (`Liveness.atHome`), and not once it ended; a list then leaves it out (`isListedAttempt`).
+- **A write** goes to the file with the attempt's UID. A missing file is made again from the record. `appendTo` refuses another attempt's file under the name (`anothersFile`), while a release, a revoke and a submit go on and warn (`endNotWritten`).
 
 ## Settling interrupted writes
 

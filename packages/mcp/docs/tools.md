@@ -149,7 +149,7 @@ Each tool below names the CLI command it matches, its arguments beyond `project`
     `folder?` (an absolute folder on this machine whose Git says where the work is, when it isn't the server's folder; never written), `workspace?` (`repository?`, `branch?`, `worktree?`, `isolation?`, `paths?`: the place as told, for a sandbox ShipFR can't read),
     `dispatch_key?` (1 to 200 characters of `A-Z a-z 0-9 . _ : / -`: names the attempt for good, so a call sent again with it returns that attempt in any state and starts nothing) and `retry_of?` (the execution ID this attempt retries, of the same issue)
   - `data`: `IssueClaim`: `change` (`claimed`, or `renewed` when this session already held it) and the `claim`; with `start`, `execution` (`change` `started`, or `unchanged` for this session's live one, and the `ExecutionSummary`).
-    An attempt found by its `dispatch_key` is `change: "none"` with `execution.dispatched: true`: nothing was claimed or written, and `claim` is this session's live claim on its issue, or null
+    An attempt found by its `dispatch_key`, even when its file is gone, is `change: "none"` with `execution.dispatched: true`: nothing was claimed or written, and `claim` is this session's live claim on its issue, or null
 - `issue_renew`, as `shipfr issue renew`
   - Arguments: `ref`, `lease_minutes?` (default: the claim's own length)
   - `data`: `IssueClaim` with `change: "renewed"`
@@ -483,6 +483,7 @@ To start agents on ready work, claim with `issue_next` and `claim: true` before 
   Resuming needs the execution's profile (`mcp start --agent`), or, for one without a profile, the same actor: otherwise `execution.wrong_agent`.
   Both are this computer's record, which `execution_list` and `issue_show` give too. An attempt's file that names someone else, as after a `git pull`, gives nobody the attempt: it is the warning `execution.holder_mismatch`, with the file's words in `details.from_file`.
   Whether it ended is this computer's record as well: a pull that puts an end into the file of a running attempt is the warning `execution.state_mismatch`, and you report, resume and submit as before ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#2026-12-28-an-attempt-ends-where-it-runs-ship-747-ship-570)).
+  And so is that it runs at all: when a pull took its file away, `missing` and the warning `execution.missing` say so, and your next report makes the file again. If another attempt's file has its name, a report is refused (`another_attempt`): call `issue_release`, then `issue_claim` with `start: true`, and report to the new attempt ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#2026-12-28-an-attempt-started-here-outlives-its-file-ship-751)).
   An execution that ended is `execution.ended` with `details.outcome`; one whose lease ran out is closed then (`## Ended`) and never revived: claim the issue again with `start`, which opens a new execution, and read the old one's handoff with `execution_show`.
   A handle that names nothing is `not_found.execution` (`missing`, `duplicate`, or `orphaned` when this machine's runtime store has no record of it).
   No result, error, event or log line carries a holder token.

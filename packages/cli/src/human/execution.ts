@@ -62,7 +62,7 @@ export function executionStart(
 						] as [string, string][])),
 				...placeFields(execution),
 				...dispatchFields(execution),
-				["File", execution.file],
+				["File", fileText(execution)],
 			],
 			style,
 		),
@@ -98,7 +98,7 @@ export function executionPost(
 				["Claimed by", holderText(claim)],
 				["Until", leaseEnd(claim.expires_at, ctx)],
 				...placeFields(execution).filter(([label]) => label === "Workspace" || label === "Overlap"),
-				["File", execution.file],
+				["File", fileText(execution)],
 			],
 			style,
 		),
@@ -127,7 +127,13 @@ export function executionChangeLine({
 		dispatched === true
 			? `already dispatched with this key (${execution.state}); nothing was started`
 			: said[change];
-	return ["Execution", `${execution.id}  ${what}  ${execution.file}`];
+	return ["Execution", `${execution.id}  ${what}  ${fileText(execution)}`];
+}
+
+/** An execution's file, and what became of it when this machine shows the attempt from its record (ADR 0014). */
+function fileText({ file, missing }: Pick<ExecutionSummary, "file" | "missing">): string {
+	if (missing === undefined) return file;
+	return `${file} (${missing === "missing" ? "missing here" : "altered, can't be read"})`;
 }
 
 /** `issue show`'s line about the live execution. */
@@ -137,7 +143,8 @@ export function liveExecutionLine(execution: ExecutionView): string {
 		execution.overlaps.length === 0
 			? ""
 			: `, overlaps ${execution.overlaps.map((overlap) => overlap.execution.id).join(", ")}`;
-	return `${execution.id}  ${execution.state}${where}${overlaps}, last update ${execution.last_update}`;
+	const file = execution.missing === undefined ? "" : `, its file ${execution.missing}`;
+	return `${execution.id}  ${execution.state}${where}${overlaps}${file}, last update ${execution.last_update}`;
 }
 
 /** `execution list`: one row per execution, newest first. */
@@ -161,7 +168,10 @@ export function executionList(
 	// Where a file says otherwise than this computer's record, which the row goes by (ADR 0014).
 	const differing = executions.flatMap((e) =>
 		e.diagnostics.filter(
-			({ code }) => code === "execution.holder_mismatch" || code === "execution.state_mismatch",
+			({ code }) =>
+				code === "execution.holder_mismatch" ||
+				code === "execution.state_mismatch" ||
+				code === "execution.missing",
 		),
 	);
 	const rows = executions.map((e) => [
@@ -292,7 +302,7 @@ function summaryFields(e: ExecutionSummary): [string, string][] {
 		...(e.ended_at === null ? [] : ([["Ended", e.ended_at]] as [string, string][])),
 		["Last update", e.last_update ?? "-"],
 		["Entries", String(e.entries)],
-		["File", e.file],
+		["File", fileText(e)],
 	];
 }
 
@@ -386,7 +396,7 @@ export function issueSubmit(result: IssueSubmit, ctx: HumanContext): string {
 					"Revision",
 					`${shortRevision(result.revision)} ${style.dim(`(was ${shortRevision(result.previous_revision)})`)}`,
 				],
-				...(execution === null ? [] : ([["File", execution.file]] as [string, string][])),
+				...(execution === null ? [] : ([["File", fileText(execution)]] as [string, string][])),
 			],
 			style,
 		),

@@ -1158,9 +1158,9 @@ function buildShipfr(ports: Ports): Shipfr {
 		// Execution files and one read-only pass over the runtime store; nothing is written (SHIP-45).
 		listExecutions: ({ scope, ...ask }) =>
 			guard(() =>
-				inProject(scope, "read", (project) =>
+				inProject(scope, "read", (project, atHome) =>
 					listExecutions(
-						{ content: reader.content, claims, seals: ports.seals, git: reader.git },
+						{ content: reader.content, claims, seals: ports.seals, git: reader.git, atHome },
 						project,
 						ask,
 					),

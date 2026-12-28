@@ -24,10 +24,14 @@ import { attemptControls } from "./control-reads.ts";
 import { overlapWarnings, projectSummaries, withOverlaps } from "./execution-overlap.ts";
 import {
 	attemptChain,
+	byRecord,
 	type ExecutionFile,
 	endedMismatch,
+	findAttempts,
+	isListedAttempt,
 	type Liveness,
 	livenessOf,
+	loadAttempts,
 	loadExecutions,
 	namesIssue,
 	parseExecutionRef,
@@ -62,6 +66,8 @@ interface ReadPorts {
 	readonly claims: { readonly reader: ClaimReader; readonly clock: Clock };
 	/** For the pending requests that make an execution `waiting` (ADR 0029). */
 	readonly seals: ReviewSeals;
+	/** False when the checkout is known to be off its home branch, so a missing file is no warning. */
+	readonly atHome?: boolean;
 }
 
 /**
@@ -70,7 +76,7 @@ interface ReadPorts {
  * bounded rows without text.
  */
 export async function listExecutions(
-	{ content, claims, seals, git }: ReadPorts & { readonly git: Pick<GitReader, "inspect"> },
+	{ content, claims, seals, git, atHome }: ReadPorts & { readonly git: Pick<GitReader, "inspect"> },
 	project: ProjectDetail,
 	ask: Omit<ListExecutionsInput, "scope">,
 ): Promise<Outcome<ExecutionList>> {
@@ -96,22 +102,27 @@ export async function listExecutions(
 		if (uid === null) return success(emptyList(project));
 		issue = { uid, id };
 	}
-	const files = await loadExecutions(
-		content,
-		project.path,
-		project,
-		issue?.id == null ? undefined : namesIssue(issue.id),
-	);
+	const keep = issue?.id == null ? undefined : namesIssue(issue.id);
+	const files = await loadExecutions(content, project.path, project, keep);
 	if (!files.ok) return files;
 	const read = await claims.reader.readExecutions(project.uid);
 	const liveness = livenessOf(
 		read,
 		claims.clock.now(),
 		await askingExecutions({ content, seals }, project),
+		atHome,
 	);
-	const kept = files.value
+	const attempts = await loadAttempts(content, project, liveness, {
+		files: files.value,
+		listed: true,
+		...(keep === undefined ? {} : { keep }),
+		...(issue === null ? {} : { issueUid: issue.uid }),
+	});
+	if (!attempts.ok) return attempts;
+	const kept = attempts.value
 		.filter((file) => issue === null || file.issueUid === issue.uid)
 		.map((file) => summarize(file, liveness, issueIdOf(file)))
+		.filter(isListedAttempt)
 		.filter((row) => ask.agent === undefined || row.agent === ask.agent)
 		.filter((row) => ask.live === undefined || isLive(row) === ask.live)
 		.sort(newestFirst);
@@ -121,10 +132,10 @@ export async function listExecutions(
 				content,
 				project,
 				issue === null && ask.agent === undefined
-					? files.value.map((file, i) => ({
+					? attempts.value.map((file) => ({
 							file,
 							summary: summarize(file, liveness, issueIdOf(file)),
-							commonDir: commonDirOf(liveness, files.value[i]?.uid ?? null),
+							commonDir: commonDirOf(liveness, file.uid),
 						}))
 					: await projectSummaries(content, project, liveness),
 				kept,
@@ -198,7 +209,7 @@ export async function endedExecutions(
  * state, the last handoff in full, and its entries newest first, a page at a time. Reads only.
  */
 export async function showExecution(
-	{ content, claims, seals, atHome }: ReadPorts & { readonly atHome?: boolean },
+	{ content, claims, seals, atHome }: ReadPorts,
 	project: ProjectDetail,
 	ask: Omit<ShowExecutionInput, "scope">,
 ): Promise<Outcome<ExecutionShow>> {
@@ -212,6 +223,7 @@ export async function showExecution(
 		read,
 		claims.clock.now(),
 		await askingExecutions({ content, seals }, project),
+		atHome,
 	);
 
 	const ref = parseExecutionRef(ask.ref);
@@ -220,18 +232,17 @@ export async function showExecution(
 	if (ref.kind === "id") {
 		// Its issue's executions, so a copy named for the issue shows as a duplicate (ADR 0037 C10).
 		const issueId = splitExecutionId(ref.id)?.issue;
-		const files = await loadExecutions(content, project.path, project, (name) =>
-			issueId === undefined ? sameName(name, ref.id) : namesIssue(issueId)(name),
+		const files = await findAttempts(
+			content,
+			project,
+			ref,
+			liveness,
+			issueId === undefined ? undefined : namesIssue(issueId),
 		);
 		if (!files.ok) return files;
-		candidates = files.value.filter((file) => sameName(file.name, ref.id));
-		if (candidates.length === 0) {
-			const all = await loadExecutions(content, project.path, project);
-			if (!all.ok) return all;
-			candidates = all.value.filter((file) => file.id === ref.id);
-		}
+		candidates = files.value;
 	} else {
-		const all = await loadExecutions(content, project.path, project);
+		const all = await loadAttempts(content, project, liveness);
 		if (!all.ok) return all;
 		candidates = ref.kind === "uid" ? all.value.filter((file) => file.uid === ref.uid) : [];
 		if (candidates.length === 0) {
@@ -252,9 +263,11 @@ export async function showExecution(
 				return found;
 			}
 			const uid = found.value.detail.uid;
-			const mine = all.value.filter((file) => uid !== null && file.issueUid === uid);
-			if (mine.length === 0) return notFound(project, ask.ref, "none");
-			const summaries = mine.map((file) => ({ file, row: summarize(file, liveness, null) }));
+			const summaries = all.value
+				.filter((file) => uid !== null && file.issueUid === uid)
+				.map((file) => ({ file, row: summarize(file, liveness, null) }))
+				.filter(({ row }) => isListedAttempt(row));
+			if (summaries.length === 0) return notFound(project, ask.ref, "none");
 			const live = summaries.find(({ row }) => isLive(row));
 			candidates = [
 				live?.file ??
@@ -349,12 +362,10 @@ export async function attemptsOf(
 	const loaded =
 		file.issueUid === null
 			? null
-			: await loadExecutions(
-					content,
-					project.path,
-					project,
-					issueId === null ? undefined : namesIssue(issueId),
-				);
+			: await loadAttempts(content, project, liveness, {
+					issueUid: file.issueUid,
+					keep: issueId === null ? () => true : namesIssue(issueId),
+				});
 	const files =
 		loaded?.ok === true ? loaded.value.filter((one) => one.issueUid === file.issueUid) : [];
 	return attemptChain(file, files, liveness, issueId);
@@ -439,8 +450,9 @@ export function shownExecution(
 
 /**
  * The live execution under an issue's live claim, as `issue show` gives it (ADR 0014): from the claim read it already
- * made, and that one execution's file. Null when there is none, or the file can't be read. With the warning that the
- * file names someone else than runs it, or says that it ended, since the view has no diagnostics.
+ * made, and that one execution's file; without the file, from the record of its start. Null when there is none of them.
+ * With the warning that its file is gone, names someone else than runs it, or says that it ended, since the view has no
+ * diagnostics.
  */
 export async function liveExecutionOf(
 	content: ContentReader,
@@ -450,17 +462,13 @@ export async function liveExecutionOf(
 	claim: ClaimView | null,
 	clock: Date,
 	asking: ReadonlyMap<string, string>,
+	atHome = true,
 ): Promise<{ readonly execution: ExecutionView; readonly warnings: readonly Diagnostic[] } | null> {
 	if (read.kind !== "read" || claim === null || read.record === null) return null;
 	const row = read.executions.find(
 		(candidate) => candidate.endedAt === null && candidate.generation === claim.generation,
 	);
 	if (row === undefined) return null;
-	const name = row.file.slice(EXECUTIONS_FOLDER.length + 1);
-	const source = await content.readExecutionFile(project.path, name);
-	if (source.kind === "missing") return null;
-	const file = viewExecution(name, source, project);
-	if (file.uid !== row.uid) return null;
 	const liveness: Liveness = {
 		kind: "read",
 		rows: new Map([[row.uid, row]]),
@@ -469,12 +477,26 @@ export async function liveExecutionOf(
 		epoch: { epoch: read.epoch, rotatedAt: null, reason: null, by: null },
 		asking,
 		appending: read.appending,
+		atHome,
 	};
+	const name = row.file.slice(EXECUTIONS_FOLDER.length + 1);
+	const source = await content.readExecutionFile(project.path, name);
+	const own = source.kind === "missing" ? null : viewExecution(name, source, project);
+	let file = own?.uid === row.uid ? byRecord(own, row) : undefined;
+	if (file === undefined && row.started !== undefined) {
+		// Not under its own name: looked for under every other before it is told from the record.
+		const all = await loadAttempts(content, project, liveness);
+		if (all.ok) file = all.value.find((one) => one.uid === row.uid);
+	}
+	if (file === undefined) return null;
 	const summary = summarize(file, liveness, issueId);
 	const execution = viewOfLive(summary);
 	if (execution === null) return null;
 	const warnings = summary.diagnostics.filter(
-		(one) => one.code === "execution.holder_mismatch" || one.code === "execution.state_mismatch",
+		({ code }) =>
+			code === "execution.holder_mismatch" ||
+			code === "execution.state_mismatch" ||
+			code === "execution.missing",
 	);
 	return { execution, warnings };
 }
@@ -547,10 +569,6 @@ function newestFirst(a: ExecutionSummary, b: ExecutionSummary): number {
 function issueIdOf(file: ExecutionFile): string | null {
 	const id = file.id ?? file.name.replace(/\.md$/, "");
 	return splitExecutionId(id)?.issue ?? null;
-}
-
-export function sameName(name: string, id: string): boolean {
-	return name.toLowerCase() === `${id.toLowerCase()}.md`;
 }
 
 function checkLimit(limit: unknown, max: number): Outcome<number | undefined> {

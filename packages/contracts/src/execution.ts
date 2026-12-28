@@ -266,6 +266,12 @@ export const DISPATCH_KEY_MAX = 200;
 export const DISPATCH_KEY = /^[A-Za-z0-9._:/-]{1,200}$/;
 
 /** An execution as lists show it: its frontmatter, its state now, and no entry text. */
+/**
+ * What happened to the file of an attempt started on this machine (ADR 0014): `missing` (no file holds it, as after a
+ * `git pull` removed it) or `altered` (a file has its name, but can't be read as that attempt).
+ */
+export type ExecutionFileProblem = "missing" | "altered";
+
 export interface ExecutionSummary {
 	/** The execution's UID; null when its file has no valid one. */
 	readonly uid: string | null;
@@ -317,8 +323,13 @@ export interface ExecutionSummary {
 	readonly work_folder?: string | null;
 	/** The other live attempts it overlaps (ADR 0030), derived on read; empty for an ended one. Advisory only. */
 	readonly overlaps: readonly ExecutionOverlap[];
-	/** The SHA-256 of the file's bytes. */
+	/** The SHA-256 of the file's bytes; empty when no file holds it (`missing`). */
 	readonly revision: string;
+	/**
+	 * Only when its file is gone or altered: the attempt is shown from this machine's record, without its entries, and
+	 * with a warning (`execution.missing`) while it runs.
+	 */
+	readonly missing?: ExecutionFileProblem;
 	/** The file's problems (ADR 0001's and ADR 0014's diagnostics); an error makes it invalid, never written. */
 	readonly diagnostics: readonly Diagnostic[];
 }
@@ -354,6 +365,8 @@ export interface ExecutionView {
 	readonly workspace: ExecutionWorkspace | null;
 	/** The other live attempts it overlaps (ADR 0030). */
 	readonly overlaps: readonly ExecutionOverlap[];
+	/** Only when its file is gone or altered, as in a summary. */
+	readonly missing?: ExecutionFileProblem;
 }
 
 /** At most this many shared paths are named in an overlap; `count` counts them all. */

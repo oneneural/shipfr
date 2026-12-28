@@ -1,5 +1,6 @@
 import type {
 	ClaimHolder,
+	Diagnostic,
 	ExecutionResume,
 	ExecutionSummary,
 	Outcome,
@@ -12,13 +13,13 @@ import { publish } from "./events.ts";
 import {
 	attemptsOf,
 	executionRequestsOf,
-	sameName,
 	shownExecution,
 	withControls,
 } from "./execution-reads.ts";
 import {
 	appendTo,
 	changeOf,
+	createFile,
 	type ExecutionPorts,
 	findTarget,
 	issueLiveness,
@@ -28,7 +29,8 @@ import {
 } from "./execution-writes.ts";
 import {
 	type ExecutionFile,
-	loadExecutions,
+	findAttempts,
+	livenessOf,
 	parseExecutionRef,
 	shownEnd,
 	splitExecutionId,
@@ -129,6 +131,7 @@ export async function resumeExecution(
 		const { claim, row } = decided;
 		// The answer is `execution show`'s, from the file as it stands after the entry and the store as the call left it.
 		let now: { readonly file: ExecutionFile; readonly summary: ExecutionSummary } | null = null;
+		const remade: Diagnostic[] = [];
 		if (decided.kind === "resumed") {
 			publish(ports.events, {
 				kind: "issue.claimed",
@@ -145,34 +148,46 @@ export async function resumeExecution(
 				...attributionOf(holder, null),
 			});
 			const at = wholeSeconds(ports.clock.now());
-			const appended = await appendTo(
-				ports,
-				project,
-				session,
-				target.value,
-				row,
-				(current) => {
-					const n = (current.body?.entries.filter((e) => e.kind === "Resumed").length ?? 0) + 1;
-					return {
-						entry: {
-							heading: `Resumed ${n}`,
-							facts: [
-								["At", at],
-								...(holder.session === undefined ? [] : ([["Session", holder.session]] as const)),
-								["Actor", holder.actor],
-								["Via", holder.via],
-								["Generation", String(claim.generation)],
-							],
+			// The file that holds it, made again when it is gone.
+			const held = await createFile(ports, project, session, target.value, row, holder, [], null);
+			if (!held.ok) return held;
+			remade.push(...held.warnings);
+			const record = { ...row, file: held.value.file.file };
+			// Another attempt's file has its name: the runtime store has the resume, and the answer says that none is written.
+			const taken = held.value.file.lost?.taken === true;
+			if (taken) now = { file: held.value.file, summary: held.value.summary };
+			const appended = taken
+				? success(null)
+				: await appendTo(
+						ports,
+						project,
+						session,
+						target.value,
+						record,
+						(current) => {
+							const n = (current.body?.entries.filter((e) => e.kind === "Resumed").length ?? 0) + 1;
+							return {
+								entry: {
+									heading: `Resumed ${n}`,
+									facts: [
+										["At", at],
+										...(holder.session === undefined
+											? []
+											: ([["Session", holder.session]] as const)),
+										["Actor", holder.actor],
+										["Via", holder.via],
+										["Generation", String(claim.generation)],
+									],
+								},
+							};
 						},
-					};
-				},
-				{ actor: claim.actor },
-			);
+						{ actor: claim.actor },
+					);
 			// The claim moved already: a file that can't take the entry (gone, invalid) is reported,
 			// and the runtime store keeps the resume.
 			if (!appended.ok) return appended;
 			if (appended.value !== null) {
-				now = await readAfter(ports, project, row, appended.value.file, target.value);
+				now = await readAfter(ports, project, record, appended.value.file, target.value);
 				publish(ports.events, {
 					...changeOf(
 						project,
@@ -182,7 +197,7 @@ export async function resumeExecution(
 						holder,
 						null,
 					),
-					execution: { uid: row.uid, id: row.id, file: row.file },
+					execution: { uid: record.uid, id: record.id, file: record.file },
 				});
 			}
 		}
@@ -224,14 +239,14 @@ export async function resumeExecution(
 				},
 				claim,
 			},
-			shown.warnings,
+			[...shown.warnings, ...remade],
 		);
 	});
 }
 
 /** The execution a handle names: its ID (any case) or UID, one file. An issue's reference is not a handle. */
 async function findExecution(
-	ports: Pick<ExecutionPorts, "content">,
+	ports: Pick<ExecutionPorts, "content" | "runtime" | "clock">,
 	project: ProjectDetail,
 	ref: string,
 ): Promise<Outcome<ExecutionFile>> {
@@ -246,22 +261,11 @@ async function findExecution(
 			},
 		);
 	}
-	// By ID, the file of that name, else (renamed by hand) any file whose frontmatter says it; by UID, every file.
-	const named =
-		parsed.kind === "id"
-			? await loadExecutions(ports.content, project.path, project, (name) =>
-					sameName(name, parsed.id),
-				)
-			: null;
-	if (named !== null && !named.ok) return named;
-	let candidates = named?.value ?? [];
-	if (candidates.length === 0) {
-		const all = await loadExecutions(ports.content, project.path, project);
-		if (!all.ok) return all;
-		candidates = all.value.filter((file) =>
-			parsed.kind === "uid" ? file.uid === parsed.uid : file.id === parsed.id,
-		);
-	}
+	// By ID or UID, whatever its file is named, and also without one when it was started here.
+	const liveness = livenessOf(await ports.runtime.readExecutions(project.uid), ports.clock.now());
+	const found = await findAttempts(ports.content, project, parsed, liveness);
+	if (!found.ok) return found;
+	const candidates = found.value;
 	if (candidates.length === 1) return success(candidates[0] as ExecutionFile);
 	if (candidates.length === 0) {
 		return failure(

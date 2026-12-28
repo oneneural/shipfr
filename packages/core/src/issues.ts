@@ -896,6 +896,7 @@ async function showFound(
 					shown.claim,
 					now,
 					askingOf(requests.ok ? requests.value : []),
+					nameMissing,
 				);
 	// The other live attempts it overlaps (ADR 0030), read only when it has a live execution.
 	const execution =

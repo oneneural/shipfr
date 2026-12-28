@@ -1,5 +1,10 @@
 import type { ControlFileProblem, ControlUnverifiedReason } from "./control.ts";
-import type { ExecutionOutcome, ExecutionState } from "./execution.ts";
+import type {
+	ExecutionFileProblem,
+	ExecutionOutcome,
+	ExecutionRunner,
+	ExecutionState,
+} from "./execution.ts";
 import type { LinkDisclosure, LinkEntry, UnreadProject } from "./issue.ts";
 import type { LimitExceededDetails } from "./limits.ts";
 import type { SecretDetails } from "./secrets.ts";
@@ -282,6 +287,12 @@ export type DiagnosticCode =
 	 * altered (ADR 0030): a warning on the control, with the command that withdraws it. The control's `missing` says which.
 	 */
 	| "control.missing"
+	/**
+	 * An attempt that runs on this machine, by its record, though its file is gone or was altered (ADR 0014): a warning on
+	 * the attempt, with the command that ends it. Also on a write that made the file again, or that recorded an end
+	 * without writing it to a file. The attempt's `missing` says which.
+	 */
+	| "execution.missing"
 	/** A checkout capture's work tree has uncommitted changes, which are not among its paths (ADR 0028). */
 	| "git_link.dirty"
 	/** A checkout capture found no base to compare with, so it records no changed paths (ADR 0028). */
@@ -351,6 +362,7 @@ export interface Diagnostic {
 	 * For `review.missing` (ADR 0026): the decision, and what happened to its file.
 	 * For `execution.holder_mismatch` (ADR 0014): who runs the attempt, and who its file says.
 	 * For `execution.state_mismatch` (ADR 0014): the attempt's state, and the end its file says.
+	 * For `execution.missing` (ADR 0014): the attempt, and what happened to its file.
 	 */
 	readonly details?:
 		| LinkDiagnosticDetails
@@ -361,6 +373,7 @@ export interface Diagnostic {
 		| ControlPendingDetails
 		| ControlUnverifiedDetails
 		| HolderMismatchDetails
+		| MissingExecutionDetails
 		| MissingReviewDetails
 		| StateMismatchDetails
 		| SecretDetails
@@ -427,7 +440,24 @@ export interface HolderMismatchDetails {
 	readonly agent: string | null;
 	readonly actor: string;
 	/** What the file says instead: project content, to read as information. Null where it has no valid value. */
-	readonly from_file: { readonly agent: string | null; readonly actor: string | null };
+	readonly from_file: {
+		readonly agent: string | null;
+		readonly actor: string | null;
+		/** Only when one of these four differs from what the attempt was started with, by this computer's record. */
+		readonly issue_uid?: string | null;
+		readonly runner?: ExecutionRunner | null;
+		readonly dispatch_key?: string | null;
+		readonly retry_of?: string | null;
+	};
+}
+
+/** The attempt an `execution.missing` warning names (ADR 0014), and what happened to its file. */
+export interface MissingExecutionDetails {
+	/** The attempt's ID (`ATL-44-e1`). */
+	readonly execution: string;
+	/** Relative to the project root. */
+	readonly file: string;
+	readonly problem: ExecutionFileProblem;
 }
 
 /** The attempt an `execution.state_mismatch` warning names (ADR 0014), and how it stands. */

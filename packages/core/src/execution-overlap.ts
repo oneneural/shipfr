@@ -13,7 +13,7 @@ import {
 	type ExecutionFile,
 	type Liveness,
 	livenessOf,
-	loadExecutions,
+	loadAttempts,
 	summarize,
 } from "./executions.ts";
 import { currentGitLinks, loadIssueGitLinks } from "./git-links.ts";
@@ -80,7 +80,7 @@ export async function projectSummaries(
 		if (row.endedAt === null) open.add(row.file.slice(row.file.lastIndexOf("/") + 1));
 	}
 	if (open.size < 2) return [];
-	const files = await loadExecutions(content, project.path, project, (name) => open.has(name));
+	const files = await loadAttempts(content, project, liveness, { keep: (name) => open.has(name) });
 	if (!files.ok) return [];
 	return files.value.map((file) => ({
 		file,
