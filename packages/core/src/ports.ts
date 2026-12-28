@@ -6,6 +6,8 @@ import type {
 	BackupRow,
 	Change,
 	ChangeOrigin,
+	ControlKind,
+	ControlOutcome,
 	Diagnostic,
 	DiagnosticsDataFolder,
 	DiagnosticsSettings,
@@ -1740,6 +1742,82 @@ export interface WriteEnd {
 	readonly receipt: Outcome<unknown> | null;
 	/** The decisions whose review files the write put in place (ADR 0026); none when left out. */
 	readonly decided?: readonly DecisionRecord[];
+	/** What the write put in place about a control (ADR 0030); nothing when left out. */
+	readonly controlled?: ControlWritten;
+}
+
+/** What a write that reached its file tells the runtime store of a control (ADR 0030). */
+export type ControlWritten =
+	/** A cancel or a retry given here. */
+	| { readonly kind: "control"; readonly control: ControlRow }
+	/** The answer to one, given here. */
+	| { readonly kind: "answer"; readonly answer: ControlAnswerRow }
+	/** The file of an attempt started with a dispatch key: the retry that has this ID, if one does, was started. */
+	| {
+			readonly kind: "start";
+			readonly projectUid: string;
+			/** The dispatch key. */
+			readonly id: string;
+			/** The attempt's ID. */
+			readonly startedAs: string;
+	  };
+
+/**
+ * A cancel or a retry given on this machine, as the runtime store keeps it (ADR 0030): one row per control ShipFR sealed
+ * here, so one whose file is gone or altered still asks. Never its reason.
+ */
+export interface ControlRow {
+	readonly projectUid: string;
+	/** The control's UID. */
+	readonly uid: string;
+	readonly issueUid: string;
+	readonly executionUid: string;
+	/** `<execution ID>-c<n>`, as the control was named. */
+	readonly id: string;
+	readonly kind: ControlKind;
+	readonly actor: string;
+	readonly agent: string | null;
+	readonly via: string;
+	readonly createdAt: string;
+	/** The ID of the attempt a start with this retry's key opened: it never starts again. Null until then. */
+	readonly startedAs: string | null;
+}
+
+/**
+ * An acknowledgement given on this machine, as the runtime store keeps it (ADR 0030). It answers the control with both
+ * this UID and this ID: a copy has the first one's UID under an ID of its own. Never its reason.
+ */
+export interface ControlAnswerRow {
+	readonly projectUid: string;
+	/** The acknowledgement's UID. */
+	readonly uid: string;
+	readonly issueUid: string;
+	readonly controlUid: string;
+	readonly controlId: string;
+	readonly outcome: ControlOutcome;
+	readonly runner: string | null;
+	readonly actor: string;
+	readonly agent: string | null;
+	readonly via: string;
+	readonly createdAt: string;
+}
+
+/** What reading the recorded controls and answers found, each oldest first; or why the store can't say. */
+export type ControlsRead =
+	| {
+			readonly kind: "read";
+			readonly controls: readonly ControlRow[];
+			readonly answers: readonly ControlAnswerRow[];
+	  }
+	| { readonly kind: "unavailable"; readonly message: string };
+
+/** Reading the controls given on this machine, read-only: a store from before them has none. */
+export interface ControlReader {
+	/** A project's, or one issue's when it is given. */
+	readControls(key: {
+		readonly projectUid: string;
+		readonly issueUid?: string;
+	}): Promise<ControlsRead>;
 }
 
 /**
@@ -1984,7 +2062,7 @@ export type ExecutionsRead =
 	| { readonly kind: "unavailable"; readonly message: string };
 
 /** Reading claims. Reads get only this: it never creates, migrates or writes the runtime store (SHIP-45). */
-export interface ClaimReader extends DecisionReader {
+export interface ClaimReader extends DecisionReader, ControlReader {
 	/**
 	 * One issue's claim, read-only. With `token`, also whether it is the token the claim was granted to (`holds`), so a
 	 * read can tell its caller the claim is theirs (ADR 0015); only a digest is compared.

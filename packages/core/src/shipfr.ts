@@ -813,18 +813,23 @@ function buildShipfr(ports: Ports): Shipfr {
 			guard(() => inProject(scope, "write", (project) => retryExecution(ports, project, input))),
 		showControl: ({ scope, ...input }) =>
 			guard(() =>
-				inProject(scope, "read", (project) =>
-					showControl({ content: reader.content, claims, seals: ports.seals }, project, input),
+				inProject(scope, "read", (project, atHome) =>
+					showControl(
+						{ content: reader.content, claims, seals: ports.seals, atHome },
+						project,
+						input,
+					),
 				),
 			),
 		listControls: ({ scope, ...input }) =>
 			guard(() =>
-				inProject(scope, "read", (project) =>
+				inProject(scope, "read", (project, atHome) =>
 					listControls(
 						{
 							content: reader.content,
 							claims,
 							seals: ports.seals,
+							atHome,
 							// A runner's check-in is the one write a list makes, to the runtime store only (ADR 0030).
 							checkIn: (runner, instance, at) =>
 								ports.runtime.checkInRunner(project.uid, runner, instance, at),
@@ -1163,8 +1168,12 @@ function buildShipfr(ports: Ports): Shipfr {
 			),
 		showExecution: ({ scope, ...ask }) =>
 			guard(() =>
-				inProject(scope, "read", (project) =>
-					showExecution({ content: reader.content, claims, seals: ports.seals }, project, ask),
+				inProject(scope, "read", (project, atHome) =>
+					showExecution(
+						{ content: reader.content, claims, seals: ports.seals, atHome },
+						project,
+						ask,
+					),
 				),
 			),
 		// The activity log (ADR 0024), and the issue files and index rows for titles; writes nothing.

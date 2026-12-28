@@ -1,6 +1,7 @@
 import type {
 	ClaimView,
 	ControlBlockedReason,
+	ControlFileProblem,
 	ControlKind,
 	ControlState,
 	ControlUnverifiedReason,
@@ -53,6 +54,30 @@ const UNVERIFIED_LABEL: Readonly<Record<ControlUnverifiedReason, string>> = {
 	no_key: "it was made on another machine",
 	copied: "it is a copy of another one",
 };
+
+/** What became of a file, after its name. */
+const FILE_PROBLEM: Readonly<Record<ControlFileProblem, string>> = {
+	missing: "is missing here",
+	altered: "has been altered",
+	no_key: "can't be checked: this computer has no key for it",
+};
+
+/** What an open control given on this computer says when its file is gone or altered: it still asks. */
+export function missingText(
+	problem: ControlFileProblem,
+	{ kind, ack }: Pick<ControlView, "kind" | "ack">,
+): string {
+	const ends =
+		ack?.counts === true
+			? `It still counts until ${kind === "retry" ? "the next attempt starts" : "the attempt ends"}.`
+			: "It still asks until it is answered or you withdraw it.";
+	return `The file of this ${kind ?? "control"} ${FILE_PROBLEM[problem]}, so ShipFR can't say why it was asked. ${ends}`;
+}
+
+/** What an answer given on this computer says when its file is gone or altered. */
+export function missingAnswerText(problem: ControlFileProblem): string {
+	return `The file of this answer ${FILE_PROBLEM[problem]}; it still counts.`;
+}
 
 /** What an unverified control is and what to do about it, in place of who asked. */
 export function unverifiedText(

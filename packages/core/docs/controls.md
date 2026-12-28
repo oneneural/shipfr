@@ -5,6 +5,7 @@ A control is one Markdown file, `.shipfr/controls/<execution ID>-c<n>.md`, and i
 ShipFR writes each once and never edits or removes one, and never starts, signals or stops a process: the attempt's runner reads the control and acts.
 The execution file is never written, so ADR 0014's fence stays as it is.
 Each file is sealed with this machine's review key, as a review is, and counts only while the seal verifies ([unverified controls](#unverified-controls)).
+What was given here is also in the runtime store, and counts when its file is gone or altered ([given here](#given-here)).
 
 ## Files
 
@@ -12,7 +13,9 @@ Each file is sealed with this machine's review key, as a review is, and counts o
   `viewControlFile` and `viewAckFile` judge a file against `CONTROL_RULES` and `ACK_RULES`.
   `controlContext` reads the project's attempts once (their files and the runtime store): each one's runner, whether it is live or ended and when, and the dispatch keys taken.
   `judge` decides whether an acknowledgement counts and the control's state; `controlViewOf` gives the result's `ControlView`.
-  `loadControls` (newest first), `loadRecord`, `findControl` (by ID or UID) and `nextControlId` read the folder.
+  `nextControlId` numbers a new one.
+- `control-records.ts`: the files and this machine's record of the controls given here, joined.
+  `loadControls` (newest first), `loadAttemptControls` (one attempt's) and `findControl` (by ID or UID) read both; `controlWrittenBy` and `startWrittenBy` say what a landed file records.
 - `control-writes.ts`: `cancelExecution`, `retryExecution`, `ackControl`, and `releaseControl`, the check `issue release --control` runs.
 - `control-reads.ts`: `showControl`, `listControls` (with a runner's check-in and its groups) and `attemptControls`, an attempt's controls for `execution show` and `execution resume`.
 - `control-notices.ts`: `controlNotices`, the `execution.control_pending` and `execution.control_unverified` warnings for a holder's call on an issue.
@@ -25,7 +28,7 @@ Then, under the project lock, after the pause check, inside `journaledWrite` (op
 1. The project must be writable. The attempt is an execution ID (any case) or UID, or an issue: its live attempt, else (a retry) its latest. None is `not_found.execution`.
 2. A cancel of an attempt that has ended is `execution.ended`. A cancel is refused with `store.runtime_invalid` when the runtime store can't be read and the attempt's file records no end, since ShipFR can't tell whether it still runs: a cancel of an ended attempt would never be done and would block the next one. A retry of a live attempt is allowed: the runner ends it and starts the next.
 3. An open control of the same kind on the attempt (`pending`, `unsupported`, `blocked`, or `accepted` and not done) is `conflict.control_pending`, naming it in `details.id` and `details.state`. A withdrawn, refused, done or unverified one lets the attempt be asked again.
-4. The number is one more than the highest among the attempt's control names and the attempt's IDs in every control file's frontmatter, so a renamed file keeps its number. If the name exists, the next number is tried, three times in all, then `conflict.control_exists`.
+4. The number is one more than the highest among the attempt's control names and the attempt's IDs in every control file's frontmatter and in this machine's record, so a renamed or missing file keeps its number. If the name exists, the next number is tried, three times in all, then `conflict.control_exists`.
 5. The fields are laid out in ADR 0030's order, with a new `uid` and `created_at` stamped now, and the reason as the body; `seal` comes last. When it can't be sealed, nothing is written.
 
 The answer's state is judged as a read would judge it then: `pending` or `unsupported`, or `blocked` when a retry's issue is closed, blocked or held by someone else (below).
@@ -50,7 +53,7 @@ Derived on read, never stored, in this order:
 | --- | --- |
 | `withdrawn`, `refused` | The acknowledgement counts and says so |
 | `unverified` | The control doesn't verify here, whatever its attempt or its acceptance says |
-| `done` | A cancel whose attempt ended at or after the control's `created_at` (an end at an unknown time counts), by the runtime store when it knows the attempt, else by its file; a retry whose ID is the `dispatch_key` of an attempt the runtime store knows (`retried_by` names it) |
+| `done` | A cancel whose attempt ended at or after the control's `created_at` (an end at an unknown time counts), by the runtime store when it knows the attempt, else by its file; a retry that the record says was started, or whose ID is the `dispatch_key` of an attempt the runtime store knows (`retried_by` names it) |
 | `accepted` | The acknowledgement counts and accepts |
 | `pending` | Otherwise, when the attempt's runner lists the control's kind |
 | `unsupported` | Otherwise: the runner doesn't list it, the attempt has no runner, or it ran on another machine (`runner.here` is false) |
@@ -87,7 +90,7 @@ A control or an acknowledgement can come with a pull, from another machine or by
 | `no_seal` | The file has no `seal`: another tool wrote it, or a ShipFR before 0.13.0-beta.10 |
 | `bad_seal` | Another key made the seal, or the file changed since |
 | `no_key` | This machine has no key yet, or can't read it |
-| `copied` | A sealed control under another name while the file its `id` names is there |
+| `copied` | A sealed control again: another file holds it, the one under its own name first |
 
 - **Nobody is named.** `actor`, `agent`, `via`, `session` and `reason` (`body` on an acknowledgement) are null, and `from_file` has what the file says.
 - **Nobody acts on it.** It is in none of a runner's groups to act on, and blocks no new control.
@@ -97,6 +100,20 @@ A control or an acknowledgement can come with a pull, from another machine or by
 
 A backup restored elsewhere, and a control asked before 0.13.0-beta.10, are unverified too.
 
+## Given here
+
+The runtime store has a row for each control and each acknowledgement sealed on this machine, and for the attempt a retry's key started ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md#2026-12-28-a-control-given-here-outlives-its-file-ship-749), [the tables](../../store/docs/data-folder.md#controls-given-here)). `placed` joins them with the files:
+
+- **A control is held by its sealed file,** its own name first, else any other name. Without one it is the row's: `missing` on the view is `missing`, `altered` or `no_key`, `reason` is null, and an altered file's text is in `from_file`.
+- **A file that can't be verified** and has the control's name, or its UID when no sealed file is left, is that altered file, not listed beside it. Any other one that gives a known control's ID is shown and answered by its file's name (`namedByFile`).
+- **An answer with a row** is the control's (`control_uid` and `control_id` both match), whatever its file says; `ack.missing` says what became of the file. Without a row, the acknowledgement beside the control's file counts, else the one under the control's own ID.
+- **A retry with `started_as`** is `done`. `dispatchedFirst` refuses a start with its key once the attempt's file is gone (`not_found.execution`), except to that attempt's holder while it runs.
+- **The attempt's file missing,** as on another branch: whether it ended comes from its row (`fileless`), so a cancel of it can be over.
+- **The warning `control.missing`** is on an open one, with the command that withdraws it. It isn't given off the home branch (`atHome`).
+- **A control without a file that is over** is left out of the lists (`isListed`); `showControl` finds it.
+
+A control from before the record counts by its files alone.
+
 ## A runner's check-in
 
 `listControls` with `runner` (and `instance`, which needs it) keeps to that runner's attempts (`runner.name`, and `runner.instance` when given, or attempts that name none).
@@ -105,7 +122,7 @@ A list kept to an issue or an attempt, or one that fails, records nothing, since
 The answer's `runner` gives `checked_in_at`, `previous_check_in`, `since`, `recorded` and five groups, worked out from every state before the `state` filter:
 
 - `to_answer`: pending controls, blocked ones too;
-- `to_start`: accepted retries, blocked ones too, each with `dispatch_key`, its own ID. Stateless: listed on every check-in until an attempt takes the key, so a restart repeats nothing and loses nothing;
+- `to_start`: accepted retries, blocked ones too, each with `dispatch_key`, its own ID. Listed on every check-in until an attempt takes the key, so a restart repeats nothing and loses nothing;
 - `to_stop`: attempts that ended `revoked`, `expired` or `reset` since `since`, and live attempts on a closed issue (`issue_closed`) with their own state (`running` or `waiting`). `since` is the one the runner passed (the `checked_in_at` of the last answer it acted on, so an answer lost on a reconnect is given again), else the previous recorded check-in; ends from five seconds before it count, to the second (`STOP_MARGIN_MS`), so a revoke stamped before a check-in but committed after its reads isn't lost, and a stop may come twice. Without either, every such attempt, and any whose end time is unknown. A superseded claim isn't listed: the attempt goes on under the session that resumed it;
 - `blocked`: blocked controls;
 - `unverified`: unverified controls that aren't `over`, for the harness to tell its person.
@@ -120,7 +137,8 @@ The check-in is a write, which is why MCP's `control_list` isn't a read-only too
 `controlNotices` gives one `execution.control_pending` warning per control with no acknowledgement that counts (`faultOf`) on the caller's live attempt at the issue: `details` has the control's `id`, `kind`, the attempt, the `reason`, and who asked.
 An unverified one gives `execution.control_unverified` instead: a fixed sentence that names the file, tells the agent to go on and to tell its person, and never who the file says asked. What the file says is only in `details.from_file`.
 Core adds them to `issue claim` and `issue renew` (the caller holds the claim after), `execution progress`, `execution handoff`, `execution resume` and `issue context` with a holder.
-It reads the claim by the caller's token, lists `controls/` once, and reads only the files named for the live attempt; a caller with no live attempt there costs one runtime read.
+A control whose file is gone or altered is told from the record: who asked, and that its file is missing or altered (`details.missing`), never anything the file says.
+It reads the claim by the caller's token and the issue's recorded controls, lists `controls/` once, and reads only the files named for the live attempt, and the others only when a recorded control isn't among them; a caller with no live attempt there costs one runtime read.
 
 ## Releasing with a control
 

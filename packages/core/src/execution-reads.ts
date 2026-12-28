@@ -198,7 +198,7 @@ export async function endedExecutions(
  * state, the last handoff in full, and its entries newest first, a page at a time. Reads only.
  */
 export async function showExecution(
-	{ content, claims, seals }: ReadPorts,
+	{ content, claims, seals, atHome }: ReadPorts & { readonly atHome?: boolean },
 	project: ProjectDetail,
 	ask: Omit<ShowExecutionInput, "scope">,
 ): Promise<Outcome<ExecutionShow>> {
@@ -316,7 +316,14 @@ export async function showExecution(
 		attempts,
 		liveness,
 	);
-	return withControls(shown, await attemptControls({ content, claims, seals }, project, file.uid));
+	return withControls(
+		shown,
+		await attemptControls(
+			{ content, claims, seals, ...(atHome === undefined ? {} : { atHome }) },
+			project,
+			file.uid,
+		),
+	);
 }
 
 /** An execution's controls (ADR 0030) on its result, when it has any. */

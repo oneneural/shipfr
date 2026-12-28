@@ -275,7 +275,7 @@ It is authoritative and never disposable: back it up with the data folder.
 - **Format:** SQLite through Node's built-in `node:sqlite`, in WAL mode with `synchronous=FULL`.
   `PRAGMA application_id` is `0x53485052` ("SHPR") and `PRAGMA user_version` is the schema version: 1 added the receipts, 2 the write journal, 3 the claims, 4 the claim epoch and the holders of earlier generations, 5 each claim's agent profile and session and the `executions` table, 6 each execution's worktree path and common Git directory, 7 the runner check-ins
   ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#the-runtime-store-schema-5), [ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md); [executions](#executions)).
-  The `decisions` table came later and has no version of its own, so a file can lack it at version 7: [Decisions given here](#decisions-given-here).
+  The tables `decisions`, `controls` and `control_answers` came later and have no version of their own, so a file can lack them at version 7: [Decisions given here](#decisions-given-here), [Controls given here](#controls-given-here).
   Each version is one migration step applied in a transaction, so a file from v0.3 is brought up on its first use; a step already shipped never changes.
 - **Never recreated.** On first use in each process ShipFR checks that the file is a regular file (not a link), that this user can read and write it, that it is an SQLite database, ShipFR's (or empty), not newer than this ShipFR and sound (`PRAGMA quick_check`).
   Otherwise every write to an issue stops with `store.runtime_invalid` (`details.reason`: `unreadable`, `not_a_file`, `not_a_database`, `foreign`, `newer_schema` or `damaged`), and the file is left exactly as it was: not recreated, moved, migrated or written.
@@ -500,6 +500,16 @@ It holds the project's, the review's and the issue's UID, the review's ID, the d
 - **Writing:** `endWrite` inserts the rows in the transaction that removes the write's journal entry, so a decision is on record exactly when its file was put in place. An interrupted write that landed is settled with the same rows, read back from its review files.
 - **Reading** (`readDecisions`, by project and issue) follows the rules of [reading claims](#claims): read-only, never creating or migrating the file. A file without the table has none.
 - **Kept** for good, about 430 bytes each with their indexes; unregistering a project keeps its rows. A backup leaves them out.
+
+### Controls given here
+
+Two tables, for the controls and the answers ShipFR sealed on this machine ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md#2026-12-28-a-control-given-here-outlives-its-file-ship-749)):
+
+- **`controls`:** one row per cancel or retry: the project's, the control's, the issue's and the attempt's UID, the control's ID and kind, the actor, agent profile and surface, `created_at`, and `started_as`, the ID of the attempt that a start with this retry's key opened (null until then; the first one stays).
+- **`control_answers`:** one row per acknowledgement: the project's, its own, the issue's and the control's UID, the control's ID, the outcome, the runner it named, the actor, agent profile and surface, and `created_at`.
+
+Neither holds the reason; a row takes about 0.4 KB. They are made, written, read (`readControls`, by project or by issue), kept and left out of a backup as the [decisions](#decisions-given-here) are.
+`endWrite` writes a row with the end of the control's or acknowledgement's file, and `started_as` with the end of the attempt's file. An interrupted write that landed is settled with the same rows, read back from the file.
 
 ### Holder tokens, `holders/`
 

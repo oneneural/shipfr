@@ -1,4 +1,4 @@
-import type { ControlUnverifiedReason } from "./control.ts";
+import type { ControlFileProblem, ControlUnverifiedReason } from "./control.ts";
 import type { ExecutionOutcome, ExecutionState } from "./execution.ts";
 import type { LinkDisclosure, LinkEntry, UnreadProject } from "./issue.ts";
 import type { LimitExceededDetails } from "./limits.ts";
@@ -277,6 +277,11 @@ export type DiagnosticCode =
 	 * of another. The control's `unverified` says which. Nobody acts on it.
 	 */
 	| "control.unverified"
+	/**
+	 * A cancel or a retry given on this machine that still asks, by this machine's record, though its file is gone or was
+	 * altered (ADR 0030): a warning on the control, with the command that withdraws it. The control's `missing` says which.
+	 */
+	| "control.missing"
 	/** A checkout capture's work tree has uncommitted changes, which are not among its paths (ADR 0028). */
 	| "git_link.dirty"
 	/** A checkout capture found no base to compare with, so it records no changed paths (ADR 0028). */
@@ -389,11 +394,13 @@ export interface ControlPendingDetails {
 	readonly kind: "cancel" | "retry";
 	/** The caller's attempt it asks of. */
 	readonly execution: string;
-	/** Why, as written; empty when no reason was given. */
+	/** Why, as written; empty when no reason was given, or it isn't known (`missing`). */
 	readonly reason: string;
 	readonly actor: string | null;
 	readonly agent: string | null;
 	readonly via: string | null;
+	/** Only when the control's file is gone or altered: it counts all the same, by this machine's record. */
+	readonly missing?: ControlFileProblem;
 }
 
 /** The file an `execution.control_unverified` warning names (ADR 0030). */

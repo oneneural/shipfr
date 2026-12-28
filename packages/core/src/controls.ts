@@ -6,6 +6,7 @@ import {
 	CONTROLS_FOLDER,
 	type ControlAckView,
 	type ControlBlockedReason,
+	type ControlFileProblem,
 	type ControlFromFile,
 	type ControlKind,
 	type ControlOutcome,
@@ -22,7 +23,7 @@ import {
 import { controlAckSealMessage, controlSealMessage, planText } from "@shipfr/markdown";
 import { AGENT_NAME } from "./agents.ts";
 import { isLive } from "./claims.ts";
-import { livenessOf, loadExecutions, summarize } from "./executions.ts";
+import { derivedEnd, livenessOf, loadExecutions, summarize } from "./executions.ts";
 import { ownedText, ownsProjectUid, type ProjectOwner } from "./forks.ts";
 import {
 	type FileRules,
@@ -34,7 +35,6 @@ import {
 import { ISSUE_ID_SOURCE, normalizeIssueId } from "./issue-ids.ts";
 import type { IssueFile } from "./issue-view.ts";
 import { unreadableDiagnostic } from "./limits.ts";
-import { folderFailure } from "./link-out.ts";
 import { failure, success } from "./outcome.ts";
 import type {
 	ClaimReader,
@@ -65,7 +65,7 @@ const CONTROL_ID = new RegExp(`^(${ISSUE_ID_SOURCE})-e([1-9][0-9]*)-c([1-9][0-9]
 const controlNameProblems = recordNameCheck(CONTROL_ID);
 
 /** The suffix of an acknowledgement's ID, after its control's. */
-const ACK_SUFFIX = "-ack";
+export const ACK_SUFFIX = "-ack";
 
 /** An acknowledgement's ID: its control's ID and `-ack`. */
 const ACK_ID = new RegExp(`^(${ISSUE_ID_SOURCE})-e([1-9][0-9]*)-c([1-9][0-9]*)${ACK_SUFFIX}$`);
@@ -76,7 +76,7 @@ const CONTROL_ID_ANY_CASE = /^(.+)-e0*([1-9][0-9]*)-c0*([1-9][0-9]*)$/i;
 const UID_ANY_CASE = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
 
 /** The control ID a file name is (`ATL-44-e1-c1` for `ATL-44-e1-c1.md`), or null; an acknowledgement's is not one. */
-function controlNameId(name: string): string | null {
+export function controlNameId(name: string): string | null {
 	if (!name.endsWith(".md")) return null;
 	const id = name.slice(0, -3);
 	return CONTROL_ID.test(id) ? id : null;
@@ -113,7 +113,8 @@ function controlIssueId(controlId: string): string | null {
 	return CONTROL_ID.exec(controlId)?.[1] ?? null;
 }
 
-function numberOf(id: string | null): number | null {
+/** A control ID's own number (1 for `ATL-44-e1-c1`), or null. */
+export function controlNumber(id: string | null): number | null {
 	const match = id === null ? null : CONTROL_ID.exec(id);
 	return match === null || match === undefined ? null : Number(match[3]);
 }
@@ -220,7 +221,7 @@ export const ACK_RULES: FileRules = {
 };
 
 /** A control file as read and checked on its own. */
-interface ControlFile {
+export interface ControlFile {
 	readonly name: string;
 	readonly file: string;
 	readonly revision: string | null;
@@ -236,14 +237,18 @@ interface ControlFile {
 	readonly createdAt: string | null;
 	/** The reason (blank lines at both ends dropped); empty when none; null when the file can't be parsed. */
 	readonly body: string | null;
-	/** Why it isn't known who made it; null only once its seal has checked (`loadRecord`). */
+	/** Why it isn't known who made it; null only once its seal has checked, or when it is from this machine's record. */
 	readonly unverified: ControlUnverifiedReason | null;
+	/** Only on one from this machine's record: what became of its file, and the altered file if there is one. */
+	readonly lost?: { readonly problem: ControlFileProblem; readonly file: ControlFile | null };
+	/** Its `id` is another control's, given here: it goes by its file's name, so an answer to it is never that one's. */
+	readonly namedByFile?: boolean;
 	readonly diagnostics: readonly Diagnostic[];
 	readonly valid: boolean;
 }
 
 /** An acknowledgement file as read and checked on its own. */
-interface AckFile {
+export interface AckFile {
 	readonly name: string;
 	readonly file: string;
 	readonly revision: string | null;
@@ -262,6 +267,7 @@ interface AckFile {
 	readonly body: string | null;
 	/** As a control's. */
 	readonly unverified: ControlUnverifiedReason | null;
+	readonly lost?: { readonly problem: ControlFileProblem; readonly file: AckFile | null };
 	readonly diagnostics: readonly Diagnostic[];
 	readonly valid: boolean;
 }
@@ -270,6 +276,8 @@ interface AckFile {
 export interface ControlRecord {
 	readonly control: ControlFile;
 	readonly ack: AckFile | null;
+	/** The attempt that this machine's record says a start with this retry's key opened; null when it has none. */
+	readonly startedAs: string | null;
 }
 
 function checkProject(
@@ -290,7 +298,7 @@ function checkProject(
 
 /**
  * A control file as it is on disk (ADR 0030): its values where they follow their rule, and every problem. Its seal isn't
- * checked, so it stands as unverified: `loadRecord` checks it.
+ * checked, so it stands as unverified: `verifyControlFile` checks it.
  */
 export function viewControlFile(
 	name: string,
@@ -352,7 +360,7 @@ export function viewControlFile(
 
 /**
  * An acknowledgement file as it is on disk (ADR 0030): its values and every problem. It is never repaired. Its seal isn't
- * checked, so it stands as unverified: `loadRecord` checks it.
+ * checked, so it stands as unverified: `verifyAckFile` checks it.
  */
 export function viewAckFile(
 	name: string,
@@ -434,24 +442,24 @@ async function sealFault(
 	return checked === "verified" ? null : checked;
 }
 
-/**
- * `viewControlFile` with its seal checked (ADR 0030). A sealed control under another name, while the name its `id` gives
- * is taken too, is a copy: the first may be answered already, so the copy asks nothing. One only renamed still counts.
- * `names` are the folder's.
- */
+/** `viewControlFile` with its seal checked (ADR 0030). Whether it is a copy takes the other files too: `withCopies`. */
 export async function verifyControlFile(
 	name: string,
 	read: Exclude<SourceRead, { kind: "missing" }>,
 	owner: ProjectOwner,
 	seals: Pick<ReviewSeals, "check">,
-	names: ReadonlySet<string>,
 ): Promise<ControlFile> {
 	const control = viewControlFile(name, read, owner);
 	const fault = await sealFault(read, controlSealMessage, seals);
-	const copied =
-		control.id !== null && `${control.id}.md` !== name && names.has(`${control.id}.md`);
-	const unverified = fault ?? (copied ? "copied" : null);
-	if (unverified === null || !control.valid) return { ...control, unverified };
+	return fault === null ? { ...control, unverified: null } : unverifiedControl(control, fault);
+}
+
+/** The control as one nobody here is known to have asked for, with its note. */
+export function unverifiedControl(
+	control: ControlFile,
+	unverified: ControlUnverifiedReason,
+): ControlFile {
+	if (!control.valid) return { ...control, unverified };
 	const note: Diagnostic = {
 		code: "control.unverified",
 		severity: "note",
@@ -496,10 +504,12 @@ const UNVERIFIED_ACK: Readonly<Record<ControlUnverifiedReason, string>> = {
 	copied: "The acknowledgement is a copy, so it doesn't answer the control.",
 };
 
-/** The ID a control is shown and answered by: its own, but for a copy, whose own is the first one's, its file's name. */
-export function shownControlId(control: Pick<ControlFile, "id" | "name" | "unverified">): string {
+/** The ID a control is shown and answered by: its own, but its file's name when its own is another control's, as a copy's is. */
+export function shownControlId(
+	control: Pick<ControlFile, "id" | "name" | "unverified" | "namedByFile">,
+): string {
 	const named = control.name.replace(/\.md$/, "");
-	if (control.unverified === "copied") return named;
+	if (control.unverified === "copied" || control.namedByFile === true) return named;
 	return control.id ?? controlNameId(control.name) ?? named;
 }
 
@@ -513,6 +523,8 @@ export function faultOf(control: ControlFile, ack: AckFile): string | null {
 		return "The acknowledgement file breaks a rule or names another control, so it doesn't answer the control.";
 	}
 	if (ack.unverified !== null) return UNVERIFIED_ACK[ack.unverified];
+	// Checked when it was given; the record doesn't hold the reason a refusal had.
+	if (ack.lost !== undefined) return null;
 	// A copy has the first control's UID: the answer to one is never the answer to the other.
 	if (ack.id !== `${shownControlId(control)}${ACK_SUFFIX}`) {
 		return "The acknowledgement was given to another control, so it doesn't answer this one.";
@@ -566,6 +578,13 @@ export interface AttemptFacts {
 export interface ControlContext {
 	readonly attempts: ReadonlyMap<string, AttemptFacts>;
 	readonly dispatched: ReadonlyMap<string, string>;
+	/**
+	 * The attempts that ran here and have no file now, as on another branch: whether each ended, by the runtime store
+	 * alone. A cancel of one is done by this.
+	 */
+	readonly fileless: ReadonlyMap<string, Pick<AttemptFacts, "ended" | "endedAt">>;
+	/** False when the checkout is known to be off its home branch, where a missing file says nothing (ADR 0008). */
+	readonly atHome?: boolean;
 	readonly issueIds: ReadonlyMap<string, string | null>;
 	/** What `blocked` is judged by (ADR 0030); absent when the issues weren't given, so nothing shows blocked. */
 	readonly blocking?: BlockingFacts;
@@ -672,7 +691,23 @@ export async function controlContext(
 			dispatched.set(file.dispatchKey, summary.id);
 		}
 	}
-	if (blocking === undefined) return success({ attempts, dispatched, issueIds });
+	const fileless = new Map<string, Pick<AttemptFacts, "ended" | "endedAt">>();
+	if (liveness.kind === "read") {
+		for (const [uid, row] of liveness.rows) {
+			if (attempts.has(uid)) continue;
+			const end =
+				row.endedAt === null
+					? derivedEnd(
+							row,
+							liveness.claims.get(row.issueUid) ?? null,
+							liveness.time,
+							liveness.epoch,
+						)
+					: { at: row.endedAt };
+			fileless.set(uid, { ended: end !== null, endedAt: end?.at ?? null });
+		}
+	}
+	if (blocking === undefined) return success({ attempts, dispatched, fileless, issueIds });
 	const issues = new Map<string, { closed: boolean; blocked: boolean }>();
 	for (const { detail } of blocking.issues) {
 		if (detail.uid === null) continue;
@@ -688,7 +723,13 @@ export async function controlContext(
 		...(blocking.seen === undefined ? [] : [blocking.seen]),
 	];
 	const now = liveness.kind === "read" ? liveness.time.now : ports.now.getTime();
-	return success({ attempts, dispatched, issueIds, blocking: { now, issues, claims, checkins } });
+	return success({
+		attempts,
+		dispatched,
+		fileless,
+		issueIds,
+		blocking: { now, issues, claims, checkins },
+	});
 }
 
 /**
@@ -795,22 +836,38 @@ export function controlRunner(
 	};
 }
 
-/** Who wrote a file and what it says: as the record's own when it is verified, else apart, as the file's. */
-function saidBy(
-	file: Pick<ControlFile, "actor" | "agent" | "via" | "session" | "body" | "unverified">,
-	runner: string | null,
-): {
+/** A control's or an acknowledgement's file, as `saidBy` reads it. */
+type Said = Pick<ControlFile, "actor" | "agent" | "via" | "session" | "body" | "unverified"> & {
+	readonly runner?: string | null;
+	readonly lost?: { readonly file: Said | null };
+};
+
+/**
+ * Who wrote a file and what it says: as the record's own when it is verified, else apart, as the file's. One from this
+ * machine's record has who, no text, and what the altered file in its place says apart.
+ */
+function saidBy(file: Said): {
 	readonly who: Pick<ControlFile, "actor" | "agent" | "via" | "session">;
 	readonly text: string | null;
 	readonly fromFile: ControlFromFile | null;
 } {
-	const { actor, agent, via, session, body, unverified } = file;
+	const { actor, agent, via, session, body, unverified, lost } = file;
 	const who = { actor, agent, via, session };
-	if (unverified === null) return { who, text: body, fromFile: null };
+	const asFile = (one: Said): ControlFromFile => ({
+		actor: one.actor,
+		agent: one.agent,
+		via: one.via,
+		session: one.session,
+		runner: one.runner ?? null,
+		text: one.body,
+	});
+	if (unverified === null) {
+		return { who, text: body, fromFile: lost?.file == null ? null : asFile(lost.file) };
+	}
 	return {
 		who: { actor: null, agent: null, via: null, session: null },
 		text: null,
-		fromFile: { ...who, runner, text: body },
+		fromFile: asFile(file),
 	};
 }
 
@@ -837,7 +894,7 @@ export function judge(
 	const runner = controlRunner(attempt, control.kind);
 	const fault = ack === null ? null : faultOf(control, ack);
 	const counts = ack !== null && fault === null;
-	const said = ack === null ? null : saidBy(ack, ack.runner);
+	const said = ack === null ? null : saidBy(ack);
 	const view: ControlAckView | null =
 		ack === null || said === null
 			? null
@@ -853,6 +910,7 @@ export function judge(
 					counts,
 					unverified: ack.unverified,
 					from_file: said.fromFile,
+					...(ack.lost === undefined ? {} : { missing: ack.lost.problem }),
 					revision: ack.revision,
 					diagnostics: sortDiagnostics([
 						...ack.diagnostics,
@@ -868,16 +926,22 @@ export function judge(
 					]),
 				};
 	const id = control.id ?? controlNameId(control.name);
+	// By this machine's record or a file: a retry once started stays done when a prune takes the attempt's file.
 	const retriedBy =
-		control.kind === "retry" && id !== null ? (context.dispatched.get(id) ?? null) : null;
+		control.kind === "retry" && id !== null
+			? (record.startedAs ?? context.dispatched.get(id) ?? null)
+			: null;
+	const run =
+		attempt ??
+		(control.executionUid === null ? undefined : context.fileless.get(control.executionUid));
 	const outcome = counts ? ack?.outcome : null;
 	const done =
 		control.kind === "retry"
 			? retriedBy !== null
 			: control.kind === "cancel" &&
-				attempt !== undefined &&
-				attempt.ended &&
-				atOrAfter(attempt.endedAt, control.createdAt);
+				run !== undefined &&
+				run.ended &&
+				atOrAfter(run.endedAt, control.createdAt);
 	const settled: ControlState =
 		outcome === "withdrawn"
 			? "withdrawn"
@@ -937,7 +1001,7 @@ export function controlViewOf(record: ControlRecord, context: ControlContext): C
 	const { control } = record;
 	const { state, over, ack, runner, retriedBy, blockedReason: blocked } = judge(record, context);
 	const id = shownControlId(control);
-	const said = saidBy(control, null);
+	const said = saidBy(control);
 	const attempt =
 		control.executionUid === null ? undefined : context.attempts.get(control.executionUid);
 	return {
@@ -958,6 +1022,7 @@ export function controlViewOf(record: ControlRecord, context: ControlContext): C
 		reason: said.text,
 		unverified: control.unverified,
 		from_file: said.fromFile,
+		...(control.lost === undefined ? {} : { missing: control.lost.problem }),
 		state,
 		blocked_reason: blocked,
 		over,
@@ -966,106 +1031,44 @@ export function controlViewOf(record: ControlRecord, context: ControlContext): C
 		ack,
 		valid: control.valid,
 		revision: control.revision,
-		diagnostics: control.diagnostics,
+		diagnostics:
+			control.lost === undefined || over || context.atHome === false
+				? control.diagnostics
+				: [
+						missingControl(
+							id,
+							control,
+							control.lost.problem,
+							ack?.counts === true && ack.outcome === "accepted",
+						),
+					],
 	};
 }
 
-/** What reading controls needs: the files, and the key that checks their seals. */
-export interface ControlReadPorts {
-	readonly content: ContentReader;
-	readonly seals: Pick<ReviewSeals, "check">;
+/** What became of the file of a control given here, after "the file of that control". */
+export const CONTROL_FILE_PROBLEM: Readonly<Record<ControlFileProblem, string>> = {
+	missing: "is missing here",
+	altered: "has been altered",
+	no_key: "can't be checked, since this machine has no key for it",
+};
+
+/** The warning on an open control whose file is gone or altered: that it still asks, and what ends it. */
+function missingControl(
+	id: string,
+	control: Pick<ControlFile, "actor" | "agent" | "kind">,
+	problem: ControlFileProblem,
+	accepted: boolean,
+): Diagnostic {
+	const asked = `${control.agent ?? control.actor} asked for this ${control.kind} on this machine, and the file of that control ${CONTROL_FILE_PROBLEM[problem]}, so ShipFR can't say why.`;
+	const ends = accepted
+		? `It was accepted, so it is over once ${control.kind === "retry" ? "the next attempt starts" : "the attempt ends"}.`
+		: `It still asks until it is answered. If it isn't wanted any more, withdraw it: \`shipfr control ack ${id} --withdraw\` in a terminal.`;
+	return { code: "control.missing", severity: "warning", message: `${asked} ${ends}` };
 }
 
-/**
- * Every control of the project in `.shipfr/controls/` (`isControlName`, so a renamed one too, as `findControl` finds
- * it), each read and checked with its acknowledgement file, newest first. A file removed meanwhile is left out.
- */
-export async function loadControls(
-	ports: ControlReadPorts,
-	root: string,
-	owner: ProjectOwner,
-): Promise<Outcome<ControlRecord[]>> {
-	const folder = await ports.content.listControlFiles(root);
-	if (folder.kind === "unreadable") return folderFailure(CONTROLS_FOLDER, root, folder);
-	const names = new Set(folder.names);
-	const records = await Promise.all(
-		folder.names.filter(isControlName).map((name) => loadRecord(ports, root, owner, name, names)),
-	);
-	return success(sortNewestFirst(records.filter((record) => record !== null)));
-}
-
-/** One control by its file name, with its acknowledgement when the folder (`names`) has one, both seals checked. */
-export async function loadRecord(
-	{ content, seals }: ControlReadPorts,
-	root: string,
-	owner: ProjectOwner,
-	name: string,
-	names: ReadonlySet<string>,
-): Promise<ControlRecord | null> {
-	const read = await content.readControlFile(root, name);
-	if (read.kind === "missing") return null;
-	const control = await verifyControlFile(name, read, owner, seals, names);
-	const answer = ackName(name.slice(0, -3));
-	if (!names.has(answer)) return { control, ack: null };
-	const answered = await content.readControlFile(root, answer);
-	return {
-		control,
-		ack: answered.kind === "missing" ? null : await verifyAckFile(answer, answered, owner, seals),
-	};
-}
-
-/** Newest first: by `created_at`, then by number; a file without a valid time last. */
-function sortNewestFirst(records: readonly ControlRecord[]): ControlRecord[] {
-	const n = (record: ControlRecord): number =>
-		numberOf(record.control.id) ?? numberOf(controlNameId(record.control.name)) ?? 0;
-	return [...records].sort((a, b) => {
-		const x = a.control.createdAt;
-		const y = b.control.createdAt;
-		if (x !== y) {
-			if (x === null) return 1;
-			if (y === null) return -1;
-			const byTime = Date.parse(y) - Date.parse(x);
-			if (byTime !== 0) return byTime;
-		}
-		const byNumber = n(b) - n(a);
-		if (byNumber !== 0) return byNumber;
-		return a.control.name < b.control.name ? 1 : a.control.name > b.control.name ? -1 : 0;
-	});
-}
-
-/**
- * Finds a control in the project by ID (any case, by file name, else by frontmatter `id`) or by UID, and never a copy
- * of it for either. Null when none has it.
- */
-export async function findControl(
-	ports: ControlReadPorts,
-	root: string,
-	owner: ProjectOwner,
-	ref: ControlRef,
-): Promise<Outcome<ControlRecord | null>> {
-	const { content } = ports;
-	const folder = await content.listControlFiles(root);
-	if (folder.kind === "unreadable") return folderFailure(CONTROLS_FOLDER, root, folder);
-	const names = new Set(folder.names);
-	if (ref.kind === "id") {
-		const exact = `${ref.id}.md`;
-		if (names.has(exact)) return success(await loadRecord(ports, root, owner, exact, names));
-	}
-	// A control named otherwise, or asked for by UID: read each control file's frontmatter.
-	for (const name of folder.names) {
-		if (!isControlName(name)) continue;
-		const read = await content.readControlFile(root, name);
-		if (read.kind !== "read" || !read.source.ok) continue;
-		const data = read.source.data;
-		const hit =
-			ref.kind === "uid"
-				? typeof data.uid === "string" && data.uid.toLowerCase() === ref.uid
-				: typeof data.id === "string" && data.id.toLowerCase() === ref.id.toLowerCase();
-		if (!hit) continue;
-		const record = await loadRecord(ports, root, owner, name, names);
-		if (record?.control.unverified !== "copied") return success(record);
-	}
-	return success(null);
+/** Whether a list shows the control: not one whose file is gone once it is over, which only `showControl` still tells of. */
+export function isListed(view: Pick<ControlView, "missing" | "over">): boolean {
+	return view.missing !== "missing" || !view.over;
 }
 
 /** Whether a file name may hold one of an attempt's controls: its ID, `-c`, a number, in any case. */
@@ -1095,7 +1098,7 @@ export function nextControlId(
 	}
 	const prefix = `${executionId.toLowerCase()}-c`;
 	for (const id of ids) {
-		const n = numberOf(id);
+		const n = controlNumber(id);
 		if (n !== null && id?.toLowerCase().startsWith(prefix) && n > highest) highest = n;
 	}
 	return `${executionId}-c${highest + 1}`;

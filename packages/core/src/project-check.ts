@@ -9,6 +9,7 @@ import type {
 	ProjectDetail,
 	ProjectFileKind,
 } from "@shipfr/contracts";
+import { withCopies } from "./control-records.ts";
 import {
 	faultOf as ackFault,
 	controlOfAck,
@@ -514,6 +515,18 @@ async function recordFiles(
 		);
 		const reads = new Map<string, Exclude<SourceRead, { kind: "missing" }>>();
 		for (const [name, read] of all) if (read.kind !== "missing") reads.set(name, read);
+		// Together, since a copy is told from the first only beside it (ADR 0030).
+		const controls = new Map(
+			withCopies(
+				kind !== "control"
+					? []
+					: await Promise.all(
+							[...reads]
+								.filter(([name]) => isControlName(name))
+								.map(([name, read]) => verifyControlFile(name, read, project, seals)),
+						),
+			).map((control) => [control.name, control]),
+		);
 		for (const [name, read] of reads) {
 			const path = `${folder}/${name}`;
 			if (kind === "review") {
@@ -543,22 +556,16 @@ async function recordFiles(
 				found.push({ path, kind: "request-resolution", diagnostics: shown });
 				continue;
 			}
-			if (kind === "control" && isControlName(name)) {
-				const control = await verifyControlFile(name, read, project, seals, new Set(reads.keys()));
+			const control = controls.get(name);
+			if (kind === "control" && control !== undefined) {
 				found.push({ path, kind, diagnostics: control.diagnostics });
 				continue;
 			}
 			if (kind === "control") {
 				const ack = await verifyAckFile(name, read, project, seals);
 				const asked = controlOfAck(name);
-				const controlRead = asked === null ? undefined : reads.get(asked);
-				const fault =
-					asked === null || controlRead === undefined
-						? null
-						: ackFault(
-								await verifyControlFile(asked, controlRead, project, seals, new Set(reads.keys())),
-								ack,
-							);
+				const answered = asked === null ? undefined : controls.get(asked);
+				const fault = answered === undefined ? null : ackFault(answered, ack);
 				const note: Diagnostic[] =
 					fault === null ? [] : [{ code: "control.ack_ignored", severity: "note", message: fault }];
 				found.push({ path, kind: "control-ack", diagnostics: [...ack.diagnostics, ...note] });

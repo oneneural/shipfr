@@ -4,6 +4,7 @@ import {
 	type ControlShow,
 	type ControlState,
 	type ControlView,
+	type Diagnostic,
 	EXECUTION_RUNNER_INSTANCE_MAX,
 	EXECUTION_RUNNER_NAME,
 	type ListControlsInput,
@@ -12,13 +13,13 @@ import {
 	type RunnerControls,
 	type RunnerStop,
 } from "@shipfr/contracts";
+import { type ControlReadPorts, findControl, loadControls } from "./control-records.ts";
 import {
 	type AttemptFacts,
 	type ControlContext,
 	controlContext,
 	controlViewOf,
-	findControl,
-	loadControls,
+	isListed,
 	parseControlRef,
 	underlyingState,
 } from "./controls.ts";
@@ -34,7 +35,15 @@ type ReadPorts = {
 	readonly content: ContentReader;
 	readonly seals: Pick<ReviewSeals, "check">;
 	readonly claims: { readonly reader: ClaimReader; readonly clock: Clock };
+	/** False when the checkout is known to be off its home branch, so a missing file is no warning. */
+	readonly atHome?: boolean;
 };
+
+const recordPorts = ({ content, seals, claims }: ReadPorts): ControlReadPorts => ({
+	content,
+	seals,
+	reader: claims.reader,
+});
 
 /** Records a runner's check-in on this machine and returns the one before it (ADR 0030); the only write a list makes. */
 export type CheckIn = (runner: string, instance: string, at: string) => Promise<string | null>;
@@ -53,7 +62,7 @@ export async function showControl(
 ): Promise<Outcome<ControlShow>> {
 	const ref = parseControlRef(input.id);
 	if (!ref.ok) return ref;
-	const found = await findControl(ports, project.path, project, ref.value);
+	const found = await findControl(recordPorts(ports), project, ref.value);
 	if (!found.ok) return found;
 	if (found.value === null) {
 		const shown = ref.value.kind === "id" ? ref.value.id : ref.value.uid;
@@ -156,10 +165,11 @@ export async function listControls(
 		}
 		executionUid = hit.uid;
 	}
-	const loaded = await loadControls(ports, project.path, project);
+	const loaded = await loadControls(recordPorts(ports), project);
 	if (!loaded.ok) return loaded;
 	const ran = runner.value === null ? null : runnersAttempts(context.value, runner.value);
-	const views = loaded.value
+	const unread = unreadWarning(loaded.value.unread);
+	const views = loaded.value.records
 		.filter(
 			(record) =>
 				(issueUid === null || record.control.issueUid === issueUid) &&
@@ -167,12 +177,13 @@ export async function listControls(
 				(ran === null ||
 					(record.control.executionUid !== null && ran.has(record.control.executionUid))),
 		)
-		.map((record) => controlViewOf(record, context.value));
+		.map((record) => controlViewOf(record, context.value))
+		.filter(isListed);
 	const controls = views.filter(
 		(view) => states.includes(view.state) || states.includes(underlyingState(view)),
 	);
 	if (runner.value === null || checkedIn === null || ran === null) {
-		return success({ project: refOf(project), controls });
+		return success({ project: refOf(project), controls }, unread);
 	}
 	// Only a whole answer moves the previous check-in: one kept to an issue or an attempt leaves out other stops.
 	const recorded = input.issue === undefined && input.execution === undefined;
@@ -188,7 +199,20 @@ export async function listControls(
 		if (ports.checkIn === undefined) throw new Error("a runner's check-in needs the runtime store");
 		await ports.checkIn(runner.value.name, runner.value.instance ?? "", checkedIn.at);
 	}
-	return success({ project: refOf(project), controls, runner: groups });
+	return success({ project: refOf(project), controls, runner: groups }, unread);
+}
+
+/** The warning of a list that shows only the files, since the record of the controls given here can't be read. */
+function unreadWarning(unread: string | null): Diagnostic[] {
+	return unread === null
+		? []
+		: [
+				{
+					code: "claims.unavailable",
+					severity: "warning",
+					message: `The controls given on this machine can't be read, so one whose file is gone isn't shown: ${unread}`,
+				},
+			];
 }
 
 /** The time a runner counts `to_stop` from, when it gives one; it needs `runner`. */
@@ -364,13 +388,14 @@ export async function attemptControls(
 	executionUid: string | null,
 ): Promise<ControlView[] | null> {
 	if (executionUid === null) return null;
-	const loaded = await loadControls(ports, project.path, project);
+	const loaded = await loadControls(recordPorts(ports), project);
 	if (!loaded.ok) return null;
-	const mine = loaded.value.filter((record) => record.control.executionUid === executionUid);
+	const mine = loaded.value.records.filter(({ control }) => control.executionUid === executionUid);
 	if (mine.length === 0) return null;
 	const context = await contextOf(ports, project);
 	if (!context.ok) return null;
-	return mine.map((record) => controlViewOf(record, context.value));
+	const shown = mine.map((record) => controlViewOf(record, context.value)).filter(isListed);
+	return shown.length === 0 ? null : shown;
 }
 
 async function contextOf(ports: ReadPorts, project: ProjectDetail) {
@@ -384,21 +409,24 @@ async function contextOf(ports: ReadPorts, project: ProjectDetail) {
 }
 
 /** The context controls are judged in, `blocked` included, from the project's issues and workflow states. */
-function contextFor(
+async function contextFor(
 	ports: ReadPorts,
 	project: ProjectDetail,
 	issues: readonly IssueFile[],
 	states: ReturnType<typeof statesOf>,
 	seen?: { readonly runner: string; readonly instance: string; readonly seenAt: string },
-) {
+): Promise<Outcome<ControlContext>> {
 	const ids = new Map<string, string | null>();
 	for (const issue of issues) {
 		if (issue.detail.uid !== null) ids.set(issue.detail.uid, issue.detail.id);
 	}
-	return controlContext(
+	const context = await controlContext(
 		{ content: ports.content, reader: ports.claims.reader, now: ports.claims.clock.now() },
 		project,
 		ids,
 		{ issues, states, ...(seen === undefined ? {} : { seen }) },
 	);
+	return context.ok && ports.atHome === false
+		? success({ ...context.value, atHome: false })
+		: context;
 }

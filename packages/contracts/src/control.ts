@@ -3,7 +3,7 @@ import type { CommentAuthor } from "./comment.ts";
 import type { Diagnostic } from "./diagnostic.ts";
 import type { ExecutionState } from "./execution.ts";
 import type { ProjectRef } from "./issue.ts";
-import type { UnverifiedReason } from "./review.ts";
+import type { MissingReviewProblem, UnverifiedReason } from "./review.ts";
 import type { SecretAllowance } from "./secrets.ts";
 
 // Controls (ADR 0030): a request that an attempt stop (`cancel`) or start again (`retry`), made by anyone and answered
@@ -74,6 +74,13 @@ export type ControlBlockedReason = (typeof CONTROL_BLOCKED_REASONS)[number];
 export type ControlUnverifiedReason = UnverifiedReason | "copied";
 
 /**
+ * What happened to the file of a control or an acknowledgement given on this machine (ADR 0030), as for a review
+ * (`MissingReviewProblem`): `missing` (no file holds it), `altered` (a file is there, but it isn't what ShipFR sealed) or
+ * `no_key` (its file is there, and no key here can check it).
+ */
+export type ControlFileProblem = MissingReviewProblem;
+
+/**
  * What an unverified control's or acknowledgement's file says of itself. It is text from the project, as any file's is:
  * nobody is known to have said it, so it is never shown as a person's or an agent's word.
  */
@@ -114,6 +121,11 @@ export interface ControlAckView {
 	readonly unverified: ControlUnverifiedReason | null;
 	/** What an unverified one's file says of itself; null for a verified one. */
 	readonly from_file: ControlFromFile | null;
+	/**
+	 * Only on one given here whose file is gone or altered: it counts all the same, by this machine's record, which
+	 * doesn't hold why (`body` is null).
+	 */
+	readonly missing?: ControlFileProblem;
 	readonly revision: string | null;
 	readonly diagnostics: readonly Diagnostic[];
 }
@@ -143,7 +155,7 @@ export interface ControlView {
 	readonly via: string | null;
 	readonly session: string | null;
 	readonly created_at: string | null;
-	/** Why it was made; empty when no reason was given; null when the file can't be parsed. */
+	/** Why it was made; empty when no reason was given; null when the file can't be parsed, or is `missing`. */
 	readonly reason: string | null;
 	readonly state: ControlState;
 	/** Why it is `blocked`; null in every other state. */
@@ -153,8 +165,13 @@ export interface ControlView {
 	 * null: see `from_file`.
 	 */
 	readonly unverified: ControlUnverifiedReason | null;
-	/** What an unverified one's file says of itself; null for a verified one. */
+	/** What the file of an unverified or altered one says of itself; null for a verified one. */
 	readonly from_file: ControlFromFile | null;
+	/**
+	 * Only on one given here whose file is gone or altered. It still asks, by this machine's record, until it is answered
+	 * or withdrawn here; the record doesn't hold the reason. While it is open, `diagnostics` has `control.missing`.
+	 */
+	readonly missing?: ControlFileProblem;
 	/**
 	 * Whether it would move nobody any more: withdrawn, refused or done, or an unverified one whose attempt ended (a
 	 * cancel), didn't run here, or that something came after (a retry). One that is over needs nothing of anyone. Absent

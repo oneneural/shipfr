@@ -2,7 +2,13 @@ import { createHash, timingSafeEqual } from "node:crypto";
 import { chmodSync, closeSync, lstatSync, openSync } from "node:fs";
 import { join } from "node:path";
 import type { DatabaseSync, StatementSync } from "node:sqlite";
-import { type BackupRow, EXECUTION_OUTCOMES, type RecordedDecision } from "@shipfr/contracts";
+import {
+	type BackupRow,
+	CONTROL_KINDS,
+	CONTROL_OUTCOMES,
+	EXECUTION_OUTCOMES,
+	type RecordedDecision,
+} from "@shipfr/contracts";
 import {
 	type AllClaimsRead,
 	type BackupRowsImport,
@@ -17,6 +23,10 @@ import {
 	type ClaimRecord,
 	type ClaimState,
 	type ClaimsRead,
+	type ControlAnswerRow,
+	type ControlRow,
+	type ControlsRead,
+	type ControlWritten,
 	type DecisionRecord,
 	type DecisionsRead,
 	type EpochReason,
@@ -179,6 +189,41 @@ const DECISIONS_TABLE = `CREATE TABLE IF NOT EXISTS decisions (
 	) STRICT;
 	CREATE INDEX IF NOT EXISTS decisions_by_issue ON decisions (project_uid, issue_uid);`;
 
+/**
+ * The controls given on this machine and their answers (ADR 0030): one row per cancel, retry and acknowledgement ShipFR
+ * sealed here, made beside the versioned schema as the decisions are.
+ */
+const CONTROLS_TABLES = `CREATE TABLE IF NOT EXISTS controls (
+		project_uid TEXT NOT NULL,
+		uid TEXT NOT NULL,
+		issue_uid TEXT NOT NULL,
+		execution_uid TEXT NOT NULL,
+		id TEXT NOT NULL,
+		kind TEXT NOT NULL,
+		actor TEXT NOT NULL,
+		agent TEXT,
+		via TEXT NOT NULL,
+		created_at TEXT NOT NULL,
+		started_as TEXT,
+		PRIMARY KEY (project_uid, uid)
+	) STRICT;
+	CREATE INDEX IF NOT EXISTS controls_by_issue ON controls (project_uid, issue_uid);
+	CREATE TABLE IF NOT EXISTS control_answers (
+		project_uid TEXT NOT NULL,
+		uid TEXT NOT NULL,
+		issue_uid TEXT NOT NULL,
+		control_uid TEXT NOT NULL,
+		control_id TEXT NOT NULL,
+		outcome TEXT NOT NULL,
+		runner TEXT,
+		actor TEXT NOT NULL,
+		agent TEXT,
+		via TEXT NOT NULL,
+		created_at TEXT NOT NULL,
+		PRIMARY KEY (project_uid, uid)
+	) STRICT;
+	CREATE INDEX IF NOT EXISTS control_answers_by_issue ON control_answers (project_uid, issue_uid);`;
+
 /** The first schema version with the write journal: an older file has no interrupted writes. */
 const JOURNAL_SINCE = 2;
 
@@ -228,6 +273,9 @@ interface Statements {
 	readonly beginWrite: StatementSync;
 	readonly deleteWrite: StatementSync;
 	readonly decide: StatementSync;
+	readonly giveControl: StatementSync;
+	readonly answerControl: StatementSync;
+	readonly startControl: StatementSync;
 	readonly projectWrites: StatementSync;
 	readonly blockWrite: StatementSync;
 	readonly dropWrite: StatementSync;
@@ -320,6 +368,34 @@ interface DecisionRow {
 	readonly decision: string;
 	readonly plan_revision: string | null;
 	readonly actor: string;
+	readonly created_at: string;
+}
+
+interface ControlTableRow {
+	readonly project_uid: string;
+	readonly uid: string;
+	readonly issue_uid: string;
+	readonly execution_uid: string;
+	readonly id: string;
+	readonly kind: string;
+	readonly actor: string;
+	readonly agent: string | null;
+	readonly via: string;
+	readonly created_at: string;
+	readonly started_as: string | null;
+}
+
+interface AnswerTableRow {
+	readonly project_uid: string;
+	readonly uid: string;
+	readonly issue_uid: string;
+	readonly control_uid: string;
+	readonly control_id: string;
+	readonly outcome: string;
+	readonly runner: string | null;
+	readonly actor: string;
+	readonly agent: string | null;
+	readonly via: string;
 	readonly created_at: string;
 }
 
@@ -541,6 +617,9 @@ export function createFileRuntimeStore(
 						row.actor,
 						row.createdAt,
 					);
+				}
+				if (Number(ended.changes) > 0 && end.controlled !== undefined) {
+					recordControl(statements, end.controlled);
 				}
 				if (end.key === null) return;
 				if (receipt === null) statements.release.run(end.key);
@@ -800,6 +879,35 @@ export function createFileRuntimeStore(
 					)
 					.all(key.projectUid, key.issueUid) as unknown as DecisionRow[];
 				return { kind: "read", decisions: rows.map((row) => decisionOf(row, path)) };
+			});
+		},
+		async readControls(key: {
+			readonly projectUid: string;
+			readonly issueUid?: string;
+		}): Promise<ControlsRead> {
+			return readClaimTables((tables): ControlsRead => {
+				// As for the decisions: a file no newer ShipFR has written has neither table, and a read never makes them.
+				if (
+					tables === null ||
+					!hasTable(tables.db, "controls") ||
+					!hasTable(tables.db, "control_answers")
+				) {
+					return { kind: "read", controls: [], answers: [] };
+				}
+				const { db } = tables;
+				const where = `WHERE project_uid = ?${key.issueUid === undefined ? "" : " AND issue_uid = ?"}`;
+				const of = key.issueUid === undefined ? [key.projectUid] : [key.projectUid, key.issueUid];
+				const controls = db
+					.prepare(`SELECT * FROM controls ${where} ORDER BY created_at, id`)
+					.all(...of) as unknown as ControlTableRow[];
+				const answers = db
+					.prepare(`SELECT * FROM control_answers ${where} ORDER BY created_at, control_id`)
+					.all(...of) as unknown as AnswerTableRow[];
+				return {
+					kind: "read",
+					controls: controls.map((row) => controlOf(row, path)),
+					answers: answers.map((row) => answerOf(row, path)),
+				};
 			});
 		},
 		async readRunnerCheckins(projectUid: string): Promise<RunnerCheckinsRead> {
@@ -1171,6 +1279,7 @@ function openOnce(
 		db.exec("PRAGMA synchronous = FULL");
 		migrate(db);
 		db.exec(DECISIONS_TABLE);
+		db.exec(CONTROLS_TABLES);
 		return { db, statements: prepare(db) };
 	} catch (error) {
 		db?.close();
@@ -1254,6 +1363,19 @@ function prepare(db: DatabaseSync): Statements {
 		decide: db.prepare(
 			`INSERT INTO decisions (project_uid, uid, issue_uid, id, decision, plan_revision, actor, created_at)
 				VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (project_uid, uid) DO NOTHING`,
+		),
+		giveControl: db.prepare(
+			`INSERT INTO controls (project_uid, uid, issue_uid, execution_uid, id, kind, actor, agent, via, created_at, started_as)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (project_uid, uid) DO NOTHING`,
+		),
+		answerControl: db.prepare(
+			`INSERT INTO control_answers (project_uid, uid, issue_uid, control_uid, control_id, outcome, runner, actor, agent, via, created_at)
+				VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (project_uid, uid) DO NOTHING`,
+		),
+		// The first attempt a retry's key opened stays.
+		startControl: db.prepare(
+			`UPDATE controls SET started_as = ?
+				WHERE project_uid = ? AND id = ? AND kind = 'retry' AND started_as IS NULL`,
 		),
 		projectWrites: db.prepare("SELECT * FROM writes WHERE project_uid = ? ORDER BY id"),
 		blockWrite: db.prepare(
@@ -1438,6 +1560,87 @@ function decisionOf(row: DecisionRow, path: string): DecisionRecord {
 		decision: row.decision as RecordedDecision,
 		planRevision: row.plan_revision,
 		actor: row.actor,
+		createdAt: row.created_at,
+	};
+}
+
+/** Keeps what a landed write says of a control (ADR 0030); settling one already recorded changes nothing. */
+function recordControl(statements: Statements, written: ControlWritten): void {
+	if (written.kind === "start") {
+		statements.startControl.run(written.startedAs, written.projectUid, written.id);
+		return;
+	}
+	if (written.kind === "control") {
+		const row = written.control;
+		statements.giveControl.run(
+			row.projectUid,
+			row.uid,
+			row.issueUid,
+			row.executionUid,
+			row.id,
+			row.kind,
+			row.actor,
+			row.agent,
+			row.via,
+			row.createdAt,
+			row.startedAs,
+		);
+		return;
+	}
+	const row = written.answer;
+	statements.answerControl.run(
+		row.projectUid,
+		row.uid,
+		row.issueUid,
+		row.controlUid,
+		row.controlId,
+		row.outcome,
+		row.runner,
+		row.actor,
+		row.agent,
+		row.via,
+		row.createdAt,
+	);
+}
+
+/** A control's row as core sees it; one ShipFR could not have written means the file is damaged. */
+function controlOf(row: ControlTableRow, path: string): ControlRow {
+	const kind = CONTROL_KINDS.find((one) => one === row.kind);
+	if (kind === undefined) {
+		throw invalid(path, "damaged", `${path} holds a control ShipFR didn't write.`);
+	}
+	return {
+		projectUid: row.project_uid,
+		uid: row.uid,
+		issueUid: row.issue_uid,
+		executionUid: row.execution_uid,
+		id: row.id,
+		kind,
+		actor: row.actor,
+		agent: row.agent,
+		via: row.via,
+		createdAt: row.created_at,
+		startedAs: row.started_as,
+	};
+}
+
+/** An answer's row as core sees it, as `controlOf`. */
+function answerOf(row: AnswerTableRow, path: string): ControlAnswerRow {
+	const outcome = CONTROL_OUTCOMES.find((one) => one === row.outcome);
+	if (outcome === undefined) {
+		throw invalid(path, "damaged", `${path} holds a control's answer ShipFR didn't write.`);
+	}
+	return {
+		projectUid: row.project_uid,
+		uid: row.uid,
+		issueUid: row.issue_uid,
+		controlUid: row.control_uid,
+		controlId: row.control_id,
+		outcome,
+		runner: row.runner,
+		actor: row.actor,
+		agent: row.agent,
+		via: row.via,
 		createdAt: row.created_at,
 	};
 }

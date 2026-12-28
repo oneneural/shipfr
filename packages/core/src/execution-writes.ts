@@ -34,6 +34,7 @@ import {
 	type NewExecution,
 	parseRequest,
 } from "./claims.ts";
+import { startedRetry } from "./control-records.ts";
 import { checkRetryOf } from "./dispatch.ts";
 import { publish } from "./events.ts";
 import { namesIssueEvidence } from "./evidence.ts";
@@ -711,6 +712,17 @@ async function createFile(
 		issueUid: target.uid,
 		issueId: target.id,
 		expectedRevision: null,
+		// With the file, not with the claim before it: a start killed between the two leaves the retry to start.
+		...(opening?.dispatchKey == null
+			? {}
+			: {
+					controlled: {
+						kind: "start",
+						projectUid: project.uid,
+						id: opening.dispatchKey,
+						startedAs: record.id,
+					},
+				}),
 	});
 	const write = await ports.content.createExecutionFile(
 		project.path,
@@ -1646,7 +1658,31 @@ export async function dispatchedFirst(
 	asked: Asked,
 ): Promise<Outcome<Dispatched | null>> {
 	if (opening?.dispatchKey == null) return success(null);
-	return findDispatched(ports, project, opening.dispatchKey, asked.holder);
+	const key = opening.dispatchKey;
+	const found = await findDispatched(ports, project, key, asked.holder);
+	if (!found.ok || found.value !== null) return found;
+	// A retry given here that was started once never is again, also when the file of its attempt is gone (ADR 0030).
+	const retry = await startedRetry(ports.runtime, project, key);
+	if (retry === null) return success(null);
+	const read = await ports.runtime.readClaim(
+		{ projectUid: project.uid, issueUid: retry.issueUid },
+		asked.holder?.token,
+	);
+	const claim = callerClaimOf(read, ports.clock.now());
+	const running =
+		read.kind === "read" && claim !== null
+			? read.executions.find((row) => row.endedAt === null && row.generation === claim.generation)
+			: undefined;
+	// Its own holder, while it runs, gets its file made again, as any live attempt does.
+	if (running?.id === retry.startedAs) return success(null);
+	return failure(
+		"not_found.execution",
+		`Dispatch key ${key} already started ${retry.startedAs}, whose file isn't here now, so nothing was started again.`,
+		{
+			hint: `For a new attempt, ask for a retry of the latest one (\`shipfr execution retry\`), or start without the dispatch key.`,
+			details: { ref: retry.startedAs, reason: "missing", dispatch_key: key },
+		},
+	);
 }
 
 /** The attempt a dispatch key already names (ADR 0030), as a start returns it. */
