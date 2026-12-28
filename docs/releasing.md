@@ -7,13 +7,13 @@ A release is a GitHub Release with one tarball, `shipfr-<version>.tgz`, and its 
 
 | Step | Who | What happens |
 | --- | --- | --- |
-| 1. [Version](#1-prepare-the-pull-request) | A maintainer | A pull request sets the version, moves the changelog's entries under it and updates the docs. `pnpm check`, `pnpm release:pack` and `pnpm release:smoke` pass locally, CI passes, and it merges |
-| 2. [Cut](#2-tag-the-merge-commit) | A maintainer | Tags the merge commit on `main` as `v<version>` and pushes the tag |
-| 3. [CI](#3-the-release-workflow-runs) | The Release workflow | Checks the tag, runs every check and test, packs the tarball once, smoke-tests it on Ubuntu, Windows and macOS, then makes the GitHub Release |
-| 4. [npm](#how-the-publish-job-works) | The Release workflow | Publishes the Release's own tarball under `latest` and checks npm serves its bytes. Nobody approves it |
+| 1. [Version](#1-prepare-the-pull-request) | A maintainer | A pull request sets the version, moves the changelog's entries under it and updates the docs. `pnpm check`, `pnpm release:pack` and `pnpm release:smoke` pass locally, and it merges |
+| 2. [Cut](#2-tag-the-merge-commit) | A maintainer, once the owner has approved this release | Tags the merge commit on `main` as `v<version>` and pushes the tag |
+| 3. [Checks](#3-the-release-workflow-runs) | The Release workflow | Checks the tag, runs every check and test, packs the tarball once, smoke-tests it on Ubuntu, Windows and macOS, then makes the GitHub Release |
+| 4. [npm](#how-the-publish-job-works) | The Release workflow | Publishes the Release's own tarball under `latest` and checks npm serves its bytes. Nobody approves this step |
 | 5. [Checks after](#5-check-the-release) | A maintainer | The Release's checksum and a smoke test, npm's bytes against the Release's, an install from npm, and the site |
 
-- **When:** each week that has something to ship, and when a feature is done end to end. Every check below must pass first.
+- **When:** each week that has something to ship, and when a feature is done end to end. Every check below must pass first, and the owner approves each release before its tag.
 - **Who can start one:** pushing the tag is the release, with no approval after it, so only the repository's admins may create a `v*` tag ([the rules](#who-can-release)). The maintainers are in [MAINTAINERS.md](../MAINTAINERS.md).
 - **The owner** is the maintainer who owns `@oneneural/shipfr` on npm.
 - **A bad release** reaches people at once: [stop it](#stop-a-bad-release).
@@ -51,11 +51,13 @@ A version without a pre-release part (`1.0.0`) needs the maintainers' agreement 
   With the claim live it says the service is older and leaves it. After `shipfr issue release` it replaces it (one from 0.13.0-beta.4 or earlier it always leaves: `shipfr service stop` first).
   The project's files keep their bytes, and the backup restores in a second home (`shipfr backup restore <file> --into <folder>`).
 - **The recorded session.** Record the last release's agent session if `apps/shipfr/test/fixtures/sessions/` has none for it: `pnpm release:upgrade <the last release's .tgz> --record`. Every later build must answer it.
-- **The checks.** Merge it once CI passes and `pnpm check`, `pnpm release:pack` and `pnpm release:smoke` pass locally on its last commit, one at a time, and record the commands and their results with the release.
+- **The checks.** Merge it once `pnpm check`, `pnpm release:pack` and `pnpm release:smoke` pass locally on its last commit, one at a time, and record the commands and their results with the release.
   The Release workflow runs them again on the tag, the smoke test on Ubuntu, Windows and macOS; running them first spares a failed tag.
   On a machine others share, run them as [below](#run-the-release-checks-on-a-busy-machine).
 
 ### 2. Tag the merge commit
+
+Wait for the owner's approval of this release: the tag publishes it.
 
 From a clone of the repository, on any branch and with nothing uncommitted. `<number>` is the release's pull request:
 
@@ -85,7 +87,7 @@ gh run watch <run-id> --repo oneneural/shipfr --exit-status
 `.github/workflows/release.yml` runs on the tag:
 
 1. **The tag.** It checks the tag is exactly `v` plus the version, and that its commit is on `main` (`release-tag.ts`, as before the tag). `main` may have moved on since. Nothing is installed before this passes.
-2. **The checks.** It runs CI's `check.yml` on the toolchain Node: it builds (the web app and the site too), packs, typechecks, lints, runs every test in 10 shards, checks the Info-ZIP test passed, and smoke-tests the tarball on Ubuntu on the toolchain Node and the [oldest supported Node](#smoke-test-on-the-oldest-supported-node).
+2. **The checks.** It runs `check.yml` on the toolchain Node: it builds (the web app and the site too), packs, typechecks, lints, runs every test in 10 shards, checks the Info-ZIP test passed, and smoke-tests the tarball on Ubuntu on the toolchain Node and the [oldest supported Node](#smoke-test-on-the-oldest-supported-node).
 3. **The other systems.** Then it smoke-tests that tarball on Windows on both Nodes, and on macOS on the toolchain Node.
 4. **The GitHub Release.** Only once every job has passed, it creates the release `v<version>` with `shipfr-<version>.tgz` and `shipfr-<version>.tgz.sha256`, with notes from the merged pull requests: a pre-release for `-pre.<n>`, marked latest for `-beta.<n>`.
 5. **npm.** Its `publish` job publishes that tarball to npm and checks npm serves it ([how](#how-the-publish-job-works)).
@@ -282,11 +284,19 @@ A pushed `v*` tag can't be moved or deleted ([the rules](#who-can-release)), so 
 
 | Where | When | What |
 | --- | --- | --- |
-| Your machine | Before every pull request and every tag | `pnpm check`, `pnpm release:pack` and `pnpm release:smoke`, one at a time |
-| CI (`.github/workflows/ci.yml`) | On every pull request and push to `main`, and by hand | Linux: `check.yml` (`pnpm check`'s steps, the tests in 10 shards, the Info-ZIP check, the pack, and the smoke test on Ubuntu beside the tests). Windows and macOS: the platform suite (`test/platform.ts`) in 3 and 2 shards, on a push to `main`, and on a pull request only with its label ([below](#windows-and-macos-on-a-pull-request)) |
-| Release (`.github/workflows/release.yml`) | On a `v*` tag | The check of the tag and its commit, then the same `check.yml` as CI, with its Ubuntu smoke test on the toolchain and the minimum Node. Windows: the smoke test of that tarball on both Nodes; macOS: on the toolchain Node. Then the GitHub Release, and the publish of that tarball to npm ([publish to npm](#publish-to-npm)) |
+| Your machine, and a maintainer's on Linux | Before every pull request, before its merge, and before every tag | `pnpm check`, `pnpm release:pack` and `pnpm release:smoke`, one at a time |
+| CI (`.github/workflows/ci.yml`) | Never: it is [switched off](#ci-is-switched-off) | When it is on, Linux: `check.yml` (`pnpm check`'s steps, the tests in 10 shards, the Info-ZIP check, the pack, and the smoke test on Ubuntu beside the tests). Windows and macOS: the platform suite (`test/platform.ts`) in 3 and 2 shards |
+| Release (`.github/workflows/release.yml`) | On a `v*` tag | The check of the tag and its commit, then `check.yml`, with its Ubuntu smoke test on the toolchain and the minimum Node. Windows: the smoke test of that tarball on both Nodes; macOS: on the toolchain Node. Then the GitHub Release, and the publish of that tarball to npm ([publish to npm](#publish-to-npm)) |
 
-A public repo's standard runners cost nothing. To run CI by hand on a branch, a maintainer picks the platforms (Linux alone by default), and for Windows and macOS the suite: `platform`, `full` (every test) or test files ([run the tests on Windows](#run-the-tests-on-windows)):
+### CI is switched off
+
+Since 2026-12-28 the workflow `CI` is disabled on GitHub, to save Actions usage: no pull request and no push to `main` starts it, and the labels `ci: windows` and `ci: macos` run nothing. The workflows that label pull requests and the Release workflow stay on.
+
+- **On Linux** nothing is lost: the three commands on a maintainer's machine run what CI ran there.
+- **On Windows and macOS** nothing runs between releases. A release installs the package there and runs it end to end (the smoke test), but doesn't run the platform suite. A change to paths, processes, file locks or the network says in its pull request on which systems it was tried.
+- **Turning it on again** is the owner's decision: `gh workflow enable CI --repo oneneural/shipfr`. `ci.yml` is kept as it was, and its header says what each trigger and label runs.
+
+While it is on, a maintainer can run it by hand on a branch and pick the platforms (Linux alone by default), and for Windows and macOS the suite: `platform`, `full` (every test) or test files ([run the tests on Windows](#run-the-tests-on-windows)):
 
 ```bash
 gh workflow run ci.yml --ref <branch>                                     # Linux: about 5 min
@@ -294,26 +304,17 @@ gh workflow run ci.yml --ref <branch> -f linux=false -f windows=platform  # the 
 gh workflow run ci.yml --ref <branch> -f macos=platform                   # Linux and the platform suite on macOS
 ```
 
-### Windows and macOS on a pull request
-
-A pull request runs CI on Linux only.
-A maintainer adds the label `ci: windows` or `ci: macos` to run that platform suite on it as well: adding the label runs that job alone, without stopping the Linux run, and each later push runs it beside Linux while the label stays.
-A push to the pull request cancels its runs on older heads, label runs included (`ci.yml`'s `cancel` job, which can't on a fork, whose token is read-only), so each head has at most one Linux run and one run per platform label.
-Any other label runs nothing, and nothing runs Windows or macOS by the paths a pull request changes: a platform break that slips through shows on `main` after the merge and is fixed there.
-CI runs on `pull_request`, so a fork's code gets a read-only token and no secrets; adding a label needs triage access, so only a maintainer starts the platform jobs on an outside pull request.
-On `main`, a push cancels the run of the push before it, so merges in a row don't queue: the newest commit's run proves the ones before it too.
-
 ### How a run stays within minutes
 
-A pull request's run reports in about 5 minutes, a push to `main` in about 10 (15 to 18 before the shards were split by time).
+`check.yml`, which the Release workflow runs, reports in about 5 minutes. A CI run of all three systems takes about 10 (15 to 18 before the shards were split by time).
 
 - **Shards split by time.** Every test is about 90 minutes of file time on a 4-core runner, which runs 3 files at once, so `check.yml` runs them in 10 shards (`pnpm test --shard=<i>/10`) of about 4 minutes each with the install and build.
   `test/shards.ts`, Vitest's sequencer, fills the shards from `test/durations.json`, the time each file took in CI per platform, and starts the longest files first; a file the table doesn't know counts its median.
 - **The pack first.** The `checks` job builds and packs in its first minute, then typechecks and lints, so the Ubuntu smoke test (`smoke.yml`, each Node in a job of its own) runs beside the test shards.
 - **Windows and macOS in shards.** The platform suite runs in 3 shards on Windows and 2 on macOS. Windows sets `main`'s time: `apps/shipfr/test/mcp.test.ts` alone takes about 6 minutes there.
-- **Jobs at once:** at most 12 on a pull request and 17 on `main`, under the free plan's 20.
+- **Jobs at once:** at most 17 in a CI run of all three systems, under the free plan's 20.
 
-Refresh the table when the shards drift apart (one shard's test step much longer than the rest), from a recent run of each platform:
+Refresh the table when the shards drift apart (one shard's test step much longer than the rest). A Release run has Linux's reports; Windows' and macOS' come from a CI run:
 
 ```bash
 gh run download <run-id> -p 'test-report-*' -D <folder>
@@ -322,7 +323,6 @@ pnpm test:durations <folder> [<folder> ...]
 
 A stale table only unbalances the shards: every shard splits the same files the same way, so each file still runs once.
 A Release run is the same `check.yml` plus the Windows and macOS smoke tests.
-Because both run `check.yml`, a CI run on a branch proves what its tag's Release run will check.
 Each job has a `timeout-minutes`, and the test and smoke steps a shorter one, so a run that hangs still leaves its log.
 The tests run with CI set, so a browser test without Chrome and the zip reader's Info-ZIP test without `zip` fail rather than skip on Linux; each test shard installs `zip` if the runner lacks it, and `check.yml`'s `report` job reads every shard's `vitest.json` and fails unless that test passed.
 `gh run download <run-id> -p 'test-report-Linux-*'` gets a CI or Release run's test reports, one folder per shard (`test-report-Windows-*` or `-macOS-*` for CI's platform suite), and `-p 'smoke-logs-*'` its smoke tests' output, one folder per system and Node (`smoke-logs-Linux-toolchain`, `smoke-logs-Windows-minimum`).
@@ -334,7 +334,7 @@ pnpm release:pack     # builds the code and the web app, bundles and packs apps/
 pnpm release:smoke    # installs it in a temporary prefix with outbound network denied and runs it end to end (the list is below)
 ```
 
-Run both locally before every pull request; CI runs the same on the pull request, on Linux ([what runs where](#what-runs-where)).
+Run both locally before every pull request. A maintainer runs them again on Linux before the merge when the package changes ([what runs where](#what-runs-where)).
 The Release workflow runs `pnpm check`'s steps, the pack and the smoke test again on each tag, before it makes the release ([cut a release](#cut-a-release)).
 
 ### The network is denied
@@ -515,7 +515,7 @@ A failure is still a failure: a test that fails on a busy machine and passes alo
 
 ## Run the tests on Windows
 
-Windows runs on GitHub's `windows-latest` only. CI runs the platform suite there on every push to `main` and on a pull request with the `ci: windows` label; anything else is a dispatch of `.github/workflows/ci.yml` ([ADR 0036](adr/0036-windows-support-release-channels-and-publishing.md)). The `macos` input takes the same values on `macos-latest`.
+Windows runs on GitHub's `windows-latest` only, through a dispatch of `.github/workflows/ci.yml` ([ADR 0036](adr/0036-windows-support-release-channels-and-publishing.md)). That workflow is [switched off](#ci-is-switched-off), and GitHub refuses a dispatch until the owner turns it on. The `macos` input takes the same values on `macos-latest`.
 
 ```bash
 gh workflow run ci.yml --ref <branch> -f linux=false -f windows=platform   # the platform suite (test/platform.ts), on .node-version's Node

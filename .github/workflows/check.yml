@@ -1,9 +1,9 @@
 # The Linux checks, one definition for CI and Release: `pnpm check`'s steps, the tests split into shards, a check that the
-# Info-ZIP test passed, the pack, and the smoke test of that tarball on Ubuntu (smoke.yml). Called, never run alone: ci.yml
-# calls it on every pull request (but a label's run), every push to main and a dispatch, release.yml on a tag, so a CI
-# run on a branch proves what its tag will run. Each job uploads what it made as an artifact of the caller's run:
-# `tarball`, which smoke.yml installs, and `test-report-Linux-<shard>`. Third-party actions are pinned to commit SHAs
-# (the version is in the comment).
+# Info-ZIP test passed, the pack, and the smoke test of that tarball on Ubuntu (smoke.yml). Called, never run alone:
+# release.yml calls it on a tag, and ci.yml, while it is switched on, on a pull request (but a label's run), a push to
+# main and a dispatch. Each job uploads what it made as an artifact of the caller's run: `tarball`, which smoke.yml
+# installs, and `test-report-Linux-<shard>`. Third-party actions are pinned to commit SHAs (the version is in the
+# comment).
 #
 # Every test takes about 90 minutes of file time on a 4-core runner (3 files at once), so they run in 10 shards split by
 # each file's time in CI (test/shards.ts, test/durations.json), about 4 min each with the install and build. The pack is

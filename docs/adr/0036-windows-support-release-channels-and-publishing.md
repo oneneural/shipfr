@@ -585,6 +585,14 @@ This changes [the MCP entry on Windows](#the-mcp-entry-on-windows-ship-197-call-
 - **2026-12-27, SHIP-678:** on every system, the doctors take an entry for ShipFR's only when its command leads to the `shipfr` on the `PATH` or to this one ([ADR 0015](0015-the-context-pack-and-mcp-setup-and-preflight.md#2026-12-27-an-entry-is-shipfrs-when-it-leads-to-shipfr-ship-678-ship-681)). Here that also means a `cmd` that is Windows' own, and no argument that cmd reads as a second command.
 - **Proven on Windows** by harmless stand-ins (`shipfr.cmd`, `shipfr.bat`, `shipfr.exe`, `cmd.exe`, `node.exe`) in a project's folder: each runs from the old entry, none from the new ones (`mcp-windows.test.ts`).
 
+## 2026-12-28: CI is switched off between releases (SHIP-753)
+
+To save Actions usage, the workflow `CI` is disabled on GitHub (decision-99). This changes when [the workflows](#the-release-and-ci-workflows-ship-321-call-12) run, not what they do.
+
+- **A pull request** merges once `pnpm check`, and `release:pack` with `release:smoke` when the package changes, pass on a maintainer's Linux machine on its last commit.
+- **A release** waits for the owner's approval before its tag. After the tag nothing waits, as [before](#2026-12-25-a-release-publishes-to-npm-directly-ship-409).
+- **What it costs:** the platform suite runs on Windows and macOS only when the owner turns CI on again. Until then each release proves there what its smoke test covers: that the package installs and runs end to end.
+
 ## Sources
 
 - SHIP-364's plan, the coordinator's go and the plan's calls answered in decision-77, 2026-12-09, in the tracker; decision-76 on Actions minutes.

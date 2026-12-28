@@ -1,3 +1,6 @@
+# Switched off on GitHub since 2026-12-28 (docs/releasing.md, "CI is switched off"): nothing below runs until the owner enables
+# the workflow again. What it does when it is on:
+#
 # On Linux, the same checks as `pnpm check` (check.yml, the web app and the site built before the tests, the tests in 10
 # shards split by time), and the installable tarball packed first and smoke-tested on Ubuntu beside the tests
 # (smoke.yml). On Windows and macOS, the platform suite (test/platform.ts, ADR 0036), in shards too. The Linux part is

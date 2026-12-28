@@ -118,7 +118,7 @@ Sign off every commit with `git commit -s`. The `Signed-off-by` line certifies t
 
 Say what changed and why, how you tested it (the commands and what you saw), which checks you ran and which docs you updated. Keep one change per pull request. The maintainers review it, may ask for changes, and squash-merge it; [MAINTAINERS.md](MAINTAINERS.md) says who they are and how they review.
 
-CI runs your pull request on Linux. When it touches Windows or macOS, a maintainer adds the `ci: windows` or `ci: macos` label to run that system's platform suite too ([what runs where](docs/releasing.md#windows-and-macos-on-a-pull-request)).
+No test runs on GitHub for a pull request, so don't wait for a check there. The three commands under [Make a change](#make-a-change) are the check: run them on your last commit and say what they printed. Before the merge, a maintainer runs them again on Linux. When your change touches Windows or macOS, say which of them you tried it on ([what runs where](docs/releasing.md#what-runs-where)).
 
 ## License
 
