@@ -1,4 +1,5 @@
 import {
+	type Diagnostic,
 	type ExecutionOverlap,
 	type ExecutionRunner,
 	type ExecutionState,
@@ -154,6 +155,40 @@ export function ExecutionOverlaps({
 					<span className="truncate">
 						{overlap.kind === "shared_worktree" ? "Same worktree: " : "Overlap: "}
 						{overlapText(overlap)}
+					</span>
+				</li>
+			))}
+		</ul>
+	);
+}
+
+/**
+ * Where an execution's file says otherwise than this computer's record, which the page shows (ADR 0014): who runs it, or
+ * whether it ended, as after a `git pull`. One warning line each; nothing when they agree.
+ */
+export function ExecutionMismatches({
+	diagnostics,
+	className,
+}: {
+	diagnostics: readonly Diagnostic[];
+	className?: string;
+}): ReactElement | null {
+	const found = diagnostics.filter(
+		({ code }) => code === "execution.holder_mismatch" || code === "execution.state_mismatch",
+	);
+	if (found.length === 0) return null;
+	return (
+		<ul className={cn("flex min-w-0 flex-col gap-0.5 text-xs", className)}>
+			{found.map((one) => (
+				<li key={one.code} className="flex min-w-0 gap-1.5" data-execution-mismatch={one.code}>
+					<AlertTriangle
+						className="mt-px size-3.5 shrink-0 text-status-progress"
+						strokeWidth={1.5}
+						aria-hidden="true"
+					/>
+					<span className="min-w-0 break-words">
+						<span className="sr-only">Warning: </span>
+						{one.message}
 					</span>
 				</li>
 			))}

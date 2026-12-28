@@ -94,6 +94,7 @@ export type {
 	DocumentWrite,
 	EpochReason,
 	EpochRotation,
+	EpochRotationAsk,
 	EventSink,
 	ExecutionAppend,
 	ExecutionDecision,

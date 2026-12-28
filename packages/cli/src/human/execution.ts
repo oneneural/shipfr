@@ -158,6 +158,12 @@ export function executionList(
 	const retries = executions.some((e) => e.retry_of !== null);
 	// OVERLAPS only when a listed live execution overlaps another (ADR 0030): the other attempts' IDs.
 	const overlapping = executions.some((e) => e.overlaps.length > 0);
+	// Where a file says otherwise than this computer's record, which the row goes by (ADR 0014).
+	const differing = executions.flatMap((e) =>
+		e.diagnostics.filter(
+			({ code }) => code === "execution.holder_mismatch" || code === "execution.state_mismatch",
+		),
+	);
 	const rows = executions.map((e) => [
 		e.id,
 		...(retries ? [e.retry_of ?? "-"] : []),
@@ -187,6 +193,7 @@ export function executionList(
 		"",
 		style.bold(count(total, "execution")),
 		...columns([head, ...rows]),
+		...(differing.length === 0 ? [] : ["", diagnosticLines(differing, ctx)]),
 		...moreLines(next_cursor, executions.length, ctx),
 	].join("\n")}\n`;
 }
@@ -318,6 +325,9 @@ function entryLines(entry: ExecutionEntry, ctx: HumanContext, heading = false): 
 	const { style } = ctx;
 	const title = `${entry.kind[0]?.toUpperCase()}${entry.kind.slice(1)}${entry.n === null ? "" : ` ${entry.n}`}`;
 	const lines: string[] = heading ? [style.bold(title)] : [];
+	if (entry.unrecorded === true) {
+		lines.push(style.warning("Only the file says this: it isn't how the attempt ended here."));
+	}
 	lines.push(
 		...labelled(
 			Object.entries(entry.facts).map(([k, v]): [string, string] => [k, v]),

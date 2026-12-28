@@ -67,3 +67,7 @@ Added 2026-12-02 (SHIP-12.6: SHIP-39, SHIP-40; decision-28). The plan was approv
 ## 2026-12-08: A restore imports claims and moves the epoch on (ADR 0032)
 
 [ADR 0032](0032-backup-restore-and-format-upgrades.md#amendment-to-adr-0009-a-restore-imports-claims-and-moves-the-epoch-on) carries a project's claim, epoch and execution rows in a backup (holder digests only, machine paths nulled, never `claim_holders` or a holder token). A restore inserts them only when the store has none for the project, and in the same transaction moves the project's claim epoch on by one with the existing reason `reset` and `rotated_by: restore`, so no carried claim is live and every unfinished execution reads `reset`. A new reason would fail `claim_epochs`' CHECK and make older builds read the store as damaged. No schema change.
+
+## 2026-12-28: Settling keeps the claim an interrupted submit was made under (ADR 0014)
+
+[ADR 0014](0014-agent-profiles-executions-handoffs-and-reconnects.md#2026-12-28-an-attempt-ends-where-it-runs-ship-747-ship-570) refines the recovery epoch: when settling finds an interrupted submit or execution entry, the claim on that issue moves to the new epoch with the project, if it is held, its lease runs and it was granted no later than the write began. Every other claim ends as before, and `project reset-claims` and a restore still end them all.

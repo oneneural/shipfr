@@ -13,6 +13,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - Fixed: `shipfr doctor` and `shipfr mcp doctor` read a project's own Codex settings (`.codex/config.toml`) as Codex does. If a pull brings an entry that starts another program in ShipFR's place, or takes read-only away, they say so and name the file, also before you trust the project in Codex.
 - Fixed: what an agent writes while a `git pull` or `git switch` is still changing files no longer lands on the other branch or gets lost. ShipFR waits up to 5 seconds for Git, then says `store.git_busy` and writes nothing, so the agent can send it again. If a stopped Git left its lock file behind, the message names the file to delete.
 - Fixed: a `git pull` that removes or changes the file of a review you gave on your computer no longer brings back your earlier approval of the plan, or the evidence from before you reopened an issue. ShipFR remembers your decision, says which review is missing or changed, and you approve or ask for changes again in one step. Decisions you gave before this version count by their files alone, as they did.
+- Fixed: an attempt that runs on your computer goes on until it is ended there. A `git pull` that brings an end into its file no longer stops the agent or hides its work: ShipFR warns that the file says something else, and the agent goes on reporting and submits. And when a submit is killed partway, the agent sends the same submit again and it is finished once, instead of hearing that its claim is gone.
 
 ## 0.13.0-beta.11 (2026-12-28)
 

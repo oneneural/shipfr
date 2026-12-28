@@ -41,6 +41,7 @@ export const PLATFORM_AREAS: readonly {
 			"packages/store/test/leftover-links.test.ts",
 			"apps/shipfr/test/crash.test.ts",
 			"apps/shipfr/test/crash-reviews.test.ts",
+			"apps/shipfr/test/crash-submits.test.ts",
 			"apps/shipfr/test/held-files.test.ts",
 		],
 	},

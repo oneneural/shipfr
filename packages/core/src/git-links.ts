@@ -431,7 +431,7 @@ function trimmedText(text: string): string {
 }
 
 /** Whether a file name may hold one of the issue's Git links: its ID, `-g`, a number, in any case. */
-function namesIssueGitLink(issueId: string): (name: string) => boolean {
+export function namesIssueGitLink(issueId: string): (name: string) => boolean {
 	const prefix = `${issueId.toLowerCase()}-g`;
 	return (name) => {
 		const lower = name.toLowerCase();

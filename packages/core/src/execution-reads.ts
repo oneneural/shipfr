@@ -25,12 +25,13 @@ import { overlapWarnings, projectSummaries, withOverlaps } from "./execution-ove
 import {
 	attemptChain,
 	type ExecutionFile,
-	entryOf,
+	endedMismatch,
 	type Liveness,
 	livenessOf,
 	loadExecutions,
 	namesIssue,
 	parseExecutionRef,
+	shownEntries,
 	splitExecutionId,
 	summarize,
 	viewExecution,
@@ -280,10 +281,12 @@ export async function showExecution(
 	const file = candidates[0] as ExecutionFile;
 	const issue = issues.find((candidate) => candidate.detail.uid === file.issueUid);
 	const summary = summarize(file, liveness, issue?.detail.id ?? issueIdOf(file));
+	const mismatch = endedMismatch(file, summary, liveness);
+	const own = mismatch === null ? summary.diagnostics : [...summary.diagnostics, mismatch];
 	const diagnostics: Diagnostic[] =
 		issue === undefined && file.issueUid !== null
 			? [
-					...summary.diagnostics,
+					...own,
 					{
 						code: "link.unresolved",
 						severity: "warning",
@@ -291,7 +294,7 @@ export async function showExecution(
 						key: "issue_uid",
 					},
 				]
-			: [...summary.diagnostics];
+			: [...own];
 	const requests = await executionRequestsOf({ content, seals }, project, summary);
 	const attempts = await attemptsOf(content, project, file, liveness, summary.issue.id);
 	const [overlapped = summary] = isLive(summary)
@@ -311,6 +314,7 @@ export async function showExecution(
 		],
 		requests.requests,
 		attempts,
+		liveness,
 	);
 	return withControls(shown, await attemptControls({ content, claims, seals }, project, file.uid));
 }
@@ -392,7 +396,7 @@ export async function executionRequestsOf(
 
 /**
  * `execution show`'s answer for one execution read already, with its summary: the last handoff in full and a page of
- * its entries, newest first. Also the answer of a resume (ADR 0014), from the file it just appended to.
+ * its entries, newest first, an end that only the file says marked. Also the answer of a resume (ADR 0014), from the file it just appended to.
  */
 export function shownExecution(
 	project: ProjectDetail,
@@ -402,8 +406,9 @@ export function shownExecution(
 	warnings: readonly Diagnostic[],
 	requests: readonly RequestView[] | null,
 	attempts: readonly ExecutionAttempt[],
+	liveness: Liveness,
 ): Outcome<ExecutionShow> {
-	const entries = (file.body?.entries ?? []).map(entryOf).reverse();
+	const entries = shownEntries(file, liveness).reverse();
 	const lastHandoff = entries.find((entry) => entry.kind === "handoff") ?? null;
 	const page = pageOf(entries, JSON.stringify(["execution", file.uid, file.id]), {
 		limit: ask.limit ?? EXECUTION_ENTRIES_DEFAULT,
@@ -428,7 +433,7 @@ export function shownExecution(
 /**
  * The live execution under an issue's live claim, as `issue show` gives it (ADR 0014): from the claim read it already
  * made, and that one execution's file. Null when there is none, or the file can't be read. With the warning that the
- * file names someone else than runs it, since the view has no diagnostics.
+ * file names someone else than runs it, or says that it ended, since the view has no diagnostics.
  */
 export async function liveExecutionOf(
 	content: ContentReader,
@@ -456,11 +461,14 @@ export async function liveExecutionOf(
 		time: claimTime(clock, read.highWater),
 		epoch: { epoch: read.epoch, rotatedAt: null, reason: null, by: null },
 		asking,
+		appending: read.appending,
 	};
 	const summary = summarize(file, liveness, issueId);
 	const execution = viewOfLive(summary);
 	if (execution === null) return null;
-	const warnings = summary.diagnostics.filter((one) => one.code === "execution.holder_mismatch");
+	const warnings = summary.diagnostics.filter(
+		(one) => one.code === "execution.holder_mismatch" || one.code === "execution.state_mismatch",
+	);
 	return { execution, warnings };
 }
 

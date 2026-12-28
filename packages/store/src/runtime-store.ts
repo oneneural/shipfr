@@ -21,6 +21,7 @@ import {
 	type DecisionsRead,
 	type EpochReason,
 	type EpochRotation,
+	type EpochRotationAsk,
 	type ExecutionMachinePlace,
 	type ExecutionRecord,
 	type ExecutionsRead,
@@ -241,6 +242,7 @@ interface Statements {
 	readonly recordHolder: StatementSync;
 	readonly liveInEpoch: StatementSync;
 	readonly rotate: StatementSync;
+	readonly keepClaim: StatementSync;
 	readonly executions: StatementSync;
 	readonly startExecution: StatementSync;
 	readonly endExecution: StatementSync;
@@ -754,17 +756,27 @@ export function createFileRuntimeStore(
 				};
 			});
 		},
-		async rotateEpoch(
-			projectUid: string,
-			rotation: { readonly reason: EpochReason; readonly by: string | null; readonly at: string },
-		): Promise<EpochRotation> {
+		async rotateEpoch(projectUid: string, rotation: EpochRotationAsk): Promise<EpochRotation> {
 			return use(({ statements }) => {
 				const before = epochOf(statements.epoch.get(projectUid) as EpochRow | undefined, path);
 				const live = statements.liveInEpoch.get(projectUid, before.epoch, rotation.at) as {
 					n: number | bigint;
 				};
 				statements.rotate.run(projectUid, rotation.at, rotation.reason, rotation.by);
-				return { epoch: before.epoch + 1, ended: Number(live.n) };
+				let kept = 0;
+				for (const { issueUid, writeBegan } of rotation.keep ?? []) {
+					// Once moved on, a claim is no longer in the epoch before: one named twice counts once.
+					const moved = statements.keepClaim.run(
+						before.epoch + 1,
+						projectUid,
+						issueUid,
+						before.epoch,
+						rotation.at,
+						writeBegan,
+					);
+					kept += Number(moved.changes);
+				}
+				return { epoch: before.epoch + 1, ended: Number(live.n) - kept };
 			});
 		},
 		async touchExecution(uid: string, at: string): Promise<void> {
@@ -950,7 +962,14 @@ export function createFileRuntimeStore(
 			return readClaimTables((tables): ExecutionsRead => {
 				const none = { epoch: 1, rotatedAt: null, reason: null, by: null };
 				if (tables === null) {
-					return { kind: "read", executions: [], claims: new Map(), highWater: null, epoch: none };
+					return {
+						kind: "read",
+						executions: [],
+						claims: new Map(),
+						appending: new Map(),
+						highWater: null,
+						epoch: none,
+					};
 				}
 				// Every claim of the project, ended ones too: an execution's end is read from its claim's.
 				const claims = tables.db
@@ -965,6 +984,7 @@ export function createFileRuntimeStore(
 					kind: "read",
 					executions: rows.map((row) => executionOf(row, path)),
 					claims: new Map(claims.map((row) => [row.issue_uid, claimOf(row, path)])),
+					appending: appendingIn(tables.db, projectUid),
 					highWater: highWaterIn(tables.db),
 					epoch: tables.epochs
 						? epochOf(
@@ -982,7 +1002,14 @@ export function createFileRuntimeStore(
 		async readClaim(key: ClaimKey, token?: string): Promise<ClaimRead> {
 			return readClaimTables((tables) => {
 				if (tables === null) {
-					return { kind: "read", record: null, highWater: null, epoch: 1, executions: [] };
+					return {
+						kind: "read",
+						record: null,
+						highWater: null,
+						epoch: 1,
+						executions: [],
+						appending: new Map(),
+					};
 				}
 				const row = tables.db
 					.prepare("SELECT * FROM claims WHERE project_uid = ? AND issue_uid = ?")
@@ -999,6 +1026,7 @@ export function createFileRuntimeStore(
 									.all(key.projectUid, key.issueUid) as unknown as ExecutionRow[]
 							).map((row) => executionOf(row, path))
 						: [],
+					appending: appendingIn(tables.db, key.projectUid),
 					// Only a digest of the token is compared, as a claim call compares it.
 					...(token === undefined
 						? {}
@@ -1264,6 +1292,11 @@ function prepare(db: DatabaseSync): Statements {
 		liveInEpoch: db.prepare(
 			`SELECT count(*) AS n FROM claims
 				WHERE project_uid = ? AND state = 'held' AND epoch = ? AND expires_at > ?`,
+		),
+		// The claim an interrupted write was made under goes along (ADR 0014): one granted since the write began doesn't.
+		keepClaim: db.prepare(
+			`UPDATE claims SET epoch = ? WHERE project_uid = ? AND issue_uid = ? AND state = 'held' AND epoch = ?
+				AND expires_at > ? AND claimed_at <= ?`,
 		),
 		// Epoch 1 has no row, so the first move on writes 2.
 		rotate: db.prepare(
@@ -1547,6 +1580,17 @@ function epochIn(tables: ClaimTables, projectUid: string, path: string): number 
 		.prepare("SELECT epoch, rotated_at, reason, rotated_by FROM claim_epochs WHERE project_uid = ?")
 		.get(projectUid) as EpochRow | undefined;
 	return epochOf(row, path).epoch;
+}
+
+/** The project's open appends to execution files (ADR 0014): file name to the revision the write puts in place. */
+function appendingIn(db: DatabaseSync, projectUid: string): Map<string, string> {
+	const rows = db
+		.prepare(
+			`SELECT file, new_revision FROM writes
+				WHERE project_uid = ? AND state = 'open' AND operation = 'execution.append' ORDER BY id`,
+		)
+		.all(projectUid) as { file: string; new_revision: string }[];
+	return new Map(rows.map((row) => [row.file, row.new_revision]));
 }
 
 /** Opens an existing file for reading only. SQLite may add its `-wal` and `-shm` files beside it; the file stays. */

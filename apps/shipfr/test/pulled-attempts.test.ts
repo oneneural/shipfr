@@ -7,6 +7,7 @@ import type {
 	ExecutionResume,
 	ExecutionShow,
 	IssueShow,
+	IssueSubmit,
 	ShipfrError,
 } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
@@ -162,5 +163,44 @@ describe("a pull that changes the file of a running attempt", () => {
 		const shown = data(await second.call<ExecutionShow>("execution_show", { ref: "ATL-43" }));
 		expect(shown.execution).toMatchObject({ agent: "ship-cl", state: "running" });
 		expect(shown.execution.actor).not.toBe("dana");
+	});
+
+	it("ends no agent's attempt: a new session finds it, resumes it and submits it (SHIP-747)", async () => {
+		const { m, atlas } = await shared();
+		const first = await session(m, atlas, "ship-cl");
+		data(await first.call("issue_claim", { ref: "ATL-43", start: true }));
+		const theirs = shareWith(m, atlas);
+		theirs.put(
+			FILE,
+			theirs
+				.read(FILE)
+				.replace(/\n---\n/, '\nended_at: "2026-12-01T08:00:00Z"\noutcome: released\n---\n'),
+		);
+		theirs.pull();
+
+		const second = await session(m, atlas, "ship-cl");
+		const found = await second.live();
+		expect(found).toMatchObject([{ id: "ATL-43-e1", state: "running", ended_at: null }]);
+		expect(found[0]?.diagnostics.map((one) => one.code)).toContain("execution.state_mismatch");
+		expect(data(await second.resume())).toMatchObject({
+			change: "resumed",
+			execution: { id: "ATL-43-e1", state: "running" },
+		});
+		data(await second.call("execution_progress", { ref: "ATL-43-e1", summary: "On." }));
+		const issue = data(await second.call<IssueShow>("issue_show", { ref: "ATL-43" })).issue;
+		const submitted = await second.call<IssueSubmit>("issue_submit", {
+			ref: "ATL-43",
+			summary: "Done.",
+			revision: "abc",
+			expected_revision: issue.revision,
+		});
+		expect(data(submitted)).toMatchObject({
+			opened: false,
+			execution: { id: "ATL-43-e1", state: "submitted" },
+			claim: null,
+		});
+		expect(submitted.ok && submitted.meta.warnings.map((one) => one.code)).toContain(
+			"execution.state_mismatch",
+		);
 	});
 });

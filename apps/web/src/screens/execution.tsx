@@ -9,7 +9,12 @@ import { useInfiniteQuery } from "@tanstack/react-query";
 import { Link } from "@tanstack/react-router";
 import type { ReactElement, ReactNode } from "react";
 import { executionQuery } from "../api.ts";
-import { EXECUTION_STATE_LABEL, HeartbeatAgo, WaitingBadge } from "../components/agent-parts.tsx";
+import {
+	EXECUTION_STATE_LABEL,
+	ExecutionMismatches,
+	HeartbeatAgo,
+	WaitingBadge,
+} from "../components/agent-parts.tsx";
 import { AttemptControls } from "../components/attempt-controls.tsx";
 import { Markdown } from "../components/markdown.tsx";
 import { ViewHeader } from "../components/view-header.tsx";
@@ -100,6 +105,7 @@ export function ExecutionPage({
 			<div className="min-h-0 flex-1 overflow-y-auto px-6 pt-4 pb-10" data-execution-page="">
 				<div className="flex max-w-3xl flex-col gap-6">
 					<Facts shown={first} project={project} />
+					<ExecutionMismatches diagnostics={first.execution.diagnostics} />
 					{first.execution.blocker === null ? null : (
 						<section className="flex flex-col items-start gap-2" data-execution-blocker="">
 							<WaitingBadge />
@@ -321,6 +327,11 @@ function EntryView({ entry }: { entry: ExecutionEntry }): ReactElement {
 					{fullTime(entry.at)}
 				</span>
 			</div>
+			{entry.unrecorded === true ? (
+				<p className="text-muted-foreground text-xs" data-entry-unrecorded="">
+					Only the file says this: it isn't how the attempt ended on this computer.
+				</p>
+			) : null}
 			{entry.text === "" ? null : <Markdown text={entry.text} />}
 			{Object.entries(entry.fields).map(([name, value]) =>
 				value === "" ? null : (

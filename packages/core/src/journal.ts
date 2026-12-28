@@ -22,10 +22,11 @@ import {
 	VIEWS_FOLDER,
 	type ViewEdit,
 } from "@shipfr/contracts";
-import { claimsReset } from "./claims.ts";
+import { claimsReset, recordSubmittedEnd } from "./claims.ts";
 import { createdCycle } from "./cycle-views.ts";
 import { findDocument } from "./docs.ts";
 import { createdEpic } from "./epic-views.ts";
+import { submittedBy, viewExecution } from "./executions.ts";
 import { type KeyedWrite, takeKey } from "./idempotency.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
 import { loadIssues, refOf } from "./issues.ts";
@@ -98,6 +99,12 @@ export interface WriteSession {
 	attempt(target: AttemptTarget): WriteJournal;
 	/** The attempt's write reached the file. */
 	wrote(): void;
+	/**
+	 * The attempt's file is in place, and the runtime store must still hear what it means (a submit's end, ADR 0014):
+	 * until `finish`, a write that fails leaves its entry open, for the project's next write to settle. One that succeeds
+	 * ends it with its receipt, as any.
+	 */
+	hold(): void;
 	/** Ends an attempt that wrote nothing, before trying again (a create numbering again). */
 	discard(): Promise<void>;
 	/**
@@ -125,6 +132,7 @@ export async function dryRunWrite<T>(
 		blocked: entries.filter((entry) => entry.state === "blocked"),
 		attempt: () => ({ begin: async () => refuse() }),
 		wrote: refuse,
+		hold: refuse,
 		discard: async () => undefined,
 		finish: async () => undefined,
 	});
@@ -219,10 +227,12 @@ async function journaled<T>(
 	let landed = false;
 	const decisions = (): { decided?: readonly DecisionRecord[] } =>
 		landed && decided.length > 0 ? { decided } : {};
+	let held = false;
 	const end = async (): Promise<void> => {
 		if (open === null) return;
 		const id = open;
 		open = null;
+		held = false;
 		await runtime.endWrite(id, { key: null, receipt: null, ...decisions() }, clock.now());
 	};
 	const session: WriteSession = {
@@ -260,6 +270,9 @@ async function journaled<T>(
 			wrote = true;
 			landed = true;
 		},
+		hold: () => {
+			held = true;
+		},
 		discard: end,
 		finish: end,
 	};
@@ -280,6 +293,8 @@ async function journaled<T>(
 		}
 		outcome = caught(error);
 	}
+	// What the file means isn't in the runtime store: the entry stays, and settling it finishes that and frees the key.
+	if (held && !outcome.ok) return outcome;
 	// Once the file was written its outcome is the receipt, even a failure after the write; an `unchanged` edit is
 	// a receipt too. A write that changed nothing frees the key.
 	const receipt = outcome.ok || wrote ? outcome : null;
@@ -445,7 +460,9 @@ interface Settled {
  *
  * Finding any entry to settle first moves the project to its next claim epoch (SHIP-40), so every claim from before
  * the crash is over and its holder claims again with the issue as it is now. It goes first, so a process killed while
- * settling rotates again next time rather than never.
+ * settling rotates again next time rather than never. One claim goes on (`heldBy`): the one a submit or an execution's
+ * entry was made under, so its holder sends the same call again (ADR 0014). A submit that landed is finished here: its
+ * execution's end goes into the runtime store.
  */
 async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): Promise<Settled> {
 	const { content, runtime, clock } = ports;
@@ -456,6 +473,7 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 			reason: "recovery",
 			by: null,
 			at: clock.now().toISOString(),
+			keep: entries.flatMap(heldBy),
 		});
 		if (rotated.ended > 0) claimsReset(ports.events, project);
 	}
@@ -666,6 +684,13 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 		const landed = entry.operation === "view.remove" ? now === null : now === entry.newRevision;
 		if (landed) {
 			await settle("forward");
+			if (execution && read.kind === "read" && entry.issueUid !== null) {
+				const file = viewExecution(entry.file, read, project);
+				if (file.endedAt !== null && submittedBy(file, entry.newRevision)) {
+					const key = { projectUid: project.uid, issueUid: entry.issueUid };
+					await recordSubmittedEnd(ports, key, file.file, file.endedAt);
+				}
+			}
 			for (const companion of companions) {
 				await content.settleReviewWrite(project.path, companion, "forward");
 			}
@@ -734,6 +759,19 @@ async function settleInterrupted(ports: JournalPorts, project: ProjectDetail): P
 		if (done.block !== null) blocked.push({ ...entry, state: "blocked", ...done.block });
 	}
 	return { settled, blocked, warnings, toTell };
+}
+
+/**
+ * The claim an interrupted write was made under, which outlives its settling (ADR 0014, SHIP-570): a submit's and an
+ * execution entry's, on their own issue. None for any other write, nor for one already seen (`blocked`).
+ */
+function heldBy(
+	entry: InterruptedWrite,
+): { readonly issueUid: string; readonly writeBegan: string }[] {
+	const under = entry.operation === "issue.submit" || entry.operation === "execution.append";
+	return entry.state !== "open" || !under || entry.issueUid === null
+		? []
+		: [{ issueUid: entry.issueUid, writeBegan: entry.startedAt }];
 }
 
 /**

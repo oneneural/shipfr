@@ -45,7 +45,8 @@ import { checkProjectWritable } from "./writable.ts";
  * fence); the issue's revision; the target, a `review` state; and ADR 0012's move rule. A refusal is every reason, and
  * nothing is written. Then the writes in order (call 10): the issue's status, then the execution's `Submitted` entry
  * and end, then the execution's end and the claim's release in one runtime transaction. A submit whose issue is in the
- * review state already moves nothing and finishes the rest, so a resend after a crash completes the job.
+ * review state already moves nothing and finishes the rest, so a resend after a crash completes the job: its claim
+ * outlives the settling, and an execution the crash left submitted is answered, never submitted twice.
  */
 export async function submitIssue(
 	ports: ExecutionPorts & { readonly seals: ReviewSeals },
@@ -402,6 +403,7 @@ export async function submitIssue(
 				facts: [...text.value.facts, ["To", to]],
 				text: text.value.text,
 				keepClaim: input.keep_claim === true,
+				moved: to !== from,
 			},
 			place,
 		);

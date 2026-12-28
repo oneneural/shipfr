@@ -469,7 +469,7 @@ To start agents on ready work, claim with `issue_next` and `claim: true` before 
   A new session reads the last handoff with `execution_show`.
 - **Submit for review** ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#submit-for-review)): `issue_submit` is the last step.
   Under this session's live claim, in every workflow (checked first: `conflict.claim_held` or `conflict.claim_lost`), it moves the issue to a review state by the workflow's rule:
-  `to`, or the first state of the `review` category the issue may move to (an issue in one already moves nothing, so a submit sent again after a lost answer finishes the rest).
+  `to`, or the first state of the `review` category the issue may move to (an issue in one already moves nothing, so the same submit sent again after a crash finishes the rest, without a second `## Submitted`).
   Then it appends `## Submitted` (`At`, `Branch`, `Revision`, `To`, and the summary) to the live execution, opening one first when none is live, ends it as `submitted` and releases the claim; `keep_claim: true` keeps the claim, and later work under it opens a new execution.
   A refused submit writes nothing and is `workflow.transition_refused` with every reason in `details.reasons` and `details.submit: true`:
   `transition`, `prerequisites`, `acceptance_criteria`, `definition_of_done`, `plan_approval`, `evidence` and `observed_evidence` as for `issue_move`, or `review_state` (with `review`, the workflow's review states, and `next`) when no review state can be reached; a check also lists `secret` (`path`, `field`, `pattern`, `line`) for a summary that would add a secret, which a submit itself refuses with `content.secret`.
@@ -482,6 +482,7 @@ To start agents on ready work, claim with `issue_next` and `claim: true` before 
   The session that held it before is fenced out: its next renew, move, block, criterion check or entry is `conflict.claim_lost` with `superseded`.
   Resuming needs the execution's profile (`mcp start --agent`), or, for one without a profile, the same actor: otherwise `execution.wrong_agent`.
   Both are this computer's record, which `execution_list` and `issue_show` give too. An attempt's file that names someone else, as after a `git pull`, gives nobody the attempt: it is the warning `execution.holder_mismatch`, with the file's words in `details.from_file`.
+  Whether it ended is this computer's record as well: a pull that puts an end into the file of a running attempt is the warning `execution.state_mismatch`, and you report, resume and submit as before ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#2026-12-28-an-attempt-ends-where-it-runs-ship-747-ship-570)).
   An execution that ended is `execution.ended` with `details.outcome`; one whose lease ran out is closed then (`## Ended`) and never revived: claim the issue again with `start`, which opens a new execution, and read the old one's handoff with `execution_show`.
   A handle that names nothing is `not_found.execution` (`missing`, `duplicate`, or `orphaned` when this machine's runtime store has no record of it).
   No result, error, event or log line carries a holder token.

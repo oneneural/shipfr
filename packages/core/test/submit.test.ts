@@ -457,10 +457,11 @@ describe("checking and sending again", () => {
 		expect(t.file().match(/## Submitted/g)).toHaveLength(1);
 		expect((await t.show()).claim).toMatchObject({ actor: "dana" });
 
-		const again = value(await t.submit({ summary: "Sent again." }));
+		const again = value(await t.submit());
 		expect(again).toMatchObject({
 			move: null,
-			execution: { state: "submitted" },
+			opened: false,
+			execution: { id: "ATL-42-e1", state: "submitted" },
 			entry: { kind: "submitted", text: "Shared trips open by link (AC-1, AC-2)." },
 			claim: null,
 		});
@@ -468,7 +469,7 @@ describe("checking and sending again", () => {
 		expect((await t.show()).claim).toBeNull();
 	});
 
-	it("settles a status write the process left open: the key is freed, and the claims from before end", async () => {
+	it("settles a status write the process left open: the key is freed, and the submitter's claim goes on", async () => {
 		const t = atlas();
 		value(await t.start());
 		const KEY = "submit-crash";
@@ -484,20 +485,17 @@ describe("checking and sending again", () => {
 		expect([...t.ports.runtime.writes.values()]).toMatchObject([{ operation: "issue.submit" }]);
 		expect(t.issueText()).toContain("\nstatus: review\n");
 
-		// Recovery moves the claim epoch on (ADR 0009), so the resend needs a new claim; its key is free again.
-		const reset = error(await t.submit({ idempotency_key: KEY }));
-		expect(reset).toMatchObject({ code: "conflict.claim_lost", details: { reason: "reset" } });
-		expect([...t.ports.runtime.writes.values()]).toStrictEqual([]);
-		expect(t.content.settled).toMatchObject([{ file: "ATL-42-login.md", direction: "forward" }]);
-		expect(t.ports.runtime.keys.get(KEY)).toBeUndefined();
-
-		value(await t.start());
+		// Recovery moves the claim epoch on (ADR 0009) and the claim with it (ADR 0014): the resend finishes the attempt.
 		const again = value(await t.submit({ idempotency_key: KEY }));
 		expect(again).toMatchObject({
 			move: null,
 			opened: false,
-			execution: { id: "ATL-42-e2", state: "submitted" },
+			execution: { id: "ATL-42-e1", state: "submitted" },
+			claim: null,
 		});
-		expect(t.file()).toContain("- Reason: reset");
+		expect([...t.ports.runtime.writes.values()]).toStrictEqual([]);
+		expect(t.content.settled).toMatchObject([{ file: "ATL-42-login.md", direction: "forward" }]);
+		expect(value(await t.submit({ idempotency_key: KEY }))).toStrictEqual(again);
+		expect(t.file()).not.toContain("## Ended");
 	});
 });

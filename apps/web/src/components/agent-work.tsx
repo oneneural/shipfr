@@ -9,6 +9,7 @@ import { useNow } from "../lib/hooks.ts";
 import {
 	AgentDot,
 	EXECUTION_STATE_LABEL,
+	ExecutionMismatches,
 	ExecutionOverlaps,
 	ExecutionPlace,
 	HeartbeatAgo,
@@ -95,6 +96,7 @@ export function AgentWork({
 				<ExecutionPlace runner={execution.runner} workspace={execution.workspace} />
 			</div>
 			<ExecutionOverlaps overlaps={execution.overlaps} />
+			<ExecutionMismatches diagnostics={execution.diagnostics} />
 			{execution.blocker === null ? null : (
 				<div className="flex flex-col items-start gap-1.5" data-agent-work-blocker="">
 					<WaitingBadge />

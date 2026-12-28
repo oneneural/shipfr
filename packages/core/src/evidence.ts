@@ -337,7 +337,7 @@ export function viewEvidence(
 }
 
 /** Whether a file name may hold one of the issue's evidence records: its ID, `-ev`, a number, in any case. */
-function namesIssueEvidence(issueId: string): (name: string) => boolean {
+export function namesIssueEvidence(issueId: string): (name: string) => boolean {
 	const prefix = `${issueId.toLowerCase()}-ev`;
 	return (name) => {
 		const lower = name.toLowerCase();

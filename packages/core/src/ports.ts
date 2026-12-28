@@ -1881,6 +1881,19 @@ export interface ExecutionDecision {
 	};
 }
 
+/** Why and when a project moves to its next claim epoch, and the claims that go with it. */
+export interface EpochRotationAsk {
+	readonly reason: EpochReason;
+	readonly by: string | null;
+	readonly at: string;
+	/**
+	 * Claims to take along, one per interrupted write (ADR 0014): the claim on `issueUid`, if it is held in the epoch that
+	 * ends, its lease runs at `at` and it was granted no later than `writeBegan`. A claim is granted under the project
+	 * lock, which the write held, so that claim is the one it was made under.
+	 */
+	readonly keep?: readonly { readonly issueUid: string; readonly writeBegan: string }[];
+}
+
 /** What moving a project to its next claim epoch did. */
 export interface EpochRotation {
 	/** The epoch from now on. */
@@ -1914,6 +1927,8 @@ export type ClaimRead =
 			readonly epoch: number;
 			/** The issue's executions, ended or not; none in a store from before them. */
 			readonly executions: readonly ExecutionRecord[];
+			/** The project's appends to execution files that the journal has open, as `ExecutionsRead` gives them. */
+			readonly appending: ReadonlyMap<string, string>;
 			/** Only when a token was given: whether it is the claim's holder's. */
 			readonly holds?: boolean;
 	  }
@@ -1957,6 +1972,12 @@ export type ExecutionsRead =
 			readonly executions: readonly ExecutionRecord[];
 			/** By issue UID. */
 			readonly claims: ReadonlyMap<string, ClaimRecord>;
+			/**
+			 * The appends to execution files that the journal has open (`execution.append`), by file name: the revision each
+			 * puts in place. A submit's stays open until its execution's row has the end (ADR 0014), so a reader knows an end
+			 * in a file of that revision as ShipFR's own.
+			 */
+			readonly appending: ReadonlyMap<string, string>;
 			readonly highWater: string | null;
 			readonly epoch: ClaimEpoch;
 	  }
@@ -2060,13 +2081,10 @@ export interface RuntimeStore extends ClaimReader {
 	 */
 	peekFence(key: ClaimKey, token: string | null): Promise<ClaimState>;
 	/**
-	 * Moves a project to its next claim epoch, under the project lock, ending every claim from before (SHIP-40).
-	 * `at` is the time leases are judged by, to count the ones it ended.
+	 * Moves a project to its next claim epoch, under the project lock, ending every claim from before (SHIP-40) but the
+	 * ones in `keep`. `at` is the time leases are judged by, to count the ones it ended.
 	 */
-	rotateEpoch(
-		projectUid: string,
-		rotation: { readonly reason: EpochReason; readonly by: string | null; readonly at: string },
-	): Promise<EpochRotation>;
+	rotateEpoch(projectUid: string, rotation: EpochRotationAsk): Promise<EpochRotation>;
 	/** Records the holding session's latest call on an execution's issue (ADR 0014's `last_update`). */
 	touchExecution(uid: string, at: string): Promise<void>;
 	/** Records where a live execution works on this machine (ADR 0030), or clears it for a told place. */

@@ -453,6 +453,7 @@ after the journal is settled and before the file is touched (`readFence`), and c
 - **`claim_epochs`**: one row per project that has moved on (`project_uid`, `epoch`, `rotated_at`, `reason` `recovery` or `reset`, `rotated_by`); a project without a row is at epoch 1. A reason the store doesn't know reads as damaged (`store.runtime_invalid`).
 - **`claim_holders`**: the digest of every holder that was granted each issue, with the generation it got, so a holder that lost the issue to a newer claim is told `superseded`, not `never`. Only digests, as in `claims`.
 - **Rotation** (`rotateEpoch`) raises the epoch by one and counts the claims it ended, in one transaction.
+  `keep` names claims to take along to the new epoch (issue UID and when the write began): only one held in the epoch before, with its lease running and granted no later than that, moves, and it isn't counted ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#2026-12-28-an-attempt-ends-where-it-runs-ship-747-ship-570)).
   It runs when settling the journal found a write that was open (its process died mid-way), before that write is settled, and on `project reset-claims`; both under the project lock.
   A clean stop, an idle exit or a clock step never rotates it.
 - **v3 to v4** adds the column (every existing claim at epoch 1), the two tables, and a `claim_holders` row for each existing claim's holder. A read of a v3 file still works read-only: every claim there is epoch 1.
@@ -473,6 +474,7 @@ Whether an execution is live is read from here and the claim, never from its fil
 - **Reading** (`readExecutions`, for `execution list` and `show`) follows the rules of [reading claims](#claims): one read transaction, read-only when this process hasn't written, never creating or migrating the file; a file before schema 5 has no executions.
   It gives every row of the project, every claim of the project (ended ones too), the high water and the epoch.
   `readClaim` and the fence's `readFence` also give the issue's rows.
+  `readExecutions` and `readClaim` also give the project's open `execution.append` journal entries, as file name and new revision (`appending`): a submit's stays open until its row has the end.
 - An outcome the store doesn't know reads as damaged (`store.runtime_invalid`).
 
 The files themselves are project content:

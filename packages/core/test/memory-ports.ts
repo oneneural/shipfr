@@ -60,8 +60,8 @@ import type {
 	DocumentRevisionRead,
 	DocumentTarget,
 	DocumentWrite,
-	EpochReason,
 	EpochRotation,
+	EpochRotationAsk,
 	EventSink,
 	ExecutionAppend,
 	ExecutionMachinePlace,
@@ -915,7 +915,8 @@ export class MemoryContent implements ContentStore {
 	async readExecutionFile(root: string, name: string): Promise<SourceRead> {
 		const bytes = this.executions.get(root)?.get(name);
 		if (bytes === undefined) return { kind: "missing" };
-		return { kind: "read", source: parseSource(bytes), modifiedAt: MEMORY_MTIME };
+		const modifiedAt = this.mtimeOf(root, `executions/${name}`);
+		return { kind: "read", source: parseSource(bytes), modifiedAt };
 	}
 
 	async createExecutionFile(
@@ -936,6 +937,7 @@ export class MemoryContent implements ContentStore {
 		if (this.executions.get(root)?.has(name) === true) return { kind: "exists" };
 		this.executionWrites.push({ name, kind: "create", locked: (this.locks?.held.size ?? 0) > 0 });
 		this.execution(root, name, bytes);
+		this.modified(root, `executions/${name}`, MEMORY_WRITTEN_MTIME);
 		return { kind: "created", revision: revisionOf(bytes) };
 	}
 
@@ -972,6 +974,7 @@ export class MemoryContent implements ContentStore {
 		});
 		this.executionWrites.push({ name, kind: "append", locked: (this.locks?.held.size ?? 0) > 0 });
 		this.execution(root, name, result.bytes);
+		this.modified(root, `executions/${name}`, MEMORY_WRITTEN_MTIME);
 		return { kind: "written", revision: result.revision };
 	}
 
@@ -2907,6 +2910,7 @@ export class MemoryRuntime implements RuntimeStore {
 			highWater: this.highWater,
 			epoch: this.epochOf(key.projectUid).epoch,
 			executions: this.executionsOf(key),
+			appending: this.appendingIn(key.projectUid),
 			...(token === undefined ? {} : { holds: row !== undefined && row.holder === token }),
 		};
 	}
@@ -2918,6 +2922,20 @@ export class MemoryRuntime implements RuntimeStore {
 		return [...this.executions.values()]
 			.filter((row) => row.projectUid === key.projectUid && row.issueUid === key.issueUid)
 			.map(({ projectUid: _project, ...row }) => structuredClone(row));
+	}
+
+	/** The open appends to execution files, by file name. */
+	private appendingIn(projectUid: string): Map<string, string> {
+		return new Map(
+			[...this.writes.values()]
+				.filter(
+					(write) =>
+						write.projectUid === projectUid &&
+						write.state === "open" &&
+						write.operation === "execution.append",
+				)
+				.map((write) => [write.file, write.newRevision]),
+		);
 	}
 
 	async readExecutions(projectUid: string): Promise<ExecutionsRead> {
@@ -2935,6 +2953,7 @@ export class MemoryRuntime implements RuntimeStore {
 				.filter((row) => row.projectUid === projectUid)
 				.map(({ projectUid: _project, ...row }) => structuredClone(row)),
 			claims,
+			appending: this.appendingIn(projectUid),
 			highWater: this.highWater,
 			epoch: this.epochOf(projectUid),
 		};
@@ -3050,10 +3069,7 @@ export class MemoryRuntime implements RuntimeStore {
 		return this.stateOf(key, token);
 	}
 
-	async rotateEpoch(
-		projectUid: string,
-		rotation: { readonly reason: EpochReason; readonly by: string | null; readonly at: string },
-	): Promise<EpochRotation> {
+	async rotateEpoch(projectUid: string, rotation: EpochRotationAsk): Promise<EpochRotation> {
 		this.calls.push(`rotate ${projectUid} ${rotation.reason}`);
 		if (this.failure !== undefined) throw this.failure;
 		const before = this.epochOf(projectUid).epoch;
@@ -3066,7 +3082,12 @@ export class MemoryRuntime implements RuntimeStore {
 				record.epoch === before &&
 				record.expiresAt > rotation.at
 			) {
-				ended += 1;
+				const goesOn = (rotation.keep ?? []).some(
+					({ issueUid, writeBegan }) =>
+						id === `${projectUid} ${issueUid}` && record.claimedAt <= writeBegan,
+				);
+				if (goesOn) claim.record = { ...record, epoch: before + 1 };
+				else ended += 1;
 			}
 		}
 		this.epochs.set(projectUid, {
@@ -3114,7 +3135,7 @@ export class MemoryRuntime implements RuntimeStore {
 			}
 			for (const end of executions.end) {
 				const row = this.executions.get(end.uid);
-				if (row !== undefined) {
+				if (row !== undefined && row.endedAt === null) {
 					this.executions.set(end.uid, { ...row, endedAt: end.endedAt, outcome: end.outcome });
 				}
 			}
