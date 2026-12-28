@@ -101,7 +101,7 @@ describe("shipfr service start, status and stop", () => {
 		});
 		// Stopped means the process has exited (SHIP-11.2): no wait here.
 		expect(alive(pid)).toBe(false);
-		expect(readdirSync(serviceFiles(m).folder)).toStrictEqual(["service.log"]);
+		expect(readdirSync(serviceFiles(m).folder)).toStrictEqual(["service.log", "stop.json"]);
 		expect(shipfr(["service", "status"], atlas, m).stdout).toBe(
 			"The ShipFR service is not running. Commands run in-process.\n",
 		);
@@ -366,7 +366,11 @@ describe("a service that went away", () => {
 		expect(stop.stdout).toBe(
 			"The ShipFR service is not running. Nothing to stop.\nRemoved the files a stopped service left behind.\n",
 		);
-		expect(readdirSync(serviceFiles(m).folder)).toStrictEqual(["service.log", STALE_LOCKS_FILE]);
+		expect(readdirSync(serviceFiles(m).folder)).toStrictEqual([
+			"service.log",
+			STALE_LOCKS_FILE,
+			"stop.json",
+		]);
 	});
 
 	it("a record pointing at a port nothing listens on, from a live pid (a reused pid), runs in-process", async () => {

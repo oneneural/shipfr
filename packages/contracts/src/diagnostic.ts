@@ -215,6 +215,8 @@ export type DiagnosticCode =
 	| "service.version_mismatch"
 	/** `service set` changed a setting a running service doesn't use until it restarts (ADR 0022). */
 	| "service.restart_needed"
+	/** `service stop` couldn't note the stop in the data folder, so a start under way may bring the service back. */
+	| "service.stop_not_marked"
 	/** `service set --network` with no port set: the network address changes at every start (ADR 0022). */
 	| "service.port_not_set"
 	| "browser.open_failed"

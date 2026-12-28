@@ -136,10 +136,20 @@ export function mcpApi(deps: McpApiDeps): McpApi {
  * call it lacks is refused here, unsent. Another major is refused as `service.version_mismatch`.
  */
 export function serviceApi(deps: McpApiDeps): McpApi {
-	let starting: Promise<Outcome<null>> | undefined;
+	let starting:
+		| { readonly after: string | null; readonly done: Promise<Outcome<null>> }
+		| undefined;
 
-	const start = (): Promise<Outcome<null>> => {
-		starting ??= (async (): Promise<Outcome<null>> => {
+	/** Starts the service, once for every call that waits. A call made after a stop never waits for a start from before. */
+	const start = async (): Promise<Outcome<null>> => {
+		const after = await deps.files.stopMark();
+		while (starting !== undefined) {
+			const shared = starting;
+			if ((await deps.files.calledOff(shared.after)) === null) return shared.done;
+			// Called off. Another call may have started the next one meanwhile, to share.
+			if (starting === shared) break;
+		}
+		const done = (async (): Promise<Outcome<null>> => {
 			const started = await deps.control.start({ keep_older: true });
 			if (!started.ok) return started;
 			const { status } = started.value;
@@ -148,9 +158,10 @@ export function serviceApi(deps: McpApiDeps): McpApi {
 			}
 			return { ok: true, value: null, warnings: [] };
 		})().finally(() => {
-			starting = undefined;
+			if (starting?.done === done) starting = undefined;
 		});
-		return starting;
+		starting = { after, done };
+		return done;
 	};
 
 	/** How the running service fits, asked once per service: a record from before SHIP-421 doesn't say its API. */

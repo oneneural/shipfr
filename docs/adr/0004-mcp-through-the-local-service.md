@@ -75,6 +75,7 @@ An upgrade must not cut off agents that are at work. This replaces the "Another 
   It still doesn't keep an old service alive: the page waits for the service, never the other way round ([the web app](../../apps/web/docs/structure.md#when-the-service-goes-away)).
 
 - **2026-12-28: a session whose own files an upgrade removed (SHIP-685)** starts the installed ShipFR instead: [below](#2026-12-28-a-session-whose-own-files-are-gone-ship-685).
+- **2026-12-29: a stop calls off the starts under way (SHIP-757):** [below](#2026-12-29-a-stop-calls-off-the-starts-under-way-ship-757).
 
 Alternatives: replace a service of an earlier release too (rejected: it cuts off that release's sessions that hold no claim); let every command replace it (rejected: `issue list` shouldn't restart a service); never replace, only warn (rejected: people stay on the old version without knowing).
 
@@ -95,3 +96,20 @@ Homebrew, mise, nvm, fnm and pnpm keep a folder for each version and remove the 
 - **On Windows** a running Node can't be removed, nor its folder renamed; only the file itself can be renamed. ShipFR's own folder can go. npm's and pnpm's `shipfr.cmd` name their script, which is started with Node directly. Another kind of shim starts only through a console window that would stay open, so there ShipFR says what is gone.
 
 Alternatives: write down where ShipFR is installed (rejected: a lasting file that is wrong as soon as another tool installs it); look for a newer version's folder beside the old one (rejected: a guess at each tool's layout, about which program to run); only say what is gone (rejected: every open agent would stop until a person acts).
+
+## 2026-12-29: A stop calls off the starts under way (SHIP-757)
+
+Two programs can start the service at the same moment; the lock lets one run and the other exits. One that was still booting when `shipfr service stop` ended the first found the lock free and ran, also in a data folder that was removed meanwhile, which it made again.
+
+- **`service stop` leaves a mark,** a new random id in `service/stop.json`, before it looks for a service, whether one runs or not.
+- **A start reads the mark before anything else** and hands it to the service it starts in the background. That service gets the lock only while the mark is the same and its folder, which its starter made, is still there. Otherwise it exits, and the log and the start's answer say why (`service.start_failed`, `details.reason` `stopped` or `folder_removed`).
+- **It looks before and after it makes the lock.** The stop marks first and looks for a lock then. So either the stop finds the lock, waits for that service and stops it, or the start finds the mark and gives the lock back.
+- **Ids are compared for being the same, never by time:** a computer that slept, a clock set back and coarse file times change nothing.
+- **What still starts:** a start asked for after the stop, which has read the new mark; one in the foreground, by a person or a program such as systemd, which reads none; and an agent's next call, which never waits for a start from before the stop.
+- **A replacement is no stop.** The stop it sends leaves no mark. A person's `service stop` meanwhile does call its start off.
+- **Only `service stop` marks.** A service that ends by a signal or by being idle calls nothing off, since whoever starts one then still wants it.
+- **A stop always stops.** When the mark can't be written, the stop goes on and warns with `service.stop_not_marked`.
+- **Beside an older version:** it reads the files of `service/` by name and ignores this one. Its `service stop` leaves no mark, and its own late starts look for none.
+- **What stays possible:** a start whose program hasn't read the mark yet counts as asked for after the stop. A stop finds nothing to mark while there is no `service/` folder. A data folder removed in the instant after the service has its lock can be made again by what the service writes next.
+
+Alternatives: a time in the mark (rejected: two clocks, or one that was set back, would have to agree); the running service leaves the mark as it stops (rejected: a stop that finds none running yet would call nothing off, and an upgrade's stop would); refuse every start for a while after a stop (rejected: a person who starts it again right away would be refused).

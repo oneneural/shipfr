@@ -14,6 +14,7 @@ import {
 } from "@shipfr/contracts";
 import {
 	type BrowserKey,
+	type CalledOff,
 	type ServiceFiles,
 	type ServiceHandover,
 	type ServiceLock,
@@ -106,6 +107,11 @@ export interface RunServiceOptions {
 	readonly files: ServiceFiles;
 	/** How it was started, for its record: what a restart keeps, and whether ShipFR may restart it (SHIP-421). */
 	readonly started?: ServiceStarted;
+	/**
+	 * For a service ShipFR starts in the background: the stop mark its starter read (`ServiceFiles.stopMark`). It then runs
+	 * only when no stop was asked for since and its folder is still there (SHIP-757).
+	 */
+	readonly after?: string;
 	/** The service this one replaces, for its log. */
 	readonly replaces?: Pick<ServiceHandover, "version" | "pid" | "asked_by">;
 	/** 0 lets the OS pick a free port. */
@@ -144,6 +150,8 @@ export type RunServiceResult =
 	  }
 	/** Another service holds the lock (null: its lock file can't be read yet). */
 	| { readonly kind: "held"; readonly holder: ServiceLock | null }
+	/** Its start was called off before it had the lock: nothing ran. */
+	| { readonly kind: "called_off"; readonly why: CalledOff }
 	| { readonly kind: "failed"; readonly error: ShipfrError };
 
 /**
@@ -166,8 +174,12 @@ export async function runService(options: RunServiceOptions): Promise<RunService
 	options.hold?.(readToken);
 	const startedAt = now();
 
-	const claim = await files.claim(serviceLockFor(session, pid, startedAt));
-	if (!claim.claimed) return { kind: "held", holder: claim.holder };
+	const claim = await files.claim(serviceLockFor(session, pid, startedAt), options.after);
+	if (!claim.claimed) {
+		return "calledOff" in claim
+			? { kind: "called_off", why: claim.calledOff }
+			: { kind: "held", holder: claim.holder };
+	}
 	options.stalls?.start(session);
 
 	let port = 0;

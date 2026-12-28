@@ -37,12 +37,14 @@ import {
 	type WebApp,
 } from "@shipfr/service";
 import {
+	type CalledOff,
 	createBrowserKey,
 	type ExaminedServiceFiles,
 	elsewhere,
 	installedShipfr,
 	isGone,
 	isProcessAlive,
+	NO_STOP,
 	type RefusedShipfr,
 	type ServiceFiles,
 	type ServiceHandover,
@@ -173,6 +175,8 @@ interface Starter {
 
 /** Set for a service ShipFR starts in the background itself, so its record says so. */
 const BACKGROUND = "SHIPFR_SERVICE_BACKGROUND";
+/** Beside it, the stop mark its starter read before anything else: a later stop calls the start off (SHIP-757). */
+const AFTER_STOP = "SHIPFR_SERVICE_AFTER_STOP";
 
 /** `shipfr service start`, `status` and `stop`, and the service itself with `start --foreground`. */
 export function createServiceControl(deps: ServiceControlDeps): LocalServiceControl {
@@ -433,8 +437,11 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 		running: RunningService,
 		askedBy: string,
 		input: ServiceStartInput = {},
+		began?: string | null,
 	): Promise<Outcome<Replacement>> => {
 		const { record } = running;
+		// Stopping the old one is no `service stop`, so its start goes on, unless a person stops ShipFR meanwhile.
+		const after = began === undefined ? await files.stopMark() : began;
 		const kept = await keeps(running);
 		if (kept !== null) return success({ replaced: false, kept });
 		const { session, pid, version, port, started } = record;
@@ -459,7 +466,7 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 				return success({ replaced: false, kept: { why: "still_running" } });
 			}
 			restarted.add(version);
-			const next = await control.start({ ...input, keep_older: true });
+			const next = await startAs({ ...input, keep_older: true }, askedBy, after);
 			if (!next.ok) return next;
 			const { record: now } = await files.read();
 			const fit = now === null ? null : await fits(now, next.value.status);
@@ -481,6 +488,7 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 		status: ServiceStatus,
 		input: ServiceStartInput,
 		askedBy: string,
+		after: string | null,
 	): Promise<Outcome<ServiceStart>> => {
 		const found = await fits(record, status);
 		if (!found.ok) return found;
@@ -497,7 +505,7 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 			]);
 		}
 		const { keep_older: _, ...rest } = input;
-		const done = await replaceOlder(found.value, askedBy, rest);
+		const done = await replaceOlder(found.value, askedBy, rest, after);
 		if (!done.ok) return done;
 		if (done.value.replaced) {
 			return success({
@@ -514,8 +522,14 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 		]);
 	};
 
-	const startAs = (input: ServiceStartInput, askedBy: string): Promise<Outcome<ServiceStart>> =>
+	/** `began` is the stop mark of the start this one belongs to; without it, this start begins now. */
+	const startAs = (
+		input: ServiceStartInput,
+		askedBy: string,
+		began?: string | null,
+	): Promise<Outcome<ServiceStart>> =>
 		guard(async () => {
+			const after = began === undefined ? await files.stopMark() : began;
 			const saved = await settings.read();
 			const before = await settle();
 			// A service that takes over from an older one keeps that one's port and settings, whichever process starts it:
@@ -528,7 +542,7 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 			if (!port.ok) return port;
 			if (before.kind === "no_read_token") return noRead(before.record);
 			if (before.kind === "running") {
-				return startOver(before.record, before.status, input, askedBy);
+				return startOver(before.record, before.status, input, askedBy, after);
 			}
 			if (before.kind === "busy") return unresponsive(before, files);
 			if (before.kind === "unchecked") return { ok: false, error: before.error };
@@ -538,6 +552,9 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 			const starter = await starterOf(deps.execPath, deps.entry);
 			if (!starter.ok) return starter;
 			const { program, args, instead } = starter.value;
+			// Before the log's folder is made: the wait for a service that is stopping can be long.
+			const early = await files.calledOff(after);
+			if (early !== null) return calledOff(early, files);
 			await files.removeStale({ unreachable: before.unreachable });
 			const log = await files.openLog();
 			let exited: number | null | undefined;
@@ -556,6 +573,7 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 					serviceSpawnOptions(log.fd, files.dataFolder, {
 						...(instead === null ? env : withPath(env, instead.path, os)),
 						[BACKGROUND]: supervised ? "0" : "1",
+						[AFTER_STOP]: after ?? NO_STOP,
 					}),
 				);
 				// Before anything is awaited: Node tells a failed start in the next tick, and an `error` nobody listens for
@@ -593,6 +611,8 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 				}
 				if (exited !== undefined) break;
 			}
+			const off = await files.calledOff(after ?? NO_STOP);
+			if (off !== null) return calledOff(off, files);
 			// It runs, and until the end couldn't check who asks.
 			if (exited === undefined && unchecked !== undefined) return { ok: false, error: unchecked };
 			const tail = await files.readLogTail(5);
@@ -652,6 +672,11 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 		async serve(input) {
 			return guard(
 				async () => {
+					// One started in the background can be called off until it has the lock. An older starter hands over no mark.
+					const after =
+						deps.env[BACKGROUND] === undefined
+							? undefined
+							: (deps.env[AFTER_STOP] ?? (await files.stopMark()) ?? NO_STOP);
 					const saved = await settings.read();
 					const port = portOf(input, deps.env, saved);
 					if (!port.ok) return port;
@@ -706,6 +731,7 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 								projects_home: nonEmpty(deps.env.SHIPFR_PROJECTS_HOME),
 								home: deps.home ?? homedir(),
 							},
+							...(after === undefined ? {} : { after }),
 							...(handover === null ? {} : { replaces: handover }),
 							...(deps.user === undefined ? {} : { user: deps.user }),
 							...(deps.home === undefined ? {} : { home: deps.home }),
@@ -731,6 +757,7 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 					if (result.kind !== "started") close?.();
 					else void result.stopped.finally(() => close?.());
 					if (result.kind === "failed") return { ok: false, error: result.error };
+					if (result.kind === "called_off") return calledOff(result.why, files);
 					if (result.kind === "held") {
 						// Another start won the lock a moment ago.
 						const now = await settle();
@@ -758,19 +785,25 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 			// The read-only CLI refuses it first; a read-only control never sends the token a stop needs.
 			if (readOnly) return refused("service stop");
 			return guard(async () => {
+				// Before the look: a start that takes the lock after it finds the mark (SHIP-757).
+				const marked = await files.markStop();
+				const answer = <T>(outcome: Outcome<T>): Outcome<T> =>
+					marked ? outcome : withWarnings(outcome, [NOT_MARKED]);
 				const before = await settle();
 				if (before.kind === "busy") return unresponsive(before, files);
 				if (before.kind === "unchecked") return { ok: false, error: before.error };
 				if (before.kind === "stopped") {
 					const removed = await files.removeStale({ unreachable: before.unreachable });
-					return success({
-						outcome: "not_running",
-						pid: null,
-						address: null,
-						removed_stale: removed,
-					} as const);
+					return answer(
+						success({
+							outcome: "not_running",
+							pid: null,
+							address: null,
+							removed_stale: removed,
+						} as const),
+					);
 				}
-				return stopService(before.record);
+				return answer(await stopService(before.record));
 			});
 		},
 
@@ -941,6 +974,28 @@ async function unresponsive(
 		hint: `${unless}, delete ${present.join(" and ")}, then try again.`,
 		details: { pid: lock?.pid ?? null, host: lock?.host ?? null, lock: files.lockPath },
 	});
+}
+
+/** `service stop` couldn't leave the mark that calls off a start under way: a full disk, a folder that refuses it. */
+const NOT_MARKED: Diagnostic = {
+	code: "service.stop_not_marked",
+	severity: "warning",
+	message:
+		"ShipFR couldn't write its note of this stop in the data folder, so a start that is under way now may bring the service back.",
+};
+
+/** A start that gave up because of a stop, or because its data folder went (SHIP-757). The next one starts as ever. */
+function calledOff(why: CalledOff, files: ServiceFiles): Outcome<never> {
+	return failure(
+		"service.start_failed",
+		why === "stopped"
+			? "`shipfr service stop` was run while the service was starting, so this start gave up."
+			: `${files.folder} was removed while the service was starting, so this start gave up and didn't make it again.`,
+		{
+			hint: "To start ShipFR again, run `shipfr service start`. An agent sends its call again.",
+			details: { reason: why },
+		},
+	);
 }
 
 /**

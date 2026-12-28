@@ -698,7 +698,7 @@ For [the import](../../core/docs/import.md#the-import), core plans every byte an
 
 ## The service's files
 
-The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.md)) keeps three files in `service/`, and `replacing.json` and `busy.json` for a while, in the data folder (and the empty [`stale-locks.sqlite`](#removing-a-lock-left-behind) once a lock left there was removed):
+The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.md)) keeps three files in `service/`, and `replacing.json` and `busy.json` for a while, and `stop.json` from the first `service stop` on, in the data folder (and the empty [`stale-locks.sqlite`](#removing-a-lock-left-behind) once a lock left there was removed):
 
 | File | Holds | Written |
 | --- | --- | --- |
@@ -707,6 +707,10 @@ The local service ([ADR 0003](../../../docs/adr/0003-one-local-service-per-user.
 | `replacing.json` | Only while a newer ShipFR replaces an older service ([ADR 0004](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-26-a-service-of-another-version-ship-421)): the old service's session, pid, version, port and `started`, who asked, and when. No token | O_EXCL before the old service is asked to stop; removed once the new one runs. One over 2 minutes old is ignored, and the next replacement takes its place |
 | `service.log` | One line each, through the funnel ([ADR 0033](../../../docs/adr/0033-trust-and-limits-owner-only-service-secrets-logs-diagnostics-limits-and-retention.md#private-logs-ship-105-call-6)): the start and stop lines, errors, an uncaught error's `crash` line and a library's `console` or Node's `warning` lines, secrets masked, at most 500 characters of message; never a request, a file's content or the token | Emptied at each start, unless another start's service holds the lock; every write is added at its end (`O_APPEND`), so two starts at the same moment keep each other's lines |
 
+- **The stop mark** (`stop.json`, [ADR 0004](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-29-a-stop-calls-off-the-starts-under-way-ship-757)): `schema_version` 1, a random id in `stop`, and the time `at`, for a person to read. Every `service stop` replaces it (temp, fsync, rename) before it looks for a service, and nothing removes it. It is no secret and no leftover: `service status` doesn't count it as stale.
+  A start reads the id first (`stopMark`: the id, `none`, or null with no `service/`), and a service started in the background gets the lock only while the id is the same, looked at before and after the lock is made (`claim(lock, after)`). Ids are only compared for being the same, never by time.
+  Such a start never makes `service/` or the data folder: its starter did, so a missing one was removed. A stop with no `service/` writes nothing.
+  A mark that can't be read counts as one id of its own, so it never keeps ShipFR from starting. One that can't be written makes `markStop` answer false, and the stop goes on with the warning `service.stop_not_marked`.
 - **The busy note** (`busy.json`): the project's folder, the file and since when, with the service's session, while one file has kept the service's thread for over 2 s. The service's own [watching thread](../../service/docs/http-api.md#lifecycle) writes it (temp, rename; nothing when it can't) and removes it when the service goes on.
   `readBusy` gives only the note of the service that holds the lock: a killed service leaves its note, and the next one removes it.
 - **Private whatever the data folder's mode:** `service/` is created 0700, and on every start it must be a folder (not a link) owned by this user, or the start fails; a looser mode is set back to 0700. Its files are 0600. The data folder itself is still created 0700 when missing.

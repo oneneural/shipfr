@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { constants, existsSync, readFileSync, statSync } from "node:fs";
 import {
 	chmod,
@@ -137,11 +138,20 @@ export interface StaleFiles {
 	readonly record: boolean;
 }
 
+/** What calls off a start that is under way: `shipfr service stop` was run, or the service's folder was removed. */
+export type CalledOff = "stopped" | "folder_removed";
+
 export type ServiceClaim =
 	| { readonly claimed: true }
-	| { readonly claimed: false; readonly holder: ServiceLock | null };
+	| { readonly claimed: false; readonly holder: ServiceLock | null }
+	| { readonly claimed: false; readonly holder: null; readonly calledOff: CalledOff };
 
-/** The service's files in the data folder: its lock, its record and its log, all in `service/` (mode 0700). */
+/** The stop mark of a service folder in which nobody has asked for a stop. */
+export const NO_STOP = "none";
+/** The stop mark when `stop.json` can't be read or holds something else: the same at every look, so a start goes on. */
+const UNREADABLE_STOP = "unreadable";
+
+/** The service's files in the data folder: its lock, its record, its log and its notes, all in `service/` (mode 0700). */
 export interface ServiceFiles {
 	readonly dataFolder: string;
 	readonly folder: string;
@@ -160,8 +170,25 @@ export interface ServiceFiles {
 	/**
 	 * Takes the lock for `lock.session` (O_EXCL), breaking one left by a process that is gone. Of several processes that
 	 * meet at such a lock one gets it.
+	 *
+	 * `after` is for a service ShipFR starts in the background: the stop mark its starter read. The lock is then taken only
+	 * while nothing has called that start off (SHIP-757), looked at before and after, and the folder, which the starter
+	 * made, is never made here. A stop marks first and looks for a lock then, so one of the two always sees the other.
 	 */
-	claim(lock: ServiceLock): Promise<ServiceClaim>;
+	claim(lock: ServiceLock, after?: string): Promise<ServiceClaim>;
+	/**
+	 * Which stop was asked for last (SHIP-757): its random id, `NO_STOP` for none yet, or null with no service folder. Ids
+	 * are only compared for being the same, so no clock counts. A start reads it before anything else.
+	 */
+	stopMark(): Promise<string | null>;
+	/**
+	 * Marks that a stop is asked for, which calls off every start that is under way. `service stop` does it before it looks
+	 * for a service. Writes nothing without a service folder. False when the mark can't be written, so that a start under
+	 * way isn't called off: never thrown, since a stop goes on without it.
+	 */
+	markStop(): Promise<boolean>;
+	/** What has called off a start that read `after` as its stop mark, or null when it may go on. */
+	calledOff(after: string | null): Promise<CalledOff | null>;
 	/** Writes the record atomically, mode 0600. */
 	writeRecord(record: ServiceRecord): Promise<void>;
 	/** Removes the record, only if it is this session's. */
@@ -225,6 +252,7 @@ export function createServiceFiles(
 	const logPath = join(folder, "service.log");
 	const handoverPath = join(folder, "replacing.json");
 	const busyPath = join(folder, "busy.json");
+	const stopPath = join(folder, "stop.json");
 
 	const look = async (me: LockMachine | null): Promise<ExaminedServiceFiles> => {
 		const recordText = await readText(recordPath);
@@ -282,6 +310,54 @@ export function createServiceFiles(
 		return turn.kind === "had" && turn.value;
 	};
 
+	const stopMark = async (): Promise<string | null> => {
+		const until = Date.now() + heldBoundMs;
+		for (;;) {
+			try {
+				const stop = parseJson(await readFile(stopPath, "utf8"))?.stop;
+				return typeof stop === "string" ? stop : UNREADABLE_STOP;
+			} catch (error) {
+				if (errorCode(error) === "ENOENT") return existsSync(folder) ? NO_STOP : null;
+				// Another stop is replacing it just now, which Windows refuses a reader.
+				if (!heldOnWindows(error, os) || Date.now() >= until) return UNREADABLE_STOP;
+				await sleep(10);
+			}
+		}
+	};
+	const calledOff = async (after: string | null): Promise<CalledOff | null> => {
+		const now = await stopMark();
+		// The start itself makes a folder that wasn't there.
+		if (now === after || (after === null && now === NO_STOP)) return null;
+		return now === null || now === NO_STOP ? "folder_removed" : "stopped";
+	};
+
+	/** Takes the lock in the folder that is there (`claim`). */
+	const take = async (lock: ServiceLock): Promise<ServiceClaim> => {
+		const me = await machine.load();
+		const written = me === null ? lock : { ...lock, machine: me };
+		const until = Date.now() + heldBoundMs;
+		for (let attempt = 0; attempt < 5 || Date.now() < until; attempt += 1) {
+			const began = Date.now();
+			if (await tryCreate(ops, lockPath, written, os, heldBoundMs)) {
+				if (isPrompt(began, Date.now())) return { claimed: true };
+				// So slow that another start may have taken it for one left unwritten, and removed it.
+				const isOwn = async () => parseLock(await readText(lockPath))?.session === lock.session;
+				const own = await isStillOwn(folder, isOwn, { until: Date.now() + heldBoundMs });
+				if (own === true) return { claimed: true };
+				if (own === null) {
+					await unlinkIf(lockPath, lock.session, parseLock);
+					break;
+				}
+				continue;
+			}
+			const state = await examine();
+			if (!state.lockDead && !state.lockBroken) return { claimed: false, holder: state.lock };
+			// Another start may be removing it: it is looked at again in a moment.
+			if (!(await dropLock(state.lock?.session ?? null))) await sleep(10);
+		}
+		return { claimed: false, holder: (await examine()).lock };
+	};
+
 	return {
 		dataFolder,
 		folder,
@@ -300,31 +376,53 @@ export function createServiceFiles(
 		},
 		examine,
 
-		async claim(lock) {
-			await ensureFolder(dataFolder, folder);
-			const me = await machine.load();
-			const written = me === null ? lock : { ...lock, machine: me };
-			const until = Date.now() + heldBoundMs;
-			for (let attempt = 0; attempt < 5 || Date.now() < until; attempt += 1) {
-				const began = Date.now();
-				if (await tryCreate(ops, lockPath, written, os, heldBoundMs)) {
-					if (isPrompt(began, Date.now())) return { claimed: true };
-					// So slow that another start may have taken it for one left unwritten, and removed it.
-					const isOwn = async () => parseLock(await readText(lockPath))?.session === lock.session;
-					const own = await isStillOwn(folder, isOwn, { until: Date.now() + heldBoundMs });
-					if (own === true) return { claimed: true };
-					if (own === null) {
-						await unlinkIf(lockPath, lock.session, parseLock);
-						break;
-					}
-					continue;
-				}
-				const state = await examine();
-				if (!state.lockDead && !state.lockBroken) return { claimed: false, holder: state.lock };
-				// Another start may be removing it: it is looked at again in a moment.
-				if (!(await dropLock(state.lock?.session ?? null))) await sleep(10);
+		async claim(lock, after) {
+			if (after === undefined) {
+				await ensureFolder(dataFolder, folder);
+				return take(lock);
 			}
-			return { claimed: false, holder: (await examine()).lock };
+			const off = async (): Promise<ServiceClaim | null> => {
+				const why = await calledOff(after);
+				return why === null ? null : { claimed: false, holder: null, calledOff: why };
+			};
+			const before = await off();
+			if (before !== null) return before;
+			let claim: ServiceClaim;
+			try {
+				await checkFolder(folder);
+				claim = await take(lock);
+			} catch (error) {
+				// The folder went just now.
+				const gone = await off();
+				if (gone === null) throw error;
+				return gone;
+			}
+			const since = claim.claimed ? await off() : null;
+			if (since === null) return claim;
+			await unlinkIf(lockPath, lock.session, parseLock);
+			return since;
+		},
+
+		stopMark,
+		calledOff,
+
+		async markStop() {
+			try {
+				await checkFolder(folder);
+				const stop = {
+					schema_version: 1,
+					stop: randomBytes(16).toString("hex"),
+					at: new Date().toISOString(),
+				};
+				await replaceFile(stopPath, new TextEncoder().encode(`${JSON.stringify(stop)}\n`), {
+					mode: 0o600,
+					...(fileOps === undefined ? {} : { ops: fileOps }),
+				});
+				return true;
+			} catch {
+				// With no service folder there is no start in the background to call off.
+				return !existsSync(folder);
+			}
 		},
 
 		async writeRecord(record) {
@@ -454,6 +552,11 @@ async function ensureFolder(dataFolder: string, folder: string): Promise<void> {
 	} catch (error) {
 		throw ioFailure("create the service folder", folder, error);
 	}
+	await checkFolder(folder);
+}
+
+/** Refuses a service folder that is a link, a file or another user's, and makes it private again. */
+async function checkFolder(folder: string): Promise<void> {
 	let info: Awaited<ReturnType<typeof lstat>>;
 	try {
 		info = await lstat(folder);
