@@ -12,6 +12,7 @@ import {
 	type Outcome,
 	type ProjectDetail,
 	type RecordChange,
+	type RemovedClaimState,
 	type Scope,
 } from "@shipfr/contracts";
 import { AGENT_NAME } from "./agents.ts";
@@ -32,6 +33,7 @@ import type {
 	ExecutionDecision,
 	ExecutionMachinePlace,
 	ExecutionRecord,
+	RemovedRow,
 	RuntimeStore,
 } from "./ports.ts";
 
@@ -922,14 +924,29 @@ export async function resetClaims(
 		reason: "reset",
 		by: actor.value,
 		at,
+		// The way out of a store that holds a row it can't read, which stops every other claim call.
+		mend: true,
 	});
-	if (rotated.ended > 0) claimsReset(ports.events, project, actor.value);
+	const removed = rotated.removed ?? [];
+	if (rotated.ended > 0 || removed.length > 0) claimsReset(ports.events, project, actor.value);
 	return success({
 		project: refOf(project),
 		epoch: rotated.epoch,
 		ended: rotated.ended,
 		reset_at: at,
+		...(removed.length === 0 ? {} : { removed: removed.map(removedState) }),
 	});
+}
+
+function removedState(row: RemovedRow): RemovedClaimState {
+	return {
+		kind: row.table === "claims" ? "claim" : row.table === "executions" ? "execution" : "epoch",
+		uid: row.uid,
+		why: row.why,
+		...(row.id === undefined ? {} : { id: row.id }),
+		...(row.file === undefined ? {} : { file: row.file }),
+		...(row.dispatchKey === undefined ? {} : { dispatch_key: row.dispatchKey }),
+	};
 }
 
 /**

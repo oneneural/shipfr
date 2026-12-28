@@ -18,20 +18,26 @@ import {
 	revisionOf,
 } from "@shipfr/markdown";
 import { publish } from "./events.ts";
-import { type ImportReaders, planImport, refusedPlan } from "./import-backlog.ts";
+import {
+	type ImportReaders,
+	planImport,
+	refusedPlan,
+	type SecretReaders,
+} from "./import-backlog.ts";
 import { leftOutHint } from "./import-left-out.ts";
 import type { ImportPlan, ReportSource } from "./import-plan.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
 import { journaledWrite, type WriteSession } from "./journal.ts";
 import { limitExceeded } from "./limits.ts";
 import { caught, failure, success } from "./outcome.ts";
-import type { KeyedOperation, Ports, WriteJournal, WrittenFile } from "./ports.ts";
+import type { ContentReader, KeyedOperation, Ports, WriteJournal, WrittenFile } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
 import { detailsOf, SECRET_HINT, type SecretPolicy } from "./secret-writes.ts";
 import { findSecrets } from "./secrets.ts";
 import { wholeSeconds } from "./time.ts";
 import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
+import { writableMount } from "./write-docs.ts";
 
 const WORKFLOWS_FOLDER = ".shipfr/workflows";
 export const SOURCE_REVISION = /^sha256:[0-9a-f]{64}$/;
@@ -74,7 +80,12 @@ export async function importBacklogDryRun(
 	const imported = alreadyImported(project, "Backlog.md", BACKLOG_VERIFY, origin, leftOut);
 	// A record that can't be imported is no matter once the import is done and only lacks its finished tasks.
 	if (leftOut !== null && imported !== null) return imported;
-	return refusedPlan<BacklogImportReport>(report) ?? imported ?? success(report, warnings);
+	return (
+		refusedPlan<BacklogImportReport>(report) ??
+		imported ??
+		(await plannedSecrets(readers, project, planned.value, origin)) ??
+		success(report, warnings)
+	);
 }
 
 /**
@@ -444,12 +455,40 @@ function descriptorPlace(
 }
 
 /**
- * `content.secret` for an import whose files would hold a secret, naming each file (path, part, pattern and line,
+ * What the import would say of the secrets in the files it would write, for its dry run: a stopped import's files that
+ * are there as planned are not written again, so not asked.
+ */
+export async function plannedSecrets(
+	readers: SecretReaders & { readonly content: ContentReader },
+	project: ProjectDetail,
+	plan: Pick<ImportPlan<ReportSource>, "writes">,
+	origin: ImportOrigin | null,
+): Promise<Outcome<never> | null> {
+	const refused = importSecrets(plan.writes, readers.secrets, readers.credentials?.live() ?? []);
+	if (refused === null || origin === null) return refused;
+	const left: PlannedBytes[] = [];
+	for (const write of plan.writes) {
+		const now = await revisionAt(readers, project.path, write.path);
+		if (now === null || !carriedRevisions(write.bytes, project).includes(now)) left.push(write);
+	}
+	return importSecrets(left, readers.secrets, readers.credentials?.live() ?? []);
+}
+
+interface PlannedBytes {
+	readonly path: string;
+	readonly bytes: Uint8Array;
+}
+
+/** The most secrets a message names; `details.files` has every one. */
+const SECRETS_NAMED = 20;
+
+/**
+ * `content.secret` for an import whose files would hold a secret, naming each (file, part, pattern and line,
  * never the value), unless the call said `allow_secret`; null when none would, or when allowed (each file's write
  * then warns `content.secret_allowed`).
  */
 export function importSecrets(
-	writes: readonly { readonly path: string; readonly bytes: Uint8Array }[],
+	writes: readonly PlannedBytes[],
 	policy: SecretPolicy | undefined,
 	live: readonly string[],
 ): Outcome<never> | null {
@@ -459,18 +498,20 @@ export function importSecrets(
 	const files: SecretDetails[] = [];
 	for (const write of writes) {
 		const text = decoder.decode(write.bytes);
-		const [match] = findSecrets(text, credentials);
-		if (match !== undefined) files.push(detailsOf(write.path, text, match, credentials));
+		for (const match of findSecrets(text, credentials)) {
+			files.push(detailsOf(write.path, text, match, credentials));
+		}
 	}
 	const [first] = files;
 	if (first === undefined) return null;
+	const holding = new Set(files.map((file) => file.path)).size;
 	const named = files
-		.slice(0, 3)
+		.slice(0, SECRETS_NAMED)
 		.map((file) => `${file.path} (${file.pattern}, line ${file.line})`)
 		.join(", ");
 	return failure(
 		"content.secret",
-		`The import would write ${files.length === 1 ? "a file" : `${files.length} files`} holding a secret: ${named}${files.length > 3 ? ", ..." : ""}; nothing was written.`,
+		`The import would write ${holding === 1 ? "a file" : `${holding} files`} holding a secret: ${named}${files.length > SECRETS_NAMED ? ` and ${files.length - SECRETS_NAMED} more` : ""}; nothing was written.`,
 		{ hint: SECRET_HINT, details: { ...first, files } },
 	);
 }
@@ -627,14 +668,12 @@ async function create(
 			return (await content.createCommentFile(project.path, name, { bytes }, journal)).kind;
 		case "document":
 		case "decision": {
-			// The mount the planned path is in: the deepest that holds it (a bundle's document names its mount).
-			const mount = project.documentation
-				.filter((m) => m.path === "." || file.path.startsWith(`${m.path}/`))
-				.sort((a, b) => b.path.length - a.path.length)[0];
-			if (mount === undefined) return "refused";
+			// The mount `doc create` would write it in; the plan refused the import when there is none.
+			const mount = writableMount(project, file.path);
+			if (!mount.ok) return "refused";
 			const made = await content.createDocument(
 				project.path,
-				{ mount: mount.path, path: file.path },
+				{ mount: mount.value.path, path: file.path },
 				{ bytes },
 				journal,
 			);
@@ -692,8 +731,11 @@ async function ownPaths(
 }
 
 /** A planned file's revision now, or null when nothing is there. */
-async function revisionAt(ports: Ports, root: string, path: string): Promise<string | null> {
-	const { content } = ports;
+async function revisionAt(
+	{ content }: { readonly content: ContentReader },
+	root: string,
+	path: string,
+): Promise<string | null> {
 	const name = path.slice(path.lastIndexOf("/") + 1);
 	const folder = path.slice(0, path.lastIndexOf("/"));
 	if (

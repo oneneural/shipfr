@@ -267,6 +267,8 @@ export type ImportLossyItem =
 	| "id_key"
 	/** A bundle's source key that doesn't fit the project takes the next number; the key stays in the extension (SHIP-293.5). */
 	| "renumbered"
+	/** A bundle's document without a path, whose ID can't name a file, gets a plain name made from it; the ID stays in the extension. */
+	| "document_name"
 	/** A plain-text body is written as the Markdown body as it is. */
 	| "text_body"
 	/** A relation type the config keeps in the extension (`relations: extension`) links nothing. */
@@ -325,7 +327,7 @@ export interface ImportLossy {
 	readonly item: ImportLossyItem;
 	readonly message: string;
 	readonly records: number;
-	/** For `config_settings`: the settings not kept. */
+	/** For `config_settings`: the settings not kept. For `document_name`: each ID and the path it got. */
 	readonly values?: readonly string[];
 }
 

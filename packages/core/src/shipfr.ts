@@ -186,6 +186,11 @@ export function createShipfr(ports: Ports): Shipfr {
 function buildShipfr(ports: Ports): Shipfr {
 	// Read operations get only the reading half of each port, so they can't write (SHIP-45).
 	const reader: Readers = { content: ports.content, registry: ports.registry, git: ports.git };
+	// What an import's dry run says of a secret, as the import would (ADR 0033).
+	const secretReaders = {
+		...(ports.secrets === undefined ? {} : { secrets: ports.secrets }),
+		...(ports.credentials === undefined ? {} : { credentials: ports.credentials }),
+	};
 	const claims: { reader: ClaimReader; clock: Clock } = {
 		reader: ports.runtime,
 		clock: ports.clock,
@@ -1300,7 +1305,7 @@ function buildShipfr(ports: Ports): Shipfr {
 					case "dry_run":
 						return inProject(scope, "read", (project) =>
 							(input.completed === true ? leftOutDryRun : importBacklogDryRun)(
-								{ content: reader.content, backlog: ports.backlog },
+								{ content: reader.content, backlog: ports.backlog, ...secretReaders },
 								project,
 								input,
 								scope.cwd,
@@ -1342,7 +1347,12 @@ function buildShipfr(ports: Ports): Shipfr {
 		// `import bundle` (ADR 0019, SHIP-293.5): through the config file `.shipfr/imports/<name>.md`.
 		importBundle: ({ scope, ...input }) =>
 			guard(async (): Promise<Outcome<BundleImportResult>> => {
-				const readers = { content: reader.content, bundle: ports.bundle, clock: ports.clock };
+				const readers = {
+					content: reader.content,
+					bundle: ports.bundle,
+					clock: ports.clock,
+					...secretReaders,
+				};
 				switch (input.mode) {
 					case "init":
 						return inProject(scope, "write", (project) =>
@@ -1380,7 +1390,12 @@ function buildShipfr(ports: Ports): Shipfr {
 		// markdown` (ADR 0034): a folder of Markdown files, or one, through its keys.
 		importFile: ({ scope, reader: kind, file, ...rest }) =>
 			guard(async (): Promise<Outcome<BundleImportResult>> => {
-				const readers = { content: reader.content, bundle: ports.bundle, clock: ports.clock };
+				const readers = {
+					content: reader.content,
+					bundle: ports.bundle,
+					clock: ports.clock,
+					...secretReaders,
+				};
 				if (!(IMPORT_FILE_READERS as readonly string[]).includes(kind)) {
 					return failure("invalid_input", "Choose the csv, json or markdown reader.", {
 						details: { field: "reader", allowed: [...IMPORT_FILE_READERS] },

@@ -109,6 +109,7 @@ export {
 	type LiveClaim,
 	type LiveClaimList,
 	type ReleaseClaimInput,
+	type RemovedClaimState,
 	type RenewClaimInput,
 	type ResetClaimsInput,
 	type RevokeClaimInput,

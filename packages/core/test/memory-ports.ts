@@ -55,6 +55,7 @@ import type {
 	DocumentCreateWrite,
 	DocumentEdit,
 	DocumentFile,
+	DocumentFolderProblem,
 	DocumentIdentity,
 	DocumentLocation,
 	DocumentMove,
@@ -729,6 +730,18 @@ export class MemoryContent implements ContentStore {
 	/** Every `settleDocumentWrite`, in order. */
 	readonly settledDocuments: { file: string; direction: string }[] = [];
 
+	async documentFolder(
+		root: string,
+		target: DocumentTarget,
+	): Promise<DocumentFolderProblem | null> {
+		const folder = posix.dirname(posix.join(root, target.path));
+		if (this.outsideMount.has(folder)) return "outside_mount";
+		for (let at = folder; at.length > root.length; at = posix.dirname(at)) {
+			if (this.documents.has(at)) return "not_folder";
+		}
+		return null;
+	}
+
 	async createDocument(
 		root: string,
 		target: DocumentTarget,
@@ -736,9 +749,8 @@ export class MemoryContent implements ContentStore {
 		journal?: WriteJournal,
 	): Promise<DocumentCreateWrite> {
 		const absolute = posix.join(root, target.path);
-		if (this.outsideMount.has(posix.dirname(absolute))) {
-			return { kind: "refused", reason: "outside_mount" };
-		}
+		const refused = await this.documentFolder(root, target);
+		if (refused !== null) return { kind: "refused", reason: refused };
 		const bytes =
 			"bytes" in document
 				? document.bytes

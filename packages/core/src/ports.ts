@@ -249,6 +249,13 @@ export interface ContentReader {
 	 * refuses only the folders it would make that Windows can't hold (ADR 0036).
 	 */
 	folderExists(root: string, path: string): Promise<boolean>;
+	/**
+	 * Why the folders on the way of a new document at `target` can't hold it as they are now, or null: what
+	 * `createDocument` asks before it makes any, for a plan of many files. Makes nothing.
+	 */
+	documentFolder(root: string, target: DocumentTarget): Promise<DocumentFolderProblem | null>;
+	/** The revision of the document at `path` (relative to the root) now; links are not followed. */
+	documentRevision(root: string, path: string): Promise<DocumentRevisionRead>;
 	/** The nearest folder at or above `start` (a real path) that holds `.shipfr/project.md`, or null. */
 	findProjectRoot(start: string): Promise<string | null>;
 	readDescriptor(root: string): Promise<SourceRead>;
@@ -605,7 +612,10 @@ export type DocumentCreateWrite =
 	 * Its folder can't hold it: a symbolic link along the way leads out of the mount (`outside_mount`) or the project
 	 * root (`outside_root`), or a file stands where a folder must be (`not_folder`).
 	 */
-	| { readonly kind: "refused"; readonly reason: "outside_mount" | "outside_root" | "not_folder" };
+	| { readonly kind: "refused"; readonly reason: DocumentFolderProblem };
+
+/** Why the folders on a document's way can't hold it (`DocumentCreateWrite`'s `refused`). */
+export type DocumentFolderProblem = "outside_mount" | "outside_root" | "not_folder";
 
 /** A document edit core decided on (ADR 0017): keys to splice, a new body, and the revision it must still have. */
 export interface DocumentEdit {
@@ -1095,8 +1105,6 @@ export interface ContentWriter {
 		to: string,
 		expectedRevision: string,
 	): Promise<DocumentMove>;
-	/** The revision of the document at `path` (relative to the root) now; links are not followed. */
-	documentRevision(root: string, path: string): Promise<DocumentRevisionRead>;
 	/** `settleWrite` for a write to a document: `write.file` is its path relative to the root. */
 	settleDocumentWrite(
 		root: string,
@@ -1189,7 +1197,8 @@ export interface ContentWriter {
 	/**
 	 * Undoes the files an import wrote (ADR 0017, all or nothing): removes each regular file that still has the revision
 	 * written, then each folder of `folders` (relative to the root) that is empty, deepest first. Returns the paths it
-	 * left because they changed or could not be removed. Nothing else is ever touched.
+	 * left because they changed or could not be removed: one it can't take back never stops the others. Nothing else is
+	 * ever touched.
 	 */
 	discardFiles(
 		root: string,
@@ -1998,6 +2007,29 @@ export interface EpochRotationAsk {
 	 * lock, which the write held, so that claim is the one it was made under.
 	 */
 	readonly keep?: readonly { readonly issueUid: string; readonly writeBegan: string }[];
+	/**
+	 * Takes out, in the same transaction, the project's claim, epoch and execution rows this store can't read back, and
+	 * then moves on past every epoch left. Without it such a row stops the call.
+	 */
+	readonly mend?: boolean;
+}
+
+/** A claim, epoch or execution row the store can't read back, or couldn't count on from. */
+export interface RefusedRow {
+	readonly table: "claim_epochs" | "claims" | "executions";
+	/** The claim's issue UID, or the execution's UID; null for the project's epoch. */
+	readonly uid: string | null;
+	/** Which value, and what it is. */
+	readonly why: string;
+}
+
+/** A row `mend` took out, with what this machine knew beside it. */
+export interface RemovedRow extends RefusedRow {
+	/** An execution's ID and file, as the row had them. */
+	readonly id?: string;
+	readonly file?: string;
+	/** The dispatch key the execution was started with here: the same key now finds it by its file alone. */
+	readonly dispatchKey?: string;
 }
 
 /** What moving a project to its next claim epoch did. */
@@ -2006,6 +2038,8 @@ export interface EpochRotation {
 	readonly epoch: number;
 	/** How many claims were held in the old epoch with their lease running at `at`. */
 	readonly ended: number;
+	/** The rows `mend` took out; none without it. */
+	readonly removed?: readonly RemovedRow[];
 }
 
 /** What core decided a claim call does: the record to keep, if it changes, and the answer. */
@@ -3436,6 +3470,11 @@ export interface BackupRowsImporter {
 		rows: BackupRowsImport,
 		rotation: { readonly at: string; readonly by: string },
 	): Promise<BackupRowsImported>;
+	/**
+	 * The rows this store couldn't hold or read back after an import, asked before anything is written: they are inserted
+	 * into an empty database in memory as `importBackupRows` inserts them, and read as every call reads them.
+	 */
+	refusedRows(projectUid: string, rows: BackupRowsImport): Promise<readonly RefusedRow[]>;
 	/** Of these execution UIDs, the ones this store holds for another project: an import of them would collide. */
 	takenExecutions(
 		projectUid: string,

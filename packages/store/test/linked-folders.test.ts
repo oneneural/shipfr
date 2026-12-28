@@ -396,6 +396,7 @@ const READERS: Record<
 	inspectMount: true,
 	listMount: true,
 	locateDocument: true,
+	documentFolder: true,
 	readDocument: true,
 	listExecutionFiles: true,
 	readExecutionFile: true,

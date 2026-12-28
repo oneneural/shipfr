@@ -42,6 +42,8 @@ import {
 	type KeyRequest,
 	type KeyState,
 	PortFailure,
+	type RefusedRow,
+	type RemovedRow,
 	type RunnerCheckinsRead,
 	type RuntimeStore,
 	type StartWritten,
@@ -516,10 +518,13 @@ export function createFileRuntimeStore(
 				}),
 			);
 		} catch (error) {
+			const failure = asPortFailure(error, path);
+			const named = namingRows(failure, opened?.db ?? reading, path);
 			reading?.close();
 			reading = undefined;
-			const failure = asPortFailure(error, path);
-			return unavailable(failure.error.message.replace(/ Nothing was written\.$/, ""));
+			const message = named.error.message.replace(/ Nothing was written\.$/, "");
+			// A message is all a read's warning has, so it says the way out too.
+			return unavailable(named === failure ? message : `${message} ${named.error.hint ?? ""}`);
 		}
 	};
 
@@ -563,9 +568,10 @@ export function createFileRuntimeStore(
 			if (version < since) return none;
 			return inReadTransaction(db, () => work(db, version));
 		} catch (error) {
+			const failure = namingRows(asPortFailure(error, path), opened?.db ?? reading, path);
 			reading?.close();
 			reading = undefined;
-			throw asPortFailure(error, path);
+			throw failure;
 		}
 	};
 
@@ -583,7 +589,7 @@ export function createFileRuntimeStore(
 		try {
 			return immediate(open.db, () => work(open));
 		} catch (error) {
-			throw asPortFailure(error, path);
+			throw namingRows(asPortFailure(error, path), open.db, path);
 		}
 	};
 
@@ -881,7 +887,9 @@ export function createFileRuntimeStore(
 			});
 		},
 		async rotateEpoch(projectUid: string, rotation: EpochRotationAsk): Promise<EpochRotation> {
-			return use(({ statements }) => {
+			return use(({ db, statements }) => {
+				const removed = rotation.mend === true ? removeRefused(db, projectUid) : [];
+				if (removed.length > 0) pastEveryClaim(db, projectUid, rotation);
 				const before = epochOf(statements.epoch.get(projectUid) as EpochRow | undefined, path);
 				const live = statements.liveInEpoch.get(projectUid, before.epoch, rotation.at) as {
 					n: number | bigint;
@@ -900,7 +908,11 @@ export function createFileRuntimeStore(
 					);
 					kept += Number(moved.changes);
 				}
-				return { epoch: before.epoch + 1, ended: Number(live.n) - kept };
+				return {
+					epoch: before.epoch + 1,
+					ended: Number(live.n) - kept,
+					...(rotation.mend === true ? { removed } : {}),
+				};
 			});
 		},
 		async touchExecution(uid: string, at: string): Promise<void> {
@@ -1009,6 +1021,40 @@ export function createFileRuntimeStore(
 			});
 		},
 		schema: RUNTIME_SCHEMA_VERSION,
+		async refusedRows(projectUid: string, rows: BackupRowsImport): Promise<readonly RefusedRow[]> {
+			const { DatabaseSync } = await import("node:sqlite");
+			const db = new DatabaseSync(":memory:");
+			try {
+				for (const step of MIGRATIONS) db.exec(step);
+				db.exec(STARTS_TABLE);
+				const refused: RefusedRow[] = [];
+				const given = [
+					["claim_epochs", rows.claimEpochs],
+					["claims", rows.claims],
+					["executions", rows.executions],
+				] as const;
+				for (const [table, each] of given) {
+					for (const row of each) {
+						try {
+							insertRows(db, table, projectUid, [row]);
+						} catch (error) {
+							const uid = row[UID_OF[table]];
+							refused.push({
+								table,
+								uid: table === "claim_epochs" || typeof uid !== "string" ? null : uid,
+								why: reasonOf(error),
+							});
+						}
+					}
+				}
+				refused.push(
+					...refusedIn(db, projectUid).map(({ table, uid, why }) => ({ table, uid, why })),
+				);
+				return refused;
+			} finally {
+				db.close();
+			}
+		},
 		async importBackupRows(
 			projectUid: string,
 			rows: BackupRowsImport,
@@ -1041,21 +1087,7 @@ export function createFileRuntimeStore(
 					}
 				}
 				const before = epochOf(statements.epoch.get(projectUid) as EpochRow | undefined, path);
-				// Past every claim's epoch, so none is live after the rotation, whatever the rows said.
-				const highest = Number(
-					(
-						db
-							.prepare("SELECT MAX(epoch) AS epoch FROM claims WHERE project_uid = ?")
-							.get(projectUid) as { epoch: number | null } | undefined
-					)?.epoch ?? 0,
-				);
-				const from = Math.max(before.epoch, highest);
-				if (from > before.epoch) {
-					db.prepare(
-						`INSERT INTO claim_epochs (project_uid, epoch, rotated_at, reason, rotated_by) VALUES (?, ?, ?, 'reset', ?)
-							ON CONFLICT (project_uid) DO UPDATE SET epoch = excluded.epoch`,
-					).run(projectUid, from, rotation.at, rotation.by);
-				}
+				const from = pastEveryClaim(db, projectUid, rotation);
 				statements.rotate.run(projectUid, rotation.at, "reset", rotation.by);
 				return { inserted, epoch: { before: before.epoch, after: from + 1 } };
 			});
@@ -1777,6 +1809,150 @@ function stateOf(
 }
 
 const OUTCOMES: ReadonlySet<string> = new Set(EXECUTION_OUTCOMES);
+
+/** The column that names a row of each table. */
+const UID_OF = { claim_epochs: "project_uid", claims: "issue_uid", executions: "uid" } as const;
+
+/** The columns that count, and the most one may hold: a later claim or reset counts on from it, exactly. */
+const COUNTERS: ReadonlySet<string> = new Set(["epoch", "generation", "lease_ms"]);
+const COUNTER_MAX = 2 ** 52;
+
+/**
+ * The claim, epoch and execution rows of the open database that `epochOf`, `claimOf` and `executionOf` refuse, or whose
+ * counter isn't a whole number from 1 to `COUNTER_MAX`; of one project, or of every one.
+ */
+function refusedIn(
+	db: DatabaseSync,
+	projectUid: string | null,
+): (RefusedRow & { readonly rowid: bigint; readonly projectUid: string })[] {
+	const readers = {
+		claim_epochs: (row: unknown) => epochOf(row as EpochRow, RUNTIME_FILE),
+		claims: (row: unknown) => claimOf(row as ClaimRow, RUNTIME_FILE),
+		executions: (row: unknown) => executionOf(row as ExecutionRow, RUNTIME_FILE),
+	};
+	/** The one word each reader checks against ShipFR's own list. */
+	const word = { claim_epochs: "reason", claims: "state", executions: "outcome" } as const;
+	return (["claim_epochs", "claims", "executions"] as const).flatMap((table) => {
+		if (!hasTable(db, table)) return [];
+		const all = db.prepare(
+			`SELECT rowid AS shipfr_rowid, * FROM ${table}${projectUid === null ? "" : " WHERE project_uid = ?"}`,
+		);
+		// A number past what JavaScript holds makes a plain read throw for every row.
+		all.setReadBigInts(true);
+		const rows = (projectUid === null ? all.all() : all.all(projectUid)) as unknown as Record<
+			string,
+			string | bigint | null
+		>[];
+		return rows.flatMap(({ shipfr_rowid: rowid, ...row }) => {
+			const counter = Object.entries(row).find(
+				([name, value]) =>
+					COUNTERS.has(name) &&
+					(typeof value !== "bigint" || value < 1n || value > BigInt(COUNTER_MAX)),
+			);
+			let why = counter === undefined ? null : `its ${counter[0]} is ${String(counter[1])}`;
+			if (why === null) {
+				try {
+					readers[table](row);
+				} catch {
+					why = `its ${word[table]} is ${JSON.stringify(row[word[table]])}`;
+				}
+			}
+			return why === null
+				? []
+				: [
+						{
+							table,
+							uid: table === "claim_epochs" ? null : String(row[UID_OF[table]]),
+							why,
+							rowid: rowid as bigint,
+							projectUid: String(row.project_uid),
+						},
+					];
+		});
+	});
+}
+
+const PROJECT_UID = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/;
+
+/**
+ * A failure that a row `refusedIn` names explains, told by that row and the command that takes it out; any other
+ * failure as it is.
+ */
+function namingRows(failure: PortFailure, db: DatabaseSync | undefined, path: string): PortFailure {
+	if (db === undefined || failure.error.code !== "store.runtime_invalid") return failure;
+	let rows: ReturnType<typeof refusedIn>;
+	try {
+		rows = refusedIn(db, null).filter((row) => PROJECT_UID.test(row.projectUid));
+	} catch {
+		return failure;
+	}
+	if (rows.length === 0) return failure;
+	const projects = [...new Set(rows.map((row) => row.projectUid))];
+	const named = rows
+		.slice(0, 3)
+		.map((row) => `${rowName(row)} of project ${row.projectUid} (${row.why})`);
+	const more = rows.length > named.length ? ` and ${rows.length - named.length} more` : "";
+	return invalid(
+		path,
+		"damaged",
+		`${path} holds what ShipFR never wrote and can't read: ${named.join(", ")}${more}.`,
+		{
+			hint: `Run ${projects.map((uid) => `\`shipfr project reset-claims --project ${uid}\``).join(" and ")}: it takes ${rows.length === 1 ? "that" : "them"} out, says what it took, and ends the project's claims.`,
+		},
+	);
+}
+
+function rowName({ table, uid }: RefusedRow): string {
+	return table === "claim_epochs"
+		? "the claim epoch"
+		: `${table === "claims" ? "the claim of issue" : "the attempt"} ${uid ?? ""}`;
+}
+
+/** Takes the project's rows `refusedIn` names out, and says what each was. Its reviews, controls and starts stay. */
+function removeRefused(db: DatabaseSync, projectUid: string): RemovedRow[] {
+	const started = hasTable(db, "execution_starts");
+	return refusedIn(db, projectUid).map(({ rowid, projectUid: _project, ...row }) => {
+		let known: Pick<RemovedRow, "id" | "file" | "dispatchKey"> = {};
+		if (row.table === "executions") {
+			const { id, file, key } = db
+				.prepare(
+					started
+						? `SELECT e.id, e.file, s.dispatch_key AS key FROM executions e
+							LEFT JOIN execution_starts s ON s.project_uid = e.project_uid AND s.uid = e.uid WHERE e.rowid = ?`
+						: "SELECT id, file, NULL AS key FROM executions WHERE rowid = ?",
+				)
+				.get(rowid) as { id: string; file: string; key: string | null };
+			known = { id, file, ...(key === null ? {} : { dispatchKey: key }) };
+		}
+		db.prepare(`DELETE FROM ${row.table} WHERE rowid = ?`).run(rowid);
+		// The issue's generation starts again, so what an earlier holder was granted no longer compares with it.
+		if (row.table === "claims") {
+			db.prepare("DELETE FROM claim_holders WHERE project_uid = ? AND issue_uid = ?").run(
+				projectUid,
+				row.uid,
+			);
+		}
+		return { ...row, ...known };
+	});
+}
+
+/** Brings the project's epoch up to its claims' highest, so none is live once it moves on; answers the epoch. */
+function pastEveryClaim(
+	db: DatabaseSync,
+	projectUid: string,
+	rotation: { readonly at: string; readonly by: string | null },
+): number {
+	const one = (sql: string): number =>
+		Number((db.prepare(sql).get(projectUid) as { epoch: number | null } | undefined)?.epoch ?? 1);
+	const before = one("SELECT epoch FROM claim_epochs WHERE project_uid = ?");
+	const highest = one("SELECT MAX(epoch) AS epoch FROM claims WHERE project_uid = ?");
+	if (highest <= before) return before;
+	db.prepare(
+		`INSERT INTO claim_epochs (project_uid, epoch, rotated_at, reason, rotated_by) VALUES (?, ?, ?, 'reset', ?)
+			ON CONFLICT (project_uid) DO UPDATE SET epoch = excluded.epoch`,
+	).run(projectUid, highest, rotation.at, rotation.by);
+	return highest;
+}
 
 /** An execution row as core sees it; a row ShipFR could not have written means the file is damaged. */
 function executionOf(row: ExecutionRow, path: string): ExecutionRecord {

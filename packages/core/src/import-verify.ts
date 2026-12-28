@@ -76,7 +76,8 @@ export async function verifyBacklogImport(
 		descriptor.kind === "read" && descriptor.source.ok ? descriptor.source.data : {};
 	const compared = await compareImport(content, project, {
 		bundle: read.bundle,
-		target: target.value,
+		// Each document where the plan above put it.
+		target: { ...planned.value.target, ...target.value },
 		own: new Set(planned.value.writes.map((w) => w.path)),
 		namespace,
 		origin,

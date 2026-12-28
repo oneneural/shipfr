@@ -742,7 +742,7 @@ function importReport(
 			"Not kept byte for byte",
 			report.lossy.map(
 				(l) =>
-					`  ${l.item.padEnd(18)} ${count(l.records, "record").padEnd(12)} ${l.message}${l.values === undefined ? "" : ` (${l.values.join(", ")})`}`,
+					`  ${l.item.padEnd(18)} ${count(l.records, "record").padEnd(12)} ${l.message}${l.values === undefined ? "" : ` (${someOf(l.values)})`}`,
 			),
 		),
 		...unreadLines(view, ctx),
@@ -930,4 +930,13 @@ export function bundleCheck(given: BundleCheck, ctx: HumanContext): string {
 				),
 	);
 	return `${lines.join("\n")}\n`;
+}
+
+/** The most values one line of the report names; `--json` has every one. */
+const VALUES_SHOWN = 10;
+
+function someOf(values: readonly string[]): string {
+	const more = values.length - VALUES_SHOWN;
+	const named = values.slice(0, VALUES_SHOWN).join(", ");
+	return more > 0 ? `${named}, and ${more} more (--json lists each)` : named;
 }

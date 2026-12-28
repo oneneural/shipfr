@@ -382,8 +382,13 @@ export async function leftOutDryRun(
 ): Promise<Outcome<BacklogImportReport>> {
 	const planned = await planLeftOut(readers, project, input, cwd);
 	if (!planned.ok) return planned;
-	const { report } = planned.value;
-	return refusedPlan<BacklogImportReport>(report) ?? success(report);
+	const { plan, report } = planned.value;
+	return (
+		refusedPlan<BacklogImportReport>(report) ??
+		// Only tasks the project has no file of are planned, so every one is asked.
+		importSecrets(plan.writes, readers.secrets, readers.credentials?.live() ?? []) ??
+		success(report)
+	);
 }
 
 /**

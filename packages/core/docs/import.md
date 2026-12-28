@@ -62,6 +62,10 @@ The report's `source.config` says which file the settings came from.
   Archived tasks are Canceled and drafts the first backlog state, flagged in `extensions.backlog`.
 - **Checks:** each planned file is read back and checked by ShipFR's own rules (`validateIssue` with the workflow's states, `validateWorkflow`, `viewMilestone` and `checkMilestoneSet` as `milestone list` reads milestones ([milestones](milestones.md)), the document record keys).
   A failing record is listed with its diagnostics.
+- **Documents' places** (`import-documents.ts`): `placeDocuments` asks for every document, before anything is written, what `doc create` asks (`newDocumentPath`, `documentPlace` and the store's `documentFolder`, the same functions), and whether two documents of the bundle share a path or one needs a folder where another is a file.
+  Each no is `import.source_invalid` with the key `path`, so the dry run names them all and the import refuses the same. A document over `limits.document_bytes` is `limit.exceeded`.
+  A document without a `path` is named by its ID; one that can't be a file's name gives a plain name, numbered when taken (`document_name` in the report), with the ID in the extension. A document an earlier import wrote under another rule stays at its path, so `--verify` finds it.
+- **Secrets:** the dry run asks `importSecrets` too, as the import does, and names every one (`content.secret`, `details.files`).
 - **Finished tasks** (`completed/`, where Backlog.md moves them) are tasks like any other: their own status, dates, fields and links. The folder isn't kept (the lossy item `completed`, whose message names each such task whose state is neither done nor canceled).
   An ID in both `tasks/` and `completed/` refuses both records (`import.duplicate_id`, naming the other file), as Backlog.md itself can't tell them apart.
 - **What isn't read** is the report's `source.skipped`: every other file and folder of the source, with its reason and how many Markdown files it holds. The dry run and the import report it and still succeed; the check doesn't let Markdown go ([below](#the-check)).
@@ -98,7 +102,7 @@ A folder that is missing, has no config, whose config doesn't parse, or that is 
 5. sets each file's modification time from the plan, adds `completed_at` after `started_at` (`insertNestedKey`), and publishes one change for the whole import: `project.edited` with `fields: ["import"]`.
 
 **All or nothing.** When a step fails in the run, the run is undone before it answers: each file it wrote is removed while it still has the plan's bytes, the folders it made are removed when empty, and the descriptor gets its own bytes back while it still has the run's.
-The failure says `The import was undone: the project is as it was.` (`details.undone` true), or names what it had to leave (`details.left`).
+The failure says `The import was undone: the project is as it was.` (`details.undone` true), or names what it had to leave (`details.left`): the undo goes file by file, and one it can't take back never stops the others.
 A process killed mid-way leaves the origin without `completed_at`; the next `--apply` with the same revision resumes it, writing only the missing files.
 On a resume the descriptor already names the workflow, so the plan maps statuses through it and lists no workflow file.
 
@@ -156,6 +160,7 @@ It reads the bundle through the `BundleReader` port (the store's `createBundleRe
 - **Lines.** UTF-8, LF or CRLF, blank lines skipped and counted. A byte order mark is reported and read past; a line that isn't UTF-8 or isn't one JSON object is reported and skipped.
 - **What one line can't say:** the first line that isn't blank is the header and no other is (`import.bundle_header`); a header whose `shipfr_import` is above 1 stops the check (`import.bundle_version`); an `id` is used once per kind (`import.duplicate_id`, naming the first line).
 - **Links** that name no record of the bundle are warnings (`import.bundle_unresolved`), since the import keeps them as unresolved: an issue's `parent` and `milestone`, a relation's `target` (unless it is a path, holding a `/` or ending in `.md`), a comment's `issue` and `parent`, an attachment's `issue`, and an `assignee` or `author` when the bundle has person records.
+- **Documents' paths** that no project takes (a hidden folder, a name that isn't Markdown's or is too long) are errors, and a folder name Windows can't hold is a warning. What depends on the project is the dry run's to say.
 - Each problem is a `BundleProblem`: a diagnostic with `line`, `kind`, `record` and `key` (a path into the line).
   `parseBundle` returns the header, the records that passed, the counts per kind and every problem, for the bundle import to read next; `checkImportBundle` turns that into `BundleCheck`, listing at most `BUNDLE_PROBLEMS_SHOWN` (1,000) problems, and fails with `import.bundle_invalid` on any error, the check in `details.report`.
 
@@ -178,7 +183,7 @@ It reads the bundle through the `BundleReader` port (the store's `createBundleRe
   IDs are chosen as against the project before the import (records with this import's UIDs don't count as taken), so a resume and the check plan the same IDs.
 - **The import** needs both revisions the dry run printed and refuses either changed (`conflict.source_changed`, `conflict.config_changed`); then the shared apply step (`applyPlan`) runs with the config file as the origin's place (`configPlace`):
   `origin:` is added to the config file at the start (`addTopLevelMapping`, every other byte kept, journaled as `import.config`) and `completed_at` inserted at the end (`insertNestedKey`); undo writes the file's bytes back.
-  With `workflow: generate` the workflow file is planned and the descriptor's `workflow` set at the start; once the import has set it, the config counts as `existing`.
+  With `workflow: generate` the workflow file is planned (`<key>.md`, or `<key>-workflow.md` when Windows keeps the key as a device's name, such as `CON`) and the descriptor's `workflow` set at the start; once the import has set it, the config counts as `existing`.
 - **The check** is level 1 only (`compareImport`): a bundle is its own source.
 
 ## Importing a CSV or JSON file

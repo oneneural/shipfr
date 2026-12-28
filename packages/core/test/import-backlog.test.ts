@@ -5,6 +5,7 @@ import {
 	type BacklogImportCheck,
 	type BacklogImportReport,
 	DEFAULT_LIMITS,
+	type ImportInvalidRecord,
 	type Outcome,
 	type ShipfrError,
 } from "@shipfr/contracts";
@@ -751,13 +752,23 @@ describe("the Backlog.md import", () => {
 		const { api, content } = setup(richSource());
 		const revision = await revisionOf(api);
 		const before = state(content);
-		// Lowered after the dry run: the first document written is over it.
+		// Lowered after the dry run: each document over it is a refused record, before anything is written.
 		content.limits = { current: () => ({ ...DEFAULT_LIMITS, document_bytes: 64 }) };
 		const failed = error(await applyImport(api, revision));
-		expect(failed.code).toBe("limit.exceeded");
-		expect(failed.details).toMatchObject({ limit: "document_bytes", max: 64 });
-		expect(String(failed.details?.path)).toMatch(/^(docs|decisions)\//);
-		expect(failed.message).toContain("more than document_bytes (64), so nothing was written.");
+		expect(failed.code).toBe("import.records_invalid");
+		const { invalid } = failed.details as { invalid: ImportInvalidRecord[] };
+		expect(invalid.length).toBeGreaterThan(0);
+		for (const { path, diagnostics } of invalid) {
+			expect(path).toMatch(/^(docs|decisions)\//);
+			expect(diagnostics).toMatchObject([
+				{
+					code: "limit.exceeded",
+					message: expect.stringContaining(
+						"more than document_bytes (64), so nothing was written.",
+					),
+				},
+			]);
+		}
 		delete content.limits;
 		expect(state(content)).toBe(before);
 		expect(value(await applyImport(api, revision)).resumed).toBe(false);

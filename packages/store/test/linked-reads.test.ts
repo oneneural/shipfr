@@ -176,6 +176,11 @@ const READERS: Record<Reads, Scenario> = {
 				1_000_000,
 			),
 	},
+	documentFolder: {
+		folder: "docs",
+		out: "outside_root",
+		run: (s, root) => s.documentFolder(root, { mount: "docs", path: `docs/sub/${HERE}` }),
+	},
 	documentIdentity: {
 		folder: "docs",
 		out: null,

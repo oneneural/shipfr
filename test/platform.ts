@@ -74,6 +74,7 @@ export const PLATFORM_AREAS: readonly {
 			"apps/shipfr/test/project-relocate.test.ts",
 			"apps/shipfr/test/pulled-links.test.ts",
 			"apps/shipfr/test/pulled-imports.test.ts",
+			"apps/shipfr/test/import-documents.test.ts",
 			"apps/shipfr/test/pulled-settings.test.ts",
 			"apps/shipfr/test/home.test.ts",
 			"apps/shipfr/test/windows-paths.test.ts",

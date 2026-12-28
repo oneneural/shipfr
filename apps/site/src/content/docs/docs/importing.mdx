@@ -125,6 +125,9 @@ A bundle is a UTF-8 [JSON Lines](https://jsonlines.org) file, `bundle.jsonl`: on
 - A `body` is `{"format": "markdown" | "text", "text": "..."}`. Turn HTML or a rich-text tree into Markdown in the converter.
 - Times are RFC 3339 with a zone (`2026-12-04T09:00:00Z`, `2026-12-04T14:30:00+05:30`); `due` and `date` are dates (`2027-01-15`).
 - Strings that name something (`id`, `title`, `status`, a label) can't be empty.
+- A document's `path` starts with the key of one of the project's mounts (`docs/guides/setup.md`) and names a file that `shipfr doc create` would make there: a `.md` file, in no hidden folder, with a name Windows can hold too, and each path once.
+  Without a `path` the document goes to the `docs` mount as `<id>-<title>.md`.
+  An ID that can't name a file, such as a web address or `wiki:Home`, gives a plain name (`wiki-home-home.md`); the dry run lists it under "Not kept byte for byte", and the ID is kept in the document.
 - A bundle may sit in a folder beside a `files/` folder that holds attachment bytes. Give `shipfr import check` the file, or the folder holding `bundle.jsonl`.
 
 ### The schema
@@ -360,6 +363,16 @@ Import it: shipfr import bundle ~/ops/bundle.jsonl --project OPS --apply --sourc
 ```
 
 Read it, the "Not kept byte for byte" list most of all: each line is something the import changes or keeps elsewhere. Change the file or the converter and run the dry run again until the report is what you want.
+
+**A document that can't be made is refused before anything is written.** The dry run lists every one, and the import refuses the same:
+
+- its path is one `shipfr doc create` refuses, or a folder the mount leaves out (`exclude`);
+- its mount is read-only: remove `editable: false` from the mount in `.shipfr/project.md`, or give the document another mount in its `path`;
+- another document of the bundle has the same path;
+- it is larger than `limits.document_bytes` ([size limits](/docs/projects-and-repositories/#size-limits)).
+
+A file that would hold a secret, such as an API key, stops the dry run as it stops the import: every one is named, by file, kind and line. If they are meant to be there, give both `--allow-secret`.
+`shipfr import check` names the paths that no project takes, without a project.
 
 ### The import and its check
 

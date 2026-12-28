@@ -20,6 +20,7 @@ import {
 	type DescriptorWrite,
 	type DocumentCreateWrite,
 	type DocumentEdit,
+	type DocumentFolderProblem,
 	type DocumentIdentity,
 	type DocumentMove,
 	type DocumentRemove,
@@ -1187,6 +1188,11 @@ export function createFileContentStore({
 			return found;
 		},
 
+		async documentFolder(root, target: DocumentTarget): Promise<DocumentFolderProblem | null> {
+			const place = await folderOf(diskOf(root), root, target);
+			return typeof place === "string" ? place : null;
+		},
+
 		async createDocument(
 			root,
 			target: DocumentTarget,
@@ -1195,7 +1201,6 @@ export function createFileContentStore({
 		): Promise<DocumentCreateWrite> {
 			const disk = diskOf(root);
 			const segments = documentSegments(target.path);
-			const mountSegments = target.mount === "." ? [] : documentSegments(target.mount);
 			const path = join(root, ...segments);
 			const bytes =
 				"bytes" in document
@@ -1205,19 +1210,9 @@ export function createFileContentStore({
 						: formatNewFile(document.fields, document.body);
 			if (bytes.length > max()) return { kind: "too_large", size: bytes.length, max: max() };
 			const folder = dirname(path);
-			const mountLocation = join(root, ...mountSegments);
-			// A file mount holds only its own path: the folder it sits in is the one to stay inside.
-			const fileMount = target.mount === target.path;
-			const within = fileMount ? dirname(mountLocation) : mountLocation;
-			if (disk.linkOut(within) !== null) return { kind: "refused", reason: "outside_root" };
-			if (disk.linkOut(folder) !== null) return { kind: "refused", reason: "outside_mount" };
-			const rootReal = await realpath(root);
-			const mountReal = await projectedReal(within);
-			if (mountReal === "not_folder") return { kind: "refused", reason: "not_folder" };
-			if (!inside(rootReal, mountReal)) return { kind: "refused", reason: "outside_root" };
-			const folderReal = await projectedReal(folder);
-			if (folderReal === "not_folder") return { kind: "refused", reason: "not_folder" };
-			if (!inside(mountReal, folderReal)) return { kind: "refused", reason: "outside_mount" };
+			const place = await folderOf(disk, root, target);
+			if (typeof place === "string") return { kind: "refused", reason: place };
+			const { rootReal, mountReal } = place;
 			disk.check(folder);
 
 			const revision = revisionOf(bytes);
@@ -1669,14 +1664,17 @@ export function createFileContentStore({
 			const disk = diskOf(root);
 			const kept: string[] = [];
 			for (const { path, revision } of [...files].reverse()) {
-				const location = join(root, ...documentSegments(path));
-				const now = await recoveryFile(disk, location);
-				if (now === null) continue;
-				if (revisionOf(now.bytes) !== revision) {
-					kept.push(path);
-					continue;
-				}
+				// A path no write takes was never written: nothing to take back.
+				if (!isDocumentPath(path)) continue;
+				// Each file by itself: one that can't be read or taken back is named, and the others still go.
 				try {
+					const location = join(root, ...documentSegments(path));
+					const now = await recoveryFile(disk, location);
+					if (now === null) continue;
+					if (revisionOf(now.bytes) !== revision) {
+						kept.push(path);
+						continue;
+					}
 					// Its revision again before every try: one saved while another program held it is the person's now.
 					const removed = await changeIf(
 						disk,
@@ -1690,15 +1688,20 @@ export function createFileContentStore({
 			}
 			const deepest = [...folders].sort((a, b) => b.split("/").length - a.split("/").length);
 			for (const folder of deepest) {
-				const location = join(root, ...documentSegments(folder));
+				if (!isDocumentPath(folder)) continue;
 				try {
+					const location = join(root, ...documentSegments(folder));
 					// Only an empty folder goes; one that holds anything stays as it is.
 					await disk.rmdir(location);
 				} catch (error) {
 					if (!NOT_THERE.has(errorCode(error) ?? "")) kept.push(folder);
 				}
 			}
-			for (const folder of new Set(files.map(({ path }) => dirname(join(root, path))))) {
+			for (const folder of new Set(
+				files
+					.filter(({ path }) => isDocumentPath(path))
+					.map(({ path }) => dirname(join(root, path))),
+			)) {
 				await syncFolder(folder, disk);
 			}
 			return kept;
@@ -2165,16 +2168,41 @@ function sameBytes(a: Uint8Array, b: Uint8Array): boolean {
  * backslash. Anything else is a bug in the caller, refused before it touches the disk.
  */
 function documentSegments(path: string): string[] {
-	const segments = path.split("/");
-	if (
-		path === "" ||
-		path.includes("\\") ||
-		path.includes("\0") ||
-		segments.some((s) => s === "" || s === "." || s === "..")
-	) {
+	if (!isDocumentPath(path)) {
 		throw refusal(path, "is not a document path relative to the project root");
 	}
-	return segments;
+	return path.split("/");
+}
+
+function isDocumentPath(path: string): boolean {
+	return (
+		path !== "" &&
+		!path.includes("\\") &&
+		!path.includes("\0") &&
+		path.split("/").every((s) => s !== "" && s !== "." && s !== "..")
+	);
+}
+
+/** The real root and mount a new document's folder must stay inside, or why that folder can't hold it. */
+async function folderOf(
+	disk: Pick<ProjectFiles, "linkOut">,
+	root: string,
+	target: DocumentTarget,
+): Promise<DocumentFolderProblem | { readonly rootReal: string; readonly mountReal: string }> {
+	const folder = dirname(join(root, ...documentSegments(target.path)));
+	const mountLocation = join(root, ...(target.mount === "." ? [] : documentSegments(target.mount)));
+	// A file mount holds only its own path: the folder it sits in is the one to stay inside.
+	const within = target.mount === target.path ? dirname(mountLocation) : mountLocation;
+	if (disk.linkOut(within) !== null) return "outside_root";
+	if (disk.linkOut(folder) !== null) return "outside_mount";
+	const rootReal = await realpath(root);
+	const mountReal = await projectedReal(within);
+	if (mountReal === "not_folder") return "not_folder";
+	if (!inside(rootReal, mountReal)) return "outside_root";
+	const folderReal = await projectedReal(folder);
+	if (folderReal === "not_folder") return "not_folder";
+	if (!inside(mountReal, folderReal)) return "outside_mount";
+	return { rootReal, mountReal };
 }
 
 /**

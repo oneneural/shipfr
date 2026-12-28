@@ -13,6 +13,7 @@ import {
 	type Outcome,
 	type SchemaType,
 } from "@shipfr/contracts";
+import { windowsNameProblem } from "./doc-paths.ts";
 import {
 	checkSchema,
 	isJsonObject as isObject,
@@ -26,6 +27,7 @@ import {
 import { limitExceededError } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
 import type { BundleRead, BundleReader } from "./ports.ts";
+import { newDocumentPath } from "./write-docs.ts";
 
 /**
  * Reading and checking an import bundle (ADR 0019, "The interchange form"; SHIP-293.2). `parseBundle` reads
@@ -250,15 +252,55 @@ export function parseBundle(bytes: Uint8Array): ParsedBundle {
 
 /**
  * `shipfr import check <bundle>`: reads the bundle through the reader and checks it, writing nothing. A bundle with
- * any error is `import.bundle_invalid`, with the check in `details.report`.
+ * any error is `import.bundle_invalid`, with the check in `details.report`. It knows no project, so of a document's
+ * path it says what holds in every one (`pathProblems`); the dry run says the rest.
  */
 export async function checkImportBundle(
 	reader: BundleReader,
 	input: Omit<CheckImportBundleInput, "scope">,
 	cwd: string,
 ): Promise<Outcome<BundleCheck>> {
-	const checked = await readCheckedBundle(reader, input.bundle, cwd);
+	const checked = await readCheckedBundle(reader, input.bundle, cwd, pathProblems);
 	return checked.ok ? success(checked.value.check) : checked;
+}
+
+/**
+ * What `doc create` refuses of a document's `path` in any project: its form, a hidden or excluded folder, a name that
+ * isn't Markdown or that Windows can't hold. A folder by such a name is a warning: one already in the project may keep
+ * it. A mount's key alone (`readme/`) names a mount that is one file, whose path only the project knows.
+ */
+function pathProblems(parsed: ParsedBundle): BundleProblem[] {
+	return parsed.records.flatMap(({ line, record }): BundleProblem[] => {
+		if (record.kind !== "document" || record.path === undefined) return [];
+		const [, ...inside] = record.path.split("/");
+		if (inside.join("/") === "") return [];
+		const problem = (severity: "error" | "warning", message: string): BundleProblem => ({
+			code: "import.bundle_value",
+			severity,
+			message,
+			line,
+			kind: "document",
+			record: record.id,
+			key: "path",
+		});
+		const named = newDocumentPath(record.path);
+		if (!named.ok) return [problem("error", named.error.message)];
+		const names = named.value.split("/").slice(1);
+		const file = windowsNameProblem(names.at(-1) ?? "");
+		if (file !== null) return [problem("error", `${named.value} can't be created: ${file}.`)];
+		const folder = names
+			.slice(0, -1)
+			.map(windowsNameProblem)
+			.find((why) => why !== null);
+		return folder === undefined || folder === null
+			? []
+			: [
+					problem(
+						"warning",
+						`${named.value} is imported only into a project that has its folder already: ${folder}.`,
+					),
+				];
+	});
 }
 
 /** A bundle read and checked: the file as read, its parsed lines, and the check `import check` reports. */
@@ -277,6 +319,8 @@ export async function readCheckedBundle(
 	reader: BundleReader,
 	given: unknown,
 	cwd: string,
+	/** What the caller checks beside the lines themselves. */
+	more: (parsed: ParsedBundle) => readonly BundleProblem[] = () => [],
 ): Promise<Outcome<CheckedBundle>> {
 	if (typeof given !== "string" || given.trim() === "") {
 		return failure("invalid_input", "Give the bundle, such as bundle.jsonl.", {
@@ -286,19 +330,20 @@ export async function readCheckedBundle(
 	const read = await reader.readBundle(cwd, given);
 	if (read.kind !== "read") return unreadable(given, read);
 	const parsed = parseBundle(read.bytes);
-	const errors = parsed.problems.filter((p) => p.severity === "error").length;
+	const problems = [...parsed.problems, ...more(parsed)].sort((a, b) => a.line - b.line);
+	const errors = problems.filter((p) => p.severity === "error").length;
 	const check: BundleCheck = {
 		bundle: { path: read.path, revision: read.revision, lines: parsed.lines, files: read.files },
 		source: parsed.header?.source ?? null,
 		counts: BUNDLE_KINDS.map((kind) => ({ kind, records: parsed.counts[kind] })),
-		problems: parsed.problems.slice(0, BUNDLE_PROBLEMS_SHOWN),
+		problems: problems.slice(0, BUNDLE_PROBLEMS_SHOWN),
 		errors,
-		warnings: parsed.problems.length - errors,
-		truncated: parsed.problems.length > BUNDLE_PROBLEMS_SHOWN,
+		warnings: problems.length - errors,
+		truncated: problems.length > BUNDLE_PROBLEMS_SHOWN,
 		valid: errors === 0,
 	};
 	if (errors === 0) return success({ read, parsed, check });
-	const lines = new Set(parsed.problems.filter((p) => p.severity === "error").map((p) => p.line));
+	const lines = new Set(problems.filter((p) => p.severity === "error").map((p) => p.line));
 	return failure(
 		"import.bundle_invalid",
 		`${read.path.slice(read.path.lastIndexOf("/") + 1)} has ${errors === 1 ? "1 problem" : `${errors} problems`} on ${lines.size === 1 ? "1 line" : `${lines.size} lines`}; it can't be imported until ${errors === 1 ? "it is" : "they are"} fixed.`,

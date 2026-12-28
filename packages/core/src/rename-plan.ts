@@ -21,7 +21,6 @@ import {
 	wikiNameKey,
 } from "@shipfr/markdown";
 import { folderOf } from "./doc-links.ts";
-import { checkPathForm, isMarkdownName, windowsMadeProblem } from "./doc-paths.ts";
 import {
 	collectDocuments,
 	findDocument,
@@ -30,7 +29,6 @@ import {
 	resolveMounts,
 } from "./docs.ts";
 import { publish } from "./events.ts";
-import { isDefaultExcluded } from "./exclusions.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
 import { documentBytes } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
@@ -47,7 +45,7 @@ import {
 	type WriteJournal,
 } from "./ports.ts";
 import { rewriteLinks, spliced, type TextSplice } from "./rename-links.ts";
-import { invalid, readOnly, windowsRefusal, writableMount } from "./write-docs.ts";
+import { documentPlace, invalid, newDocumentPath, readOnly, writableMount } from "./write-docs.ts";
 
 // A document's rename (ADR 0027, SHIP-330.6): the plan of every file it touches, and the steps that carry it out. The
 // planner only reads; `carryOut` writes each step under its own journal entry, and `settleRename` finishes or undoes a
@@ -90,6 +88,9 @@ export interface PlannedRename {
 	readonly inPlace: boolean;
 }
 
+/** What a rename's path is asked for, in a refusal's words. */
+const NEW_PATH = "can't be the new path";
+
 /**
  * Plans the rename of the document `from` (a path or a record ID) to `to`, reading every document and issue of the
  * project and writing nothing. Resuming (`settleRename`), `to` is already there with the moved text and is read as any
@@ -129,38 +130,13 @@ export async function planRename(
 		return refusedDocument(project, asked.from, found);
 	}
 	if (fromMount.editable === false) return readOnly(from, fromMount);
-	const form = checkPathForm(asked.to);
-	if (!form.ok) {
-		return invalid(`${JSON.stringify(asked.to)} can't be the new path: ${form.why}.`, "path_form", {
-			hint: "Give the path relative to the project root, with `/` between folders.",
-			path: asked.to,
-		});
-	}
-	const to = form.path;
-	const windows = await windowsMadeProblem(to, (folder) =>
-		content.folderExists(project.path, folder),
-	);
-	if (windows !== null) return windowsRefusal(`${to} can't be the new path`, windows, to);
-	if (isDefaultExcluded(to)) {
-		return invalid(
-			`${to} can't be the new path: it is inside \`.shipfr\`, a hidden folder or \`node_modules\`.`,
-			"excluded",
-			{ path: to },
-		);
-	}
-	if (!isMarkdownName(to)) {
-		return invalid(
-			`${to} can't be the new path: it is not a .md or .markdown file.`,
-			"not_markdown",
-			{
-				path: to,
-			},
-		);
-	}
+	const asPath = newDocumentPath(asked.to, NEW_PATH);
+	if (!asPath.ok) return asPath;
+	const to = asPath.value;
 	if (to === from) {
 		return invalid(`${from} is already the document's path.`, "same_path", { path: to });
 	}
-	const place = writableMount(project, to);
+	const place = await documentPlace(content, project, to, NEW_PATH);
 	if (!place.ok) return place;
 	const toMount = place.value;
 	let inPlace = false;

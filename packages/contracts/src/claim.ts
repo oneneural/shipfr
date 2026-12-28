@@ -162,6 +162,25 @@ export interface ClaimsReset {
 	readonly ended: number;
 	/** When, ISO 8601 in UTC. */
 	readonly reset_at: string;
+	/**
+	 * What this machine's runtime store held of the project and couldn't read, taken out so claims work again; absent when
+	 * there was nothing. The files, the reviews and the controls stay.
+	 */
+	readonly removed?: readonly RemovedClaimState[];
+}
+
+/** One claim, claim epoch or attempt taken out of the runtime store, and what is lost with it. */
+export interface RemovedClaimState {
+	readonly kind: "claim" | "epoch" | "execution";
+	/** The claim's issue UID, or the attempt's own; null for the epoch. */
+	readonly uid: string | null;
+	/** What couldn't be read. */
+	readonly why: string;
+	/** For an attempt: its ID and its file, which stays. */
+	readonly id?: string;
+	readonly file?: string;
+	/** For an attempt started on this machine with a dispatch key: only the file holds the key now, so keep the file. */
+	readonly dispatch_key?: string;
 }
 
 /**

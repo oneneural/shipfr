@@ -104,7 +104,7 @@ export async function withCheckedBackup<T>(
 ): Promise<Outcome<T>> {
 	const archive = await ports.backup.archive.open(cwd, path);
 	try {
-		const checked = await checkBackup(archive, ports.backup.importer.schema);
+		const checked = await checkBackup(archive, ports.backup.importer);
 		if (!checked.ok) return checked;
 		return await work(checked.value, archive);
 	} finally {
@@ -136,6 +136,13 @@ async function restoreChecked(
 	const chosen = await targetOf(ports, ask.target, checked.manifest.root);
 	if (!chosen.ok) return chosen;
 	const target = chosen.value;
+	for (const { code, message } of checked.descriptor.errors) {
+		warnings.push({
+			code,
+			severity: "warning",
+			message: `The backup's .shipfr/project.md isn't one \`shipfr project add\` takes: ${message} It is restored as it is. Fix it in the restored folder, or the project can't be added again once it is unregistered.`,
+		});
+	}
 	if (!apply) return restoreAt(ports, ask, checked, archive, target, warnings);
 	// A refusal writes nothing, not even the lock: the dry run's checks first, then again under the lock. The checks
 	// alone: the report, and its link audit, come once, from the apply.

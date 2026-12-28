@@ -7,6 +7,7 @@ import {
 	type DocWriteResult,
 	type Outcome,
 	type ProjectDetail,
+	type ShipfrError,
 	type UpdateDocInput,
 } from "@shipfr/contracts";
 import { checkActor } from "./archive-project.ts";
@@ -36,8 +37,10 @@ import { limitExceeded, limitsOf } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
 import type {
 	Clock,
+	ContentReader,
 	ContentStore,
 	DocumentEdit,
+	DocumentFolderProblem,
 	EventSink,
 	GitReader,
 	LimitsSource,
@@ -140,12 +143,7 @@ export async function createDoc(
 					];
 					body = body === "" ? "" : `\n${body}`;
 				}
-				// Only what this write makes: a folder already there keeps its name (ADR 0036).
-				const windows = await windowsMadeProblem(path, (folder) =>
-					ports.content.folderExists(current.path, folder),
-				);
-				if (windows !== null) return windowsRefusal(`${path} can't be created`, windows, path);
-				const place = writableMount(current, path);
+				const place = await documentPlace(ports.content, current, path);
 				if (!place.ok) return place;
 				const mount = place.value;
 				const blocks = session.blocked.filter(
@@ -186,17 +184,7 @@ export async function createDoc(
 					case "too_large":
 						return tooLarge(path, write.size, write.max);
 					case "refused":
-						return invalid(
-							`${path} can't be created: ${
-								write.reason === "not_folder"
-									? "a file stands where one of its folders must be"
-									: write.reason === "outside_root"
-										? "a folder on its way leads out of the project root through a symbolic link"
-										: `a folder on its way leads out of its mount \`${mount.key}\` through a symbolic link`
-							}.`,
-							write.reason,
-							{ path },
-						);
+						return { ok: false, error: refusedFolder(path, mount, write.reason) };
 				}
 			},
 		);
@@ -432,21 +420,9 @@ interface CreateValues {
 function checkCreate(input: Omit<CreateDocInput, "scope">, max: number): Outcome<CreateValues> {
 	const series = input.series;
 	const record = series !== undefined;
-	const form = checkPathForm(input.path, { root: record });
-	if (!form.ok) {
-		return invalid(`${JSON.stringify(input.path)} can't be created: ${form.why}.`, "path_form", {
-			hint: "Give the path relative to the project root, with `/` between folders.",
-			path: input.path,
-		});
-	}
-	const path = form.path;
-	if (isDefaultExcluded(path)) {
-		return invalid(
-			`${path} can't be created: it is inside \`.shipfr\`, a hidden folder or \`node_modules\`.`,
-			"excluded",
-			{ path },
-		);
-	}
+	const named = record ? recordFolder(input.path) : newDocumentPath(input.path);
+	if (!named.ok) return named;
+	const path = named.value;
 	const body = input.body ?? "";
 	if (typeof body !== "string" || body.includes("\0")) {
 		return invalid("The text must not contain a NUL character.", "body", {});
@@ -458,15 +434,6 @@ function checkCreate(input: Omit<CreateDocInput, "scope">, max: number): Outcome
 				"A title or a status is given only with a series, for a new record.",
 				input.title !== undefined ? "title" : "status",
 				{ hint: "Pass `--series` with them, or put the frontmatter in the text." },
-			);
-		}
-		if (!isMarkdownName(path)) {
-			return invalid(
-				`${path} can't be created: it is not a .md or .markdown file.`,
-				"not_markdown",
-				{
-					path,
-				},
 			);
 		}
 		return success({ path, body, record: null });
@@ -705,6 +672,105 @@ function fieldsOf(
 	return fields;
 }
 
+/** What a path is asked for, in a refusal's words: `docs/a.md can't be created`. */
+const CREATED = "can't be created";
+
+/**
+ * The most bytes a new document's file name may have: 255 is what file systems hold, less what the name it is written
+ * under first adds.
+ */
+const FILE_NAME_MAX = 230;
+const FOLDER_NAME_MAX = 255;
+
+/**
+ * The path a new document may have, in NFC, whatever the project: its form (ADR 0010), nothing hidden, a Markdown name
+ * a disk holds. Every write that makes a document asks this and then `documentPlace`: a create, a rename and an import.
+ */
+export function newDocumentPath(given: string, asked: string = CREATED): Outcome<string> {
+	const checked = visiblePath(given, asked, false);
+	if (!checked.ok) return checked;
+	const path = checked.value;
+	if (!isMarkdownName(path)) {
+		return invalid(`${path} ${asked}: it is not a .md or .markdown file.`, "not_markdown", {
+			path,
+		});
+	}
+	const segments = path.split("/");
+	const long = segments.find(
+		(segment, i) =>
+			encoder.encode(segment).length >
+			(i === segments.length - 1 ? FILE_NAME_MAX : FOLDER_NAME_MAX),
+	);
+	if (long !== undefined) {
+		return invalid(
+			`${path} ${asked}: the name \`${long.slice(0, 40)}...\` is longer than a disk holds.`,
+			"name_too_long",
+			{ hint: `Choose a name of at most ${FILE_NAME_MAX} bytes.`, path },
+		);
+	}
+	return success(path);
+}
+
+/** The folder a new record goes in: as a document's path, without a Markdown name. */
+function recordFolder(given: string): Outcome<string> {
+	return visiblePath(given, CREATED, true);
+}
+
+function visiblePath(given: string, asked: string, root: boolean): Outcome<string> {
+	const form = checkPathForm(given, { root });
+	if (!form.ok) {
+		return invalid(`${JSON.stringify(given)} ${asked}: ${form.why}.`, "path_form", {
+			hint: "Give the path relative to the project root, with `/` between folders.",
+			path: given,
+		});
+	}
+	if (isDefaultExcluded(form.path)) {
+		return invalid(
+			`${form.path} ${asked}: it is inside \`.shipfr\`, a hidden folder or \`node_modules\`.`,
+			"excluded",
+			{ path: form.path },
+		);
+	}
+	return success(form.path);
+}
+
+/**
+ * The mount of this project a new document at `path` (`newDocumentPath`) goes in, or why it can't: a name Windows
+ * can't hold, of the file or of a folder the write would make (one already there keeps its name, ADR 0036), then
+ * `writableMount`.
+ */
+export async function documentPlace(
+	content: Pick<ContentReader, "folderExists">,
+	project: ProjectDetail,
+	path: string,
+	asked: string = CREATED,
+): Promise<Outcome<DocMount>> {
+	const windows = await windowsMadeProblem(path, (folder) =>
+		content.folderExists(project.path, folder),
+	);
+	if (windows !== null) return windowsRefusal(`${path} ${asked}`, windows, path);
+	return writableMount(project, path);
+}
+
+/** Why the folders on a new document's way don't let it be made (`ContentReader.documentFolder`). */
+export function refusedFolder(
+	path: string,
+	mount: DocMount,
+	reason: DocumentFolderProblem,
+): ShipfrError {
+	const why =
+		reason === "not_folder"
+			? "a file stands where one of its folders must be"
+			: reason === "outside_root"
+				? "a folder on its way leads out of the project root through a symbolic link"
+				: `a folder on its way leads out of its mount \`${mount.key}\` through a symbolic link`;
+	return {
+		code: "invalid_input",
+		message: `${path} can't be created: ${why}.`,
+		details: { reason, path },
+	};
+}
+
 /**
  * The mount a new document at `path` goes in (ADR 0010's rule: the first mount that holds it and doesn't exclude it),
  * which must be writable; a file mount holds only its own path.
@@ -776,9 +842,14 @@ function shownOf(project: ProjectDetail): string {
  * A path a file or folder can't be made at, as Windows can't hold its name (ADR 0036): refused on every system, so the
  * project can be checked out on Windows.
  */
-export function windowsRefusal<T>(what: string, problem: string, path: string): Outcome<T> {
+export function windowsRefusal<T>(
+	what: string,
+	problem: string,
+	path: string,
+	hint = "Choose another name: ShipFR makes no file or folder Windows can't hold, so the project opens on every system.",
+): Outcome<T> {
 	return invalid(`${what}: ${problem}.`, "windows_name", {
-		hint: "Choose another name: ShipFR makes no file or folder Windows can't hold, so the project opens on every system.",
+		hint,
 		path,
 	});
 }
