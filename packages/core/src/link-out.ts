@@ -6,9 +6,11 @@ import type { ContentReader, FolderUnreadable, LinkOut } from "./ports.ts";
 // The words for a link that leads out of the project (SHIP-709): which link, where it leads as written, and what to do.
 
 const LEADS_OUT = "is a symbolic link that leads out of the project, to ";
+const LEADS_OUT_OF_SOURCE = "is a symbolic link that leads out of the Backlog.md folder, to ";
 
 /** A link's text in ShipFR's words. `quoted` leaves no quote in it, so where it ends is never in doubt. */
-const QUOTED = /(is a symbolic link that leads out of the project, to )"[^"]*"/g;
+const QUOTED =
+	/(is a symbolic link that leads out of the (?:project|Backlog\.md folder), to )"[^"]*"/g;
 
 /** A link's text as written, a Windows one's backslashes included; only a quote and a control character are escaped. */
 function quoted(target: string): string {
@@ -31,6 +33,11 @@ function leadsOut(target: string): string {
 /** Why nothing is read through a link: a clause, for a message that ends its own sentence. */
 export function linkOutReason(link: LinkOut): string {
 	return `${link.path} ${leadsOut(link.target)}, so ShipFR reads nothing through it`;
+}
+
+/** Why an import reads nothing through a link out of the Backlog.md folder, and what to do. */
+export function sourceLinkReason(link: LinkOut): string {
+	return `${link.path} ${LEADS_OUT_OF_SOURCE}${quoted(link.target)}, so the import reads nothing through it. Put the folder itself in the link's place, then import again`;
 }
 
 /** ShipFR's words without where a link leads: what another computer is told of it (ADR 0034). */

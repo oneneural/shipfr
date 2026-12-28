@@ -15,7 +15,7 @@ import { dirname, join, relative } from "node:path";
 import process from "node:process";
 import { Client } from "@modelcontextprotocol/client";
 import { StdioClientTransport } from "@modelcontextprotocol/client/stdio";
-import type { IssueCreate, IssueList, SearchResult } from "@shipfr/contracts";
+import type { IssueCreate, IssueList, SearchResult, SiteExport } from "@shipfr/contracts";
 import { afterEach, describe, expect, it } from "vitest";
 import { childEnv } from "../../../test/child-env.ts";
 import { testPorts } from "../../../test/ports.ts";
@@ -228,6 +228,24 @@ describe("a pulled link out of the project", () => {
 		expect(shown.code).not.toBe(0);
 		expect(shown.stdout).not.toContain(MARK);
 	});
+
+	it.each(["epics", "cycles", "releases"])(
+		"in place of %s is named by export site, whose pages then lack what an issue is in",
+		async (folder) => {
+			const { m, clone, pull } = await cloned();
+			const ids = { epics: "epic-1", cycles: "cycle-1", releases: "1.0.0" };
+			const flag = { epics: "--epic", cycles: "--cycle", releases: "--release" };
+			const key = folder as keyof typeof ids;
+			await ok(m, ["issue", "edit", "ATL-42", flag[key], ids[key]], clone);
+			const text = pull(`.shipfr/${folder}`);
+			const out = join(m.folder("exports"), "site");
+			const run = await ok(m, ["export", "site", "--all-issues", "--output", out, "--json"], clone);
+			const said = `.shipfr/${folder} is a symbolic link that leads out of the project, to "${text}"`;
+			const { warnings } = success<SiteExport>(run).meta;
+			expect(warnings.filter(({ message }) => message.includes(said))).toHaveLength(1);
+			for (const file of filesIn(out)) expect(readFileSync(file).includes(MARK), file).toBe(false);
+		},
+	);
 
 	it("takes a linked folder's rows out of the index", async () => {
 		const { m, clone, pull } = await cloned();

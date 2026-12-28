@@ -1,7 +1,7 @@
 import { randomUUIDv7 } from "node:crypto";
 import { existsSync, readFileSync, realpathSync } from "node:fs";
 import { chmod, link, lstat, open, readFile, rename, rm, writeFile } from "node:fs/promises";
-import { basename, dirname, isAbsolute, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import type { Readable, Writable } from "node:stream";
 import { fileURLToPath } from "node:url";
 import { type Browser, type InputStream, type OutputStream, runCli } from "@shipfr/cli";
@@ -95,6 +95,7 @@ import { readMcpClients } from "./mcp-clients.ts";
 import { createMcpControl } from "./mcp-control.ts";
 import { mcpDoctor } from "./mcp-doctor.ts";
 import { mcpSetup } from "./mcp-setup.ts";
+import { placesOf } from "./places.ts";
 import { routedApi } from "./routed-api.ts";
 import { createServiceControl, type LocalServiceControl } from "./service-control.ts";
 
@@ -286,7 +287,7 @@ function realPorts(
 		...(io.upgrade === undefined ? {} : { upgrade: io.upgrade }),
 		registry: createFileRegistry(dataFolder),
 		agents: createFileAgents(dataFolder),
-		backlog: createBacklogReader({ limits }),
+		backlog: createBacklogReader({ limits, places: placesOf(io) }),
 		bundle: createBundleReader({ limits }),
 		git: createGitReader({ env: io.env, platform: io.platform }),
 		// SHIPFR_PROJECTS_HOME and ~/ShipFR (ADR 0016): the home, from the environment bin.ts passes.
@@ -724,17 +725,6 @@ function inputOf(stream: AppIo["stdin"]): InputStream {
 
 function nonEmpty(value: string | undefined): string | undefined {
 	return value === undefined || value === "" ? undefined : value;
-}
-
-/**
- * The person's own folders a link in a project may be spelled through (`LinkRules.places`): the home folder and the
- * ShipFR home, either of which can itself be a link, while a project's path is recorded as its real one.
- */
-function placesOf({ home, env }: Pick<AppIo, "home" | "env">): string[] {
-	const projects = nonEmpty(env.SHIPFR_PROJECTS_HOME);
-	return [...(projects === undefined ? [] : [projects]), join(home, "ShipFR"), home].filter(
-		isAbsolute,
-	);
 }
 
 /**

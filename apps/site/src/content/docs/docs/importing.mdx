@@ -38,6 +38,9 @@ While that holds a Markdown file, `--verify` finds a difference, so it never say
 Move a document you want from `archive/docs/` to `docs/` before the import, and keep the rest before you delete the old folder.
 A `README.md` of your own in the folder counts too: move it out of the folder, and `--verify` finds no difference.
 
+A symbolic link to a file stops the import, and so does one in place of `docs`, `tasks`, `archive` or another folder of records when it leads out of the Backlog.md folder, as `docs` linked to `../docs` does.
+The dry run names each link and where it leads. Put the folder itself in the link's place, then import again. A linked folder that stays inside the Backlog.md folder is imported.
+
 One task ID in two files, such as `tasks/` and `completed/`, stops the import, and the dry run names both. Delete or renumber the wrong one in Backlog.md, then run the dry run again.
 
 ### If you imported with 0.13.0-beta.6 or earlier

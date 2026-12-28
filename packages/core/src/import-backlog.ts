@@ -19,6 +19,7 @@ import {
 import { readRecords } from "./docs.ts";
 import { type ImportPlan, type ImportTarget, planBundleImport } from "./import-plan.ts";
 import { loadIssues } from "./issues.ts";
+import { LINK_OUT_WAYS_ON, saysLinkOut } from "./link-out.ts";
 import { loadMilestones } from "./milestones.ts";
 import { failure, success } from "./outcome.ts";
 import type { BacklogFolderRead, BacklogReader, ContentReader } from "./ports.ts";
@@ -223,8 +224,20 @@ async function readBacklogSource(
 		const named = root.config.backlogDirectory;
 		let inside: BacklogFolderRead = { kind: "missing" };
 		for (const folder of named === null ? ["backlog", ".backlog"] : [named]) {
-			inside = await backlog.readBacklogFolder(read.folder, folder);
+			inside = await backlog.readBacklogFolder(read.folder, folder, { within: true });
 			if (inside.kind !== "missing") break;
+		}
+		if (inside.kind === "unreadable") {
+			return failure(
+				"import.source_invalid",
+				`${input.folder} can't be imported: its backlog folder can't be read: ${inside.message}.`,
+				{
+					hint: saysLinkOut(inside.message)
+						? LINK_OUT_WAYS_ON
+						: "Give the Backlog.md folder itself: the one holding tasks/ and the rest.",
+					details: { path: input.folder, reason: "unreadable" },
+				},
+			);
 		}
 		if (inside.kind !== "read" || inside.config !== `../${ROOT_CONFIG_FILE}`) {
 			return failure(

@@ -14,7 +14,7 @@ export {
 	overLimitReason,
 	settingValue,
 } from "./limits.ts";
-export { linkOutReason, withoutTargets } from "./link-out.ts";
+export { linkOutReason, sourceLinkReason, withoutTargets } from "./link-out.ts";
 export {
 	crashText,
 	errorText,

@@ -20,6 +20,7 @@ export { createBackupFolder, createBackupKeyReader } from "./backups.ts";
 export { BROWSER_KEY_FILE, type BrowserKey, createBrowserKey } from "./browser-key.ts";
 export { createBundleReader } from "./bundle-file.ts";
 export {
+	type ClientConfigCheckout,
 	type ClientConfigFile,
 	type ClientConfigFormat,
 	type ClientEntryState,
