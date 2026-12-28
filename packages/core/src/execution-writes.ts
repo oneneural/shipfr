@@ -786,6 +786,8 @@ export async function appendTo(
 		readonly planned?: (file: ExecutionFile, newRevision: string) => unknown;
 		/** The file as read and parsed under this lock; the first attempt appends to it, guarded by its revision. */
 		readonly known?: ExecutionFile | null;
+		/** The live claim's actor, so a file that lost its `actor` line is refused with the line to put back. */
+		readonly actor?: string | null;
 	} = {},
 ): Promise<
 	Outcome<{
@@ -831,7 +833,14 @@ export async function appendTo(
 			return failure(
 				"validation.failed",
 				`${record.file} is invalid, so ShipFR won't write to it until it is fixed: ${file.diagnostics[0]?.message ?? "it can't be read"}`,
-				{ details: { file: record.file, diagnostics: file.diagnostics } },
+				{
+					...(options.actor == null || !file.diagnostics.some((one) => one.key === "actor")
+						? {}
+						: {
+								hint: `Put the line \`actor: ${JSON.stringify(options.actor)}\` back between the \`---\` lines at the top of ${record.file}, then send this again. ${record.id} and its claim stay yours meanwhile.`,
+							}),
+					details: { file: record.file, diagnostics: file.diagnostics },
+				},
 			);
 		}
 		const appending = build(file);
@@ -1142,7 +1151,7 @@ async function appendOnce(
 					...(before === null ? {} : { before: [before.entry] }),
 				};
 			},
-			{ planned: answerOf, known: knownFile(files, live) },
+			{ planned: answerOf, known: knownFile(files, live), actor: renewed.actor },
 		);
 		if (!appended.ok) return appended;
 		if (appended.value === null) throw new Error("an append was skipped");
@@ -1414,7 +1423,7 @@ export async function recordSubmit(
 			endedAt = file.endedAt ?? at;
 			return { entry: { heading: "Submitted", facts }, skip: true };
 		},
-		{ known: knownFile(files, live) },
+		{ known: knownFile(files, live), actor: live.actor },
 	);
 	if (!appended.ok) return appended;
 	if (placed && place !== null) await ports.runtime.placeExecution(liveUid, machinePlaceOf(place));

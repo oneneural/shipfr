@@ -231,6 +231,7 @@ export type {
 	DocumentationCode,
 	EntryDiagnosticDetails,
 	ExecutionCode,
+	HolderMismatchDetails,
 	IdentityCode,
 	ImportCode,
 	KeptAsideDetails,

@@ -680,25 +680,26 @@ export type ResumeDecided =
 	| { readonly kind: "orphaned" }
 	/** It ended: recorded before, or derived now and recorded by this call. */
 	| { readonly kind: "ended"; readonly end: EndedExecution }
-	| { readonly kind: "wrong_agent"; readonly agent: string | null; readonly actor: string | null };
+	| { readonly kind: "wrong_agent"; readonly agent: string | null; readonly actor: string };
 
 /**
  * The resume rule (ADR 0014, call 7), inside one transaction of the runtime store: the execution's row must have no
  * end, recorded or derived (an end derived now is recorded); the caller must have its profile, or, for one without a
- * profile, be its actor. The caller's own live claim is `unchanged`. Otherwise the caller is granted the claim at the
- * next generation, with the claim's lease length from now, and the row moves to that generation and session, so the
- * session that held it before is fenced out (`superseded`).
+ * profile, be its actor. Both are this computer's record, the row's profile and the live claim's actor, never the
+ * execution file's, which a pull may have changed. The caller's own live claim is `unchanged`. Otherwise the caller is
+ * granted the claim at the next generation, with the claim's lease length from now, and the row moves to that
+ * generation and session, so the session that held it before is fenced out (`superseded`).
  */
 export function decideResume(
 	state: ClaimState,
 	clock: Date,
 	holder: ClaimHolder,
-	execution: { readonly uid: string; readonly agent: string | null; readonly actor: string | null },
+	uid: string,
 ): ClaimDecision<ResumeDecided> {
 	const time = claimTime(clock, state.highWater);
 	const at = new Date(time.now).toISOString();
 	const base = { seen: at, endLeasesAt: time.stepped ? at : null, put: null, grant: false };
-	const row = state.executions.find((candidate) => candidate.uid === execution.uid);
+	const row = state.executions.find((candidate) => candidate.uid === uid);
 	if (row === undefined) return { ...base, result: { kind: "orphaned" } };
 	if (row.endedAt !== null && row.outcome !== null) {
 		return {
@@ -722,14 +723,12 @@ export function decideResume(
 			result: { kind: "ended", end: { record: row, end } },
 		};
 	}
-	const profile = row.agent ?? execution.agent;
-	const allowed =
-		profile !== null ? holder.agent === profile : holder.actor === (execution.actor ?? "");
-	if (!allowed) {
-		return { ...base, result: { kind: "wrong_agent", agent: profile, actor: execution.actor } };
-	}
 	// No end derived: the claim is held at the row's generation, in this epoch, with its lease running.
 	const record = state.record as ClaimRecord;
+	const allowed = row.agent !== null ? holder.agent === row.agent : holder.actor === record.actor;
+	if (!allowed) {
+		return { ...base, result: { kind: "wrong_agent", agent: row.agent, actor: record.actor } };
+	}
 	if (state.holds) return { ...base, result: { kind: "unchanged", claim: viewOf(record), row } };
 	const put: ClaimRecord = {
 		...record,

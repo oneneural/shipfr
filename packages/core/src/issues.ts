@@ -892,7 +892,8 @@ async function showFound(
 					askingOf(requests.ok ? requests.value : []),
 				);
 	// The other live attempts it overlaps (ADR 0030), read only when it has a live execution.
-	const execution = bare === null ? null : await liveWithOverlaps(content, claims, project, bare);
+	const execution =
+		bare === null ? null : await liveWithOverlaps(content, claims, project, bare.execution);
 	// Only the issue's comment files (ADR 0021); a folder that can't be read is a warning, not a failed show.
 	const comments = await issueCommentsOf(content, project, match.detail);
 	const commentWarnings = comments.ok
@@ -1020,6 +1021,7 @@ async function showFound(
 				match.detail.id ?? match.detail.file,
 			),
 			...shown.warnings,
+			...(bare === null ? [] : bare.warnings),
 			...(execution === null ? [] : overlapWarnings(execution)),
 			...commentWarnings,
 			...gitLinkWarnings,

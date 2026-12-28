@@ -427,7 +427,8 @@ export function shownExecution(
 
 /**
  * The live execution under an issue's live claim, as `issue show` gives it (ADR 0014): from the claim read it already
- * made, and that one execution's file. Null when there is none, or the file can't be read.
+ * made, and that one execution's file. Null when there is none, or the file can't be read. With the warning that the
+ * file names someone else than runs it, since the view has no diagnostics.
  */
 export async function liveExecutionOf(
 	content: ContentReader,
@@ -437,7 +438,7 @@ export async function liveExecutionOf(
 	claim: ClaimView | null,
 	clock: Date,
 	asking: ReadonlyMap<string, string>,
-): Promise<ExecutionView | null> {
+): Promise<{ readonly execution: ExecutionView; readonly warnings: readonly Diagnostic[] } | null> {
 	if (read.kind !== "read" || claim === null || read.record === null) return null;
 	const row = read.executions.find(
 		(candidate) => candidate.endedAt === null && candidate.generation === claim.generation,
@@ -456,7 +457,11 @@ export async function liveExecutionOf(
 		epoch: { epoch: read.epoch, rotatedAt: null, reason: null, by: null },
 		asking,
 	};
-	return viewOfLive(summarize(file, liveness, issueId));
+	const summary = summarize(file, liveness, issueId);
+	const execution = viewOfLive(summary);
+	if (execution === null) return null;
+	const warnings = summary.diagnostics.filter((one) => one.code === "execution.holder_mismatch");
+	return { execution, warnings };
 }
 
 /** One issue's rows, each live one with the folder of its work tree to start in, when it is on the disk now (SHIP-418). */

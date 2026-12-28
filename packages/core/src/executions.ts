@@ -853,13 +853,23 @@ export function summarize(
 	const { state, endedAt, lastUpdate } = stateOf(file, liveness);
 	const row =
 		liveness.kind === "read" && file.uid !== null ? liveness.rows.get(file.uid) : undefined;
+	const id = file.id ?? executionNameId(file.name) ?? file.name.replace(/\.md$/, "");
+	const live = state === "running" || state === "waiting";
+	const claim =
+		live && liveness.kind === "read" && row !== undefined
+			? liveness.claims.get(row.issueUid)
+			: undefined;
+	const mismatch =
+		row === undefined || claim === undefined ? null : holderMismatch(file, id, row, claim);
 	return {
 		uid: file.uid,
-		id: file.id ?? executionNameId(file.name) ?? file.name.replace(/\.md$/, ""),
+		id,
 		file: file.file,
 		issue: { uid: file.issueUid, id: issueId },
-		agent: file.agent,
-		actor: file.actor,
+		// Who runs it is this computer's record, when it has one, never the file, which a pull may have changed (ADR 0014):
+		// its row's profile, and while it is live its claim's actor.
+		agent: row === undefined ? file.agent : row.agent,
+		actor: claim?.actor ?? file.actor,
 		via: file.via,
 		// The session holding it now, which a resume changes (ADR 0014); the file names the one that started it.
 		session: row === undefined ? file.session : row.session,
@@ -878,7 +888,40 @@ export function summarize(
 		// Filled in by `withOverlaps`, which reads the project's other live attempts.
 		overlaps: [],
 		revision: file.revision ?? "",
-		diagnostics: file.diagnostics,
+		diagnostics: mismatch === null ? file.diagnostics : [...file.diagnostics, mismatch],
+	};
+}
+
+/**
+ * The warning on a live attempt whose file names another agent profile or actor than this computer's record: what the
+ * file says is in `details`, never in the sentence. The file names who started the attempt, so after a resume (its
+ * claim was granted after the attempt started) two differences are a resume's own: a session with a profile may take
+ * over an attempt without one, and another actor of the profile an attempt with one.
+ */
+function holderMismatch(
+	file: ExecutionFile,
+	id: string,
+	row: ExecutionRecord,
+	claim: ClaimRecord,
+): Diagnostic | null {
+	const resumed = Date.parse(claim.claimedAt) > Date.parse(row.startedAt);
+	const agentDiffers = file.agent !== row.agent && !(resumed && file.agent === null);
+	const actorDiffers = file.actor !== claim.actor && !(resumed && row.agent !== null);
+	if (!agentDiffers && !actorDiffers) return null;
+	const differs = [...(agentDiffers ? ["agent profile"] : []), ...(actorDiffers ? ["actor"] : [])];
+	const key = agentDiffers ? "agent" : "actor";
+	return {
+		code: "execution.holder_mismatch",
+		severity: "warning",
+		message: `${file.file} doesn't match this computer's record of who runs ${id} (${differs.join(" and ")}). The record counts: ${claim.actor}, ${row.agent === null ? "without an agent profile" : `under the agent profile ${row.agent}`}.`,
+		...locate(file)(key),
+		details: {
+			execution: id,
+			file: file.file,
+			agent: row.agent,
+			actor: claim.actor,
+			from_file: { agent: file.agent, actor: file.actor },
+		},
 	};
 }
 

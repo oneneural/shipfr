@@ -72,12 +72,7 @@ export async function resumeExecution(
 		const decided = await ports.runtime.updateClaim(
 			{ projectUid: project.uid, issueUid: target.value.uid },
 			holder.token,
-			(state) =>
-				decideResume(state, ports.clock.now(), holder, {
-					uid: executionUid,
-					agent: file.agent,
-					actor: file.actor,
-				}),
+			(state) => decideResume(state, ports.clock.now(), holder, executionUid),
 		);
 		switch (decided.kind) {
 			case "orphaned":
@@ -105,12 +100,12 @@ export async function resumeExecution(
 					"execution.wrong_agent",
 					decided.agent !== null
 						? `${shownId} runs under the agent profile ${decided.agent}, and this session ${holder.agent === undefined ? "has none" : `is ${holder.agent}`}, so it was not resumed.`
-						: `${shownId} was started by ${decided.actor ?? "someone else"} without an agent profile, and you are ${holder.actor}, so it was not resumed.`,
+						: `${shownId} was started by ${decided.actor} without an agent profile, and you are ${holder.actor}, so it was not resumed.`,
 					{
 						hint:
 							decided.agent !== null
 								? `Resume it from an MCP session started with \`shipfr mcp start --agent ${decided.agent}\`.`
-								: `Resume it as ${decided.actor ?? "its actor"}, or claim other work.`,
+								: `Resume it as ${decided.actor}, or claim other work.`,
 						details: { agent: decided.agent, actor: decided.actor },
 					},
 				);
@@ -137,21 +132,29 @@ export async function resumeExecution(
 				...attributionOf(holder, null),
 			});
 			const at = wholeSeconds(ports.clock.now());
-			const appended = await appendTo(ports, project, session, target.value, row, (current) => {
-				const n = (current.body?.entries.filter((e) => e.kind === "Resumed").length ?? 0) + 1;
-				return {
-					entry: {
-						heading: `Resumed ${n}`,
-						facts: [
-							["At", at],
-							...(holder.session === undefined ? [] : ([["Session", holder.session]] as const)),
-							["Actor", holder.actor],
-							["Via", holder.via],
-							["Generation", String(claim.generation)],
-						],
-					},
-				};
-			});
+			const appended = await appendTo(
+				ports,
+				project,
+				session,
+				target.value,
+				row,
+				(current) => {
+					const n = (current.body?.entries.filter((e) => e.kind === "Resumed").length ?? 0) + 1;
+					return {
+						entry: {
+							heading: `Resumed ${n}`,
+							facts: [
+								["At", at],
+								...(holder.session === undefined ? [] : ([["Session", holder.session]] as const)),
+								["Actor", holder.actor],
+								["Via", holder.via],
+								["Generation", String(claim.generation)],
+							],
+						},
+					};
+				},
+				{ actor: claim.actor },
+			);
 			// The claim moved already: a file that can't take the entry (gone, invalid, edited to an end) is reported,
 			// and the runtime store keeps the resume.
 			if (!appended.ok) return appended;
