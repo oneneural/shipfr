@@ -480,6 +480,7 @@ To start agents on ready work, claim with `issue_next` and `claim: true` before 
   so the agent carries on from its next step.
   The session that held it before is fenced out: its next renew, move, block, criterion check or entry is `conflict.claim_lost` with `superseded`.
   Resuming needs the execution's profile (`mcp start --agent`), or, for one without a profile, the same actor: otherwise `execution.wrong_agent`.
+  Both are this computer's record, which `execution_list` and `issue_show` give too. An attempt's file that names someone else, as after a `git pull`, gives nobody the attempt: it is the warning `execution.holder_mismatch`, with the file's words in `details.from_file`.
   An execution that ended is `execution.ended` with `details.outcome`; one whose lease ran out is closed then (`## Ended`) and never revived: claim the issue again with `start`, which opens a new execution, and read the old one's handoff with `execution_show`.
   A handle that names nothing is `not_found.execution` (`missing`, `duplicate`, or `orphaned` when this machine's runtime store has no record of it).
   No result, error, event or log line carries a holder token.

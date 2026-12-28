@@ -913,7 +913,7 @@ function holderMismatch(
 	return {
 		code: "execution.holder_mismatch",
 		severity: "warning",
-		message: `${file.file} doesn't give the ${differs.join(" and ")} this computer recorded for ${id}, which ${claim.actor} runs ${row.agent === null ? "without an agent profile" : `under the agent profile ${row.agent}`}. The record counts, not the file.`,
+		message: `${file.file} doesn't match this computer's record of who runs ${id} (${differs.join(" and ")}). The record counts: ${claim.actor}, ${row.agent === null ? "without an agent profile" : `under the agent profile ${row.agent}`}.`,
 		...locate(file)(key),
 		details: {
 			execution: id,

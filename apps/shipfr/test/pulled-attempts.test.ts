@@ -61,7 +61,7 @@ function data<T>(envelope: Envelope<T>): T {
 	return envelope.data;
 }
 
-function refusal<T>(envelope: Envelope<T>): ShipfrError {
+function refusal<T>(envelope: Envelope<T>): Pick<ShipfrError, "code" | "details"> {
 	if (envelope.ok) throw new Error(`expected a refusal: ${JSON.stringify(envelope.data)}`);
 	return envelope.error;
 }
@@ -121,7 +121,7 @@ describe("a pull that changes the file of a running attempt", () => {
 			claim: { actor: "dana", agent: null, generation: 1 },
 			execution: { id: "ATL-43-e1", agent: null, actor: "dana" },
 		});
-		expect(issue.meta.warnings).toMatchObject([warning]);
+		expect(issue.ok && issue.meta.warnings).toMatchObject([warning]);
 		expect(data(dana<ExecutionResume>(m, atlas, "execution", "resume", "ATL-43-e1")).change).toBe(
 			"unchanged",
 		);

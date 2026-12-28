@@ -613,3 +613,15 @@ An execution is also `waiting` while its issue has a pending request to a person
 ## 2026-12-07: runner, dispatch key, retry and Workspace entries (ADR 0030)
 
 An execution may carry three more frontmatter keys, written when its file is created and never changed: `runner` (what runs the attempt and the controls it acts on), `dispatch_key` and `retry_of`. It gains one entry kind, `## Workspace <n>`, appended by the claim holder like Progress, which records where the attempt works with no machine path. [ADR 0030](0030-runs-runners-workspaces-dispatch-and-controls.md) records them. No `outcome` value is added: a cancelled attempt still ends `released` or `revoked`. Older builds keep the new keys and entries with notes.
+
+## 2026-12-28: this computer's record says who runs a live attempt (SHIP-713)
+
+The file of a running attempt is in Git, so a pull can change its `agent` and `actor`. Neither decides anything about an attempt this machine runs:
+
+- **A resume** asks `runtime.sqlite` alone: the row's profile, or, for a row without one, the actor of the live claim at the row's generation. Before this, a row without a profile let the file name one.
+- **Every reader** (`execution list` with its `agent` filter, `execution show`, `issue show`, the context pack, the Agents page) gives the row's `agent`, and while the attempt is live its claim's `actor`. The file's stand only for an attempt this machine has no row for, and its `actor` for one that ended.
+- **A row without a profile was started without one.** The table and its `agent` column came in one migration (schema 5), and every version that writes a row writes the profile, so nothing falls back to the file.
+- **A file that says otherwise** is the warning `execution.holder_mismatch` while the attempt is live, on its `diagnostics` and in `issue show`'s warnings. What the file says is in `details.from_file`, never in the sentence.
+- **The file names who started the attempt,** and a resume changes only the record. So after a resume, which the store knows by a claim granted after the attempt started, two differences are no mismatch: a file without a profile whose row has one (a session with a profile took over as the same actor), and another actor under one profile.
+
+A pull that removes `actor` makes the file invalid. The claim stays with its holder, and ShipFR writes no entry until the key is back.

@@ -421,7 +421,7 @@ created_at: "2026-12-01T09:00:00Z"
 ## Executions
 
 `.shipfr/executions/<issue ID>-e<n>.md`. An execution is the record of one attempt at an issue, under one claim: who worked on it, when, and its entries.
-Whether it still runs is a machine's, in ShipFR's runtime store, and never in the file.
+Whether it still runs, and who runs it now, is a machine's, in ShipFR's runtime store, and never in the file: its `agent` and `actor` name who started it, and changing them gives the attempt to nobody.
 
 <!-- keys: execution -->
 | Key | Required | Type | Allowed values | A bad value gives |

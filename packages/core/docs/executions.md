@@ -135,7 +135,7 @@ Under the project lock and inside `journaledWrite` (operation `execution.append`
 
 1. The handle is found among the project's execution files (an issue's reference is `invalid_input`; none is `not_found.execution` `missing`, two files `duplicate`). A file that records its end is `execution.ended` at once.
 2. `decideResume` runs inside one `updateClaim` transaction: no row on this machine is `orphaned` (`not_found.execution`); an end the row records, or one derived from its claim (expired, released, revoked, reset), is `execution.ended`, and a derived one is recorded in that transaction;
-   another profile (or, for an execution without one, another actor) is `execution.wrong_agent`; the caller's own live claim is `unchanged` and writes nothing.
+   another profile (or, for an execution without one, another actor) is `execution.wrong_agent`, judged by the row's profile and the live claim's actor, never the file's; the caller's own live claim is `unchanged` and writes nothing.
 3. Otherwise the caller is granted the claim at the next generation (a new grant, so its token becomes the holder and the old token keeps its earlier generation in `claim_holders`), with the claim's lease length from now and the caller's actor, `via`, profile and session.
    The decision's `resume` moves the row to that generation, profile and session in the same transaction, so liveness (`derivedEnd` compares the row's generation with the claim's) carries on.
 4. `## Resumed <n>` (`At`, `Session` when there is one, `Actor`, `Via`, `Generation`) is appended as any entry is, then `issue.claimed` and `execution.updated` are published, and the answer is `showExecution`'s with `change`, `issue` and `claim`.
@@ -144,6 +144,8 @@ An ended execution's file gets its `## Ended` from the same call when it doesn't
 The old session is fenced by the generation: `renew` and fenced edits already answer a token that held an earlier generation with `conflict.claim_lost` `superseded`, and so does `appendEntry`, through the renewal it makes first;
 `lost` names the live execution at the claim's generation in `details.execution`.
 `ExecutionSummary.session` is the row's session (the one holding it now), else the file's.
+Its `agent` is the row's too, null included, and its `actor` a live attempt's claim's; the file's stand only without a row, and its `actor` for an ended attempt ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#2026-12-28-this-computers-record-says-who-runs-a-live-attempt-ship-713)).
+`summarize` adds the warning `execution.holder_mismatch` to a live attempt whose file says otherwise (`holderMismatch`), and `liveExecutionOf` hands it to `issue show`.
 
 ## Settling interrupted writes
 
