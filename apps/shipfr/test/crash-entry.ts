@@ -7,6 +7,9 @@
 // - `temp`: once the temporary files are written and flushed, before the rename (an edit) or link (a create);
 // - `renamed`: just after that rename or link;
 // - `receipt`: after the write and its read-back, just before the entry ends with the receipt.
+// - `recording`: just before a claim's runtime transaction (the one that ends a submit's execution, with NTH=2).
+// SHIPFR_TEST_CRASH_NTH=N kills it the Nth time it comes to that step instead of the first (a submit writes the issue,
+// then its execution, each with every step).
 // SHIPFR_TEST_CRASH_FILE=N kills it at the Nth new file's `renamed` instead of the first's (an import writes many).
 // Without the variable it is `shipfr`. A service it starts runs this file too, with the same variable. Before each kill
 // it names the step on standard error (crash-point.ts), since on Windows a kill ends a process as a failure does.
@@ -25,6 +28,7 @@ import { crashLine } from "./crash-point.ts";
 import { TEST_STEP } from "./upgrade-step.ts";
 
 const at = process.env.SHIPFR_TEST_CRASH ?? "";
+const crashNth = Number(process.env.SHIPFR_TEST_CRASH_NTH ?? "1");
 const crashFile = Number(process.env.SHIPFR_TEST_CRASH_FILE ?? "1");
 const restoreAt = process.env.SHIPFR_TEST_RESTORE ?? "";
 const tty = process.env.SHIPFR_TEST_TTY === "1";
@@ -37,16 +41,23 @@ const die = (point: string): never => {
 	throw new Error("unreachable");
 };
 
-/** The first rename or link of a write is the one that puts its file in place. */
-let placed = false;
+/** How often each step was reached. */
+const reached = new Map<string, number>();
+/** Kills the process at `point` when it is the step named, reached the Nth time. */
+const dieAt = (point: string): void => {
+	if (at !== point) return;
+	const times = (reached.get(point) ?? 0) + 1;
+	reached.set(point, times);
+	if (times === crashNth) die(point);
+};
+
+/** A rename or link puts a write's file in place. */
 const place =
 	<A extends unknown[]>(call: (...args: A) => Promise<void>) =>
 	async (...args: A): Promise<void> => {
-		const first = !placed;
-		placed = true;
-		if (first && at === "temp") die(at);
+		dieAt("temp");
 		await call(...args);
-		if (first && at === "renamed") die(at);
+		dieAt("renamed");
 	};
 /** A new file is linked into place; the Nth link is the Nth new file. */
 let links = 0;
@@ -77,8 +88,9 @@ const runtime = (store: RuntimeStore): RuntimeStore => ({
 	readClaims: (projectUid) => store.readClaims(projectUid),
 	readAllClaims: (projectUids) => store.readAllClaims(projectUids),
 	updateClaim: async (key, token, decide) => {
+		dieAt("recording");
 		const updated = await store.updateClaim(key, token, decide);
-		if (at === "claimed") die(at);
+		dieAt("claimed");
 		return updated;
 	},
 	readFence: (key, token) => store.readFence(key, token),
@@ -93,11 +105,11 @@ const runtime = (store: RuntimeStore): RuntimeStore => ({
 		store.checkInRunner(projectUid, runner, instance, at),
 	beginWrite: async (entry) => {
 		const id = await store.beginWrite(entry);
-		if (at === "journaled") die(at);
+		dieAt("journaled");
 		return id;
 	},
 	endWrite: async (id, end, now) => {
-		if (at === "receipt") die(at);
+		dieAt("receipt");
 		await store.endWrite(id, end, now);
 	},
 });

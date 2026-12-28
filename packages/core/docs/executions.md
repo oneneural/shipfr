@@ -86,12 +86,12 @@ Release now takes the project lock, since it may write the `## Ended` entry.
 
 `appendEntry` runs under the lock the caller holds and with the journal (operation `execution.append`, which also names the idempotency key):
 
-1. The ref is an execution's ID or UID (then its file's issue) or an issue. A named execution whose file records its end is `execution.ended` before anything else.
+1. The ref is an execution's ID or UID (then its file's issue) or an issue. A named execution that ended is `execution.ended` before anything else: by its row, or by its file when this machine has no row.
 2. The caller's claim is renewed for its own length from now (ADR 0014, call 6) through `claimWithExecutions` with operation `renew`.
    That is the claim check, in the runtime store's transaction: someone else's live claim is `conflict.claim_held` (its message says nothing was written to the execution), the caller's ended one `conflict.claim_lost` with `details.reason`, and nothing is written.
    Ends found on the way are recorded, as by any claim call.
 3. With the claim held and no live execution under it, one is opened in the same transaction and its file created (call 9), unless the ref named an execution: then one that isn't the live one is `execution.ended` with how it ended, or `not_found.execution` when this machine has no record of it.
-4. The file is read again (valid, not ended, not newer), the entry numbered from it (`Progress 3` after two) and appended after its last byte.
+4. The file is read again (`takesEntries`: no error but on `outcome` or `ended_at`; not newer), the entry numbered from it (`Progress 3` after two) and appended after its last byte.
    It takes no expected revision from the caller: two writers both land, in lock order, each numbered after the other.
    A file a person changed between ShipFR's read and its rename (the store's `beforeRename` check) is read again and the entry appended to their bytes, up to three times.
    A file that would pass `limits.document_bytes` is `execution.full`, its details naming the limit and `max`.
@@ -121,10 +121,13 @@ Then, under the project lock and in one `journaledWrite` (operation `issue.submi
 5. **The writes, in order** (call 10): the issue's `status` (an `issue.submit` journal entry), with `issue.edited`; then `recordSubmit`, whose writes are journaled as `execution.append`:
    the claim is renewed and an execution opened when none is live under it (call 9), the `## Submitted` entry (`At`, `Branch`, `Revision`, `To`, then the summary) appended with `ended_at` and `outcome: submitted` in the same append, and `execution.ended` published;
    then `endSubmitted`, one `updateClaim` transaction that ends the row as `submitted` and releases the claim unless `keep_claim`, publishing `issue.claim_released`.
+   The entry's journal row stays open until that transaction is done (`WriteSession.hold`), and ends with the submit's receipt.
+   An end the file had from elsewhere is replaced by this one, with the warning `execution.state_mismatch`.
 
-**Sending it again.** A file that records `submitted` already gets no second entry: its `Submitted` entry is the answer, and the runtime steps are finished.
-So a process that stopped after the status (or after the entry) leaves a submit that the same call completes.
-A process stopped with a journal entry open is settled by the next write, which moves the claim epoch on (ADR 0009): the claim from before is then `reset`, so the agent claims again (opening a new execution) and submits; the issue is in review already, so nothing moves.
+**Sending it again** ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#2026-12-28-an-attempt-ends-where-it-runs-ship-747-ship-570)) completes a submit that stopped at any step, once.
+Settling moves the claim epoch on but takes the submitter's claim along (`heldBy`), and records the end of an entry that is in place (`recordSubmittedEnd`).
+`alreadySubmitted` then answers with that execution when its file ends with this very submit (`sentAgain`): the issue didn't move, the text, state, branch, revision and place are the same, and the issue, its evidence and its Git links weren't written after the file (`modifiedAt`). It opens nothing and adds no entry.
+Other words are a submit of their own and open the next execution.
 A settled `issue.submit` entry frees its key, so that resend may reuse it.
 Without `revision` the result warns `execution.no_revision`.
 
@@ -133,7 +136,7 @@ Without `revision` the result warns `execution.no_revision`.
 `resumeExecution` ([ADR 0014, the reconnect handle](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#the-reconnect-handle)) lets a new session take over a live execution by its handle, the execution's ID or UID.
 Under the project lock and inside `journaledWrite` (operation `execution.append`, no key: a repeat by the same session changes nothing):
 
-1. The handle is found among the project's execution files (an issue's reference is `invalid_input`; none is `not_found.execution` `missing`, two files `duplicate`). A file that records its end is `execution.ended` at once.
+1. The handle is found among the project's execution files (an issue's reference is `invalid_input`; none is `not_found.execution` `missing`, two files `duplicate`). A file that records its end, of an execution without a row here, is `execution.ended` at once.
 2. `decideResume` runs inside one `updateClaim` transaction: no row on this machine is `orphaned` (`not_found.execution`); an end the row records, or one derived from its claim (expired, released, revoked, reset), is `execution.ended`, and a derived one is recorded in that transaction;
    another profile (or, for an execution without one, another actor) is `execution.wrong_agent`, judged by the row's profile and the live claim's actor, never the file's; the caller's own live claim is `unchanged` and writes nothing.
 3. Otherwise the caller is granted the claim at the next generation (a new grant, so its token becomes the holder and the old token keeps its earlier generation in `claim_holders`), with the claim's lease length from now and the caller's actor, `via`, profile and session.
@@ -146,12 +149,14 @@ The old session is fenced by the generation: `renew` and fenced edits already an
 `ExecutionSummary.session` is the row's session (the one holding it now), else the file's.
 Its `agent` is the row's too, null included, and its `actor` a live attempt's claim's; the file's stand only without a row, and its `actor` for an ended attempt ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#2026-12-28-this-computers-record-says-who-runs-a-live-attempt-ship-713)).
 `summarize` adds the warning `execution.holder_mismatch` to a live attempt whose file says otherwise (`holderMismatch`), and `liveExecutionOf` hands it to `issue show`.
+`stateOf` goes by the row, then the claim, and by the file only without a row. A file whose end differs is the warning `execution.state_mismatch`: on a live attempt everywhere, handed on the same way, and on an ended one in `showExecution` alone (`endedMismatch`). `recordedEntries` leaves out the ends only the file has, and `shownEntries` marks them `unrecorded` ([ADR 0014](../../../docs/adr/0014-agent-profiles-executions-handoffs-and-reconnects.md#2026-12-28-an-attempt-ends-where-it-runs-ship-747-ship-570)).
 
 ## Settling interrupted writes
 
 An execution write is journaled like an issue write, with the file relative to `.shipfr/executions/`.
 A journal attempt may name its own operation, so a submit's execution writes are `execution.append` entries inside the `issue.submit` write.
 `settleInterrupted` reads and settles it there; its key is freed rather than given a receipt, since a resend opens or appends from the claim as it is then, except a keyed append that planned its answer (above), whose key gets that answer.
+A `## Submitted` that landed also ends its execution's row, and the claim it was made under goes on ([above](#submitting-for-review)).
 A write to an execution file blocked by a person's change doesn't block the issue's own writes: the next append reads the file again and drops the blocked entry.
 
 ## Reading

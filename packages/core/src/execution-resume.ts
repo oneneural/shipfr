@@ -30,6 +30,7 @@ import {
 	type ExecutionFile,
 	loadExecutions,
 	parseExecutionRef,
+	shownEnd,
 	splitExecutionId,
 } from "./executions.ts";
 import { journaledWrite } from "./journal.ts";
@@ -64,8 +65,17 @@ export async function resumeExecution(
 			{ hint: "Fix its frontmatter.", details: { file: file.file } },
 		);
 	}
-	if (file.outcome !== null) return ended(shownId, file.outcome, file.endedAt, file.file);
 	const executionUid = file.uid;
+	if (file.outcome !== null) {
+		// Only the file of an execution this machine has no record of says that it ended.
+		const read = await ports.runtime.readClaim({
+			projectUid: project.uid,
+			issueUid: file.issueUid,
+		});
+		if (read.kind === "read" && !read.executions.some((row) => row.uid === executionUid)) {
+			return ended(shownId, file.outcome, file.endedAt, file.file);
+		}
+	}
 
 	return journaledWrite(ports, project, "execution.append", null, async (session) => {
 		const target = await findTarget(ports.content, project, file.issueUid as string, "Resume");
@@ -87,15 +97,16 @@ export async function resumeExecution(
 					},
 				);
 			case "ended": {
-				// The file doesn't record the end yet (an expiry, a reset, or an end a paused project kept in the runtime
-				// store): it gets its `## Ended` now, as any write that touches the issue gives it (ADR 0014, call 5).
+				// A file that doesn't record the end yet (an expiry, a reset, or an end a paused project kept in the runtime
+				// store) gets its `## Ended` now, as any write that touches the issue gives it (ADR 0014, call 5).
 				const written = await writeExecutions(ports, project, session, target.value, null, {
 					started: null,
 					live: null,
 					ended: [decided.end],
 				});
 				if (!written.ok) return written;
-				return ended(shownId, decided.end.end.outcome, decided.end.end.at, file.file);
+				const { outcome, at } = decided.end.end;
+				return ended(shownId, outcome, shownEnd(file, outcome, at), file.file);
 			}
 			case "wrong_agent":
 				return failure(
@@ -157,7 +168,7 @@ export async function resumeExecution(
 				},
 				{ actor: claim.actor },
 			);
-			// The claim moved already: a file that can't take the entry (gone, invalid, edited to an end) is reported,
+			// The claim moved already: a file that can't take the entry (gone, invalid) is reported,
 			// and the runtime store keeps the resume.
 			if (!appended.ok) return appended;
 			if (appended.value !== null) {
@@ -177,13 +188,8 @@ export async function resumeExecution(
 		}
 		now ??= { file, summary: await summaryNow(ports, project, file, target.value) };
 		const requests = await executionRequestsOf(ports, project, now.summary);
-		const attempts = await attemptsOf(
-			ports.content,
-			project,
-			now.file,
-			await issueLiveness(ports, project, target.value),
-			target.value.id,
-		);
+		const liveness = await issueLiveness(ports, project, target.value);
+		const attempts = await attemptsOf(ports.content, project, now.file, liveness, target.value.id);
 		const shown = withControls(
 			shownExecution(
 				project,
@@ -193,6 +199,7 @@ export async function resumeExecution(
 				requests.warnings,
 				requests.requests,
 				attempts,
+				liveness,
 			),
 			await attemptControls(
 				{

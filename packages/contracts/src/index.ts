@@ -245,6 +245,7 @@ export type {
 	RefusedCode,
 	RegistryCode,
 	Severity,
+	StateMismatchDetails,
 	UnreadDiagnosticDetails,
 	ValidationCode,
 } from "./diagnostic.ts";

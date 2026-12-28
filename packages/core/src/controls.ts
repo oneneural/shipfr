@@ -635,11 +635,7 @@ export async function controlContext(
 		const row =
 			liveness.kind === "read" && file.uid !== null ? liveness.rows.get(file.uid) : undefined;
 		const here = liveness.kind === "read" ? row !== undefined : null;
-		const summary = summarize(
-			row === undefined ? file : { ...file, outcome: null, endedAt: null },
-			liveness,
-			issueId,
-		);
+		const summary = summarize(file, liveness, issueId);
 		const live = summary.state === "running" || summary.state === "waiting";
 		if (live && file.issueUid !== null && row !== undefined) {
 			const claim = claims.get(file.issueUid);

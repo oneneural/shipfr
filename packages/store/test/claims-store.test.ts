@@ -160,6 +160,7 @@ describe("claims in runtime.sqlite", () => {
 		expect(read).toStrictEqual({
 			kind: "read",
 			executions: [],
+			appending: new Map(),
 			record: record({ expiresAt: "2026-12-02T09:00:00.000Z" }),
 			highWater: "2026-12-02T09:00:00.000Z",
 			epoch: 1,
@@ -181,6 +182,7 @@ describe("claims in runtime.sqlite", () => {
 		expect(await store.readClaim(KEY)).toStrictEqual({
 			kind: "read",
 			executions: [],
+			appending: new Map(),
 			record: null,
 			highWater: null,
 			epoch: 1,
@@ -285,6 +287,7 @@ describe("reading claims", () => {
 		expect(await store.readClaim(KEY)).toStrictEqual({
 			kind: "read",
 			executions: [],
+			appending: new Map(),
 			record: null,
 			highWater: null,
 			epoch: 1,
@@ -304,6 +307,7 @@ describe("reading claims", () => {
 		expect(await reader.readClaim(KEY)).toStrictEqual({
 			kind: "read",
 			executions: [],
+			appending: new Map(),
 			record: record(),
 			highWater: "2026-12-02T10:00:00.000Z",
 			epoch: 1,
@@ -340,6 +344,7 @@ describe("reading claims", () => {
 		expect(await reader.readClaim(KEY)).toStrictEqual({
 			kind: "read",
 			executions: [],
+			appending: new Map(),
 			record: null,
 			highWater: null,
 			epoch: 1,
@@ -580,6 +585,7 @@ describe("fencing in runtime.sqlite", () => {
 		expect(read).toStrictEqual({
 			kind: "read",
 			executions: [],
+			appending: new Map(),
 			record: record(),
 			highWater: "2026-12-02T10:00:00.000Z",
 			epoch: 3,
@@ -604,6 +610,7 @@ describe("fencing in runtime.sqlite", () => {
 		expect(await reader.readClaim(KEY)).toStrictEqual({
 			kind: "read",
 			executions: [],
+			appending: new Map(),
 			record: record({ generation: 3 }),
 			highWater: "2026-12-02T10:00:00.000Z",
 			epoch: 1,
@@ -693,6 +700,44 @@ describe("fencing in runtime.sqlite", () => {
 		} finally {
 			check.close();
 		}
+	});
+
+	it("takes along only the claim an interrupted write was made under", async () => {
+		const at = "2026-12-02T10:45:00.000Z";
+		const rotate = async (
+			more: Partial<ClaimRecord>,
+			writeBegan: string,
+			issueUid = KEY.issueUid,
+		) => {
+			const store = open(tempFolder());
+			await store.updateClaim(KEY, TOKEN, keep(record(more), true));
+			const keptOne = { issueUid, writeBegan };
+			const rotated = await store.rotateEpoch(PROJECT, {
+				reason: "recovery",
+				by: null,
+				at,
+				keep: [keptOne, keptOne],
+			});
+			const read = await store.readClaim(KEY);
+			return { ...rotated, claim: read.kind === "read" ? read.record?.epoch : null };
+		};
+		const claimedAt = record().claimedAt;
+		const later = "2026-12-02T10:40:00.000Z";
+		expect(await rotate({}, later)).toStrictEqual({ epoch: 2, ended: 0, claim: 2 });
+		expect(await rotate({}, claimedAt)).toStrictEqual({ epoch: 2, ended: 0, claim: 2 });
+		// Granted since the write began, over by then, released, or on another issue: it ends as every claim.
+		expect(await rotate({ claimedAt: later }, claimedAt)).toStrictEqual({
+			epoch: 2,
+			ended: 1,
+			claim: 1,
+		});
+		expect(await rotate({ expiresAt: at }, later)).toStrictEqual({ epoch: 2, ended: 0, claim: 1 });
+		expect(await rotate({ epoch: 7 }, later)).toMatchObject({ ended: 0, claim: 7 });
+		expect(await rotate({}, later, "01997c58-0000-7000-8000-0000000000ff")).toStrictEqual({
+			epoch: 2,
+			ended: 1,
+			claim: 1,
+		});
 	});
 
 	it("refuses an epoch row ShipFR didn't write", async () => {

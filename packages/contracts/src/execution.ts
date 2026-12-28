@@ -8,7 +8,7 @@ import type { SecretAllowance } from "./secrets.ts";
 
 /**
  * Where an execution stands (ADR 0014): `running` and `waiting` while its claim is live; then how it ended, recorded
- * in the file or derived from the claim; `orphaned` when this machine's runtime store has no record of an execution
+ * in this machine's runtime store or derived from the claim, or in the file of one it has no record of; `orphaned` when this machine's runtime store has no record of an execution
  * the file doesn't say has ended (started on another machine, or before the store was moved aside).
  */
 export type ExecutionState =
@@ -283,7 +283,7 @@ export interface ExecutionSummary {
 	/** The claim generation it started under. */
 	readonly generation: number | null;
 	readonly started_at: string | null;
-	/** From the file once it records the end; otherwise when the derived end happened, if known. */
+	/** When it ended, by this machine's record: null while it runs, whatever its file says, and when it isn't known. */
 	readonly ended_at: string | null;
 	readonly state: ExecutionState;
 	/** The later of the last entry's `At` and the holding session's last call on the issue; null when neither. */
@@ -401,6 +401,11 @@ export interface ExecutionEntry {
 	readonly text: string;
 	/** Each level-3 field, by name, in file order. */
 	readonly fields: Readonly<Record<string, string>>;
+	/**
+	 * True on a `submitted` or `ended` entry that isn't how the execution ended by this machine's record (ADR 0014), as
+	 * one that came with a `git pull`: only the file says it. Absent on every other entry, and without a record here.
+	 */
+	readonly unrecorded?: true;
 }
 
 /** An execution a claim call opened, returned as it was, or ended (ADR 0014). */

@@ -451,6 +451,34 @@ describe("execution rows in runtime.sqlite", () => {
 		expect(await store.readExecutions(PROJECT)).toMatchObject({ executions: [] });
 	});
 
+	it("gives the project's open appends to execution files, with the revision each puts in place", async () => {
+		const data = tempFolder();
+		const store = open(data);
+		const entry = {
+			projectUid: PROJECT,
+			operation: "execution.append" as const,
+			key: null,
+			issueUid: KEY.issueUid,
+			issueId: null,
+			file: "ATL-42-e1.md",
+			expectedRevision: "sha256:00",
+			newRevision: "sha256:01",
+			temps: [],
+			planned: null,
+			startedAt: "2026-12-02T10:00:00.000Z",
+		};
+		await store.beginWrite({ ...entry, operation: "issue.submit", file: "ATL-42-login.md" });
+		await store.beginWrite({ ...entry, operation: "execution.start", file: "ATL-42-e2.md" });
+		const id = await store.beginWrite(entry);
+		const appending = new Map([["ATL-42-e1.md", "sha256:01"]]);
+		expect(await store.readExecutions(PROJECT)).toMatchObject({ appending });
+		expect(await store.readClaim(KEY)).toMatchObject({ appending });
+		// As a process that only reads sees it.
+		expect(await open(data).readExecutions(PROJECT)).toMatchObject({ appending });
+		await store.endWrite(id, { key: null, receipt: null }, new Date("2026-12-02T10:00:01.000Z"));
+		expect(await store.readExecutions(PROJECT)).toMatchObject({ appending: new Map() });
+	});
+
 	it("reads executions without creating runtime.sqlite", async () => {
 		const data = tempFolder();
 		const before = snapshot(data);
@@ -458,6 +486,7 @@ describe("execution rows in runtime.sqlite", () => {
 			kind: "read",
 			executions: [],
 			claims: new Map(),
+			appending: new Map(),
 			highWater: null,
 			epoch: { epoch: 1, rotatedAt: null, reason: null, by: null },
 		});

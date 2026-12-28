@@ -1072,6 +1072,7 @@ function livenessFrom(
 		time: claimTime(clock, read.highWater),
 		epoch: { epoch: read.epoch, rotatedAt: null, reason: null, by: null },
 		asking,
+		appending: read.appending,
 	};
 }
 

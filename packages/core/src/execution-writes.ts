@@ -36,6 +36,7 @@ import {
 } from "./claims.ts";
 import { checkRetryOf } from "./dispatch.ts";
 import { publish } from "./events.ts";
+import { namesIssueEvidence } from "./evidence.ts";
 import { overlapsNow, overlapWarnings } from "./execution-overlap.ts";
 import {
 	machinePlaceOf,
@@ -53,10 +54,13 @@ import {
 	namesIssue,
 	parseExecutionRef,
 	splitExecutionId,
+	stateMismatchWarning,
 	summarize,
+	takesEntries,
 	viewExecution,
 	workspaceOf,
 } from "./executions.ts";
+import { namesIssueGitLink } from "./git-links.ts";
 import { parseIdempotencyKey } from "./idempotency.ts";
 import { findIssue, loadIssues, parseIssueRef, refOf } from "./issues.ts";
 import { isExecutionWrite, journaledWrite, type WriteSession } from "./journal.ts";
@@ -594,12 +598,20 @@ export async function writeExecutions(
 					],
 				},
 				end: { ended_at: wholeSeconds(new Date(end.at)), outcome: end.outcome },
-				skip: file.outcome !== null,
+				// Whose end is in it can't be told, so it is never put in place of: the runtime store has this one.
+				skip: file.outcome !== null && file.endedAt !== null,
 			}),
 			{ known: knownFile(known, record) },
 		);
-		// An end the file can't take (gone, invalid, ended by hand) is left: the runtime store has it.
-		if (!closed.ok || closed.value === null) continue;
+		// An end the file can't take (gone, invalid) is left: the runtime store has it.
+		if (!closed.ok) continue;
+		if (closed.value === null) {
+			const there = await ports.content.readExecutionFile(project.path, fileName(record));
+			if (there.kind === "missing") continue;
+			const file = viewExecution(fileName(record), there, project);
+			ended.push(await summaryNow(ports, project, file, target));
+			continue;
+		}
 		ended.push((await readAfter(ports, project, record, closed.value.file, target)).summary);
 		publish(ports.events, {
 			...changeOf(project, target, "execution.ended", closed.value.revision, holder, by),
@@ -777,9 +789,11 @@ export interface Appending {
 }
 
 /**
- * Appends one entry to an execution's file (ADR 0014, writing safely): the file is read again, must be valid and not
- * ended, and the entry goes after its last byte in one atomic, journaled write. A file a person changed between the
- * read and the rename is read again and the entry appended to their bytes. Null: `build` asked to skip.
+ * Appends one entry to an execution's file (ADR 0014, writing safely): the file is read again, must take entries
+ * (`takesEntries`), and the entry goes after its last byte in one atomic, journaled write. That the execution still runs
+ * is the caller's to know, from the runtime store: an end the file has, as after a `git pull`, stops nothing here. A file
+ * a person changed between the read and the rename is read again and the entry appended to their bytes. Null: `build`
+ * asked to skip.
  */
 export async function appendTo(
 	ports: ExecutionPorts,
@@ -795,6 +809,8 @@ export async function appendTo(
 		readonly known?: ExecutionFile | null;
 		/** The live claim's actor, so a file that lost its `actor` line is refused with the line to put back. */
 		readonly actor?: string | null;
+		/** Leave the journal entry open once the file is in place (`WriteSession.hold`): the caller finishes it. */
+		readonly hold?: true;
 	} = {},
 ): Promise<
 	Outcome<{
@@ -836,10 +852,13 @@ export async function appendTo(
 				{ hint: "Update ShipFR.", details: { file: record.file } },
 			);
 		}
-		if (!file.valid || file.revision === null) {
+		if (!takesEntries(file) || file.revision === null) {
+			const stops = file.diagnostics.find(
+				(one) => one.severity === "error" && one.key !== "outcome" && one.key !== "ended_at",
+			);
 			return failure(
 				"validation.failed",
-				`${record.file} is invalid, so ShipFR won't write to it until it is fixed: ${file.diagnostics[0]?.message ?? "it can't be read"}`,
+				`${record.file} is invalid, so ShipFR won't write to it until it is fixed: ${(stops ?? file.diagnostics[0])?.message ?? "it can't be read"}`,
 				{
 					...(options.actor == null || !file.diagnostics.some((one) => one.key === "actor")
 						? {}
@@ -852,16 +871,6 @@ export async function appendTo(
 		}
 		const appending = build(file);
 		if (appending.skip === true) return success(null);
-		if (file.outcome !== null) {
-			return failure(
-				"execution.ended",
-				`${file.id ?? record.id} ended (${file.outcome}) at ${file.endedAt}, so nothing more is written to it.`,
-				{
-					hint: "Start a new execution with `shipfr execution start` (MCP: issue_claim with start).",
-					details: { outcome: file.outcome, ended_at: file.endedAt, file: record.file },
-				},
-			);
-		}
 		const journal = session.attempt({
 			issueUid: target.uid,
 			issueId: target.id,
@@ -886,7 +895,8 @@ export async function appendTo(
 		switch (write.kind) {
 			case "written": {
 				session.wrote();
-				await session.finish();
+				if (options.hold === true) session.hold();
+				else await session.finish();
 				return success({ revision: write.revision, file });
 			}
 			case "stale":
@@ -985,6 +995,7 @@ export async function issueLiveness(
 				time: claimTime(ports.clock.now(), read.highWater),
 				epoch: { epoch: read.epoch, rotatedAt: null, reason: null, by: null },
 				asking: await askingExecutions(ports, project),
+				appending: read.appending,
 			};
 }
 
@@ -1074,7 +1085,11 @@ async function appendOnce(
 		const found = await findPostTarget(ports.content, project, input.ref);
 		if (!found.ok) return found;
 		const { target, named } = found.value;
-		if (named !== null && named.outcome !== null) return endedFailure(named, named.outcome);
+		if (named !== null && named.outcome !== null) {
+			// Its file says that it ended: this computer's record, when it has one, says whether it did.
+			const now = await summaryNow(ports, project, named, target);
+			if (now.state !== "running" && now.state !== "waiting") return endedFailure(named, now);
+		}
 		const opened = await openExecution(ports, project, session, asked.value, target, {
 			operation: "renew",
 			start: named === null,
@@ -1085,10 +1100,10 @@ async function appendOnce(
 		const live = execution?.execution ?? null;
 		if (named !== null && (live === null || live.uid !== named.uid)) {
 			const end = ended.find((summary) => summary.uid === named.uid);
-			if (end !== undefined) return endedFailure(named, end.state);
+			if (end !== undefined) return endedFailure(named, end);
 			const now = await summaryNow(ports, project, named, target);
 			if (now.state !== "orphaned" && now.state !== "running" && now.state !== "waiting") {
-				return endedFailure(named, now.state);
+				return endedFailure(named, now);
 			}
 			return failure(
 				"not_found.execution",
@@ -1312,13 +1327,16 @@ async function findPostTarget(
 	return success({ target: target.value, named: null });
 }
 
-function endedFailure<T>(file: ExecutionFile, outcome: string): Outcome<T> {
+function endedFailure<T>(
+	file: ExecutionFile,
+	{ state: outcome, ended_at: at }: Pick<ExecutionSummary, "state" | "ended_at">,
+): Outcome<T> {
 	return failure(
 		"execution.ended",
-		`${file.id ?? file.file} ended (${outcome})${file.endedAt === null ? "" : ` at ${file.endedAt}`}, so nothing more is written to it.`,
+		`${file.id ?? file.file} ended (${outcome})${at === null ? "" : ` at ${at}`}, so nothing more is written to it.`,
 		{
 			hint: "Post to the issue instead: with its live claim held, ShipFR opens a new execution for it.",
-			details: { outcome, ended_at: file.endedAt, file: file.file },
+			details: { outcome, ended_at: at, file: file.file },
 		},
 	);
 }
@@ -1346,14 +1364,115 @@ export interface SubmittedEntry {
 	/** The summary. */
 	readonly text: string;
 	readonly keepClaim: boolean;
+	/** The submit moved the issue to review; one sent again finds it there. */
+	readonly moved: boolean;
+}
+
+/**
+ * An execution's file when it already ends with this very submit, so sending it again has nothing to add; else null.
+ * Everything a person would see must be the same: the issue was in review already, the last entry is a `Submitted` with
+ * the same text, state, branch and revision, the work is at the same place, and neither the issue (a criterion checked)
+ * nor its evidence or Git links were written since. Whoever wrote that entry, the execution's end is the runtime store's.
+ */
+async function sentAgain(
+	ports: ExecutionPorts,
+	project: ProjectDetail,
+	target: ClaimTarget,
+	row: ExecutionRecord,
+	submitted: SubmittedEntry,
+	place: PlaceRead | null,
+): Promise<ExecutionFile | null> {
+	if (submitted.moved) return null;
+	const there = await ports.content.readExecutionFile(project.path, fileName(row));
+	if (there.kind !== "read" || there.modifiedAt === null) return null;
+	const file = viewExecution(fileName(row), there, project);
+	const last = file.body?.entries.at(-1);
+	if (file.outcome !== "submitted" || last?.kind !== "Submitted") return null;
+	const facts = last.facts.filter(([label]) => label !== "At");
+	const lines = (text: string): string => text.replaceAll("\r\n", "\n").trim();
+	const same =
+		lines(last.text) === lines(submitted.text) &&
+		JSON.stringify(facts) === JSON.stringify(submitted.facts);
+	if (!same) return null;
+	const at = wholeSeconds(ports.clock.now());
+	const now = submitPlace(placeEntry(place, project, file, at), place, file, row);
+	const before = file.body?.entries.findLast((entry) => entry.kind === "Workspace");
+	if (now !== null && (before === undefined || placeText(now.source) !== placeText(before))) {
+		return null;
+	}
+	return (await issueWrittenSince(ports, project, target, there.modifiedAt)) ? null : file;
+}
+
+/** A Workspace entry as compared: without its time, and without ShipFR's own files, which a submit itself changes. */
+function placeText({ facts, fields }: Pick<ExecutionEntrySource, "facts" | "fields">): string {
+	const paths = fields
+		.flatMap(([, value]) => value.split(/\r?\n/))
+		.filter((line) => !/^- (?:.*\/)?\.shipfr\//.test(line));
+	return JSON.stringify([facts.filter(([label]) => label !== "At"), paths]);
+}
+
+/** Whether the issue's file, or any of its evidence or Git links, was written after `at`, or can't be told not to be. */
+async function issueWrittenSince(
+	{ content }: Pick<ExecutionPorts, "content">,
+	{ path }: ProjectDetail,
+	target: ClaimTarget,
+	at: string,
+): Promise<boolean> {
+	const since = (read: SourceRead): boolean =>
+		read.kind !== "missing" &&
+		(read.kind !== "read" ||
+			read.modifiedAt === null ||
+			Date.parse(read.modifiedAt) > Date.parse(at));
+	if (since(await content.readIssueFile(path, target.name))) return true;
+	if (target.id === null) return false;
+	const evidence = await content.listEvidenceFiles(path);
+	const links = await content.listGitLinkFiles(path);
+	if (evidence.kind !== "read" || links.kind !== "read") return true;
+	const reads = await Promise.all([
+		...evidence.names
+			.filter(namesIssueEvidence(target.id))
+			.map((name) => content.readEvidenceFile(path, name)),
+		...links.names
+			.filter(namesIssueGitLink(target.id))
+			.map((name) => content.readGitLinkFile(path, name)),
+	]);
+	return reads.some(since);
+}
+
+/**
+ * The execution a submit sent again already ended, under the caller's live claim (`sentAgain`): a killed submit's,
+ * which settling finished. Null when the claim has a live execution, or this is a submit of its own.
+ */
+async function alreadySubmitted(
+	ports: ExecutionPorts,
+	project: ProjectDetail,
+	asked: Asked,
+	target: ClaimTarget,
+	submitted: SubmittedEntry,
+	place: PlaceRead | null,
+): Promise<{ readonly row: ExecutionRecord; readonly file: ExecutionFile } | null> {
+	const read = await ports.runtime.readClaim(
+		{ projectUid: project.uid, issueUid: target.uid },
+		asked.holder?.token,
+	);
+	const claim = callerClaimOf(read, ports.clock.now());
+	if (read.kind !== "read" || claim === null) return null;
+	const mine = read.executions.filter((row) => row.generation === claim.generation);
+	const number = (row: ExecutionRecord): number => splitExecutionId(row.id)?.n ?? 0;
+	const last = mine.sort((a, b) => number(b) - number(a))[0];
+	if (last?.outcome !== "submitted" || mine.some((row) => row.endedAt === null)) return null;
+	const file = await sentAgain(ports, project, target, last, submitted, place);
+	return file === null ? null : { row: last, file };
 }
 
 /**
  * A submit's execution steps (ADR 0014, call 10), after the issue's status is written, inside the submit's journaled
  * write: the caller's live execution (opened first when none is live, call 9) gets the `Submitted` entry and its end
  * (`ended_at`, `outcome: submitted`) in one append, then one runtime transaction ends it and releases the claim unless
- * `keepClaim`. A file that says it was submitted already (a resend after a crash) gets no second entry, and the rest
- * is finished. Its writes are journaled as execution writes, so settling one reads the execution file.
+ * `keepClaim`; the append's journal entry ends only after that, so a process killed between the two leaves the end known as
+ * ShipFR's own, for settling to record. A submit sent again (`sentAgain`) writes no second entry, and the rest is
+ * finished. An end a pull brought is replaced by the submit's own, which the answer says. Its
+ * writes are journaled as execution writes, so settling one reads the execution file.
  */
 export async function recordSubmit(
 	ports: ExecutionPorts,
@@ -1376,6 +1495,25 @@ export async function recordSubmit(
 		...submitSession,
 		attempt: (attempt) => submitSession.attempt({ ...attempt, operation: "execution.append" }),
 	};
+	const done = await alreadySubmitted(ports, project, asked, target, submitted, place);
+	if (done !== null) {
+		const kept = done.file.body?.entries.at(-1) as ExecutionEntrySource;
+		const claim = await endSubmitted(
+			ports,
+			project,
+			asked,
+			target,
+			{ uid: done.row.uid, at: done.row.endedAt as string },
+			submitted.keepClaim,
+		);
+		if (!claim.ok) return claim;
+		return success({
+			opened: false,
+			execution: await summaryNow(ports, project, done.file, target),
+			entry: entryOf(kept),
+			claim: claim.value,
+		});
+	}
 	const opened = await openExecution(ports, project, session, asked, target, {
 		operation: "renew",
 		start: true,
@@ -1406,6 +1544,9 @@ export async function recordSubmit(
 		claimRead.kind === "read"
 			? (claimRead.executions.find((row) => row.uid === liveUid) ?? null)
 			: null;
+	// A killed submit's file that a pull changed before the settling, or a pulled copy of this very submit.
+	const same =
+		machine === null ? null : await sentAgain(ports, project, target, machine, submitted, place);
 	let placed = false;
 	const appended = await appendTo(
 		ports,
@@ -1415,7 +1556,7 @@ export async function recordSubmit(
 		live,
 		(file) => {
 			read.file = file;
-			if (file.outcome !== "submitted") {
+			if (same === null || same.revision !== file.revision) {
 				const before = submitPlace(placeEntry(place, project, file, at), place, file, machine);
 				placed = before !== null;
 				return {
@@ -1424,13 +1565,13 @@ export async function recordSubmit(
 					end: { ended_at: at, outcome: "submitted" },
 				};
 			}
-			// Submitted already: a resend after a crash finishes the rest, and answers with the entry in the file.
-			const kept = file.body?.entries.find((e) => e.kind === "Submitted");
+			// It is there already: the rest is finished, and the answer is the entry in the file.
+			const kept = file.body?.entries.at(-1);
 			if (kept !== undefined) entry = entryOf(kept);
 			endedAt = file.endedAt ?? at;
 			return { entry: { heading: "Submitted", facts }, skip: true };
 		},
-		{ known: knownFile(files, live), actor: live.actor },
+		{ known: knownFile(files, live), actor: live.actor, hold: true },
 	);
 	if (!appended.ok) return appended;
 	if (placed && place !== null) await ports.runtime.placeExecution(liveUid, machinePlaceOf(place));
@@ -1448,10 +1589,20 @@ export async function recordSubmit(
 		{ uid: liveUid, at: new Date(endedAt).toISOString() },
 		submitted.keepClaim,
 	);
-	if (!claim.ok) return claim;
+	if (!claim.ok) {
+		// Refused, with the end recorded all the same: there is nothing left to settle.
+		await session.finish();
+		return claim;
+	}
+	// The runtime store has the end. The journal entry ends with the submit's own receipt, in one transaction.
 	const before = appended.value?.file ?? read.file;
 	if (before === null) throw new Error("a submit read no execution file");
 	const after = await readAfter(ports, project, live, before, target);
+	// What stood in the file, by the format's own values: an outcome or a time that breaks its rule isn't repeated.
+	const said = [before.outcome, before.endedAt].filter((one) => one !== null).join(", ");
+	const replaced =
+		appended.value !== null &&
+		(said !== "" || before.diagnostics.some(({ key }) => key === "outcome" || key === "ended_at"));
 	return success(
 		{
 			opened: execution?.change === "started",
@@ -1459,7 +1610,20 @@ export async function recordSubmit(
 			entry,
 			claim: claim.value,
 		},
-		opened.warnings,
+		[
+			...opened.warnings,
+			...(replaced
+				? [
+						stateMismatchWarning(
+							before,
+							live.id,
+							"submitted",
+							endedAt,
+							`${before.file} said that ${live.id} had ended (${said === "" ? "in a way ShipFR can't read" : said}), which this computer's record didn't. The submit's own end stands there now.`,
+						),
+					]
+				: []),
+		],
 	);
 }
 

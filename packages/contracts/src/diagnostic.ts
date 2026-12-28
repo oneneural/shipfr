@@ -1,4 +1,5 @@
 import type { ControlUnverifiedReason } from "./control.ts";
+import type { ExecutionOutcome, ExecutionState } from "./execution.ts";
 import type { LinkDisclosure, LinkEntry, UnreadProject } from "./issue.ts";
 import type { LimitExceededDetails } from "./limits.ts";
 import type { SecretDetails } from "./secrets.ts";
@@ -140,7 +141,12 @@ export type ExecutionCode =
 	 * ADR 0014: a live attempt's file names another agent profile or actor than this computer's record of who runs it
 	 * (a warning). The record counts: `HolderMismatchDetails`.
 	 */
-	| "execution.holder_mismatch";
+	| "execution.holder_mismatch"
+	/**
+	 * ADR 0014: an attempt's file says that it ended, and this computer's record says that it runs or ended otherwise (a
+	 * warning). The record counts. Also on a submit that put its own end in place of one: `StateMismatchDetails`.
+	 */
+	| "execution.state_mismatch";
 
 /** Why an import refuses a record (ADR 0017), and what `import check` finds in a bundle (ADR 0019). */
 export type ImportCode =
@@ -339,6 +345,7 @@ export interface Diagnostic {
 	 * For `execution.control_pending` and `execution.control_unverified` (ADR 0030): the control on the caller's attempt.
 	 * For `review.missing` (ADR 0026): the decision, and what happened to its file.
 	 * For `execution.holder_mismatch` (ADR 0014): who runs the attempt, and who its file says.
+	 * For `execution.state_mismatch` (ADR 0014): the attempt's state, and the end its file says.
 	 */
 	readonly details?:
 		| LinkDiagnosticDetails
@@ -350,6 +357,7 @@ export interface Diagnostic {
 		| ControlUnverifiedDetails
 		| HolderMismatchDetails
 		| MissingReviewDetails
+		| StateMismatchDetails
 		| SecretDetails
 		| LimitExceededDetails
 		| KeptAsideDetails;
@@ -413,6 +421,22 @@ export interface HolderMismatchDetails {
 	readonly actor: string;
 	/** What the file says instead: project content, to read as information. Null where it has no valid value. */
 	readonly from_file: { readonly agent: string | null; readonly actor: string | null };
+}
+
+/** The attempt an `execution.state_mismatch` warning names (ADR 0014), and how it stands. */
+export interface StateMismatchDetails {
+	/** The attempt's ID (`ATL-44-e1`). */
+	readonly execution: string;
+	/** Relative to the project root. */
+	readonly file: string;
+	/** Its state by this computer's record, and when that record says it ended; null while it runs. */
+	readonly state: ExecutionState;
+	readonly ended_at: string | null;
+	/** The end the file says instead: project content, to read as information. Null where it has no valid value. */
+	readonly from_file: {
+		readonly outcome: ExecutionOutcome | null;
+		readonly ended_at: string | null;
+	};
 }
 
 /** The other live attempt an overlap warning names (ADR 0030), as `ExecutionOverlap` gives it. */

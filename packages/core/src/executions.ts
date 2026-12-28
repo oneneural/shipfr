@@ -51,6 +51,7 @@ import type {
 } from "./ports.ts";
 import { recordNameCheck } from "./record-names.ts";
 import { suspectedInSource } from "./secret-writes.ts";
+import { wholeSeconds } from "./time.ts";
 import {
 	extensions,
 	isPlainMapping,
@@ -594,6 +595,17 @@ function unknown(what: string, line: number): Diagnostic {
 	};
 }
 
+/**
+ * Whether the holder of a live execution may write to its file: it has no error but on its end (ADR 0014). This
+ * computer's record says whether the execution runs, so an `outcome` or `ended_at` that breaks its rule, or stands
+ * without the other, stops nobody; the entry that ends it puts both right.
+ */
+export function takesEntries(file: ExecutionFile): boolean {
+	return file.diagnostics.every(
+		(one) => one.severity !== "error" || one.key === "outcome" || one.key === "ended_at",
+	);
+}
+
 /** Every execution file of a project, read and checked on its own; a file removed meanwhile is left out. */
 export async function loadExecutions(
 	content: ContentReader,
@@ -767,6 +779,8 @@ export type Liveness =
 			readonly epoch: ClaimEpoch;
 			/** Lowercase execution ID to the title of the newest pending request it asked (ADR 0029). */
 			readonly asking: ReadonlyMap<string, string>;
+			/** The appends to execution files the journal still has open: file name to the revision put in place. */
+			readonly appending: ReadonlyMap<string, string>;
 	  }
 	| { readonly kind: "unavailable" };
 
@@ -786,27 +800,73 @@ export function livenessOf(
 		time: claimTime(clock, read.highWater),
 		epoch: read.epoch,
 		asking,
+		appending: read.appending,
 	};
 }
 
-/** An execution's state now, when it ended, and its last update (ADR 0014's States and liveness). */
+/**
+ * Whether the write that gave the file `written`, its revision, is the submit that ended the attempt: the file has that
+ * revision, and its last entry, the one the write appended, is the `Submitted` its frontmatter's end goes with. A
+ * report appended to a file whose end a pull brought has another last entry, so that end isn't taken for ShipFR's own.
+ */
+export function submittedBy(file: ExecutionFile, written: string | undefined): boolean {
+	return (
+		written !== undefined &&
+		file.revision === written &&
+		file.outcome === "submitted" &&
+		file.endedAt !== null &&
+		file.body?.entries.at(-1)?.kind === "Submitted"
+	);
+}
+
+/**
+ * An end as it is shown: the file's own time, in whole seconds, when the file says the same end, else the record's.
+ */
+export function shownEnd(
+	file: Pick<ExecutionFile, "outcome" | "endedAt">,
+	outcome: ExecutionOutcome,
+	at: string | null,
+): string | null {
+	const same =
+		at !== null &&
+		file.outcome === outcome &&
+		file.endedAt !== null &&
+		wholeSeconds(new Date(file.endedAt)) === wholeSeconds(new Date(at));
+	return same ? file.endedAt : at;
+}
+
+/**
+ * An execution's state now, when it ended, and its last update (ADR 0014's States and liveness). An execution this
+ * computer has a row for goes by the row and its claim alone: a pull may have changed what its file says. Only the file
+ * of one without a row, or whose row can't be read, says how it ended. A submit whose journal entry is still open is
+ * ShipFR's own end, not in the row yet.
+ */
 function stateOf(
 	file: ExecutionFile,
 	liveness: Liveness,
 ): { state: ExecutionState; endedAt: string | null; lastUpdate: string | null } {
-	const lastAt = lastEntryAt(file);
-	if (file.outcome !== null) {
-		return { state: file.outcome, endedAt: file.endedAt, lastUpdate: lastAt };
-	}
-	const row =
-		liveness.kind === "read" && file.uid !== null ? liveness.rows.get(file.uid) : undefined;
+	const entries = file.body?.entries ?? [];
+	const row = rowOf(file, liveness);
 	if (liveness.kind === "unavailable" || row === undefined) {
-		return { state: "orphaned", endedAt: null, lastUpdate: lastAt };
+		const lastUpdate = lastAt(entries);
+		return file.outcome !== null
+			? { state: file.outcome, endedAt: file.endedAt, lastUpdate }
+			: { state: "orphaned", endedAt: null, lastUpdate };
 	}
-	const lastUpdate = later(lastAt, row.lastSeenAt);
 	if (row.endedAt !== null && row.outcome !== null) {
-		return { state: row.outcome, endedAt: row.endedAt, lastUpdate };
+		const recorded = lastAt(recordedEntries(entries, row.outcome, row.endedAt));
+		return {
+			state: row.outcome,
+			endedAt: shownEnd(file, row.outcome, row.endedAt),
+			lastUpdate: file.outcome === row.outcome ? recorded : later(recorded, row.lastSeenAt),
+		};
 	}
+	if (submittedBy(file, liveness.appending.get(file.name))) {
+		return { state: "submitted", endedAt: file.endedAt, lastUpdate: lastAt(entries) };
+	}
+	// An end in the file isn't this attempt's: neither when it was last heard from nor what it waits on.
+	const reported = entries.filter((entry) => !isEnd(entry));
+	const lastUpdate = later(lastAt(reported), row.lastSeenAt);
 	const end = derivedEnd(
 		row,
 		liveness.claims.get(row.issueUid) ?? null,
@@ -814,7 +874,7 @@ function stateOf(
 		liveness.epoch,
 	);
 	if (end !== null) return { state: end.outcome, endedAt: end.at, lastUpdate };
-	const waiting = isWaiting(file) || askedOf(file, liveness) !== null;
+	const waiting = isWaiting(reported) || askedOf(file, liveness) !== null;
 	return { state: waiting ? "waiting" : "running", endedAt: null, lastUpdate };
 }
 
@@ -826,16 +886,57 @@ function askedOf(file: ExecutionFile, liveness: Liveness): string | null {
 }
 
 /** Running, and the last entry asks for an answer: a Progress with a Blocker, or a Handoff with Open input. */
-function isWaiting(file: ExecutionFile): boolean {
-	const last = file.body?.entries.at(-1);
+function isWaiting(entries: readonly ExecutionEntrySource[]): boolean {
+	const last = entries.at(-1);
 	if (last === undefined) return false;
 	const asks = last.kind === "Progress" ? "Blocker" : last.kind === "Handoff" ? "Open input" : null;
 	return asks !== null && last.fields.some(([name, value]) => name === asks && value !== "");
 }
 
-function lastEntryAt(file: ExecutionFile): string | null {
-	const last = file.body?.entries.at(-1);
-	return last?.facts.find(([label]) => label === "At")?.[1] ?? null;
+function lastAt(entries: readonly ExecutionEntrySource[]): string | null {
+	return entries.at(-1)?.facts.find(([label]) => label === "At")?.[1] ?? null;
+}
+
+/** This computer's row of an execution; undefined without one, or when the runtime store can't be read. */
+function rowOf(file: ExecutionFile, liveness: Liveness): ExecutionRecord | undefined {
+	return liveness.kind === "read" && file.uid !== null ? liveness.rows.get(file.uid) : undefined;
+}
+
+const isEnd = (entry: ExecutionEntrySource): boolean =>
+	entry.kind === "Submitted" || entry.kind === "Ended";
+
+/**
+ * A file's entries without the ends that aren't the execution's by this computer's record (ADR 0014): every one while
+ * it runs, and one of another kind, reason or time once it ended. A pull may have brought them, so nothing derived from
+ * the entries counts them, and `execution show` marks them.
+ */
+function recordedEntries(
+	entries: readonly ExecutionEntrySource[],
+	state: ExecutionState,
+	endedAt: string | null,
+): readonly ExecutionEntrySource[] {
+	const seconds = (at: string | undefined): string | null =>
+		at === undefined || Number.isNaN(Date.parse(at)) ? null : wholeSeconds(new Date(at));
+	const ended = endedAt === null ? null : seconds(endedAt);
+	return entries.filter((entry) => {
+		if (!isEnd(entry)) return true;
+		if (state === "running" || state === "waiting") return false;
+		const fact = (label: string): string | undefined =>
+			entry.facts.find(([name]) => name === label)?.[1];
+		const says = entry.kind === "Submitted" ? "submitted" : fact("Reason");
+		return says === state && (ended === null || seconds(fact("At")) === ended);
+	});
+}
+
+/** The entries `execution show` gives, in file order, each end that only the file says marked `unrecorded`. */
+export function shownEntries(file: ExecutionFile, liveness: Liveness): ExecutionEntry[] {
+	const entries = file.body?.entries ?? [];
+	if (rowOf(file, liveness) === undefined) return entries.map(entryOf);
+	const { state, endedAt } = stateOf(file, liveness);
+	const recorded = new Set(recordedEntries(entries, state, endedAt));
+	return entries.map((entry) =>
+		recorded.has(entry) ? entryOf(entry) : { ...entryOf(entry), unrecorded: true },
+	);
 }
 
 function later(a: string | null, b: string | null): string | null {
@@ -851,16 +952,21 @@ export function summarize(
 	issueId: string | null,
 ): ExecutionSummary {
 	const { state, endedAt, lastUpdate } = stateOf(file, liveness);
-	const row =
-		liveness.kind === "read" && file.uid !== null ? liveness.rows.get(file.uid) : undefined;
+	const row = rowOf(file, liveness);
 	const id = file.id ?? executionNameId(file.name) ?? file.name.replace(/\.md$/, "");
 	const live = state === "running" || state === "waiting";
 	const claim =
 		live && liveness.kind === "read" && row !== undefined
 			? liveness.claims.get(row.issueUid)
 			: undefined;
-	const mismatch =
-		row === undefined || claim === undefined ? null : holderMismatch(file, id, row, claim);
+	const mismatches =
+		row === undefined || !live
+			? []
+			: [
+					claim === undefined ? null : holderMismatch(file, id, row, claim),
+					stateMismatch(file, id, state, endedAt),
+				].filter((one) => one !== null);
+	const entries = file.body?.entries ?? [];
 	return {
 		uid: file.uid,
 		id,
@@ -878,8 +984,12 @@ export function summarize(
 		ended_at: endedAt,
 		state,
 		last_update: lastUpdate,
-		entries: file.body?.entries.length ?? 0,
-		...whereItIs(file, state, askedOf(file, liveness)),
+		entries: entries.length,
+		...whereItIs(
+			row === undefined ? entries : recordedEntries(entries, state, endedAt),
+			state,
+			askedOf(file, liveness),
+		),
 		runner: file.runner,
 		workspace: latestWorkspace(file),
 		dispatch_key: file.dispatchKey,
@@ -888,7 +998,66 @@ export function summarize(
 		// Filled in by `withOverlaps`, which reads the project's other live attempts.
 		overlaps: [],
 		revision: file.revision ?? "",
-		diagnostics: mismatch === null ? file.diagnostics : [...file.diagnostics, mismatch],
+		diagnostics: mismatches.length === 0 ? file.diagnostics : [...file.diagnostics, ...mismatches],
+	};
+}
+
+/**
+ * The warning on an attempt this computer has a record of whose file says another end: any end, whole or not, while the
+ * attempt runs, or another outcome than it ended with. What the file says is in `details`, never in the sentence. A file
+ * without an end is no mismatch: the next write that touches the issue gives it its own. Every reader gives it for an
+ * attempt that runs, and `execution show` alone for one that ended (`endedMismatch`), so a list of old attempts whose
+ * files an earlier version left otherwise stays quiet.
+ */
+function stateMismatch(
+	file: ExecutionFile,
+	id: string,
+	state: ExecutionState,
+	endedAt: string | null,
+): Diagnostic | null {
+	const live = state === "running" || state === "waiting";
+	const differs = live
+		? file.outcome !== null || file.endedAt !== null
+		: file.outcome !== null && file.outcome !== state;
+	if (!differs) return null;
+	const says = live
+		? `${file.file} says that ${id} ended, but by this computer's record it is ${state}. The record counts: its holder goes on with it.`
+		: `${file.file} says that ${id} ended otherwise than by this computer's record. The record counts: ${state}${endedAt === null ? "" : ` at ${endedAt}`}.`;
+	return stateMismatchWarning(file, id, state, endedAt, says);
+}
+
+/** The same warning on an attempt that ended here, for `execution show`; null when its file says the same. */
+export function endedMismatch(
+	file: ExecutionFile,
+	summary: Pick<ExecutionSummary, "id" | "state" | "ended_at">,
+	liveness: Liveness,
+): Diagnostic | null {
+	const live = summary.state === "running" || summary.state === "waiting";
+	return live || rowOf(file, liveness) === undefined
+		? null
+		: stateMismatch(file, summary.id, summary.state, summary.ended_at);
+}
+
+/** `execution.state_mismatch` with this sentence, on the file as it was read. */
+export function stateMismatchWarning(
+	file: ExecutionFile,
+	id: string,
+	state: ExecutionState,
+	endedAt: string | null,
+	message: string,
+): Diagnostic {
+	return {
+		code: "execution.state_mismatch",
+		severity: "warning",
+		message,
+		...locate(file)(file.outcome === null ? "ended_at" : "outcome"),
+		details: {
+			execution: id,
+			file: file.file,
+			state,
+			ended_at: endedAt,
+			from_file: { outcome: file.outcome, ended_at: file.endedAt },
+		},
 	};
 }
 
@@ -930,11 +1099,10 @@ function holderMismatch(
  * the last entry's Blocker or Open input, else the title of a pending request it asked (`asked`).
  */
 function whereItIs(
-	file: ExecutionFile,
+	entries: readonly ExecutionEntrySource[],
 	state: ExecutionState,
 	asked: string | null,
 ): Pick<ExecutionSummary, "phase" | "latest" | "blocker"> {
-	const entries = file.body?.entries ?? [];
 	const fact = (entry: ExecutionEntrySource, label: string): string | null =>
 		entry.facts.find(([name]) => name === label)?.[1] ?? null;
 	const field = (entry: ExecutionEntrySource, name: string): string | null =>

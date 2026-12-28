@@ -21,6 +21,7 @@ import { refOf } from "./issues.ts";
 import { failure, success } from "./outcome.ts";
 import type {
 	ClaimDecision,
+	ClaimKey,
 	ClaimRead,
 	ClaimReader,
 	ClaimRecord,
@@ -1014,8 +1015,9 @@ export function requireLiveClaim<T>(
 
 /**
  * A submit's last step (ADR 0014, call 10), in one transaction of the runtime store: the execution ends as
- * `submitted` and, unless `keepClaim`, the caller's claim is released. A claim the caller no longer holds live is
- * refused as a renewal is, and nothing changes. The released claim's change is published.
+ * `submitted` and, unless `keepClaim`, the caller's claim is released. The file holds the end by now, so the
+ * execution's end is recorded whatever became of the claim: one whose lease ended meanwhile (a clock that stepped) is
+ * simply over, and one somebody else holds is refused as a renewal is. The released claim's change is published.
  */
 export async function endSubmitted(
 	ports: ClaimPorts,
@@ -1034,6 +1036,13 @@ export async function endSubmitted(
 			const at = new Date(time.now).toISOString();
 			const base = { seen: at, endLeasesAt: time.stepped ? at : null, grant: false };
 			const live = isLive(state.record, time, state.epoch.epoch) ? state.record : null;
+			const end = state.executions.some((row) => row.uid === execution.uid && row.endedAt === null)
+				? [{ uid: execution.uid, endedAt: execution.at, outcome: "submitted" as const }]
+				: [];
+			const executions: ExecutionDecision = { start: null, end, touch: [] };
+			if (live === null && end.length > 0) {
+				return { ...base, put: null, executions, result: success(null) };
+			}
 			if (live === null || !state.holds) {
 				const reason = live !== null ? "superseded" : lostReason(state);
 				const refused =
@@ -1041,12 +1050,8 @@ export async function endSubmitted(
 						? held(live, shown, "renew")
 						: lost<Decided>(state, time, shown, asked.holder, { reason });
 				if (refused.ok) throw new Error("a refusal succeeded");
-				return { ...base, put: null, result: { ok: false, error: refused.error } };
+				return { ...base, put: null, executions, result: { ok: false, error: refused.error } };
 			}
-			const end = state.executions.some((row) => row.uid === execution.uid && row.endedAt === null)
-				? [{ uid: execution.uid, endedAt: execution.at, outcome: "submitted" as const }]
-				: [];
-			const executions: ExecutionDecision = { start: null, end, touch: [] };
 			if (keepClaim) return { ...base, put: null, executions, result: success(viewOf(live)) };
 			return {
 				...base,
@@ -1071,6 +1076,42 @@ export async function endSubmitted(
 		// The release is kept; a sink that fails changes nothing (ADR 0005).
 	}
 	return decided;
+}
+
+/**
+ * Records the end of an execution whose submit stopped after its file (ADR 0014, SHIP-570), found by the file its
+ * journal entry names. An end already recorded stands, and nothing happens when no execution of the issue has that file
+ * here. The claim isn't touched: the caller moved the epoch on first.
+ */
+export async function recordSubmittedEnd(
+	ports: Pick<ClaimPorts, "runtime" | "clock">,
+	key: ClaimKey,
+	file: string,
+	endedAt: string,
+): Promise<void> {
+	await ports.runtime.updateClaim(key, null, (state): ClaimDecision<null> => {
+		const time = claimTime(ports.clock.now(), state.highWater);
+		const at = new Date(time.now).toISOString();
+		const row = state.executions.find((candidate) => candidate.file === file);
+		const end =
+			row === undefined || row.endedAt !== null
+				? []
+				: [
+						{
+							uid: row.uid,
+							endedAt: new Date(endedAt).toISOString(),
+							outcome: "submitted" as const,
+						},
+					];
+		return {
+			seen: at,
+			endLeasesAt: time.stepped ? at : null,
+			put: null,
+			grant: false,
+			executions: { start: null, end, touch: [] },
+			result: null,
+		};
+	});
 }
 
 /** The caller's live claim in a claim read made with its token (ADR 0030's dispatched start); null when it holds none. */
