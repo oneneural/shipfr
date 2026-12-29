@@ -31,11 +31,13 @@ import { startWrittenBy, submittedBy, viewExecution } from "./executions.ts";
 import { type KeyedWrite, takeKey } from "./idempotency.ts";
 import { ISSUES_FOLDER } from "./issue-view.ts";
 import { loadIssues, refOf } from "./issues.ts";
+import { documentBytes, limitFailure } from "./limits.ts";
 import { errorText } from "./log-line.ts";
 import { createdResult } from "./milestone-views.ts";
 import { caught, failure, success } from "./outcome.ts";
 import {
 	type Clock,
+	type ContentReader,
 	type ContentStore,
 	type ControlWritten,
 	type CredentialSource,
@@ -58,7 +60,12 @@ import { DESCRIPTOR_FILE, entryOf, viewProject } from "./project-view.ts";
 import { createdRelease } from "./release-views.ts";
 import { isToTell, settleRename } from "./rename-plan.ts";
 import { decisionRecordOf, reviewFileOf, viewReview } from "./reviews.ts";
-import { checkWrittenText, policyOf, type SecretPolicy } from "./secret-writes.ts";
+import {
+	checkWrittenText,
+	policyOf,
+	type SecretPolicy,
+	type SecretSubject,
+} from "./secret-writes.ts";
 import { createdView } from "./view-reads.ts";
 import { beforeFirstChange, withGate } from "./worktree.ts";
 
@@ -143,6 +150,35 @@ export async function dryRunWrite<T>(
 		discard: async () => undefined,
 		finish: async () => undefined,
 	});
+}
+
+/** Refuses a write whose files would hold a secret they don't hold now (ADR 0033): its own file, then those with it. */
+function checkTexts(
+	secrets: SecretPolicy,
+	{ text, also = [] }: Pick<WritePlan, "text" | "also">,
+	{ held, ...subject }: Pick<SecretSubject, "issueId" | "held" | "dryRun">,
+): void {
+	checkWrittenText(secrets, text, { ...subject, ...(held === undefined ? {} : { held }) });
+	for (const other of also) checkWrittenText(secrets, other, subject);
+}
+
+/**
+ * What the writer and the journal would refuse of the files a dry run would write, in their order: one over
+ * `document_bytes`, then a new secret (ADR 0033). Throws the same `PortFailure`, or adds the same warning to the call's
+ * policy. The caller makes the bytes as the writer does (`editSource`, `formatNewFile`), so nothing is touched.
+ */
+export function checkDryRun(
+	ports: Pick<Ports, "secrets" | "credentials"> & {
+		readonly content: Pick<ContentReader, "limits">;
+	},
+	texts: Pick<WritePlan, "text" | "also">,
+	issueId: string | null,
+): void {
+	const max = documentBytes(ports.content);
+	for (const { path, after } of [texts.text, ...(texts.also ?? [])]) {
+		if (after.length > max) throw limitFailure("document_bytes", max, after.length, path, path);
+	}
+	checkTexts(policyOf(ports), texts, { issueId, dryRun: true });
 }
 
 /**
@@ -247,13 +283,10 @@ async function journaled<T>(
 			begin: async (plan) => {
 				if (open !== null) throw new Error("a journaled attempt began while another was open");
 				// Before anything is recorded or written: a secret the write would add refuses it here (ADR 0033).
-				checkWrittenText(secrets, plan.text, {
+				checkTexts(secrets, plan, {
 					issueId: target.issueId,
 					...(target.held === undefined ? {} : { held: target.held }),
 				});
-				for (const other of plan.also ?? []) {
-					checkWrittenText(secrets, other, { issueId: target.issueId });
-				}
 				landed = false;
 				records = {
 					...(target.decided === undefined ? {} : { decided: target.decided }),

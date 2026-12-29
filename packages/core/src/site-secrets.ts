@@ -8,7 +8,7 @@ import type {
 import { plainText } from "@shipfr/markdown";
 import { compare } from "./export-archive.ts";
 import { failure, success } from "./outcome.ts";
-import { fieldAt } from "./secret-writes.ts";
+import { fieldAt, secretsOfFile } from "./secret-writes.ts";
 import { findSecrets } from "./secrets.ts";
 
 // The secrets a static site would publish (ADR 0034, call 12, and its amendment of 2026-12-28): every one, in the
@@ -100,9 +100,8 @@ function secretsOf(
 		else known.marks.add(mark);
 	};
 	for (const { page, path, text } of sources) {
-		for (const { pattern, line, start, end } of findSecrets(text, credentials)) {
-			const field = fieldAt(text, line, credentials);
-			const mark = markOf(text.slice(start, end), pattern);
+		for (const { pattern, field, line, text: secret } of secretsOfFile(text, credentials)) {
+			const mark = markOf(secret, pattern);
 			add({ path: page, pattern, field, line, source: path, shownIn: null, repeats: false }, mark);
 		}
 	}

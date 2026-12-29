@@ -23,7 +23,7 @@ import { parseIdempotencyKey } from "./idempotency.ts";
 import { heldNumbers, numbersOfId } from "./issue-ids.ts";
 import { ISSUES_FOLDER, type IssueFile, viewIssue } from "./issue-view.ts";
 import { loadIssues, refOf } from "./issues.ts";
-import { dryRunWrite, journaledWrite, type WriteSession } from "./journal.ts";
+import { checkDryRun, dryRunWrite, journaledWrite, type WriteSession } from "./journal.ts";
 import { loadMilestones, resolveMilestone } from "./milestones.ts";
 import { moveReasons, parseDryRun, refusedMove } from "./move.ts";
 import { failure, success } from "./outcome.ts";
@@ -333,6 +333,8 @@ async function create(
 		if (dryRun) {
 			// The issue as the file would read: the bytes the writer would make, read as `issue show` reads a file.
 			const bytes = formatNewFile(fields, body);
+			const path = `${ISSUES_FOLDER}/${name}`;
+			checkDryRun(ports, { text: { path, before: null, after: bytes } }, id);
 			const read = { kind: "read" as const, source: parseSource(bytes), modifiedAt: null };
 			const would = viewIssue(
 				name,

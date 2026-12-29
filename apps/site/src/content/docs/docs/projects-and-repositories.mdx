@@ -279,6 +279,8 @@ hint: Remove it, or run the command again with --allow-secret if it is meant to 
 ```
 
 - It looks for well-known formats only: private key blocks, AWS, GitHub, GitLab, Slack, Stripe, Anthropic, OpenAI, npm and Google keys, JSON Web Tokens, and the running service's own token. It names the pattern, the file and the line, never the value.
+- It finds one wherever it stands: after a space, a tab or a line break, in a title, a label, a comment or a cell of a spreadsheet you import.
+- `--dry-run` says so too, before you write.
 - Nothing is written on a refusal. `--allow-secret` (MCP's `allow_secret`; the web app asks `This looks like a secret (GitHub token). Save it anyway?`) writes it, warns `content.secret_allowed`, and the activity log marks the entry `(secret allowed)`.
 - Only a new secret is refused: a file that already holds one (written by hand, say) still takes other edits, and `issue show` and `project show` warn `content.secret_suspected` where it is.
 - Search never finds or shows a secret: the index stores it masked.

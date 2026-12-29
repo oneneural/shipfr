@@ -21,7 +21,7 @@ import {
 	type ShipfrError,
 	type WebOpen,
 } from "@shipfr/contracts";
-import { errorText, sharedApiVersion } from "@shipfr/core";
+import { errorText, sharedApiVersion, starterNamed } from "@shipfr/core";
 import {
 	ANY_IPV4,
 	createEventLog,
@@ -706,7 +706,10 @@ export function createServiceControl(deps: ServiceControlDeps): LocalServiceCont
 								projects_home: nonEmpty(deps.env.SHIPFR_PROJECTS_HOME),
 								home: deps.home ?? homedir(),
 							},
-							...(handover === null ? {} : { replaces: handover }),
+							...(handover === null
+								? {}
+								: // A note another release wrote may name who asked.
+									{ replaces: { ...handover, asked_by: starterNamed(handover.asked_by) } }),
 							...(deps.user === undefined ? {} : { user: deps.user }),
 							...(deps.home === undefined ? {} : { home: deps.home }),
 							...(deps.ownerUid === undefined ? {} : { ownerUid: deps.ownerUid }),

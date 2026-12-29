@@ -562,9 +562,9 @@ export function main(io: AppIo): Promise<number> {
 		mcp: createMcpControl({
 			cwd: io.cwd,
 			version: VERSION,
-			api: (readOnly, actor) =>
+			api: (readOnly) =>
 				mcpApi({
-					askedBy: `shipfr mcp start (${actor})`,
+					askedBy: "shipfr mcp start",
 					files,
 					version: VERSION,
 					control: readOnly ? readOnlyService : service,

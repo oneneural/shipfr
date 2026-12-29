@@ -133,7 +133,8 @@ import { listReviews } from "./review-reads.ts";
 import { reviewPlan } from "./review-writes.ts";
 import { resolveProject } from "./scope.ts";
 import { checkSearchInput, type SearchScope, search } from "./search.ts";
-import { secretPolicy, underPolicy, withAllowed } from "./secret-writes.ts";
+import { policyOf, secretPolicy, underPolicy, withAllowed } from "./secret-writes.ts";
+import { redactRefusal } from "./secrets.ts";
 import { submitIssue } from "./submit.ts";
 import { wholeSeconds } from "./time.ts";
 import { trustBackupKey } from "./trust-key.ts";
@@ -177,7 +178,7 @@ export function createShipfr(ports: Ports): Shipfr {
 			const method = buildShipfr(underPolicy(ports, policy.value))[name] as (
 				input: unknown,
 			) => Promise<Outcome<unknown>>;
-			return withAllowed(await method(rest), policy.value);
+			return withAllowed(await method(rest), policy.value, rest);
 		};
 	}
 	return { ...shipfr, ...(secured as Partial<Shipfr>) };
@@ -725,6 +726,7 @@ function buildShipfr(ports: Ports): Shipfr {
 							resolveProject(itemScope, await projects(), reader.content, git),
 						edit: (project, edit) => editIssue(ports, project, edit),
 						maxItems: limitsOf(ports).bulk_items,
+						redact: (value) => redactRefusal(value, input, policyOf(ports).credentials),
 					},
 					scope,
 					input,

@@ -5,9 +5,10 @@ import {
 	SECRET_PATTERN_LABELS,
 	type SecretDetails,
 } from "@shipfr/contracts";
+import { parseSource } from "@shipfr/markdown";
 import { failure } from "./outcome.ts";
 import { type EventSink, PortFailure, type Ports, type WrittenText } from "./ports.ts";
-import { findSecrets, newSecrets, type SecretMatch } from "./secrets.ts";
+import { findSecrets, newSecrets, redactRefusal, type SecretMatch } from "./secrets.ts";
 
 /**
  * How one call's writes treat a secret they would add (ADR 0033): refused unless the call said `allow_secret`, which
@@ -32,9 +33,78 @@ export interface SecretSubject {
 	 * file the write makes.
 	 */
 	readonly held?: Uint8Array | null;
+	/** A dry run asks: an allowed secret's warning says what the write would do. */
+	readonly dryRun?: boolean;
 }
 
 const decoder = new TextDecoder("utf-8", { fatal: false });
+const encoder = new TextEncoder();
+
+/** A secret found in a project file's text. */
+export interface FileSecret extends Pick<SecretMatch, "pattern" | "line"> {
+	/** The part of the file that holds it, as `fieldAt` names one. */
+	readonly field: string;
+	/** The secret itself, to compare with what the file held: never said, logged or answered. */
+	readonly text: string;
+}
+
+/**
+ * Every secret of a project file's text, by line (ADR 0033): in the text as it is written, and in each key and value of
+ * its frontmatter as they are read. YAML writes a tab as `\t` and a line break as `\n`, so in the text a letter stands
+ * right before a token that follows one, and only the value shows that the token stands alone.
+ */
+export function secretsOfFile(text: string, credentials: readonly string[] = []): FileSecret[] {
+	const lines = text.split("\n");
+	const written = findSecrets(text, credentials).map(
+		({ pattern, line, start, end }): FileSecret => ({
+			pattern,
+			line,
+			field: fieldIn(lines, line, credentials),
+			text: text.slice(start, end),
+		}),
+	);
+	const read = secretsAsRead(lines, written, credentials);
+	return read.length === 0 ? written : [...written, ...read].sort((a, b) => a.line - b.line);
+}
+
+/** The secrets only the frontmatter's keys and values show, as they are read: none that `written` has. */
+function secretsAsRead(
+	lines: readonly string[],
+	written: readonly FileSecret[],
+	credentials: readonly string[],
+): FileSecret[] {
+	const frontmatter = lines.slice(0, frontmatterEnd(lines) + 1);
+	// Only an escape can hide a secret from the search of the text, and most frontmatter has none.
+	if (!frontmatter.some((line) => line.includes("\\"))) return [];
+	const source = parseSource(encoder.encode(`${frontmatter.join("\n")}\n`));
+	if (!source.ok) return [];
+	const seen = new Set(written.map(({ text }) => sameSecret(text)));
+	const found: FileSecret[] = [];
+	for (const [key, value] of Object.entries(source.data)) {
+		for (const each of [key, ...stringsOf(value)]) {
+			for (const { pattern, start, end } of findSecrets(each, credentials)) {
+				const text = each.slice(start, end);
+				const same = sameSecret(text);
+				if (seen.has(same)) continue;
+				seen.add(same);
+				const keyLine = source.keyLines.get(key) ?? 1;
+				const at = frontmatter.findIndex((line, i) => i >= keyLine - 1 && line.includes(same));
+				found.push({
+					pattern,
+					line: at === -1 ? keyLine : at + 1,
+					field: keyName(key, credentials),
+					text,
+				});
+			}
+		}
+	}
+	return found;
+}
+
+/** What a secret is known by in both forms: itself, or a private key block's header, since its line breaks differ. */
+function sameSecret(text: string): string {
+	return /^-----BEGIN [A-Z ]*PRIVATE KEY-----/.exec(text)?.[0] ?? text;
+}
 
 export const SECRET_HINT =
 	"Remove it, or send the write again with allow_secret if it is meant to be there.";
@@ -58,12 +128,10 @@ export function checkWrittenText(
 	text: WrittenText,
 	subject: SecretSubject,
 ): void {
-	const after = decoder.decode(text.after);
-	const before = beforeOf(text.before, subject.held);
-	const added = newSecrets(before, after, policy.credentials);
+	const added = addedSecrets(policy, text, subject.held);
 	const [first] = added;
 	if (first === undefined) return;
-	const details = detailsOf(text.path, after, first, policy.credentials);
+	const details = detailsOf(text.path, first);
 	const where = whereOf(text.path, details.field ?? "body", subject.issueId);
 	if (!policy.allow) {
 		const more = added.length > 1 ? ` and ${added.length - 1} more` : "";
@@ -89,7 +157,10 @@ export function checkWrittenText(
 	policy.allowed.push({
 		code: "content.secret_allowed",
 		severity: "warning",
-		message: `${where} now holds a secret (${first.pattern}, line ${first.line}), written because the write said allow_secret.`,
+		message:
+			subject.dryRun === true
+				? `${where} would hold a secret (${first.pattern}, line ${first.line}), which allow_secret lets the write put there.`
+				: `${where} now holds a secret (${first.pattern}, line ${first.line}), written because the write said allow_secret.`,
 		line: first.line,
 		details,
 	});
@@ -102,7 +173,7 @@ export function checkWrittenText(
 export function checkNewFile(ports: Ports, path: string, lines: readonly string[]): void {
 	checkWrittenText(
 		policyOf(ports),
-		{ path, before: null, after: new TextEncoder().encode(`${lines.join("\n")}\n`) },
+		{ path, before: null, after: encoder.encode(`${lines.join("\n")}\n`) },
 		{ issueId: null },
 	);
 }
@@ -134,25 +205,27 @@ export function secretRefusal(
 	);
 }
 
-function beforeOf(before: Uint8Array | null, held: Uint8Array | null | undefined): string | null {
-	const parts = [before, held ?? null].filter((part): part is Uint8Array => part !== null);
-	if (parts.length === 0) return null;
-	return parts.map((part) => decoder.decode(part)).join("\n");
+/** The secrets a write adds: those of the file it leaves that neither the file before nor the text it moves held. */
+function addedSecrets(
+	{ credentials }: Pick<SecretPolicy, "credentials">,
+	text: WrittenText,
+	moved: Uint8Array | null | undefined,
+): FileSecret[] {
+	const found = secretsOfFile(decoder.decode(text.after), credentials);
+	if (found.length === 0) return found;
+	const held = new Set(
+		[text.before, moved ?? null].flatMap((bytes) =>
+			bytes === null
+				? []
+				: secretsOfFile(decoder.decode(bytes), credentials).map((secret) => secret.text),
+		),
+	);
+	return found.filter((secret) => !held.has(secret.text));
 }
 
 /** Where a secret is, never what it is. */
-export function detailsOf(
-	path: string,
-	text: string,
-	match: SecretMatch,
-	credentials: readonly string[] = [],
-): SecretDetails {
-	return {
-		path,
-		field: fieldAt(text, match.line, credentials),
-		pattern: match.pattern,
-		line: match.line,
-	};
+export function detailsOf(path: string, { field, pattern, line }: FileSecret): SecretDetails {
+	return { path, field, pattern, line };
 }
 
 /**
@@ -160,16 +233,11 @@ export function detailsOf(
  * frontmatter is all body.
  */
 export function fieldAt(text: string, line: number, credentials: readonly string[] = []): string {
-	const lines = text.split("\n");
-	if (lines[0]?.replace(/\r$/, "") !== "---") return "body";
-	let close = -1;
-	for (let i = 1; i < lines.length; i++) {
-		const each = lines[i]?.replace(/\r$/, "");
-		if (each === "---" || each === "...") {
-			close = i;
-			break;
-		}
-	}
+	return fieldIn(text.split("\n"), line, credentials);
+}
+
+function fieldIn(lines: readonly string[], line: number, credentials: readonly string[]): string {
+	const close = frontmatterEnd(lines);
 	const index = line - 1;
 	if (close === -1 || index <= 0 || index >= close) return "body";
 	for (let i = index; i > 0; i--) {
@@ -177,6 +245,16 @@ export function fieldAt(text: string, line: number, credentials: readonly string
 		if (key?.[1] !== undefined) return keyName(key[1].trim(), credentials);
 	}
 	return "frontmatter";
+}
+
+/** The index of the line that closes a file's frontmatter; -1 when it has none. */
+function frontmatterEnd(lines: readonly string[]): number {
+	const at = (index: number): string | undefined => lines[index]?.replace(/\r$/, "");
+	if (at(0) !== "---") return -1;
+	for (let i = 1; i < lines.length; i++) {
+		if (at(i) === "---" || at(i) === "...") return i;
+	}
+	return -1;
 }
 
 /** A frontmatter key as a field name, or `frontmatter` when the key itself holds a secret: never the value. */
@@ -228,9 +306,7 @@ export function suspectedInSource(
 
 /** The `content.secret_suspected` warnings for a file read as text (a mounted document), each on its own line. */
 export function suspectedInText(path: string, text: string): Diagnostic[] {
-	return findSecrets(text).map((match) =>
-		suspected({ path, field: fieldAt(text, match.line), pattern: match.pattern, line: match.line }),
-	);
+	return secretsOfFile(text).map((secret) => suspected(detailsOf(path, secret)));
 }
 
 function suspected(details: SecretDetails): Diagnostic {
@@ -244,11 +320,13 @@ function suspected(details: SecretDetails): Diagnostic {
 	};
 }
 
-/** Every string in a frontmatter value, however deep. */
+/** Every string in a frontmatter value, however deep, a nested mapping's keys included. */
 function stringsOf(value: unknown): string[] {
 	if (typeof value === "string") return [value];
 	if (Array.isArray(value)) return value.flatMap(stringsOf);
-	if (typeof value === "object" && value !== null) return Object.values(value).flatMap(stringsOf);
+	if (typeof value === "object" && value !== null) {
+		return Object.entries(value).flatMap(([key, inner]) => [key, ...stringsOf(inner)]);
+	}
 	return [];
 }
 
@@ -311,8 +389,18 @@ export function underPolicy<P extends { readonly events?: EventSink | undefined 
 	};
 }
 
-/** A call's outcome with the warnings of the secrets it was allowed to write; a failure wrote none. */
-export function withAllowed<T>(outcome: Outcome<T>, policy: SecretPolicy): Outcome<T> {
-	if (!outcome.ok || policy.allowed.length === 0) return outcome;
+/**
+ * A call's outcome with the warnings of the secrets it was allowed to write; a failure wrote none, and says no secret
+ * it was given, whatever it was refused for (a title with a tab in it is quoted by its refusal).
+ */
+export function withAllowed<T>(
+	outcome: Outcome<T>,
+	policy: SecretPolicy,
+	input: unknown,
+): Outcome<T> {
+	if (!outcome.ok) {
+		return { ...outcome, error: redactRefusal(outcome.error, input, policy.credentials) };
+	}
+	if (policy.allowed.length === 0) return outcome;
 	return { ...outcome, warnings: [...outcome.warnings, ...policy.allowed] };
 }
