@@ -20,6 +20,7 @@ Their 2 s live checks are the product's budget, with the documented 5 s for a ch
 A wait in an end-to-end test is one of two kinds:
 
 - **An arrival check** only says the result came: `until` in `service-harness.ts`, `shows` in `web-harness.ts` and `expect.poll` wait up to 10 s.
+  A check of `until` that looks at something not there yet throws `NotThere`, and the wait goes on; any other error ends it at once.
   `expect.poll` gets that from `processProject` (`test/timeouts.ts`), not Vitest's 1 s; give one that waits for a write a `message` that says what it waits for.
 - **A speed budget** is a product promise checked on the wall clock: a change reaches a client within 2 s (`liveChange`, `showsLive`, `showsFileChange`), or 5 s when the system was late with it.
 
@@ -35,6 +36,7 @@ Commands that race on one project start together, each through `turn` (`racing.t
 
 `machine().run` runs in-process on a fixed clock (2026-11-29T12:00:00.500Z), so its output and files are the same every day; a service a test starts, and every process it spawns, keeps the real clock.
 A write made in-process that the service later judges by its age (a receipt, kept 7 days; activity, kept 90) would fall out of that window as the calendar moves on, so such a test writes with `runNow`, `run` on the real clock.
+A long set-up uses `runNow` too, before its service starts: a process for each command takes a quarter of a second, and several times that on a busy machine (`web-list-keys.test.ts`).
 A test that expects a day from the real clock ("Yesterday", a cycle's days left) runs its service or browser in `ZONE`, where it is about noon as the file loads, and takes its dates from `localDate` and `noon` (`noon-zone.ts`), so it never meets a midnight.
 To check that no test depends on today's date, run the suite with every Node process's `Date` moved ahead by a few hundred days (a `--import` preload in `NODE_OPTIONS` that also passes itself to child processes): the browser and file times don't move with it, so a test comparing them with `Date.now()` fails there and only there.
 

@@ -8,7 +8,14 @@ import type { Browser, BrowserContext, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { machine } from "./harness.ts";
-import { type Machine, serviceFiles, shipfr, startService, until } from "./service-harness.ts";
+import {
+	type Machine,
+	NotThere,
+	serviceFiles,
+	shipfr,
+	startService,
+	until,
+} from "./service-harness.ts";
 import { browser, forgetPlaces, js, shows } from "./web-harness.ts";
 
 // SHIP-149: accessibility in a real browser (web-harness.ts). axe's WCAG 2.2 AA rules over every main screen in light
@@ -94,12 +101,15 @@ async function ring(page: Page): Promise<string> {
 	);
 }
 
-/** The CLI's view of an issue. */
+/** The CLI's view of an issue; `NotThere` when there is none, so `until` waits for one just created. */
 function show(m: Machine, atlas: string, ref: string): IssueDetail {
 	const out = JSON.parse(shipfr(["issue", "show", ref, "--json"], atlas, m).stdout) as Envelope<{
 		issue: IssueDetail;
 	}>;
-	if (!out.ok) throw new Error(JSON.stringify(out.error));
+	if (!out.ok) {
+		const reason = JSON.stringify(out.error);
+		throw out.error.code === "not_found.issue" ? new NotThere(reason) : new Error(reason);
+	}
 	return out.data.issue;
 }
 

@@ -445,11 +445,24 @@ export function liveChange(
 	);
 }
 
-/** Waits until `check` holds, up to `ms`. */
+/** What a check of `until` throws when the thing it looks at isn't there yet: the wait goes on. */
+export class NotThere extends Error {}
+
+/**
+ * Waits until `check` holds, up to `ms`. A check that throws `NotThere` is looked at again, and the last one's reason is
+ * in the error when the time is up; any other error ends the wait at once.
+ */
 export async function until(check: () => boolean, ms = 10_000): Promise<void> {
 	const deadline = Date.now() + ms;
-	while (!check()) {
-		if (Date.now() > deadline) throw new Error("timed out waiting");
+	for (;;) {
+		let missing = "";
+		try {
+			if (check()) return;
+		} catch (error) {
+			if (!(error instanceof NotThere)) throw error;
+			missing = `: ${error.message}`;
+		}
+		if (Date.now() > deadline) throw new Error(`timed out waiting${missing}`);
 		await new Promise((resolve) => setTimeout(resolve, 25));
 	}
 }

@@ -5,7 +5,7 @@ import type { Browser, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { PROCESS_TIMEOUT } from "../../../test/timeouts.ts";
 import { machine } from "./harness.ts";
-import { type Machine, shipfr, startService } from "./service-harness.ts";
+import { type Machine, startService } from "./service-harness.ts";
 import { browser, js, PANE_COOKIE, shows, showsLive } from "./web-harness.ts";
 
 // SHIP-433.3: J, K and Enter in every list, in a real browser (web-harness.ts) against the built binary and web build.
@@ -21,18 +21,25 @@ interface World {
 	readonly m: Machine;
 	readonly atlas: string;
 	readonly address: string;
-	readonly run: (args: readonly string[], actor?: string) => string;
+	/** Runs a command as `actor`, or as dana: in the test's process there is no login name to fall back on. */
+	readonly run: (args: readonly string[], actor?: string) => Promise<string>;
 	readonly open: (path: string, wait: string) => Promise<Page>;
 	/** The page's calls that would change something. */
 	readonly writes: () => string[];
 }
 
-/** Atlas with at least two rows in every list, and a second project. */
-async function world(): Promise<World> {
+/**
+ * Atlas with at least two rows in every list, and a second project; `more` adds to it before the service starts. The
+ * thirty commands run in the test's own process: a process each took most of a test's time, and on a busy machine more
+ * than its limit (SHIP-765). One run after the start goes through the service, as the binary's does.
+ */
+async function world(
+	more: (world: Pick<World, "m" | "run">) => Promise<void> = async () => undefined,
+): Promise<World> {
 	const m = machine();
 	const atlas = m.project("atlas");
-	const run = (args: readonly string[], actor?: string): string => {
-		const out = shipfr(args, atlas, m, actor === undefined ? {} : { SHIPFR_ACTOR: actor });
+	const run = async (args: readonly string[], actor = "dana"): Promise<string> => {
+		const out = await m.runNow(args, atlas, { SHIPFR_ACTOR: actor });
 		if (out.code !== 0) throw new Error(`${args.join(" ")}: ${out.stdout}${out.stderr}`);
 		return out.stdout;
 	};
@@ -44,27 +51,37 @@ async function world(): Promise<World> {
 		join(atlas, "docs", "decision-1-keep-the-files.md"),
 		"---\nid: decision-1\ntitle: Keep the files\nstatus: accepted\n---\nWe keep them.\n",
 	);
-	run(["project", "add"]);
-	run(["project", "create", "STU", "--name", "Studio"]);
-	run(["doc", "mount", "docs"]);
+	await run(["project", "add"]);
+	await run(["project", "create", "STU", "--name", "Studio"]);
+	await run(["doc", "mount", "docs"]);
 	for (const title of ["Trips", "Sign-in", "Search"]) {
-		run(["milestone", "create", "--title", title]);
-		run(["epic", "create", "--title", title]);
+		await run(["milestone", "create", "--title", title]);
+		await run(["epic", "create", "--title", title]);
 	}
-	run(["cycle", "create", "--starts", "2026-01-05", "--ends", "2026-01-18"]);
-	run(["cycle", "create"]);
-	for (const version of ["0.1.0", "0.2.0", "0.3.0"]) run(["release", "create", version]);
+	await run(["cycle", "create", "--starts", "2026-01-05", "--ends", "2026-01-18"]);
+	await run(["cycle", "create"]);
+	for (const version of ["0.1.0", "0.2.0", "0.3.0"]) await run(["release", "create", version]);
 	for (const id of ["ATL-31", "ATL-42", "ATL-43"]) {
-		run(["issue", "edit", id, "--milestone", "m-1", "--epic", "epic-1", "--cycle", "cycle-1"]);
-		run(["issue", "edit", id, "--release", "0.2.0", "--assignee", "dana"]);
+		await run([
+			"issue",
+			"edit",
+			id,
+			"--milestone",
+			"m-1",
+			"--epic",
+			"epic-1",
+			"--cycle",
+			"cycle-1",
+		]);
+		await run(["issue", "edit", id, "--release", "0.2.0", "--assignee", "dana"]);
 	}
 	// The five usual states with a Backlog before them, so the Backlog page has a list.
 	mkdirSync(join(atlas, ".shipfr", "workflows"), { recursive: true });
 	writeFileSync(join(atlas, ".shipfr", "workflows", "backlog.md"), WORKFLOW);
-	run(["workflow", "use", "backlog.md"]);
-	run(["issue", "create", "--title", "Draw the map", "--status", "backlog"]);
-	run(["issue", "create", "--title", "Pick the tiles", "--status", "backlog"]);
-	run([
+	await run(["workflow", "use", "backlog.md"]);
+	await run(["issue", "create", "--title", "Draw the map", "--status", "backlog"]);
+	await run(["issue", "create", "--title", "Pick the tiles", "--status", "backlog"]);
+	await run([
 		"issue",
 		"block",
 		"ATL-43",
@@ -75,16 +92,17 @@ async function world(): Promise<World> {
 		"--next",
 		"They answer",
 	]);
-	for (const id of ["ATL-41", "ATL-9"]) run(["issue", "edit", id, "--release", "0.1.0"]);
-	run(["issue", "move", "ATL-9", "--to", "done"]);
-	run(["release", "ship", "0.1.0"]);
-	run(["view", "save", "--name", "High", "--sort", "id"]);
-	run(["issue", "claim", "ATL-31", "--start"], "agent-1");
-	run(["issue", "claim", "ATL-42", "--start"], "agent-2");
+	for (const id of ["ATL-41", "ATL-9"]) await run(["issue", "edit", id, "--release", "0.1.0"]);
+	await run(["issue", "move", "ATL-9", "--to", "done"]);
+	await run(["release", "ship", "0.1.0"]);
+	await run(["view", "save", "--name", "High", "--sort", "id"]);
+	await run(["issue", "claim", "ATL-31", "--start"], "agent-1");
+	await run(["issue", "claim", "ATL-42", "--start"], "agent-2");
+	await more({ m, run });
 	const { address } = await startService(m);
 	const calls: string[] = [];
 	const open = async (path: string, wait: string): Promise<Page> => {
-		const link = JSON.parse(run(["open", "--no-browser", "--json"])) as Envelope<WebOpen>;
+		const link = JSON.parse(await run(["open", "--no-browser", "--json"])) as Envelope<WebOpen>;
 		if (!link.ok) throw new Error(JSON.stringify(link.error));
 		const context = await (browser as Browser).newContext({
 			viewport: { width: 1440, height: 900 },
@@ -104,6 +122,13 @@ async function world(): Promise<World> {
 		return page;
 	};
 	return { m, atlas, address, run, open, writes: () => [...calls] };
+}
+
+/** The two agents' questions: one with options, one answered in words. */
+async function asks({ run }: Pick<World, "run">): Promise<void> {
+	const options = ["--option", "a=1 minute", "--option", "b=5 minutes"];
+	await run(["issue", "ask", "ATL-42", "When is an index stale?", ...options], "agent-2");
+	await run(["issue", "ask", "ATL-31", "Should the session last a week?"], "agent-1");
 }
 
 const WORKFLOW = `---
@@ -259,21 +284,7 @@ describe.skipIf(browser === null)("J, K and Enter in every list (SHIP-433.3)", (
 	it(
 		"walks each list, opens the row and finds it again on the way back",
 		async () => {
-			const w = await world();
-			w.run(
-				[
-					"issue",
-					"ask",
-					"ATL-42",
-					"When is an index stale?",
-					"--option",
-					"a=1 minute",
-					"--option",
-					"b=5 minutes",
-				],
-				"agent-2",
-			);
-			w.run(["issue", "ask", "ATL-31", "Should the session last a week?"], "agent-1");
+			const w = await world(asks);
 			const page = await w.open("/my-work", "main h1");
 			// My work asks who the person is before it lists anything.
 			await page.click('[data-suggested-name="dana"]');
@@ -396,7 +407,7 @@ describe.skipIf(browser === null)("J, K and Enter in every list (SHIP-433.3)", (
 			await page.keyboard.press("j");
 			expect(await js(page, focused)).toBe(ids[1]);
 			// A row added above or below it leaves it selected, with focus.
-			w.run(["issue", "edit", "ATL-41", "--milestone", "m-1"]);
+			await w.run(["issue", "edit", "ATL-41", "--milestone", "m-1"]);
 			await showsLive(page, `${total(rows)} === 4`);
 			expect(await js(page, focused)).toBe(ids[1]);
 
@@ -416,7 +427,7 @@ describe.skipIf(browser === null)("J, K and Enter in every list (SHIP-433.3)", (
 					watch.observe(list, { childList: true, subtree: true });
 				})()`,
 			);
-			w.run(["issue", "edit", ids[1] as string, "--no-milestone"]);
+			await w.run(["issue", "edit", ids[1] as string, "--no-milestone"]);
 			await showsLive(page, `${total(rows)} === 3 && globalThis.pressedOn !== undefined`);
 			const next = await js<string>(page, focused);
 			expect(next).not.toBe(ids[1]);
@@ -438,31 +449,20 @@ describe.skipIf(browser === null)("J, K and Enter in every list (SHIP-433.3)", (
 	it(
 		"never answers, approves or withdraws from the inbox with J, K and Enter",
 		async () => {
-			const w = await world();
-			const plan = join(w.m.home, "plan.md");
-			writeFileSync(plan, "1. Write it.\n2. Check it.\n");
-			w.run(["issue", "create", "--title", "Review me"]);
-			const created = JSON.parse(w.run(["issue", "list", "--json"])) as Envelope<{
-				issues: { id: string; title: string }[];
-			}>;
-			if (!created.ok) throw new Error(JSON.stringify(created.error));
-			const review = created.data.issues.find((issue) => issue.title === "Review me")?.id as string;
-			w.run(["issue", "note", review, "--section", "plan", "--body-file", plan]);
-			w.run(["issue", "move", review, "--to", "review"]);
-			w.run(
-				[
-					"issue",
-					"ask",
-					"ATL-42",
-					"When is an index stale?",
-					"--option",
-					"a=1 minute",
-					"--option",
-					"b=5 minutes",
-				],
-				"agent-2",
-			);
-			w.run(["issue", "ask", "ATL-31", "Should the session last a week?"], "agent-1");
+			const w = await world(async ({ m, run }) => {
+				const plan = join(m.home, "plan.md");
+				writeFileSync(plan, "1. Write it.\n2. Check it.\n");
+				await run(["issue", "create", "--title", "Review me"]);
+				const created = JSON.parse(await run(["issue", "list", "--json"])) as Envelope<{
+					issues: { id: string; title: string }[];
+				}>;
+				if (!created.ok) throw new Error(JSON.stringify(created.error));
+				const review = created.data.issues.find((issue) => issue.title === "Review me")
+					?.id as string;
+				await run(["issue", "note", review, "--section", "plan", "--body-file", plan]);
+				await run(["issue", "move", review, "--to", "review"]);
+				await asks({ run });
+			});
 			const rows = "article[data-inbox-review], article[data-request]";
 			const page = await w.open("/inbox", "article[data-request]");
 			await shows(page, `${total(rows)} === 3`);
@@ -493,7 +493,7 @@ describe.skipIf(browser === null)("J, K and Enter in every list (SHIP-433.3)", (
 			await shows(page, `location.pathname === "/projects/ATL/issues/ATL-42"`);
 
 			expect(w.writes()).toStrictEqual([]);
-			const left = JSON.parse(w.run(["request", "list", "--json"])) as Envelope<RequestList>;
+			const left = JSON.parse(await w.run(["request", "list", "--json"])) as Envelope<RequestList>;
 			if (!left.ok) throw new Error(JSON.stringify(left.error));
 			expect(left.data.requests.map((request) => [request.id, request.state]).sort()).toStrictEqual(
 				[
