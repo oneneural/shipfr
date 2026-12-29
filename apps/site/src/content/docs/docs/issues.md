@@ -264,6 +264,7 @@ shipfr issue links MYP-2
 
 - `--pr`, `--branch` and `--path` record what you tell it: no Git or network needed.
 - `--checkout --base main` reads your checkout: the branch, its head, `origin` and the paths changed since `main`.
+- In a clone made with `--depth` or `--filter`, ShipFR links what the clone knows and fetches nothing. When it can't tell the changed paths, or whether a commit is in `main`, it says so and names the command that brings the rest, such as `git fetch --unshallow`. Run it, then link again.
 - `--merge-commit` records that the pull request merged, as you tell it.
 - `issue unlink` removes a link; the history keeps it. `issue links --history` lists every record.
 

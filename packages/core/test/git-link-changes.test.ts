@@ -547,6 +547,23 @@ describe("local Git, for one issue's read (ADR 0028's table)", () => {
 		});
 		shown = value(await api.showIssue({ scope: caller, ref: "ATL-2" }));
 		expect(shown.git_links?.current[0]?.proof).toBe("not checked (base trunk not found locally)");
+		// A clone made with a depth: what it can't know is never worded as a fact.
+		git.placesReads.set(CODE, {
+			kind: "places",
+			places: [{ status: "unknown", base: "origin/main" }],
+		});
+		shown = value(await api.showIssue({ scope: caller, ref: "ATL-2" }));
+		const cut =
+			"the local clone's history is cut; run `git fetch --unshallow` there to bring the rest";
+		expect(shown.git_links?.current[0]).toMatchObject({
+			proof: `not checked (${cut})`,
+			local: {
+				status: "not_checked",
+				base: "origin/main",
+				reason: "incomplete_clone",
+				message: cut,
+			},
+		});
 		git.placesReads.set(CODE, { kind: "places", places: [{ status: "no_base" }] });
 		shown = value(await api.showIssue({ scope: caller, ref: "ATL-2" }));
 		expect(shown.git_links?.current[0]?.proof).toBe("not checked (no base branch)");

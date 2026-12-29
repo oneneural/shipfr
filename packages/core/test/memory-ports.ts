@@ -2593,6 +2593,8 @@ export class MemoryGit implements GitReader {
 	readonly checkoutCalls: { folder: string; base: string | null }[] = [];
 	/** The commits each repository has, by common Git directory. */
 	readonly commits = new Map<string, Extract<CommitRead, { kind: "commit" }>[]>();
+	/** What `commit` answers for a folder, set by a test (a clone that lacks it, say); otherwise from `commits`. */
+	readonly commitReads = new Map<string, CommitRead>();
 	/** Every `commit` call. */
 	readonly commitCalls: { folder: string; commit: string }[] = [];
 
@@ -2619,6 +2621,8 @@ export class MemoryGit implements GitReader {
 
 	async commit(folder: string, commit: string): Promise<CommitRead> {
 		this.commitCalls.push({ folder, commit });
+		const set = this.commitReads.get(folder);
+		if (set !== undefined) return set;
 		const read = await this.inspect(folder);
 		if (read.kind !== "worktree") return { kind: "none" };
 		const found = (this.commits.get(read.commonDir) ?? []).filter((c) =>

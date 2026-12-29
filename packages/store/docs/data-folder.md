@@ -767,13 +767,25 @@ Every `shipfr` process, a command, the service or the MCP server, starts by turn
 ## Asking Git
 
 `createGitReader` answers which work tree, repository and branch a folder is in, for [ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md):
-one `git --no-optional-locks -c core.fsmonitor=false rev-parse --git-common-dir --show-toplevel --symbolic-full-name HEAD` in the folder, with every `GIT_*` variable removed from the environment and a 5-second limit.
+one `git rev-parse --git-common-dir --show-toplevel --symbolic-full-name HEAD` in the folder, with a 5-second limit.
+**Every Git command ShipFR runs, `home`'s included, is built in one place** (`gitArgs` and `gitEnv`, `src/git.ts`), so the person's own settings change nothing in the answer and nothing reaches a remote ([ADR 0008](../../../docs/adr/0008-worktrees-share-the-registered-checkouts-queue.md#2026-12-29-one-place-builds-every-git-command-ship-507)):
+
+| Set | For | Git |
+| --- | --- | --- |
+| `--no-optional-locks`, `core.fsmonitor=false` | It only reads, and starts no program for it | 2.15; the setting is passed over before 2.16 |
+| `core.disambiguate=commit` | A short ID that fits a file too names the commit | Any supported; one that doesn't know it passes over it |
+| `advice.graftFileDeprecated=false` | A hint never stands for why Git failed | Passed over before 2.18 |
+| Every `GIT_*` variable removed, in any case; `LC_ALL=C` | A hook's `GIT_DIR` points it nowhere else; messages in English | Any |
+| `GIT_NO_LAZY_FETCH=1` | A clone made with a filter fetches nothing it lacks | 2.45; ignored before |
+| `GIT_ALLOW_PROTOCOL=none` | No transport, so no `upload-pack`, `ssh`, prompt or credential helper. An older Git tries the fetch and is refused | Any supported |
+| `GIT_NO_REPLACE_OBJECTS=1`, `GIT_GRAFT_FILE=/dev/null` | Replace refs and grafts change no commit | Any; Git for Windows reads `/dev/null` as its null device |
+
 On Windows Git is started by its full path, found on the `PATH` for each call (`findProgram`, `src/programs.ts`): given a bare name, Windows looks in the working folder first, here the drive's root, where another user may have put a `git.exe`. Only the `PATH`'s absolute folders count, and only an `.exe` or `.com`; with none, Git is `unavailable`.
 Every Git call names its folder with `-C <folder> -c core.longpaths=true` and starts in the folder's root (`/`, `C:\`), so no process starts in a long folder ([ADR 0036](../../../docs/adr/0036-windows-support-release-channels-and-publishing.md#long-paths-ship-197)). Git for Windows enters `-C`'s folder before it reads `core.longpaths`, so on Windows a call in a folder whose path passes 247 characters is refused before Git runs, naming the path, and the folder reads as Git `unavailable`. A folder that isn't there is `none` without running Git, and Git runs with `LC_ALL=C`, so the few messages ShipFR reads are English; `cannot change to` (a folder removed meanwhile) reads as a folder that doesn't exist.
 A detached HEAD asks once more for its commit.
 Git's answer is taken by its lines only when it is three of them and the last is a ref. For anything else (a path with a line break in it, a ref named HEAD, for which Git prints no ref, or an unborn branch) each value is asked for on its own: `rev-parse --git-common-dir`, `rev-parse --show-toplevel` and `symbolic-ref -q HEAD`.
 Git may name its folder relative to the one asked about: `--path-format=absolute` needs Git 2.31, and an older one prints the option back as if it were an answer. An answer that is no path or no ref is `unavailable`, so it is never recorded.
-**The oldest supported Git is 2.31** (`diff-tree --diff-merges=first-parent`, `rev-parse --end-of-options` from 2.30). Where a folder is needs only 2.15 (`--no-optional-locks`), so a project registers and works with those too; reading a commit or a given base for a Git link may fail. Before 2.15 Git reads as `unavailable`.
+**The oldest supported Git is 2.31** (`rev-parse --end-of-options` needs 2.30, and nothing here needs more). Where a folder is needs only 2.15 (`--no-optional-locks`), so a project registers and works with those too; reading a commit or a given base for a Git link may fail. Before 2.15 Git reads as `unavailable`.
 Paths come back as real paths.
 A folder outside a work tree (or a bare repository, or a folder that doesn't exist) is `none`; no `git` binary, a timeout or any other failure is `unavailable`.
 It only reads: no lock, no index refresh, no hook.
@@ -786,19 +798,24 @@ The mark also says whether a Git command is at work in that work tree ([ADR 0008
 `checkout(folder, base)` reads a checkout for `issue link --checkout` ([ADR 0028](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md#2026-12-06-the-checkout-capture-ship-3312)), the same way, with these commands in this order:
 
 1. The `rev-parse` above, then `rev-parse --verify -q HEAD` for a branch's commit (it fails on an unborn branch: no head).
-2. `config --get remote.origin.url`, and `status --porcelain -z --untracked-files=normal` (any output: dirty).
+2. `config --get remote.origin.url`, and `status --porcelain -z --untracked-files=normal --no-renames` (any output: dirty; looking for renames could need a file a clone lacks).
 3. On a branch with a commit, the base: `rev-parse --verify -q --end-of-options <base>^{commit}` for the one given (failing: `no_such_base`), else `symbolic-ref -q --short refs/remotes/origin/HEAD` (`origin/main`, or none).
-4. With a base, `diff --name-only -z --no-renames <base>...HEAD`: the paths since the merge base.
+4. With a base, `merge-base <base> <head>`, then the paths from it to the head: `diff-tree -r --name-only -z --no-renames --ignore-submodules=none <merge base> <head>`. `git diff` would follow the person's `diff.relative`, `diff.orderFile` and `diff.ignoreSubmodules`; `diff-tree` doesn't.
+5. In a clone made with a depth, between the two: `rev-list --max-parents=0 <head> <base> ^<merge base>`. A commit listed there that the clone's `shallow` file names is cut off, and may hide a nearer merge base.
 
-A detached HEAD or an unborn branch stops after step 2. No `git` binary, a timeout or a failed `status` is `unavailable`, and so is a `diff` that times out. A `diff` that fails otherwise (a stale `origin/HEAD`, no merge base in a shallow clone) gives the checkout without base and paths, with `diffFailed` set to Git's first line ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md)).
+A detached HEAD or an unborn branch stops after step 2. No `git` binary, a timeout or a failed `status` is `unavailable`, and so is a comparison that times out. One that fails otherwise (a stale `origin/HEAD`, no merge base) gives the checkout without base and paths, with `diffFailed` set to why Git failed ([ADR 0030](../../../docs/adr/0030-runs-runners-workspaces-dispatch-and-controls.md)).
+With it, `gap` says that the clone is the reason: `shallow` (no merge base, or not a sure one, in a clone made with a depth) or `partial` (one made with a filter lacks a folder's list of files).
 
-`commit(folder, id)` reads a commit: `rev-parse --verify -q --end-of-options <id>^{commit}` for its full ID, `cat-file commit <id>` for its subject, and `diff-tree -r --no-commit-id --name-only -z --no-renames --root --diff-merges=first-parent <id>` for its paths (a merge's against its first parent); any failure is `none`.
+`commit(folder, id)` reads a commit: `rev-parse --verify -q --end-of-options <id>^{commit}` for its full ID, `cat-file commit <id>` for its subject and its first parent, and the `diff-tree` above from that parent for its paths (`--no-commit-id --root <id>`, all its files, for a commit that names none).
+The parent comes from the commit itself, because Git shows a commit that a clone's history is cut at as one without a parent. When the parent or a list of files isn't there, `paths` is null.
+A commit that isn't there, or can't be read, is `none`. In both, `gap` says why when it is known: `shallow`, `partial` or `failed` (a timeout, say), with Git's message.
 
 `places(folder, asks)` says where commits are, for one issue's read of its Git links ([ADR 0028](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md#2026-12-06-changes-removal-and-merged-proof-ship-3313)):
 
 1. `cat-file --batch-check=%(objectname) %(objecttype)` once, with every commit on standard input: which the repository has (`not_found` otherwise; a folder in no repository is `none`).
 2. Only when a commit found has no base of its own: `symbolic-ref -q --short refs/remotes/origin/HEAD`, else `symbolic-ref -q --short HEAD`, asked once (neither: `no_base`).
 3. `merge-base --is-ancestor <commit> <base>` for each commit found: exit 0 is `in_base`, 1 is `not_in_base`, anything else `base_not_found`.
+4. In a clone made with a depth (`rev-parse --git-common-dir`, asked beside the first, and its `shallow` file), after a 1: `rev-list --max-parents=0 <base> ^<commit>`. When it lists a cut commit, the history that isn't here could hold the commit: `unknown`. A commit made on top of the cut is still `not_in_base`.
 
 No asks, no calls. No `git` binary, or any call past the limit, makes the whole answer `unavailable`.
 None of these ever runs `log` or `fetch`, or reaches a remote.

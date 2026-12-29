@@ -5,7 +5,7 @@ import { platform as osPlatform } from "node:os";
 import { basename, dirname, join, resolve } from "node:path";
 import type { HomeGit } from "@shipfr/contracts";
 import type { HomeFolders, HomeListing, HomeTarget } from "@shipfr/core";
-import { gitCantEnter, gitEnv, inFolder, shortCwd } from "./git.ts";
+import { gitArgs, gitCantEnter, gitEnv, shortCwd } from "./git.ts";
 import { errorCode, ioFailure } from "./io-failure.ts";
 import { findProgram } from "./programs.ts";
 
@@ -25,7 +25,7 @@ export interface HomeFoldersOptions {
 /**
  * The home on this machine (ADR 0016). Reads never create it; `makeProjectFolder` makes folders with the person's
  * umask, since the home is their content to share, not private state like the data folder. Git is only read: one
- * `git status` without optional locks or the fsmonitor, and without any `GIT_*` variable, as ADR 0008 runs Git.
+ * `git status`, built as every Git command of the store is (`gitArgs`, `gitEnv`).
  */
 export function createHomeFolders({
 	env,
@@ -77,14 +77,14 @@ export function createHomeFolders({
 				execFile(
 					program,
 					[
-						...inFolder(path),
-						"--no-optional-locks",
-						"-c",
-						"core.fsmonitor=false",
+						...gitArgs(path),
 						"status",
 						"--porcelain=v2",
 						"--branch",
 						"-z",
+						// A moved file counts once when its bytes are the same. Comparing two that differ would read files a
+						// clone made with a filter may lack.
+						"--find-renames=100%",
 						"--",
 						".",
 					],

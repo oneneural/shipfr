@@ -5,6 +5,7 @@ import { dirname, isAbsolute, join, parse, resolve } from "node:path";
 import { setTimeout as sleep } from "node:timers/promises";
 import type {
 	CheckoutRead,
+	CloneGap,
 	CommitRead,
 	GitLock,
 	GitRead,
@@ -47,9 +48,9 @@ type Ran =
 /**
  * Asks Git where a folder is (ADR 0008): one `git rev-parse` for the common Git directory, the work tree's root and
  * HEAD's full ref. A detached HEAD asks again for its commit; an unborn branch, a path with a line break in it or a ref
- * named HEAD asks for each value on its own. None of these needs a Git newer than 2.15 (SHIP-492). Git runs without
- * any `GIT_*` variable, so a hook's `GIT_DIR` can't point it elsewhere, and without optional locks or the fsmonitor, so
- * it only reads.
+ * named HEAD asks for each value on its own. None of these needs a Git newer than 2.15 (SHIP-492). Every command is
+ * built by `gitArgs` and `gitEnv`, so it only reads, fetches nothing and answers alike whatever the person's Git
+ * settings are.
  */
 export function createGitReader({
 	env,
@@ -70,7 +71,7 @@ export function createGitReader({
 		return new Promise((resolve) => {
 			const child = execFile(
 				program,
-				[...inFolder(folder), "--no-optional-locks", "-c", "core.fsmonitor=false", ...args],
+				[...gitArgs(folder), ...args],
 				{
 					cwd: shortCwd(folder),
 					env: clean,
@@ -164,7 +165,7 @@ export function createGitReader({
 		}
 		if (/not a git repository|must be run in a work tree/i.test(ran.stderr))
 			return { kind: "none" };
-		return { kind: "unavailable", message: firstLine(ran.stderr) || ran.message };
+		return { kind: "unavailable", message: reasonIn(ran.stderr) || ran.message };
 	};
 
 	const origin = async (folder: string): Promise<string | null> => {
@@ -178,8 +179,86 @@ export function createGitReader({
 	/** What a failed call means for a checkout capture: Git that can't run or took too long. */
 	const failed = (ran: Extract<Ran, { ok: false }>): CheckoutRead => ({
 		kind: "unavailable",
-		message: firstLine(ran.stderr) || ran.message,
+		message: reasonIn(ran.stderr) || ran.message,
 	});
+
+	/**
+	 * The paths that differ between two commits, or all of a commit's with no `from`. Through `diff-tree`, which reads
+	 * none of the `diff.*` settings `git diff` follows (`diff.relative`, `diff.orderFile`), and with a submodule's change
+	 * shown whatever its `ignore` says.
+	 */
+	const changedPaths = (folder: string, from: string | null, to: string): Promise<Ran> =>
+		run(folder, [
+			"diff-tree",
+			"-r",
+			"--name-only",
+			"-z",
+			"--no-renames",
+			"--ignore-submodules=none",
+			...(from === null ? ["--no-commit-id", "--root", to] : [from, to]),
+		]);
+
+	/** The commits a clone made with a depth cuts its history at, as `cutCommits` reads them. */
+	const cutsOf = async (folder: string): Promise<Cuts> => {
+		const dir = await run(folder, ["rev-parse", "--git-common-dir"]);
+		return dir.ok ? cutCommits(await gitFolder(folder, answerOf(dir.stdout))) : dir;
+	};
+
+	/**
+	 * Whether history that isn't here could hold a commit that `tips` reach and `known` doesn't: a cut commit among those
+	 * the tips reach and `known` doesn't. What can't be said gives its failure, never a no.
+	 */
+	const cutBeyond = async (
+		folder: string,
+		cuts: Cuts,
+		tips: readonly string[],
+		known: string,
+	): Promise<boolean | Extract<Ran, { ok: false }>> => {
+		if ("ok" in cuts) return cuts;
+		if (cuts.size === 0) return false;
+		// A cut commit reads as one without a parent, so only those are listed.
+		const roots = await run(folder, ["rev-list", "--max-parents=0", ...tips, `^${known}`, "--"]);
+		return roots.ok ? roots.stdout.split("\n").some((id) => cuts.has(id)) : roots;
+	};
+
+	/** Whether the clone was made with a filter (`--filter=blob:none`), so that Git fetches objects when it needs them. */
+	const isPartial = async (folder: string): Promise<boolean> =>
+		(
+			await run(folder, [
+				"config",
+				"--get-regexp",
+				"^(extensions\\.partialclone|remote\\..*\\.promisor)$",
+			])
+		).ok;
+
+	/** Why a commit's files can't be told, once Git failed to compare it. */
+	const gapOf = async (
+		folder: string,
+		commit: string,
+		ran: Extract<Ran, { ok: false }>,
+	): Promise<CloneGap> => {
+		const message = reasonIn(ran.stderr) || ran.message;
+		if (ran.timedOut || ran.missing) return { kind: "failed", message };
+		const cuts = await cutsOf(folder);
+		if (!("ok" in cuts) && cuts.has(commit)) return { kind: "shallow", message };
+		return { kind: (await isPartial(folder)) ? "partial" : "failed", message };
+	};
+
+	/** A commit Git doesn't have, with why it may be missing here: a clone with a depth or a filter. */
+	const notHere = async (
+		folder: string,
+		ran: Extract<Ran, { ok: false }>,
+	): Promise<Extract<CommitRead, { kind: "none" }>> => {
+		const message = reasonIn(ran.stderr) || ran.message;
+		if (ran.timedOut) return { kind: "none", gap: { kind: "failed", message } };
+		if (ran.missing) return { kind: "none" };
+		const cuts = await cutsOf(folder);
+		if (!("ok" in cuts) && cuts.size > 0)
+			return { kind: "none", gap: { kind: "shallow", message } };
+		return (await isPartial(folder))
+			? { kind: "none", gap: { kind: "partial", message } }
+			: { kind: "none" };
+	};
 
 	return {
 		inspect,
@@ -191,8 +270,9 @@ export function createGitReader({
 		 * HEAD's commit on a branch
 		 * (`rev-parse --verify`), `origin`'s URL, whether the work tree is dirty (`status --porcelain`), the base
 		 * (`rev-parse --verify` of the one given, else `symbolic-ref` of `refs/remotes/origin/HEAD`) and the paths
-		 * changed since the merge base (`diff --name-only <base>...HEAD`). No `log`, no `fetch`. A diff that fails without
-		 * timing out gives the checkout without base and paths, with `diffFailed`.
+		 * changed since the merge base (`merge-base`, then `changedPaths`). No `log`, no `fetch`. A comparison that fails
+		 * without timing out, or that a cut history leaves uncertain, gives the checkout without base and paths, with
+		 * `diffFailed`, and with `gap` when it is the way the clone was made.
 		 */
 		async checkout(folder: string, base: string | null): Promise<CheckoutRead> {
 			const here = await inspect(folder);
@@ -210,13 +290,19 @@ export function createGitReader({
 			if (!dir.ok) return failed(dir);
 			const gitDir = await gitFolder(folder, answerOf(dir.stdout));
 			const url = await origin(folder);
-			const status = await run(folder, ["status", "--porcelain", "-z", "--untracked-files=normal"]);
+			const status = await run(folder, [
+				"status",
+				"--porcelain",
+				"-z",
+				"--untracked-files=normal",
+				"--no-renames",
+			]);
 			if (!status.ok) return failed(status);
 			const dirty = status.stdout !== "";
 			const answer = (
 				compared: string | null,
 				paths: readonly string[] | null,
-				diffFailed?: string,
+				diffFailed?: { readonly message: string; readonly gap?: "shallow" | "partial" },
 			): CheckoutRead => ({
 				kind: "checkout",
 				commonDir: here.commonDir,
@@ -228,7 +314,8 @@ export function createGitReader({
 				base: compared,
 				paths,
 				dirty,
-				...(diffFailed === undefined ? {} : { diffFailed }),
+				...(diffFailed === undefined ? {} : { diffFailed: diffFailed.message }),
+				...(diffFailed?.gap === undefined ? {} : { gap: diffFailed.gap }),
 			});
 			// A detached HEAD is recorded as its commit, and an unborn branch has nothing to compare.
 			if (branch === null || head === null) return answer(null, null);
@@ -254,24 +341,43 @@ export function createGitReader({
 				compared = ran.ok && ran.stdout.trim() !== "" ? ran.stdout.trim() : null;
 			}
 			if (compared === null) return answer(null, null);
-			const diff = await run(folder, [
-				"diff",
-				"--name-only",
-				"-z",
-				"--no-renames",
-				`${compared}...HEAD`,
-			]);
-			// A diff that fails without timing out (a stale origin/HEAD, no merge base) leaves the rest of the read.
-			if (!diff.ok) {
-				return diff.timedOut || diff.missing
-					? failed(diff)
-					: answer(null, null, firstLine(diff.stderr) || diff.message);
+			// A comparison that fails without timing out (a stale origin/HEAD, no merge base) leaves the rest of the read.
+			const uncompared = (
+				ran: Extract<Ran, { ok: false }>,
+				gap?: "shallow" | "partial",
+			): CheckoutRead =>
+				ran.timedOut || ran.missing
+					? failed(ran)
+					: answer(null, null, {
+							message: reasonIn(ran.stderr) || ran.message,
+							...(gap === undefined ? {} : { gap }),
+						});
+			const cuts = await cutCommits(here.commonDir);
+			if ("ok" in cuts) return uncompared(cuts);
+			const common = await run(folder, ["merge-base", compared, head]);
+			if (!common.ok && common.exitCode !== 1) return uncompared(common);
+			const since = common.ok ? common.stdout.trim() : null;
+			const noneHere = `no merge base with ${compared}`;
+			// 1 with nothing said: the two share no commit, or a clone with a depth doesn't show which.
+			if (since === null) {
+				return answer(null, null, {
+					message: noneHere,
+					...(cuts.size > 0 ? { gap: "shallow" as const } : {}),
+				});
 			}
-			return answer(compared, names(diff.stdout));
+			// A commit cut off on either side may hide a merge base nearer than this one.
+			const beyond = await cutBeyond(folder, cuts, [head, compared], since);
+			if (typeof beyond !== "boolean") return uncompared(beyond);
+			if (beyond) return answer(null, null, { message: noneHere, gap: "shallow" });
+			const diff = await changedPaths(folder, since, head);
+			if (diff.ok) return answer(compared, names(diff.stdout));
+			return uncompared(diff, (await isPartial(folder)) ? "partial" : undefined);
 		},
 		/**
 		 * A commit (ADR 0028): its full ID (`rev-parse --verify <id>^{commit}`), its subject (`cat-file commit`) and the
-		 * paths it changed (`diff-tree --name-only`). None when any of them can't be read.
+		 * paths it changed against its first parent (`changedPaths`), a merge as the branch it landed on saw it. The parent
+		 * is the one the commit itself names: Git shows a commit its clone cuts the history at as one without a parent, which
+		 * would have changed every file. Without what the comparison needs, `paths` is null and `gap` says why.
 		 */
 		async commit(folder: string, commit: string): Promise<CommitRead> {
 			if (!/^[0-9a-f]{4,64}$/i.test(commit)) return { kind: "none" };
@@ -282,29 +388,15 @@ export function createGitReader({
 				"--end-of-options",
 				`${commit}^{commit}`,
 			]);
-			if (!full.ok) return { kind: "none" };
+			if (!full.ok) return notHere(folder, full);
 			const id = full.stdout.trim();
 			const object = await run(folder, ["cat-file", "commit", id]);
-			if (!object.ok) return { kind: "none" };
-			const changed = await run(folder, [
-				"diff-tree",
-				"-r",
-				"--no-commit-id",
-				"--name-only",
-				"-z",
-				"--no-renames",
-				"--root",
-				// A merge against its first parent, as the branch it landed on saw it.
-				"--diff-merges=first-parent",
-				id,
-			]);
-			if (!changed.ok) return { kind: "none" };
-			return {
-				kind: "commit",
-				commit: id,
-				subject: subjectOf(object.stdout),
-				paths: names(changed.stdout),
-			};
+			if (!object.ok) return { kind: "none", gap: await gapOf(folder, id, object) };
+			const read = { kind: "commit", commit: id, subject: subjectOf(object.stdout) } as const;
+			const changed = await changedPaths(folder, firstParentOf(object.stdout), id);
+			return changed.ok
+				? { ...read, paths: names(changed.stdout) }
+				: { ...read, paths: null, gap: await gapOf(folder, id, changed) };
 		},
 		/**
 		 * Where commits are (ADR 0028, call C): `cat-file --batch-check` once for all of them, then
@@ -312,16 +404,23 @@ export function createGitReader({
 		 * `origin`'s HEAD (`symbolic-ref -q --short refs/remotes/origin/HEAD`), else HEAD's branch
 		 * (`symbolic-ref -q --short HEAD`), asked once and only when needed. No `log`, no `fetch`. A call that fails to
 		 * run or takes too long makes the whole answer `unavailable`.
+		 *
+		 * In a clone with a depth, a commit `merge-base` doesn't find in the base may be in it all the same: that is
+		 * `unknown`, unless every cut commit the base reaches is the commit's own ancestor, which can't hold it.
 		 */
 		async places(folder, asks): Promise<PlacesRead> {
 			if (asks.length === 0) return { kind: "places", places: [] };
 			const wanted = asks.map((ask) => (/^[0-9a-f]{4,64}$/i.test(ask.commit) ? ask.commit : ""));
-			const batch = await run(
-				folder,
-				["cat-file", "--batch-check=%(objectname) %(objecttype)"],
-				// A line per commit; an empty line answers `missing`.
-				`${wanted.join("\n")}\n`,
-			);
+			// Whether the history is cut is asked beside it, so that knowing takes no longer.
+			const [batch, cuts] = await Promise.all([
+				run(
+					folder,
+					["cat-file", "--batch-check=%(objectname) %(objecttype)"],
+					// A line per commit; an empty line answers `missing`.
+					`${wanted.join("\n")}\n`,
+				),
+				cutsOf(folder),
+			]);
 			if (!batch.ok) {
 				if (batch.missing) {
 					return (await exists(folder))
@@ -367,15 +466,18 @@ export function createGitReader({
 				const ran = await run(folder, ["merge-base", "--is-ancestor", id, base]);
 				if (ran.ok) places.push({ status: "in_base", base });
 				else if (ran.timedOut || ran.missing) return failedPlaces(ran);
-				else if (ran.exitCode === 1) places.push({ status: "not_in_base", base });
-				else places.push({ status: "base_not_found", base });
+				else if (ran.exitCode === 1) {
+					const beyond = await cutBeyond(folder, cuts, [base], id);
+					if (typeof beyond !== "boolean") return failedPlaces(beyond);
+					places.push({ status: beyond ? "unknown" : "not_in_base", base });
+				} else places.push({ status: "base_not_found", base });
 			}
 			return { kind: "places", places };
 		},
 	};
 
 	function failedPlaces(ran: Extract<Ran, { ok: false }>): PlacesRead {
-		return { kind: "unavailable", message: firstLine(ran.stderr) || ran.message };
+		return { kind: "unavailable", message: reasonIn(ran.stderr) || ran.message };
 	}
 }
 
@@ -573,6 +675,27 @@ function names(output: string): string[] {
 	return output.split("\0").filter((name) => name !== "");
 }
 
+/** The commits a clone made with a depth cuts its history at; or the failure to read them, which is never "none". */
+type Cuts = ReadonlySet<string> | Extract<Ran, { ok: false }>;
+
+/** `Cuts` from the file Git keeps them in, which a whole clone doesn't have. */
+async function cutCommits(commonDir: string): Promise<Cuts> {
+	const file = join(commonDir, "shallow");
+	try {
+		const text = (await readFile(file, "utf8").catch(absent)) ?? "";
+		return new Set(text.split("\n").filter((line) => line !== ""));
+	} catch (error) {
+		return refused(`${file} can't be read (${errorCode(error) ?? "unknown error"})`, false);
+	}
+}
+
+/** The first parent a raw commit object names, whatever the clone's history shows; null for a first commit. */
+function firstParentOf(object: string): string | null {
+	const end = object.indexOf("\n\n");
+	const headers = end === -1 ? object : object.slice(0, end);
+	return /^parent ([0-9a-f]{40,64})$/m.exec(headers)?.[1] ?? null;
+}
+
 /** A raw commit object's subject: the message's first line, after the headers; null when it is empty. */
 function subjectOf(object: string): string | null {
 	const start = object.indexOf("\n\n");
@@ -581,16 +704,36 @@ function subjectOf(object: string): string | null {
 	return line === "" ? null : line;
 }
 
-function firstLine(text: string): string {
-	return text.trim().split("\n")[0] ?? "";
+/** Why Git failed, in its words: its `fatal:` line, which a warning or a hint may stand before; else the first line. */
+function reasonIn(stderr: string): string {
+	const lines = stderr.trim().split("\n");
+	return lines.find((line) => line.startsWith("fatal: ")) ?? lines[0] ?? "";
 }
 
 /**
- * Git runs in a folder through `-C`, from a short working folder, the folder's root (ADR 0036, long paths): Windows
- * can't start a process in a folder whose path passes 260 characters, while Git reaches one with `core.longpaths`.
+ * What every Git command starts with, wherever ShipFR runs one: the folder, and settings that go before the person's
+ * own. An older Git passes over a setting it doesn't know, so none makes a command fail.
+ *
+ * - The folder is named through `-C`, from a short working folder, its root (ADR 0036, long paths): Windows can't start
+ *   a process in a folder whose path passes 260 characters, while Git reaches one with `core.longpaths`.
+ * - No optional lock and no fsmonitor: Git only reads, and starts no program for it.
+ * - A short ID names a commit when it fits an object of another kind too, whatever `core.disambiguate` says.
+ * - No hint about grafts, which `gitEnv` turns off: it would stand first in a failure's message.
  */
-export function inFolder(folder: string): string[] {
-	return ["-C", folder, "-c", "core.longpaths=true"];
+export function gitArgs(folder: string): string[] {
+	return [
+		"-C",
+		folder,
+		"-c",
+		"core.longpaths=true",
+		"--no-optional-locks",
+		"-c",
+		"core.fsmonitor=false",
+		"-c",
+		"core.disambiguate=commit",
+		"-c",
+		"advice.graftFileDeprecated=false",
+	];
 }
 
 /** The working folder Git starts in: the root of the folder it works in, which always exists and is short. */
@@ -598,21 +741,33 @@ export function shortCwd(folder: string): string {
 	return parse(folder).root || folder;
 }
 
-/** A call refused before Git runs: `missing` for a folder that isn't there, else with why. */
-function refused(message: string, missing: boolean): Ran {
+/** A failure without Git's own, such as a call refused before it runs: `missing` for a folder that isn't there, else with why. */
+function refused(message: string, missing: boolean): Extract<Ran, { ok: false }> {
 	return { ok: false, missing, timedOut: false, exitCode: null, stderr: "", message };
 }
 
 /**
- * The environment Git runs with: every `GIT_*` variable removed, so a hook's `GIT_DIR` can't point it elsewhere, and
- * its messages in English (`LC_ALL=C`, which makes gettext ignore `LANGUAGE`), since ShipFR reads a few of them.
+ * The environment Git runs with: every `GIT_*` variable removed (Windows takes them in any case), so a hook's `GIT_DIR`
+ * can't point it elsewhere, and its messages in English (`LC_ALL=C`, which makes gettext ignore `LANGUAGE`), since ShipFR
+ * reads a few of them. Then ShipFR's own:
+ *
+ * - `GIT_NO_LAZY_FETCH`: a clone made with a filter fetches no object it lacks (Git 2.45 and later).
+ * - `GIT_ALLOW_PROTOCOL`: no transport is allowed, whatever `protocol.*.allow` says. An older Git tries that fetch and
+ *   is refused before it starts a program, a prompt or a credential helper.
+ * - `GIT_NO_REPLACE_OBJECTS` and `GIT_GRAFT_FILE`: a commit reads as it was made, whatever replace refs and grafts say.
  */
 export function gitEnv(env: Readonly<Record<string, string | undefined>>): Record<string, string> {
 	const clean: Record<string, string> = {};
 	for (const [name, value] of Object.entries(env)) {
-		if (value !== undefined && !name.startsWith("GIT_") && name !== "LANGUAGE") clean[name] = value;
+		if (value !== undefined && !/^GIT_/i.test(name) && name !== "LANGUAGE") clean[name] = value;
 	}
 	clean.LC_ALL = "C";
+	clean.GIT_NO_LAZY_FETCH = "1";
+	// A list of one name that is no transport: an empty value would count as unset on Windows.
+	clean.GIT_ALLOW_PROTOCOL = "none";
+	clean.GIT_NO_REPLACE_OBJECTS = "1";
+	// Git reads this name as the null device on Windows too.
+	clean.GIT_GRAFT_FILE = "/dev/null";
 	return clean;
 }
 

@@ -1,6 +1,6 @@
 # ADR 0008: Worktrees share the registered checkout's issue queue
 
-- **Status:** Accepted, 2026-12-03. Amended 2026-12-09 by ADR 0034 ([Attached checkouts](#2026-12-09-attached-checkouts-adr-0034)) and 2026-12-28 ([a write waits for a Git command at work](#2026-12-28-a-write-waits-for-a-git-command-at-work-ship-714)).
+- **Status:** Accepted, 2026-12-03. Amended 2026-12-09 by ADR 0034 ([Attached checkouts](#2026-12-09-attached-checkouts-adr-0034)), 2026-12-28 ([a write waits for a Git command at work](#2026-12-28-a-write-waits-for-a-git-command-at-work-ship-714)) and 2026-12-29 ([one place builds every Git command](#2026-12-29-one-place-builds-every-git-command-ship-507)).
 - **Date:** 2026-12-02
 - **Task:** SHIP-12.1 (the decision for SHIP-20 and SHIP-21), the Coordinate slice (SHIP-12); SHIP-12.4 builds it
 - **Deciders:** the maintainers
@@ -275,3 +275,13 @@ Measured with a real fast-forward of 300 files, begun at a random moment from 10
 | With this change | 500 | 11 |
 
 **Cost** without a Git command at work, on Linux: an edit takes as long as before: 24.0 and 25.7 ms in two runs, against 25.8 and 23.8 ms (medians of 200, in-process, interleaved). One look at the checkout takes 0.06 ms, 0.02 ms more than before.
+
+## 2026-12-29: One place builds every Git command (SHIP-507)
+
+Every `git` that ShipFR starts gets the same first arguments and the same environment (`gitArgs` and `gitEnv` in the store), `shipfr home`'s included. The table is in [the store's docs](../../packages/store/docs/data-folder.md#asking-git).
+
+- **No network.** In a clone made with a filter, Git fetches an object it lacks, even for a question such as whether a commit is there. `GIT_NO_LAZY_FETCH=1` turns that off from Git 2.45. `GIT_ALLOW_PROTOCOL=none` refuses every transport in any version, before `upload-pack`, `ssh`, a prompt or a credential helper starts. No command ShipFR runs needs a transport.
+- **No setting of the person's own in an answer.** The paths come from `diff-tree`, which reads no `diff.relative` or `diff.orderFile`. Replace refs and grafts are off, so a commit reads as it was made.
+- **An older Git passes over a setting or variable it doesn't know,** so none makes a command fail. Tried with Git 2.30.0, 2.31.0, 2.34.1, 2.40.0, 2.43.0, 2.45.0 and 2.56.1 on Linux.
+- **What still follows the person's settings** is what says whether a work tree has uncommitted changes: `core.excludesFile`, `core.autocrlf`, `core.fileMode`, clean filters and a submodule's `ignore`, and in `home`'s count `status.showUntrackedFiles`. They describe the person's own work tree, and only a warning or a count comes of them.
+- **`home` counts a file that was moved and changed as two paths,** since telling that it moved could need a file the clone lacks. One moved without a change counts once, as before.

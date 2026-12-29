@@ -64,6 +64,7 @@ export const PLATFORM_AREAS: readonly {
 			"packages/store/test/linked-imports.test.ts",
 			"packages/store/test/linked-settings.test.ts",
 			"packages/store/test/git-reader.test.ts",
+			"packages/store/test/git-clones.test.ts",
 			"apps/shipfr/test/git-at-work.test.ts",
 			"packages/core/test/scope-paths.test.ts",
 			"packages/core/test/windows-names.test.ts",

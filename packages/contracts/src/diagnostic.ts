@@ -297,6 +297,8 @@ export type DiagnosticCode =
 	| "git_link.dirty"
 	/** A checkout capture found no base to compare with, so it records no changed paths (ADR 0028). */
 	| "git_link.no_base"
+	/** A link recorded without what a clone made with a depth or a filter lacks: the commit, or its paths (ADR 0028). */
+	| "git_link.incomplete"
 	/** `.shipfr/evidence/` can't be read: an issue is shown without its evidence (ADR 0026). */
 	| "evidence.unreadable"
 	/** `.shipfr/requests/` can't be read: an issue, execution or context pack is shown without its requests (ADR 0029). */

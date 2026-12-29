@@ -1,6 +1,6 @@
 # ADR 0028: Git links are one Markdown file each
 
-- **Status:** Accepted, 2026-12-06, with the coordinator's go on SHIP-331 (calls A to F accepted as proposed). Amended 2026-12-06 by SHIP-331.2 ([the checkout capture](#2026-12-06-the-checkout-capture-ship-3312)), SHIP-331.3 ([changes, removal and merged proof](#2026-12-06-changes-removal-and-merged-proof-ship-3313)) and SHIP-331.4 ([the web and outside edits](#2026-12-06-the-web-and-outside-edits-ship-3314)).
+- **Status:** Accepted, 2026-12-06, with the coordinator's go on SHIP-331 (calls A to F accepted as proposed). Amended 2026-12-06 by SHIP-331.2 ([the checkout capture](#2026-12-06-the-checkout-capture-ship-3312)), SHIP-331.3 ([changes, removal and merged proof](#2026-12-06-changes-removal-and-merged-proof-ship-3313)) and SHIP-331.4 ([the web and outside edits](#2026-12-06-the-web-and-outside-edits-ship-3314)), and 2026-12-29 by SHIP-507 ([what a clone can't know](#2026-12-29-what-a-clone-cant-know-ship-507)).
 - **Date:** 2026-12-06
 - **Task:** SHIP-331.1, in M4 (slice 3, SHIP-331); the format for SHIP-331.2 to SHIP-331.5 and catalog item SHIP-177
 - **Deciders:** the maintainers
@@ -328,3 +328,20 @@ SHIP-331.5 builds call E and puts an issue's links in the context pack ([ADR 001
 - **The context pack's Git links.** `issueContext` reads the issue's links with the local check, as `showIssue` does (the local check now runs in three reads), but from the project folder and the bound checkouts only, never the caller's folder: ADR 0015's pack gives the same bytes from any folder, so what local Git answers there is one more input, like the files. The pack's "Git links" section follows Repositories, and is filled after the comments (step 5c), so links never push out the body, the project instructions or a comment: a line that a branch is not proof of merge, then one line per current link, newest first: `- ATL-44-g2 PR #812 (github.com/acme/atlas): merged (told by dana); merge commit 3310adc9e1f0 is in local main`. Each line is in whole or left out; at most `CONTEXT_ROW_LIMIT` (50) are offered. What doesn't fit is a `git_links` omission naming the link (`budget`), or the issue with "N more" (`limit`), each read with `issue_links <ref>`. Derived execution links are not in the section: the pack's last handoff already names its branch and revision.
 - **Sources.** Each offered link's newest record is a source of kind `git_link` (its path, UID and revision), `whole` or `omitted`. The JSON form has `sections.git_links` (`id`, `kind`, `target`, `repository`, `remote`, `url`, `proof` and `source`) when one is in.
 - **Export.** The archive gives `.shipfr/git-links/*.md` the role `git_link` instead of `other` ([ADR 0025](0025-a-project-exports-as-a-zip-of-its-files-with-a-manifest.md)); `export archive` counts them as "Git links". The import bundle holds no Git links, as it holds no reviews or evidence.
+
+## 2026-12-29: What a clone can't know (SHIP-507)
+
+A clone made with a depth (`git clone --depth`, a shallow clone) ends its history early, and one made with a filter (`--filter`, a partial clone) lacks objects that Git fetches when it needs them. ShipFR took what such a clone showed for the whole, and let Git fetch. Now a link holds what the clone does know, says what it doesn't, and fetches nothing.
+
+| Asked | Known when | Otherwise |
+| --- | --- | --- |
+| The files a commit changed | The first parent that the commit itself names is there, or it names none | The full ID and the subject, no `paths`, and the warning `git_link.incomplete` |
+| The files a branch changed | The merge base is there and no cut commit is newer than it on either side, so that no nearer one can hide | The branch and its `head`, no `base` and no `paths`, and the same warning |
+| Whether a commit is in the base | `merge-base --is-ancestor` finds it there, or every cut commit that the base reaches is the commit's own ancestor | "not checked (the local clone's history is cut; ...)", `reason: incomplete_clone` |
+| A commit that isn't in the clone | Never | Stored as told, with the same warning when the clone was made with a depth or a filter |
+
+- **This changes two things said above.** A branch in a shallow clone without a merge base was refused with `diff_failed`: it is now linked without paths, since its name and head are certain. Other failed comparisons are still refused. A told commit that isn't there still gives no warning in a whole clone.
+- **The commands** for the paths are `merge-base <base> <head>`, then `diff-tree -r --name-only -z --no-renames --ignore-submodules=none <from> <to>`, from the merge base for a branch and from the first parent for a commit. `git diff` follows the person's `diff.relative`, `diff.orderFile` and `diff.ignoreSubmodules`, so it isn't used. How every command is built is in [ADR 0008](0008-worktrees-share-the-registered-checkouts-queue.md#2026-12-29-one-place-builds-every-git-command-ship-507).
+- **What to do is said each time:** `git fetch --unshallow`, or for a clone made with a filter the command that lets Git fetch what is missing. Linking again then records it.
+- **The format is unchanged,** and links already written stay as they are. For scripts it only adds: a `reason`, `incomplete_clone`, and a warning code. `not_in_base` is no longer answered where the clone can't know it.
+- **An attempt's Workspace entry** (ADR 0030) reads the same checkout: it has no Base and no paths then, and its warning says what to run.

@@ -20,6 +20,7 @@ import {
 } from "@shipfr/contracts";
 import { trimBlankLines, withoutEnding } from "@shipfr/markdown";
 import { AGENT_NAME } from "./agents.ts";
+import { cloneGapText } from "./clone-gap.ts";
 import { publish } from "./events.ts";
 import type { ProjectOwner } from "./forks.ts";
 import {
@@ -41,6 +42,7 @@ import { folderFailure } from "./link-out.ts";
 import { failure, success } from "./outcome.ts";
 import type {
 	Clock,
+	CloneGap,
 	ContentStore,
 	EventSink,
 	GitReader,
@@ -109,10 +111,13 @@ interface TargetFacts {
 
 /** What local Git said about a told commit, kept when the caller's repository is the link's. */
 interface CommitFound {
-	readonly commit: string;
+	/** The full ID; null when the clone lacks the commit, with `gap` saying why. */
+	readonly commit: string | null;
 	readonly subject: string | null;
 	readonly paths: readonly string[];
 	readonly pathsTruncated: number;
+	/** Why the commit, or its paths, couldn't be read; null when nothing is missing. */
+	readonly gap: CloneGap | null;
 	/** The caller's `origin`, normalized; null without one. */
 	readonly remote: string | null;
 }
@@ -122,6 +127,37 @@ interface Captured {
 	readonly facts: TargetFacts;
 	readonly commonDir: string;
 	readonly warnings: readonly Diagnostic[];
+}
+
+/**
+ * The warning for a link recorded without what its clone lacks (ADR 0028): `lacks` is what the record doesn't hold, and
+ * `fetches` the command that brings it into a clone made with a filter.
+ */
+function incomplete(gap: CloneGap, lacks: string, fetches: string): Diagnostic {
+	const why = gap.kind === "failed" ? gap.message : cloneGapText(gap.kind, fetches);
+	return {
+		code: "git_link.incomplete",
+		severity: "warning",
+		message: `${lacks}: ${why}.${gap.kind === "failed" ? "" : " Then link it again."}`,
+	};
+}
+
+/** The warning for a commit's record without its paths, or without the commit itself. */
+function commitGap(gap: CloneGap, commit: string, found: boolean): Diagnostic {
+	const name = commit.slice(0, 12);
+	if (found) {
+		return incomplete(
+			gap,
+			`The files commit ${name} changed can't be told, so none are recorded`,
+			`git show --name-only ${name}`,
+		);
+	}
+	return incomplete(
+		gap,
+		`Commit ${name} ${gap.kind === "failed" ? "can't be read" : "isn't here"}, so it is recorded as told, without its subject and files`,
+		// A remote gives a commit by its full ID only.
+		commit.length >= 40 ? `git fetch origin ${commit}` : "git fetch origin",
+	);
 }
 
 /**
@@ -169,7 +205,7 @@ export async function addGitLink(
 	) {
 		local = await findCommit(ports.git, folder, told.value.commit);
 	}
-	const warnings = captured?.warnings ?? [];
+	const warnings = [...(captured?.warnings ?? [])];
 	const keyed =
 		key.value === null
 			? null
@@ -214,6 +250,14 @@ export async function addGitLink(
 				if (!loaded.ok) return loaded;
 				const settled = settleChange(resolved, loaded.value, issueId);
 				if (!settled.ok) return settled;
+				const kept =
+					settled.value.change === "unchanged" ? settled.value.latest : settled.value.facts;
+				// Said only when the record lacks it: paths told, or recorded before, are kept.
+				if (local !== null && local.gap !== null && kept.paths.length === 0 && !kept.removed) {
+					if (ofRepository(local, repository.value) && kept.commit !== null) {
+						warnings.push(commitGap(local.gap, kept.commit, local.commit !== null));
+					}
+				}
 				if (settled.value.change === "unchanged") {
 					return success(
 						{
@@ -927,7 +971,8 @@ async function captureCheckout(
 		);
 	}
 	// ADR 0028 records no partial checkout: a failed diff is refused, with what to do about it.
-	if (read.kind === "checkout" && read.diffFailed !== undefined) {
+	// A clone made with a depth or a filter still tells the branch and its head, which are recorded without paths.
+	if (read.kind === "checkout" && read.diffFailed !== undefined && read.gap === undefined) {
 		return failure(
 			"git_link.no_checkout",
 			`Git can't find what ${folder} changed since its base: ${read.diffFailed}; nothing was written.`,
@@ -961,7 +1006,15 @@ async function captureCheckout(
 				`The checkout's branch ${read.branch} can't be recorded: ${problem}.`,
 			);
 		}
-		if (read.head !== null && read.paths === null) {
+		if (read.gap !== undefined) {
+			warnings.push(
+				incomplete(
+					{ kind: read.gap, message: read.diffFailed ?? "" },
+					`The files branch ${read.branch} changed since ${told.base ?? "origin's HEAD"} can't be told, so none are recorded`,
+					`git diff --name-only ${told.base ?? "origin/HEAD"}...HEAD`,
+				),
+			);
+		} else if (read.head !== null && read.paths === null) {
 			warnings.push({
 				code: "git_link.no_base",
 				severity: "warning",
@@ -994,7 +1047,8 @@ async function captureCheckout(
 	}
 	// A detached HEAD: the commit itself, with its subject and paths; a base doesn't apply.
 	const commit = await git.commit(folder, read.head);
-	const kept = keepPaths(commit.kind === "commit" ? commit.paths : []);
+	if (commit.gap !== undefined) warnings.push(commitGap(commit.gap, read.head, true));
+	const kept = keepPaths(commit.kind === "commit" ? (commit.paths ?? []) : []);
 	return success({
 		commonDir: read.commonDir,
 		warnings,
@@ -1011,23 +1065,32 @@ async function captureCheckout(
 	});
 }
 
-/** A told commit as the caller's repository has it, with that repository's origin; null when it doesn't. */
+/**
+ * A told commit as the caller's repository has it, with that repository's origin; null when it doesn't, unless the clone
+ * may lack it because of how it was made.
+ */
 async function findCommit(
 	git: GitReader,
 	folder: string,
 	commit: string,
 ): Promise<CommitFound | null> {
 	const read = await git.commit(folder, commit);
-	if (read.kind !== "commit") return null;
+	if (read.kind !== "commit" && read.gap === undefined) return null;
 	const origin = await git.origin(folder);
-	const kept = keepPaths(read.paths);
+	const kept = keepPaths(read.kind === "commit" ? (read.paths ?? []) : []);
 	return {
-		commit: read.commit,
-		subject: read.subject,
+		commit: read.kind === "commit" ? read.commit : null,
+		subject: read.kind === "commit" ? read.subject : null,
 		paths: kept.paths,
 		pathsTruncated: kept.truncated,
+		gap: read.gap ?? null,
 		remote: origin === null ? null : normalizeRemote(origin),
 	};
+}
+
+/** Whether the caller's repository is the link's, as far as the link names one. */
+function ofRepository(found: CommitFound, repository: { readonly remote: string | null }): boolean {
+	return repository.remote === null || repository.remote === found.remote;
 }
 
 /**
@@ -1039,8 +1102,7 @@ function withCommit(
 	repository: { readonly remote: string | null },
 	found: CommitFound | null,
 ): TargetFacts {
-	if (found === null) return facts;
-	if (repository.remote !== null && repository.remote !== found.remote) return facts;
+	if (found === null || found.commit === null || !ofRepository(found, repository)) return facts;
 	const told = facts.paths.length > 0;
 	return {
 		...facts,

@@ -44,7 +44,8 @@ export interface GitLinkLocal {
 	readonly base: string | null;
 	/**
 	 * Why it wasn't checked, or wasn't compared: `no_repository` (no local repository for it), `git_unavailable`,
-	 * `no_base`, `base_not_found` or `past_newest` (beyond the newest `GIT_LINK_LOCAL_CHECK_MAX`); null otherwise.
+	 * `no_base`, `base_not_found`, `past_newest` (beyond the newest `GIT_LINK_LOCAL_CHECK_MAX`) or `incomplete_clone` (a
+	 * clone made with a depth, whose history ends before it can tell); null otherwise.
 	 */
 	readonly reason:
 		| "no_repository"
@@ -52,8 +53,9 @@ export interface GitLinkLocal {
 		| "no_base"
 		| "base_not_found"
 		| "past_newest"
+		| "incomplete_clone"
 		| null;
-	/** Git's own message, for `git_unavailable`; null otherwise. */
+	/** Git's own message, for `git_unavailable`; what the clone lacks and what to run, for `incomplete_clone`; else null. */
 	readonly message: string | null;
 }
 

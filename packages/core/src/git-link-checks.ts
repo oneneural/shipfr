@@ -8,6 +8,7 @@ import {
 	type Outcome,
 	type ProjectDetail,
 } from "@shipfr/contracts";
+import { cloneGapText } from "./clone-gap.ts";
 import { loadExecutions, namesIssue } from "./executions.ts";
 import { currentGitLinks, type GitLinkFile, loadIssueGitLinks, targetOf } from "./git-links.ts";
 import { success } from "./outcome.ts";
@@ -199,6 +200,14 @@ function localOf(commit: string, place: Place | undefined): GitLinkLocal {
 		case "in_base":
 		case "not_in_base":
 			return { commit, status: place.status, base: place.base, ...none };
+		case "unknown":
+			return {
+				commit,
+				status: "not_checked",
+				base: place.base,
+				reason: "incomplete_clone",
+				message: cloneGapText("shallow"),
+			};
 		case "not_found":
 			return { commit, status: "not_found", base: null, ...none };
 		case "base_not_found":
@@ -282,6 +291,8 @@ function reasonText(local: GitLinkLocal): string {
 			return "no local repository for it";
 		case "git_unavailable":
 			return local.message ?? "Git can't be run";
+		case "incomplete_clone":
+			return local.message ?? "the local clone is incomplete";
 		case "base_not_found":
 			return `base ${local.base ?? "?"} not found locally`;
 		case "past_newest":

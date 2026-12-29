@@ -1474,23 +1474,41 @@ export type CheckoutRead =
 			/** Whether the work tree has uncommitted changes, untracked files included. */
 			readonly dirty: boolean;
 			/**
-			 * Set when the diff with the base failed without timing out (a stale `origin/HEAD`, no merge base in a shallow
-			 * clone): `base` and `paths` are then null, and the rest was read (ADR 0030).
+			 * Set when the comparison with the base failed without timing out (a stale `origin/HEAD`, no merge base), or can't
+			 * be trusted in a shallow clone: `base` and `paths` are then null, and the rest was read (ADR 0030).
 			 */
 			readonly diffFailed?: string;
+			/** With `diffFailed`: it failed because the clone was made with a depth (`shallow`) or a filter (`partial`). */
+			readonly gap?: "shallow" | "partial";
 	  };
 
-/** A commit as the repository holding a folder has it; none outside a work tree, without Git, or without the commit. */
+/**
+ * Why a clone can't say what a commit is or changed: made with a depth (`shallow`) or a filter (`partial`), or a Git
+ * that failed. `message` is Git's own.
+ */
+export interface CloneGap {
+	readonly kind: "shallow" | "partial" | "failed";
+	readonly message: string;
+}
+
+/**
+ * A commit as the repository holding a folder has it; none outside a work tree, without Git, or without the commit,
+ * with `gap` when the clone may lack it because of how it was made.
+ */
 export type CommitRead =
-	| { readonly kind: "none" }
+	| { readonly kind: "none"; readonly gap?: CloneGap }
 	| {
 			readonly kind: "commit";
 			/** The full commit ID. */
 			readonly commit: string;
 			/** The message's first line; null when it is empty. */
 			readonly subject: string | null;
-			/** The paths the commit changed against its first parent (all of them for a root commit). */
-			readonly paths: readonly string[];
+			/**
+			 * The paths the commit changed against its first parent (all of them for a root commit); null when the clone
+			 * lacks what that needs, and `gap` says why.
+			 */
+			readonly paths: readonly string[] | null;
+			readonly gap?: CloneGap;
 	  };
 
 /** Asking Git about a folder. Read-only: it never changes the repository, and never reaches a remote. */
@@ -1503,8 +1521,8 @@ export interface PlaceAsk {
 
 /** Where one asked commit is in local Git. */
 export type Place =
-	/** An ancestor of `base`, or not. */
-	| { readonly status: "in_base" | "not_in_base"; readonly base: string }
+	/** An ancestor of `base`, or not; `unknown` when a shallow clone's history ends before it can tell. */
+	| { readonly status: "in_base" | "not_in_base" | "unknown"; readonly base: string }
 	/** Not in the repository. */
 	| { readonly status: "not_found" }
 	/** In the repository, with no base to compare with. */

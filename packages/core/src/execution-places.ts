@@ -14,6 +14,7 @@ import {
 	type ProjectDetail,
 } from "@shipfr/contracts";
 import type { NestedMapping, NewExecutionEntry } from "@shipfr/markdown";
+import { cloneGapText } from "./clone-gap.ts";
 import { branchProblem, pathProblem } from "./git-links.ts";
 import { failure, success } from "./outcome.ts";
 import type { CheckoutRead, ExecutionMachinePlace, GitReader, MachinePaths } from "./ports.ts";
@@ -187,7 +188,7 @@ export async function readPlace(
 						{
 							code: "execution.diff_unavailable",
 							severity: "warning",
-							message: `Git couldn't compare ${read.root} with its base (${read.diffFailed}), so its Workspace entry has no Base and no changed paths.`,
+							message: `Git couldn't compare ${read.root} with its base (${read.gap === undefined ? read.diffFailed : cloneGapText(read.gap, "git diff --name-only origin/HEAD...HEAD")}), so its Workspace entry has no Base and no changed paths.`,
 						},
 					];
 		return success({ kind: "checkout", read, named: input.folder !== undefined, warnings });
