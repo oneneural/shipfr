@@ -1,6 +1,7 @@
 import { CONTROL_STATES, type ControlState } from "@shipfr/contracts";
 import type { Command } from "commander";
 import * as human from "../human.ts";
+import { personAt } from "../revision-read.ts";
 import { keyedHint, keyOf, type Runner, scopeOf } from "../runner.ts";
 
 interface AskOptions {
@@ -27,7 +28,8 @@ const CONTROL_HELP = `
 The control is one new file in .shipfr/controls/; the execution file doesn't change. ShipFR never starts, signals or
 stops a process: the attempt's runner (a harness such as Herdr, or the agent session itself) reads the control and
 acknowledges it with \`shipfr control ack\`. A runner that doesn't list the control's kind can't act on it, and the
-control shows as unsupported at once. A retry's ID is the dispatch key of the attempt the runner starts for it.`;
+control shows as unsupported at once. A retry's ID is the dispatch key of the attempt the runner starts for it.
+Asked in a terminal (standard input and output, without --json) it is a person's: only a person withdraws it.`;
 
 // `execution cancel` and `execution retry`, and `control list|show|ack` (ADR 0030): controls a runner acknowledges.
 export function registerExecutionControls(cli: Runner, execution: Command): void {
@@ -57,7 +59,8 @@ export function registerExecutionControls(cli: Runner, execution: Command): void
 					scope: scopeOf(cli.io.cwd, options.project),
 					ref,
 					...(options.reason === undefined ? {} : { reason: options.reason }),
-					author: { actor, via: "cli" },
+					// Asked in a terminal it is a person's, which no agent takes back (ADR 0030).
+					author: { actor, via: personAt(cli) ? "terminal" : "cli" },
 					...keyOf(options),
 				};
 				const outcome = await (kind === "cancel"
@@ -182,8 +185,7 @@ export function registerControl(cli: Runner, program: Command): void {
 			}
 			const { io } = cli;
 			// A withdrawal typed in a terminal is a person's (ADR 0030), as a request's is (ADR 0029).
-			const terminal =
-				outcome === "withdrawn" && !cli.json && io.stdin.isTTY === true && io.stdout.isTTY === true;
+			const terminal = outcome === "withdrawn" && personAt(cli);
 			const answered = await io.api.ackControl({
 				scope: scopeOf(io.cwd, options.project),
 				id,

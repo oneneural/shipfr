@@ -271,6 +271,12 @@ export function controlSummaryLines(controls: readonly ControlView[], ctx: Human
 	];
 }
 
+/** A control's state in a list: why it is blocked, or who withdrew it. */
+function stateCell({ state, blocked_reason, ack }: ControlView): string {
+	if (blocked_reason !== null) return `blocked (${blocked_reason})`;
+	return state === "withdrawn" && ack !== null ? `withdrawn by ${whoText(ack)}` : state;
+}
+
 function controlRows(controls: readonly ControlView[], ctx: HumanContext): string[] {
 	const { style } = ctx;
 	return columns([
@@ -278,7 +284,7 @@ function controlRows(controls: readonly ControlView[], ctx: HumanContext): strin
 		...controls.map((control) => [
 			control.id,
 			control.kind ?? "?",
-			control.blocked_reason === null ? control.state : `blocked (${control.blocked_reason})`,
+			stateCell(control),
 			control.runner?.name ?? "none",
 			control.unverified === null ? (control.agent ?? control.actor ?? "?") : "unknown",
 			control.created_at ?? "",

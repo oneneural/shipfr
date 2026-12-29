@@ -8,6 +8,7 @@ import {
 } from "@shipfr/contracts";
 import type { Command } from "commander";
 import * as human from "../human.ts";
+import { personAt } from "../revision-read.ts";
 import { collect, keyedHint, keyOf, type Runner, scopeOf } from "../runner.ts";
 import {
 	type CreateOptions,
@@ -572,11 +573,6 @@ function createFlagged(options: CreateOptions): string[] {
 		["acceptance_criteria", options.ac.length > 0],
 	];
 	return set.filter(([, given]) => given).map(([key]) => key);
-}
-
-/** Whether a person runs this command (ADR 0026): a terminal on standard input and output, and no `--json`. */
-function personAt(cli: Runner): boolean {
-	return !cli.json && cli.io.stdin.isTTY === true && cli.io.stdout.isTTY === true;
 }
 
 /** `issue deps`: the part of `issue show` about dependencies (ADR 0013). */

@@ -377,7 +377,7 @@ A control's state (pending, accepted, done and the rest) is derived on each read
 | `extensions` | no | mapping | Namespaces | `validation.wrong_type`, `validation.bad_value` |
 
 - **A control asks something only when its seal verifies** ([seals](#seals)). Every valid control whose seal a reader can't verify gets `control.unverified`, a note with no key: the file stays valid, and its `actor` and `via` are what the file says, not who asked. A sealed control's copy under another name, beside the first, gets it too.
-- **An acknowledgement that doesn't answer its control** gets `control.ack_ignored`, a note with no key, when the control's file is there: one whose seal doesn't verify, one that is invalid or whose `control_uid` isn't the control's `uid`, one with another control's `id`, a `refused` one with an empty body, or a `withdrawn` one by neither the control's asker nor a person's `via`.
+- **An acknowledgement that doesn't answer its control** gets `control.ack_ignored`, a note with no key, when the control's file is there: one whose seal doesn't verify, one that is invalid or whose `control_uid` isn't the control's `uid`, one with another control's `id`, a `refused` one with an empty body, or a `withdrawn` one by neither the control's asker (the same `agent`, or without one the same name from the same kind of surface; of a retry, the same `agent` or name) nor a person's `via`.
   The control's state is then read as if it had no acknowledgement.
 
 <!-- fixture: cases/valid/records/project/.shipfr/controls/ATL-1-e1-c1.md -->

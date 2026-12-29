@@ -20,8 +20,7 @@ export type EvidenceOutcome = "passed" | "failed";
 
 /**
  * Who produced it, as ShipFR derives it when it records (ADR 0026), never as given:
- * - `self_reported`: the issue's own worker, the holder of its live claim or the actor or agent profile of its live
- *   execution.
+ * - `self_reported`: the issue's own worker: who holds or last held its newest claim, or ran its newest attempt.
  * - `observed`: anyone else (CI, a reviewer agent, a person in the web app), naming a source. In local mode this is a
  *   label cooperating clients keep, not proof: anything that runs the CLI can record as another actor.
  */

@@ -1,6 +1,6 @@
 # ADR 0026: Completion contracts: plan revisions, reviews and evidence
 
-- **Status:** Accepted, 2026-12-06, with the coordinator's go on SHIP-329's plan (calls A, B, C, E and G as proposed; D as recommended; F with SHIP's own workflow left as it is). Reviews built 2026-12-06 by SHIP-329.2 ([reviews as built](#2026-12-06-reviews-as-built-ship-3292)); evidence built 2026-12-06 by SHIP-329.3 ([evidence as built](#2026-12-06-evidence-as-built-ship-3293)); overrides recorded 2026-12-06 by SHIP-329.5 ([overrides as built](#2026-12-06-overrides-as-built-ship-3295)); gates built 2026-12-06 by SHIP-329.4 ([gates as built](#2026-12-06-gates-as-built-ship-3294)); reopening built 2026-12-07 by SHIP-329.6 ([reopening as built](#2026-12-07-reopening-as-built-ship-3296)); amended 2026-12-28 ([a decision given here outlives its file](#2026-12-28-a-decision-given-here-outlives-its-file-ship-710))
+- **Status:** Accepted, 2026-12-06, with the coordinator's go on SHIP-329's plan (calls A, B, C, E and G as proposed; D as recommended; F with SHIP's own workflow left as it is). Reviews built 2026-12-06 by SHIP-329.2 ([reviews as built](#2026-12-06-reviews-as-built-ship-3292)); evidence built 2026-12-06 by SHIP-329.3 ([evidence as built](#2026-12-06-evidence-as-built-ship-3293)); overrides recorded 2026-12-06 by SHIP-329.5 ([overrides as built](#2026-12-06-overrides-as-built-ship-3295)); gates built 2026-12-06 by SHIP-329.4 ([gates as built](#2026-12-06-gates-as-built-ship-3294)); reopening built 2026-12-07 by SHIP-329.6 ([reopening as built](#2026-12-07-reopening-as-built-ship-3296)); amended 2026-12-28 ([a decision given here outlives its file](#2026-12-28-a-decision-given-here-outlives-its-file-ship-710)) and 2026-12-29 ([the issue's own worker, also after its claim](#2026-12-29-the-issues-own-worker-also-after-its-claim-ship-567))
 - **Date:** 2026-12-06
 - **Task:** SHIP-329.1, the first subtask of M4 slice 1, completion contracts (SHIP-329); the format for SHIP-181, SHIP-182, SHIP-153, SHIP-154, SHIP-155, SHIP-168 and SHIP-169
 - **Deciders:** the maintainers
@@ -173,7 +173,7 @@ The body is free Markdown, at most 64 KiB: what was run or looked at and what it
 
 Derived by ShipFR when it records, never taken as given:
 
-- **`self_reported`** when the recorder holds the issue's live claim, or is the actor or agent profile of the issue's live execution: the issue's own worker.
+- **`self_reported`** when the recorder is the issue's own worker: it holds or last held the newest claim, or ran the newest attempt ([what changed](#2026-12-29-the-issues-own-worker-also-after-its-claim-ship-567)).
 - **`observed`** when anyone else records it (CI, a reviewer agent, a person in the web app), with a `source`. The claim holder asking for `observed` is refused (`invalid_input`, `details.reason: "self_reported"`).
 
 In local mode, `observed` means "not recorded by the issue's own worker". It is a label cooperating clients keep, not proof: anything that can run the CLI can record as another actor. The docs say so.
@@ -686,3 +686,14 @@ A backup from before a decision, restored over the project on the same machine, 
 **The table doesn't raise the schema version.** An older ShipFR refuses to write a file whose version is newer than its own. It ignores a table it doesn't know, so an older service and a newer command can share the data folder during an upgrade.
 
 **Accepted limit:** the record is a file in the data folder, as the review key is. A process that runs as the user and sets out to change it can ([what local mode can promise](#only-a-person-approves-calls-b-and-c)).
+
+## 2026-12-29: The issue's own worker, also after its claim (SHIP-567)
+
+[Provenance](#provenance) looked at the live claim, so a worker that had submitted, released, or lost its claim recorded `observed` evidence of its own work, and passed the gate for it.
+
+- **The worker** is who holds or last held the issue's newest claim, and who ran its newest attempt: after a submit, a release, a revoke and a lapsed lease too. This machine's runtime store says who.
+- **Who is who** is [ADR 0029's rule](0029-requests-to-people-and-the-agent-delegate.md#2026-12-29-what-a-person-said-stays-the-persons-ship-650). Under one login name, a reviewer agent with another profile observes, and so does a person on the page or in a terminal when an agent did the work.
+- **`issue evidence` in a terminal** (standard input and output, without `--json`) records `via: terminal`. From a script the name could be the agent's own shell, so it counts as the worker's.
+- **A person who claimed the issue by hand** is its worker: what they record is `self_reported`, on the page too.
+- **The worker before** observes once the next one has started an attempt. `observed` means "not recorded by the issue's own worker", and that is now the next one. A claim without an attempt doesn't change who ran the newest attempt.
+- **`execution`** is filled in while the attempt is live, as before. Evidence already recorded keeps its provenance.

@@ -21,6 +21,7 @@ import {
 	missingAnswerText,
 	missingText,
 	nextControlChange,
+	uncountedText,
 	unverifiedText,
 	withdrawable,
 } from "../controls.ts";
@@ -289,7 +290,7 @@ function ControlRow({
 					{ack.created_at === null ? "" : `, ${relativeTime(ack.created_at, now)}`}
 					{ack.body === null || ack.body.trim() === "" ? "" : `: ${ack.body.trim()}`}
 					{ack.missing === undefined ? "" : `. ${missingAnswerText(ack.missing)}`}
-					{ack.counts ? "" : ". It doesn't count: it doesn't follow the format."}
+					{ack.counts ? "" : `. ${uncountedText(ack)}`}
 				</p>
 			)}
 			{control.retried_by === null ? null : (

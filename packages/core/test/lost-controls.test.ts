@@ -1,4 +1,5 @@
 import type { ClaimHolder, ControlOutcome, Outcome, ShipfrError } from "@shipfr/contracts";
+import { controlAckSealMessage } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
 import { createShipfr } from "../src/index.ts";
 import {
@@ -9,6 +10,7 @@ import {
 	MemoryGit,
 	MemoryRegistry,
 	memoryPorts,
+	resealedAs,
 	uid,
 } from "./memory-ports.ts";
 
@@ -114,6 +116,128 @@ async function atlas({ git = false } = {}) {
 	value(await t.start(A));
 	return t;
 }
+
+describe("a person's cancel when the agent runs under their login name", () => {
+	const S1 = "019b3fa1-2ce8-7000-8000-000000000a01";
+	const CLAUDE = { actor: "dana", via: "mcp claude-code", agent: "claude-1", session: S1 };
+	const withdraw = (
+		t: Awaited<ReturnType<typeof atlas>>,
+		author: { readonly actor: string; readonly via: string; readonly agent?: string },
+	) => t.api.ackControl({ scope, id: C1, outcome: "withdrawn", author });
+	const cancelAs = async (t: Awaited<ReturnType<typeof atlas>>, via: string) =>
+		value(await t.api.cancelExecution({ scope, ref: E1, author: { actor: "dana", via } }));
+
+	it.each(["web", "terminal", "cli"])(
+		"isn't the agent's to withdraw, given via %s",
+		async (via) => {
+			const t = await atlas();
+			await cancelAs(t, via);
+			const { agent: _agent, ...noProfile } = CLAUDE;
+			const shell = via === "cli" ? [] : [{ actor: "dana", via: "cli" }];
+			for (const author of [CLAUDE, noProfile, ...shell]) {
+				const refused = error(await withdraw(t, author));
+				expect(refused.code).toBe("control.person_required");
+				expect(refused.hint).toContain("in a terminal");
+			}
+			expect(t.names("controls")).toStrictEqual([`${C1}.md`]);
+			expect(await t.show()).toMatchObject({ state: "pending", ack: null });
+			expect(await t.heard()).toHaveLength(1);
+			// The person takes it back, wherever they gave it.
+			value(await withdraw(t, { actor: "dana", via: "terminal" }));
+			expect((await t.show()).state).toBe("withdrawn");
+		},
+	);
+
+	it("is an agent's own to withdraw when that agent asked, also in a new session", async () => {
+		const t = await atlas();
+		value(await t.api.cancelExecution({ scope, ref: E1, author: CLAUDE }));
+		expect(error(await withdraw(t, { ...CLAUDE, agent: "claude-2" })).code).toBe(
+			"control.person_required",
+		);
+		value(await withdraw(t, { ...CLAUDE, session: S1.replace("a01", "a02") } as typeof CLAUDE));
+		expect(await t.show()).toMatchObject({ state: "withdrawn", ack: { counts: true } });
+	});
+
+	/** The person's control with the withdrawal an earlier release took from the agent, in its file and in the record. */
+	const withdrawnBefore = async (kind: "cancel" | "retry" = "cancel") => {
+		const t = await atlas();
+		if (kind === "cancel") await cancelAs(t, "cli");
+		else {
+			value(await t.api.retryExecution({ scope, ref: E1, author: { actor: "dana", via: "cli" } }));
+		}
+		value(await withdraw(t, { actor: "dana", via: "terminal" }));
+		const older = await resealedAs(
+			t.ports.seals,
+			t.text(`${C1}-ack`),
+			CLAUDE,
+			controlAckSealMessage,
+		);
+		t.put(`${C1}-ack`, older);
+		for (const [uid, row] of t.ports.runtime.answers) {
+			t.ports.runtime.answers.set(uid, { ...row, agent: "claude-1", via: "mcp claude-code" });
+		}
+		return { ...t, older };
+	};
+
+	it("stands again when an earlier release let the agent withdraw it, and the attempt runs", async () => {
+		const t = await withdrawnBefore();
+		const read = await t.show();
+		expect(read).toMatchObject({
+			state: "pending",
+			ack: { outcome: "withdrawn", counts: false, actor: "dana", agent: "claude-1" },
+		});
+		expect(read.ack?.diagnostics.map((one) => one.code)).toStrictEqual(["control.ack_ignored"]);
+		const [warning] = await t.heard();
+		expect(warning).toMatchObject({ code: "execution.control_pending", details: { id: C1 } });
+		// Its name is taken, so an acknowledgement would be refused: the agent is told to stop and release with it.
+		expect(warning?.message).not.toContain(`Acknowledge ${C1}`);
+		expect(warning?.message).toContain(`release with control ${C1}`);
+		expect(t.text(`${C1}-ack`)).toBe(t.older);
+		value(await t.api.releaseClaim({ scope, ref: "ATL-42", holder: A, control: C1 }));
+		expect((await t.show()).state).toBe("done");
+	});
+
+	it("names the file in the way, to the agent and to the person", async () => {
+		const t = await withdrawnBefore();
+		for (const author of [CLAUDE, { actor: "dana", via: "web" }]) {
+			const refused = error(await withdraw(t, author));
+			expect(refused.code).toBe("control.acknowledged");
+			expect(refused.message).toContain(`.shipfr/controls/${C1}-ack.md`);
+			expect(refused.hint).toContain(`move .shipfr/controls/${C1}-ack.md out of its folder`);
+		}
+	});
+
+	it("stays withdrawn when it is a retry, so an update never starts an agent", async () => {
+		const t = await withdrawnBefore("retry");
+		const stays = { state: "withdrawn", ack: { counts: true, agent: "claude-1" } };
+		expect(await t.show()).toMatchObject(stays);
+		expect(await t.heard()).toStrictEqual([]);
+		// The record alone says so too, and once the attempt ended.
+		t.lose("controls", `${C1}-ack`);
+		expect(await t.show()).toMatchObject(stays);
+		t.tick();
+		await t.release(A);
+		expect(await t.show()).toMatchObject(stays);
+	});
+
+	it("can be answered once that withdrawal's file is removed, whatever the record says", async () => {
+		const t = await withdrawnBefore();
+		t.lose("controls", `${C1}-ack`);
+		expect(await t.show()).toMatchObject({ state: "pending", ack: null });
+		value(await withdraw(t, { actor: "dana", via: "web" }));
+		expect((await t.show()).state).toBe("withdrawn");
+		// The person's is the answer now, also without its file.
+		t.lose("controls", `${C1}-ack`);
+		expect(await t.show()).toMatchObject({ state: "withdrawn", ack: { via: "web", counts: true } });
+	});
+
+	it("is over when the attempt ended since", async () => {
+		const t = await withdrawnBefore();
+		t.tick();
+		await t.release(A);
+		expect(await t.show()).toMatchObject({ state: "done", over: true });
+	});
+});
 
 describe("a control given here whose file is gone", () => {
 	it("asks until it is answered; the answer is a file, and the control's is not put back", async () => {

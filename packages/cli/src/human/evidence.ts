@@ -83,7 +83,7 @@ export function evidenceAdd(
 	if (evidence.provenance === "self_reported") {
 		lines.push(
 			style.dim(
-				"Self-reported: you hold the issue's claim. A gate that asks for observed evidence needs someone else's.",
+				"Self-reported: you work on this issue, or did last. A gate that asks for observed evidence needs someone else's.",
 			),
 		);
 	}

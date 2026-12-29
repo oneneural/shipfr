@@ -1,6 +1,6 @@
 # ADR 0030: Runs: runners, workspaces, dispatch keys and controls
 
-- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-335 (calls 1 to 11 accepted as proposed, option A each). Runner and workspace built 2026-12-07 (SHIP-335.1); dispatch keys and `retry_of` built 2026-12-07 (SHIP-335.3); overlap and the worktree path built 2026-12-07 (SHIP-335.2); controls from the CLI and the service built 2026-12-07 (SHIP-335.4); MCP control tools, the pending-control warning, runner check-ins and `blocked` built 2026-12-07 (SHIP-335.5); cancel and retry from the web built 2026-12-07 (SHIP-335.6). Amended 2026-12-27 ([seals](#2026-12-27-a-control-counts-when-this-machine-can-verify-it-ship-708)) and 2026-12-28 ([a control outlives its file](#2026-12-28-a-control-given-here-outlives-its-file-ship-749), [a dispatch key names one attempt for good](#2026-12-28-a-dispatch-key-used-here-names-one-attempt-for-good-ship-751)).
+- **Status:** Accepted, 2026-12-07, with the coordinator's go on SHIP-335 (calls 1 to 11 accepted as proposed, option A each). Runner and workspace built 2026-12-07 (SHIP-335.1); dispatch keys and `retry_of` built 2026-12-07 (SHIP-335.3); overlap and the worktree path built 2026-12-07 (SHIP-335.2); controls from the CLI and the service built 2026-12-07 (SHIP-335.4); MCP control tools, the pending-control warning, runner check-ins and `blocked` built 2026-12-07 (SHIP-335.5); cancel and retry from the web built 2026-12-07 (SHIP-335.6). Amended 2026-12-27 ([seals](#2026-12-27-a-control-counts-when-this-machine-can-verify-it-ship-708)), 2026-12-28 ([a control outlives its file](#2026-12-28-a-control-given-here-outlives-its-file-ship-749), [a dispatch key names one attempt for good](#2026-12-28-a-dispatch-key-used-here-names-one-attempt-for-good-ship-751)) and 2026-12-29 ([a person's cancel is the person's to take back](#2026-12-29-a-persons-cancel-is-the-persons-to-take-back-ship-650)).
 - **Date:** 2026-12-07
 - **Task:** SHIP-335.1, in M4 (slice 5, SHIP-335); the format for SHIP-335.2 to SHIP-335.6 and catalog items SHIP-184, SHIP-186 and SHIP-187
 - **Deciders:** the maintainers
@@ -324,3 +324,17 @@ The tables don't raise the schema version, for the reason given for the decision
 - **A start with another key** never takes over the caller's live attempt because its file is gone: `invalid_input`, `live_execution`.
 - **A retry is `done`** by the first start made with its ID as key after it was given; of two retries with one ID, the one of the start's own issue. So an older attempt whose key happens to be that ID leaves it open. A start that isn't on record counts by its file: on the retry's issue, and not started before the retry was given. A new control's ID also passes over every key already used here.
 - **An issue that a pull renumbered** keeps its retry's key: the ID its runner was given still starts it, once.
+
+## 2026-12-29: A person's cancel is the person's to take back (SHIP-650)
+
+An agent that ran under its person's login name could withdraw the cancel the person had given it, since both had one name. Who is who is now [ADR 0029's rule](0029-requests-to-people-and-the-agent-delegate.md#2026-12-29-what-a-person-said-stays-the-persons-ship-650), when a withdrawal is written and when it is read.
+
+- **A cancel or retry from the web or a terminal** is withdrawn by a person only. The agent's own shell and its MCP session get `control.person_required`.
+- **`execution cancel` and `execution retry` in a terminal** (standard input and output, without `--json`) record `via: terminal`, as an answer there does. Elsewhere they record `cli`, and a script withdraws what a script asked under the same `--actor`.
+- **An agent's own control** is withdrawn by the same profile in any session, or without a profile in the session that asked.
+- **A stored withdrawal of a cancel that isn't the asker's or a person's** doesn't count, in its file or in [the record](#2026-12-28-a-control-given-here-outlives-its-file-ship-749). No file is edited.
+  - **While the attempt runs,** its cancel is `pending` again. The warning to the agent names the file that is in the way and says to stop and release with the control's ID, since a second acknowledgement can't be written.
+  - **Once the attempt has ended,** the cancel is `done` and warns nobody.
+  - **To answer or withdraw it here,** a person moves the old withdrawal's file out of its folder first: the refusal and the page name it. The name of an acknowledgement is fixed, so the first answer wins, and a second file beside it would need a new format.
+- **A stored withdrawal of a retry goes on counting** by the rule it was given under, the same name or profile: an update never starts an agent on something taken back long ago.
+- **Who withdrew it** is in the state of `control list` and `execution show`: `withdrawn by dana (terminal)`. The issue page names them too, and says why an answer doesn't count.

@@ -65,6 +65,14 @@ export function inTerminal({ json, io }: Runner): boolean {
 	);
 }
 
+/**
+ * Whether a person runs this command (ADR 0026): a terminal on standard input and output, and no `--json`. A write made
+ * so is recorded with `via: terminal`, a person's surface.
+ */
+export function personAt({ json, io }: Runner): boolean {
+	return !json && io.stdin.isTTY === true && io.stdout.isTTY === true;
+}
+
 /** Shows `text`, asks `question` and waits for yes; anything else is reported and nothing is written. */
 export async function confirmed(
 	cli: Runner,

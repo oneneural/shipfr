@@ -1,5 +1,6 @@
 import type { Command } from "commander";
 import * as human from "../human.ts";
+import { personAt } from "../revision-read.ts";
 import { keyedHint, keyOf, type Runner, scopeOf } from "../runner.ts";
 import { readBody } from "./issue-input.ts";
 
@@ -23,8 +24,10 @@ With --ac it records evidence: one new file in .shipfr/evidence/, naming the cri
 criterion's text as they are now, so it goes stale when any of them changes. Without --ac it lists the issue's
 evidence by criterion. ShipFR never runs what --source names.
 
-Provenance is derived, never taken: the holder of the issue's live claim (or its execution's agent profile) records
-self-reported evidence, and --observed is refused for it; anyone else records observed evidence. In local mode
+Provenance is derived, never taken: whoever holds or last held the issue's newest claim, or ran its newest attempt,
+records self-reported evidence, and --observed is refused for it; anyone else records observed evidence. What you
+record in a terminal (standard input and output, without --json) is yours, also on the issue of an agent that runs
+under your user name. Anywhere else that name can be the agent's own shell, so it counts as the agent's. In local mode
 "observed" means "not recorded by the issue's own worker": anything that runs the CLI can name another actor.`;
 
 // `issue evidence` (ADR 0026): with --ac, a new evidence record in `.shipfr/evidence/`; without, the issue's evidence
@@ -42,7 +45,7 @@ export function registerEvidence(cli: Runner, issue: Command): void {
 			"--source <text>",
 			"what produced it, on one line: a command, a CI run, what you looked at",
 		)
-		.option("--observed", "say it is observed: refused when you hold the issue's claim")
+		.option("--observed", "say it is observed: refused when you are the issue's own worker")
 		.option(
 			"--artifact <path|url>",
 			"what it rests on: a path in the project, or an http or https URL",
@@ -117,7 +120,7 @@ export function registerEvidence(cli: Runner, issue: Command): void {
 				...(options.artifact === undefined ? {} : { artifact: options.artifact }),
 				...(options.commit === undefined ? {} : { commit: options.commit }),
 				...(body === undefined ? {} : { body }),
-				author: { actor, via: "cli" },
+				author: { actor, via: personAt(cli) ? "terminal" : "cli" },
 				...keyOf(options),
 			});
 			cli.report("issue.evidence", keyedHint(outcome, options), (value, here) =>

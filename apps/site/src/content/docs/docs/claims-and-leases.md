@@ -91,6 +91,8 @@ shipfr control list --pending
 
 The agent hears of it on its next call, or its harness when it checks in. ShipFR never stops a process itself. The issue page has the same two buttons.
 
+What you asked in a terminal or on the page only you take back, with Withdraw on the page or `shipfr control ack MYP-2-e1-c1 --withdraw` in a terminal. The agent can't, also when it runs under your user name. `shipfr control list` says who withdrew it.
+
 A request you didn't make on this machine shows as **unverified**: its file came with a `git pull`, was edited, or is from before an upgrade, so ShipFR can't tell who wrote it. No agent acts on it, and the agent tells you about it.
 
 - **It is yours,** from your other machine or from before the upgrade: ask again here, with Cancel attempt or Retry on the issue page or the commands above.

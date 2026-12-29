@@ -676,7 +676,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "issue_evidence",
 		title: "Record evidence on acceptance criteria",
 		description:
-			"Records evidence on one or more acceptance criteria (as `shipfr issue evidence --ac ... --json`): one new Markdown file in .shipfr/evidence/, named <issue ID>-ev<n>, naming the criteria, each criterion's text digest and the plan's revision now, attributed to this session's actor, agent profile, client and session. Provenance is derived, never given: this session records self_reported when it holds the issue's claim or runs its execution (asking for observed is then refused, details.reason self_reported), and observed otherwise. The record goes stale when the plan or a criterion changes, or the issue is reopened; a commit that differs from the issue's newest linked branch head or merge commit is only shown, never stale; issue_show lists each criterion's current evidence, the stale records with why and the older ones. A checked box stays separate. ShipFR never runs what source names. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
+			"Records evidence on one or more acceptance criteria (as `shipfr issue evidence --ac ... --json`): one new Markdown file in .shipfr/evidence/, named <issue ID>-ev<n>, naming the criteria, each criterion's text digest and the plan's revision now, attributed to this session's actor, agent profile, client and session. Provenance is derived, never given: this session records self_reported when it is the issue's own worker: it holds or last held the newest claim, or ran the newest attempt, also after a submit or a release (asking for observed is then refused, details.reason self_reported), and observed otherwise. The record goes stale when the plan or a criterion changes, or the issue is reopened; a commit that differs from the issue's newest linked branch head or merge commit is only shown, never stale; issue_show lists each criterion's current evidence, the stale records with why and the older ones. A checked box stays separate. ShipFR never runs what source names. Pass a new idempotency_key (a UUID) so the call can be sent again safely if its answer is lost.",
 		schema: issueEvidenceSchema,
 		command: "issue.evidence",
 		readOnly: false,
@@ -745,7 +745,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "request_withdraw",
 		title: "Withdraw your request",
 		description:
-			"Withdraws a request you asked and no longer need (as `shipfr request withdraw --json`), with the request_revision you read and an optional reason. Only its asker withdraws from MCP; a request answered or withdrawn already is request.resolved.",
+			"Withdraws a request you asked and no longer need (as `shipfr request withdraw --json`), with the request_revision you read and an optional reason. Only its asker withdraws from MCP, by agent profile, or without one in the session that asked (anyone else is request.person_required); a request answered or withdrawn already is request.resolved.",
 		schema: requestWithdrawSchema,
 		command: "request.withdraw",
 		readOnly: false,
@@ -800,7 +800,7 @@ export const TOOLS: readonly Tool[] = [
 		name: "control_ack",
 		title: "Answer a control",
 		description:
-			"Answers a cancel or retry asked of an attempt you run (as `shipfr control ack --json`, ADR 0030): one acknowledgement file beside the control, attributed to this session. The first answer wins: a control answered already is control.acknowledged, naming who answered and how. accepted means you act on it: for a cancel, stop, then end your claim with issue_release (control: the control's ID) and the control is done; for a retry, end the attempt and start the next with issue_claim (start, dispatch_key: the control's ID). refused needs a reason. withdrawn takes back a control you asked yourself, before anyone answers (anyone else's withdrawal is control.person_required). Pass a new idempotency_key (a UUID) so the call can be sent again safely.",
+			"Answers a cancel or retry asked of an attempt you run (as `shipfr control ack --json`, ADR 0030): one acknowledgement file beside the control, attributed to this session. The first answer wins: a control answered already is control.acknowledged, naming who answered and how. accepted means you act on it: for a cancel, stop, then end your claim with issue_release (control: the control's ID) and the control is done; for a retry, end the attempt and start the next with issue_claim (start, dispatch_key: the control's ID). refused needs a reason. withdrawn takes back a control you asked yourself, by agent profile, or without one in the session that asked, before anyone answers (your person's cancel or another agent's is control.person_required). Pass a new idempotency_key (a UUID) so the call can be sent again safely.",
 		schema: controlAckSchema,
 		command: "control.ack",
 		readOnly: false,

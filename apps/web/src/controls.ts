@@ -1,5 +1,6 @@
 import type {
 	ClaimView,
+	ControlAckView,
 	ControlBlockedReason,
 	ControlFileProblem,
 	ControlKind,
@@ -105,6 +106,12 @@ export function controlStateText(
 	const words = CONTROL_STATE_LABEL[control.state];
 	if (control.state !== "blocked" || control.blocked_reason === null) return words;
 	return `${words}: ${BLOCKED_REASON_LABEL[control.blocked_reason]}`;
+}
+
+/** Why an answer doesn't count, in the service's words: it breaks the format, or its writer may not withdraw this. */
+export function uncountedText(ack: Pick<ControlAckView, "diagnostics">): string {
+	const ignored = ack.diagnostics.find((one) => one.code === "control.ack_ignored");
+	return ignored?.message ?? "It doesn't count: it doesn't follow the format.";
 }
 
 /** Who made it and from where: `dana in the web`, `claude-1 · claude through MCP`. */

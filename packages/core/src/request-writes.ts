@@ -53,7 +53,6 @@ import {
 	characters,
 	findRequest,
 	isOwnAnswer,
-	isPersonVia,
 	issueIdOf,
 	judge,
 	loadRecord,
@@ -65,10 +64,10 @@ import {
 	requestNameId,
 	requestViewOf,
 	resolutionName,
-	sameAsker,
 } from "./requests.ts";
 import { wholeSeconds } from "./time.ts";
 import { isSingleLine } from "./values.ts";
+import { ASKER_WITHDRAWS, isPersonVia, mayWithdraw, whoOf } from "./who.ts";
 import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
 
@@ -300,8 +299,8 @@ export function answerRequest(
 }
 
 /**
- * Withdraws a request (ADR 0029), written as an answer is: by its asker (the same actor, or the same agent profile),
- * or by a person from the web or a terminal, dismissing it; anyone else is `request.person_required`.
+ * Withdraws a request (ADR 0029), written as an answer is: by its asker (`mayWithdraw`), or by a person from the web or
+ * a terminal, dismissing it; anyone else is `request.person_required`.
  */
 export function withdrawRequest(
 	ports: RequestPorts,
@@ -426,12 +425,7 @@ async function resolveRequest(
 							},
 						);
 					}
-					const by = {
-						actor: author.value.actor,
-						agent: author.value.agent ?? null,
-						via: author.value.via,
-					};
-					const person = isPersonVia(by.via);
+					const by = whoOf(author.value);
 					if (outcome === "answered") {
 						if (isOwnAnswer(request, by)) {
 							const who = request.actor === by.actor ? by.actor : by.agent;
@@ -444,11 +438,11 @@ async function resolveRequest(
 								},
 							);
 						}
-						if (request.answerBy !== "anyone" && !person)
+						if (request.answerBy !== "anyone" && !isPersonVia(by.via))
 							return personRequired(requestId, author.value.via, outcome);
 						const fits = answerFits(request.kind, request.options, option, body.value, requestId);
 						if (!fits.ok) return fits;
-					} else if (!sameAsker(request, by) && !person) {
+					} else if (!mayWithdraw(request, by)) {
 						return personRequired(requestId, author.value.via, outcome);
 					}
 					const uid = ports.ids.uuid();
@@ -588,7 +582,7 @@ function resolved(
 		{
 			hint:
 				resolution?.counts === false
-					? `ShipFR never removes a file it can't vouch for: remove ${resolution.file} by hand to answer here.`
+					? `ShipFR never removes a file it can't vouch for: move ${resolution.file} out of its folder, then answer or withdraw here.`
 					: `\`shipfr request show ${requestId}\` shows the ${what === "answered" ? "answer" : "withdrawal"}.`,
 			details: { id: requestId, state, resolution: view.resolution },
 		},
@@ -609,7 +603,7 @@ function personRequired(
 			hint:
 				outcome === "answered"
 					? `Ask the person to answer it, or run \`shipfr request answer ${requestId}\` yourself in a terminal, without --json.`
-					: `Run \`shipfr request withdraw ${requestId}\` yourself in a terminal, or let its asker withdraw it.`,
+					: `A person dismisses it in the web inbox, or with \`shipfr request withdraw ${requestId}\` in a terminal, without --json. ${ASKER_WITHDRAWS}`,
 			details: { id: requestId, via },
 		},
 	);

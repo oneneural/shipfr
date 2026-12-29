@@ -249,6 +249,124 @@ describe("recording evidence", () => {
 		]);
 	});
 
+	describe("the issue's own worker, by its newest attempt or claim", () => {
+		const S2 = "019b3fa1-2ce8-7000-8000-000000000a02";
+		const OTHER: ClaimHolder = {
+			token: "b".repeat(43),
+			actor: "dana",
+			via: "mcp codex",
+			agent: "codex-1",
+			session: S2,
+		};
+		const as = ({ token: _token, ...author }: ClaimHolder) => author;
+		const claim = async (t: ReturnType<typeof atlas>, holder: ClaimHolder, start = true) =>
+			value(await t.api.claimIssue({ scope, ref: "ATL-1", holder, ...(start ? { start } : {}) }));
+		const recorded = async (
+			t: ReturnType<typeof atlas>,
+			author: NonNullable<AddEvidenceInput["author"]>,
+		) => value(await t.api.addEvidence(record({ author }))).evidence;
+		const release = async (t: ReturnType<typeof atlas>, holder: ClaimHolder) =>
+			value(await t.api.releaseClaim({ scope, ref: "ATL-1", holder }));
+
+		it.each([
+			["a release", (t: ReturnType<typeof atlas>) => release(t, AGENT)],
+			[
+				"a revoke",
+				async (t: ReturnType<typeof atlas>) =>
+					value(await t.api.revokeClaim({ scope, ref: "ATL-1", actor: "jo" })),
+			],
+			["the end of its lease", async (t: ReturnType<typeof atlas>) => t.tick(10 * 3_600_000)],
+			[
+				"a reset of the claims",
+				async (t: ReturnType<typeof atlas>) =>
+					value(await t.api.resetClaims({ scope, actor: "jo" })),
+			],
+		] as const)("reports itself after %s, with an attempt or without", async (_name, end) => {
+			for (const start of [true, false]) {
+				const t = atlas();
+				await claim(t, AGENT, start);
+				await end(t);
+				const refused = error(
+					await t.api.addEvidence(record({ author: as(AGENT), observed: true })),
+				);
+				expect(refused).toMatchObject({
+					code: "invalid_input",
+					details: { field: "observed", reason: "self_reported" },
+				});
+				expect(refused.message).not.toContain("holds the issue's claim");
+				// Also in a new session of its profile. It has no live execution to name.
+				expect(await recorded(t, { ...as(AGENT), session: S2 })).toMatchObject({
+					provenance: "self_reported",
+					execution: null,
+				});
+				// Another profile observes, though both run under the person's login name; so does the person.
+				for (const author of [
+					as(OTHER),
+					{ actor: "dana", via: "web" },
+					{ actor: "dana", via: "terminal" },
+					CI,
+				]) {
+					expect(await recorded(t, author), JSON.stringify(author)).toMatchObject({
+						provenance: "observed",
+						execution: null,
+					});
+				}
+				// The plain CLI under that name may be the agent's own shell.
+				expect((await recorded(t, { actor: "dana", via: "cli" })).provenance).toBe("self_reported");
+			}
+		});
+
+		it("lets the person observe an agent that still works under their login name", async () => {
+			const t = atlas();
+			await claim(t, AGENT);
+			for (const via of ["web", "terminal"]) {
+				expect(await recorded(t, { actor: "dana", via })).toMatchObject({
+					provenance: "observed",
+					execution: null,
+				});
+			}
+			const { agent: _agent, ...noProfile } = as(AGENT);
+			expect((await recorded(t, noProfile)).provenance).toBe("self_reported");
+		});
+
+		it("keeps an agent without a profile its own worker after a restart", async () => {
+			const t = atlas();
+			const { agent: _agent, ...plain } = AGENT;
+			await claim(t, plain);
+			await release(t, plain);
+			expect((await recorded(t, as(plain))).provenance).toBe("self_reported");
+			expect((await recorded(t, { ...as(plain), session: S2 })).provenance).toBe("self_reported");
+			expect((await recorded(t, { actor: "dana", via: "web" })).provenance).toBe("observed");
+		});
+
+		it("is a person who claimed by hand, also on the page", async () => {
+			const t = atlas();
+			await claim(t, { token: "c".repeat(43), actor: "dana", via: "cli" }, false);
+			for (const via of ["cli", "web", "terminal"]) {
+				expect((await recorded(t, { actor: "dana", via })).provenance).toBe("self_reported");
+			}
+		});
+
+		it("is the next worker once it started, and the one before observes", async () => {
+			const t = atlas();
+			await claim(t, AGENT);
+			await release(t, AGENT);
+			// A claim alone doesn't free who ran the newest attempt; its holder is a worker too.
+			await claim(t, OTHER, false);
+			expect(await recorded(t, as(AGENT))).toMatchObject({
+				provenance: "self_reported",
+				execution: null,
+			});
+			expect((await recorded(t, as(OTHER))).provenance).toBe("self_reported");
+			await claim(t, OTHER);
+			expect((await recorded(t, as(AGENT))).provenance).toBe("observed");
+			expect(await recorded(t, as(OTHER))).toMatchObject({
+				provenance: "self_reported",
+				execution: "ATL-1-e2",
+			});
+		});
+	});
+
 	it("refuses a criterion the issue lacks, has removed or has twice with not_found.criterion, writing nothing", async () => {
 		const { api, content, edit } = atlas();
 		expect(error(await api.addEvidence(record({ criteria: ["AC-9"] })))).toMatchObject({

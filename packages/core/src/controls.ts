@@ -45,7 +45,7 @@ import type {
 } from "./ports.ts";
 import { isFinished } from "./prerequisites.ts";
 import { recordNameCheck } from "./record-names.ts";
-import { characters, isPersonVia, sameAsker, sealValue } from "./requests.ts";
+import { characters, sealValue } from "./requests.ts";
 import {
 	extensions,
 	isSingleLine,
@@ -55,6 +55,7 @@ import {
 	uid,
 	type ValueCheck,
 } from "./values.ts";
+import { type Attribution, isPersonVia, mayWithdraw } from "./who.ts";
 
 // Controls and their acknowledgements (ADR 0030): one file each in `.shipfr/controls/`, read and judged here. A
 // control's state is derived on read from its acknowledgement, its attempt and the project's other attempts. Each is
@@ -523,7 +524,10 @@ export function faultOf(control: ControlFile, ack: AckFile): string | null {
 		return "The acknowledgement file breaks a rule or names another control, so it doesn't answer the control.";
 	}
 	if (ack.unverified !== null) return UNVERIFIED_ACK[ack.unverified];
-	// Checked when it was given; the record doesn't hold the reason a refusal had.
+	if (ack.outcome === "withdrawn" && !mayWithdrawControl(control, ack, true)) {
+		return `The withdrawal is neither the asker's nor a person's (from the web or a terminal), so it doesn't count. Move ${ack.file} out of its folder to answer or withdraw here.`;
+	}
+	// The rest was checked when it was given; the record doesn't hold the reason a refusal had.
 	if (ack.lost !== undefined) return null;
 	// A copy has the first control's UID: the answer to one is never the answer to the other.
 	if (ack.id !== `${shownControlId(control)}${ACK_SUFFIX}`) {
@@ -532,18 +536,24 @@ export function faultOf(control: ControlFile, ack: AckFile): string | null {
 	if (ack.outcome === "refused" && (ack.body ?? "") === "") {
 		return "The acknowledgement refuses without a reason, so it doesn't count.";
 	}
-	if (ack.outcome === "withdrawn" && !isAsker(control, ack) && !isPersonVia(ack.via)) {
-		return "The withdrawal is neither the asker's nor a person's (from the web or a terminal), so it doesn't count.";
-	}
 	return null;
 }
 
-/** Whether `by` asked for the control. Of an unverified one nobody here is known to have, whatever name its file gives. */
-export function isAsker(
-	control: Pick<ControlFile, "actor" | "agent" | "unverified">,
-	by: { readonly actor: string | null; readonly agent: string | null },
+/**
+ * Whether `by` may withdraw the control: whoever asked for it, or a person (`mayWithdraw`). Of an unverified one nobody
+ * here is known to have asked, whatever name its file gives, so only a person dismisses it. A stored withdrawal of a
+ * retry counts by the rule it was given under, the same name or profile: an update never starts what was taken back.
+ */
+export function mayWithdrawControl(
+	control: Attribution & Pick<ControlFile, "kind" | "unverified">,
+	by: Attribution,
+	stored = false,
 ): boolean {
-	return control.unverified === null && sameAsker(control, by);
+	if (control.unverified !== null) return isPersonVia(by.via);
+	if (mayWithdraw(control, by, stored)) return true;
+	const alike = (key: "actor" | "agent"): boolean =>
+		control[key] !== null && control[key] === by[key];
+	return stored && control.kind === "retry" && (alike("actor") || alike("agent"));
 }
 
 /** What a control's state needs to know of its attempt (ADR 0030). */

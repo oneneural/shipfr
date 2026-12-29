@@ -81,10 +81,15 @@ export async function controlNotices(
 			control.kind === "cancel"
 				? `stop, then release with control ${id}`
 				: `end this attempt and have it started again with dispatch key ${id}`;
+		// An acknowledgement that doesn't count still holds the file's name, so another would be refused.
+		const answer =
+			record.ack === null
+				? `Acknowledge ${id}: accepted, then ${then}; or refused, with a reason.`
+				: `${record.ack.file} is there and doesn't count, so ${id} can't be acknowledged: ${then}, or tell your person why not.`;
 		warnings.push({
 			code: "execution.control_pending",
 			severity: "warning",
-			message: `${who} asked to ${control.kind} ${live.id} (${id})${why}. Acknowledge ${id}: accepted, then ${then}; or refused, with a reason.`,
+			message: `${who} asked to ${control.kind} ${live.id} (${id})${why}. ${answer}`,
 			details: {
 				id,
 				kind: control.kind,

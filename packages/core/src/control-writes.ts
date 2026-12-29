@@ -36,10 +36,10 @@ import {
 	controlRunner,
 	controlViewOf,
 	faultOf,
-	isAsker,
 	isControlName,
 	isOpen,
 	judge,
+	mayWithdrawControl,
 	nextControlId,
 	parseControlRef,
 	shownControlId,
@@ -66,9 +66,10 @@ import type {
 } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
 import { type Author, parseAuthor, parseBody } from "./request-writes.ts";
-import { characters, isPersonVia } from "./requests.ts";
+import { characters } from "./requests.ts";
 import { wholeSeconds } from "./time.ts";
 import { isSingleLine } from "./values.ts";
+import { ASKER_WITHDRAWS, whoOf } from "./who.ts";
 import { statesOf } from "./workflow.ts";
 import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
@@ -357,8 +358,8 @@ async function createControl(
 
 /**
  * Acknowledges a control (ADR 0030): its acknowledgement file under a fixed name, so the first answer wins and a
- * second is `control.acknowledged`, naming the first. `refused` needs a reason; `withdrawn` is the asker's (the same
- * actor or agent profile) or a person's, from the web or a terminal (`control.person_required` otherwise).
+ * second is `control.acknowledged`, naming the first. `refused` needs a reason; `withdrawn` is the asker's
+ * or a person's, from the web or a terminal (`mayWithdrawControl`; `control.person_required` otherwise).
  */
 export async function ackControl(
 	ports: ControlPorts,
@@ -446,16 +447,12 @@ export async function ackControl(
 						},
 					);
 				}
-				if (
-					outcome === "withdrawn" &&
-					!isAsker(control, { actor: author.value.actor, agent: author.value.agent ?? null }) &&
-					!isPersonVia(author.value.via)
-				) {
+				if (outcome === "withdrawn" && !mayWithdrawControl(control, whoOf(author.value))) {
 					return failure(
 						"control.person_required",
 						`Only ${controlId}'s asker, or a person from the web or a terminal, withdraws it. Nothing was written.`,
 						{
-							hint: `Run \`shipfr control ack ${controlId} --withdraw\` yourself in a terminal, or let its asker withdraw it.`,
+							hint: `A person withdraws it on the issue page, or with \`shipfr control ack ${controlId} --withdraw\` in a terminal, without --json. ${ASKER_WITHDRAWS}`,
 							details: { id: controlId, via: author.value.via },
 						},
 					);
@@ -601,7 +598,7 @@ function acknowledged(
 		{
 			hint:
 				ack?.counts === false
-					? `ShipFR never removes a file it can't vouch for: remove ${ack.file} by hand to acknowledge here.`
+					? `ShipFR never removes a file it can't vouch for: move ${ack.file} out of its folder, then answer or withdraw here.`
 					: `\`shipfr control show ${controlId}\` shows the acknowledgement.`,
 			details: { id: controlId, state, ack },
 		},
