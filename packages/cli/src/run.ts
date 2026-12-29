@@ -48,12 +48,15 @@ import type { CliIo } from "./io.ts";
 import { READ_ONLY_OPTION, refusingApi, switching } from "./read-only.ts";
 import { createRunner, type Runner } from "./runner.ts";
 import { addSecretFlag, allowing } from "./secrets.ts";
+import { atTerminal } from "./terminal.ts";
 
 /** Runs one `shipfr` command and returns its exit code. */
-export async function runCli(io: CliIo): Promise<number> {
+export async function runCli(given: CliIo): Promise<number> {
 	// `mcp start` owns stdout for the protocol, so even its usage errors go to stderr as text.
-	const mcp = isMcp(io.argv);
-	const json = wantsJson(io.argv) && !mcp;
+	const mcp = isMcp(given.argv);
+	const json = wantsJson(given.argv) && !mcp;
+	// From here on nothing is written to a terminal but what a person can see (ADR 0026).
+	const io = atTerminal(given, json);
 	// Whether the command being run said --allow-secret (ADR 0033), known once the commands are registered.
 	let allowSecret = (): boolean => false;
 	// A read-only run (ADR 0035) calls the read-only API from the moment it is known to be one.

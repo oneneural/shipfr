@@ -21,6 +21,7 @@ import type {
 	RequestView,
 	ShipfrApi,
 } from "@shipfr/contracts";
+import { visibleText } from "@shipfr/contracts";
 import { type ToolResult, toolResult } from "./envelope.ts";
 
 /**
@@ -103,13 +104,16 @@ function elicitationOf(server: McpServer, ctx: ServerContext): "modern" | "legac
 /** The form for a request: a decision's options as one titled single choice with an optional note, or a question's text. */
 export function requestForm(request: RequestView): ElicitRequestFormParams {
 	const body = (request.body ?? "").trim();
+	const more = body.length - MESSAGE_BODY_MAX;
+	const cut = `\n\n(${more} more characters: \`shipfr request show ${request.id}\` shows them all.)`;
 	const context =
-		body === ""
-			? ""
-			: `\n\n${body.length > MESSAGE_BODY_MAX ? `${body.slice(0, MESSAGE_BODY_MAX)}…` : body}`;
+		body === "" ? "" : `\n\n${more > 0 ? `${body.slice(0, MESSAGE_BODY_MAX)}…${cut}` : body}`;
 	const issue = request.issue.id ?? "its issue";
 	const asker = request.actor ?? "An agent";
-	const message = `${asker} asks on ${issue} (${request.id}): ${request.title ?? ""}${context}`;
+	// A person reads the form and answers it: what can't be seen in the request's texts shows as an escape.
+	const message = visibleText(
+		`${asker} asks on ${issue} (${request.id}): ${request.title ?? ""}${context}`,
+	);
 	if (request.kind === "decision") {
 		return {
 			mode: "form",
@@ -120,7 +124,10 @@ export function requestForm(request: RequestView): ElicitRequestFormParams {
 					option: {
 						type: "string",
 						title: "Decision",
-						oneOf: request.options.map((option) => ({ const: option.key, title: option.label })),
+						oneOf: request.options.map((option) => ({
+							const: option.key,
+							title: visibleText(option.label),
+						})),
 					},
 					note: {
 						type: "string",

@@ -72,7 +72,7 @@ export function registerSearch(cli: Runner, program: Command): void {
 				...(offset === undefined ? {} : { offset }),
 			});
 			// Its matches are places in the snippet as it was found: the renderer makes its own readable copy.
-			cli.report("search", outcome, (value, here) => human.searchResult(value, here), "written");
+			cli.report("search", outcome, (value, here) => human.searchResult(value, here), "laid_out");
 		});
 
 	const index = program

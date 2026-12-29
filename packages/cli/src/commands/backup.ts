@@ -106,7 +106,7 @@ export function registerBackup(cli: Runner, program: Command): void {
 				// A verify that found a loss prints the whole report, then the error; --json carries it in details.report.
 				const report = outcome.error.details?.report as BackupRestored | undefined;
 				if (report !== undefined && !wantsJson(cli.io.argv)) {
-					cli.io.stdout.write(human.backupRestored(report, cli.ctx));
+					cli.io.stdout.write(human.backupRestored(human.readable(report), cli.ctx));
 				}
 				return cli.fail("backup.restore", outcome.error);
 			}

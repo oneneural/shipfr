@@ -97,6 +97,9 @@ ShipFR also remembers, on your computer, which decisions you gave there. If a `g
 The same holds for a reopened issue: evidence from before it stays stale until there is new evidence.
 
 The web app's issue page approves plans and asks for changes too, and its Inbox lists the plans waiting for your approval.
+If the plan has lines the page doesn't draw, such as a link definition, they are listed above **Approve**, so you see all you approve.
+
+At a terminal and on the page, a character that can't be seen or that would act on your terminal shows as `\uXXXX`, such as `\u200b` for a zero width space.
 
 A workflow can make a state require an approved plan and evidence; `workflow show` lists the gates ([ADR 0026](https://github.com/oneneural/shipfr/blob/main/docs/adr/0026-completion-contracts-plan-revisions-reviews-and-evidence.md)).
 

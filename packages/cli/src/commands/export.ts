@@ -43,7 +43,7 @@ export function registerExport(cli: Runner, program: Command): void {
 			const { bundle, ...summary } = outcome.value;
 			if (options.output === undefined) {
 				cli.io.stdout.write(bundle);
-				cli.io.stderr.write(human.bundleExport(summary, null, cli.ctx));
+				cli.io.stderr.write(human.bundleExport(human.readable(summary), null, cli.ctx));
 				if (outcome.warnings.length > 0)
 					cli.io.stderr.write(human.warnings(outcome.warnings, cli.ctx));
 				return;

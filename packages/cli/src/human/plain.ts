@@ -15,9 +15,9 @@ export function plain(text: string): string {
 }
 
 /**
- * A copy of `value`, plain JSON data such as an error or a report, with every string in it through `plain`. A renderer
- * calls it first and then lays the copy out, so its columns fit what is printed and its own styles stay. Only for data
- * printed a value a line: a body's line breaks would be escaped too.
+ * A copy of `value`, plain JSON data such as an error or a report, with every string and key in it through `plain`. A
+ * renderer calls it first and then lays the copy out, so its columns fit what is printed and its own styles stay. Only
+ * for data printed a value a line: a body's line breaks would be escaped too.
  */
 export function printable<T>(value: T): T {
 	return copy(value) as T;
@@ -27,8 +27,9 @@ function copy(value: unknown): unknown {
 	if (typeof value === "string") return plain(value);
 	if (Array.isArray(value)) return value.map(copy);
 	if (typeof value !== "object" || value === null) return value;
-	// `fromEntries` defines each key, so one named `__proto__` stays data.
-	return Object.fromEntries(Object.entries(value).map(([key, each]) => [key, copy(each)]));
+	// A key may be a file's text too, such as a status word that is counted. `fromEntries` defines each key, so one named
+	// `__proto__` stays data.
+	return Object.fromEntries(Object.entries(value).map(([key, each]) => [plain(key), copy(each)]));
 }
 
 /**

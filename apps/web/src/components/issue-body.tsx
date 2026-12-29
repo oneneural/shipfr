@@ -65,6 +65,7 @@ import {
 	TEXT_RECORDS,
 	type TextRecord,
 } from "../issue-sections.ts";
+import { leftOutOf } from "../left-out.ts";
 import { cn } from "../lib/cn.ts";
 import { useDelayed } from "../lib/hooks.ts";
 import type { RecordEditing } from "../record-editing.ts";
@@ -674,6 +675,7 @@ function Records({
 		const part = parts?.parts.get(name);
 		return parts === null || part === undefined ? [] : partText(parts, part);
 	};
+	const leftOut = useMemo(() => leftOutOf(parts, parts?.parts.get("plan")), [parts]);
 	const has = (name: TextRecord): boolean => parts?.parts.has(name) === true;
 	const textOf = (name: TextRecord, notice?: ReactNode): ReactNode => {
 		if (editing.open.has(name)) {
@@ -806,6 +808,8 @@ function Records({
 							projectUid={projectUid}
 							issueRef={issueRef}
 							plan={issue.plan}
+							leftOut={leftOut}
+							bodyLine={issue.body_line ?? 1}
 							reviews={reviews ?? { state: "no_plan", reviews: [] }}
 							unreadable={reviewsUnreadable}
 							writable={writable}

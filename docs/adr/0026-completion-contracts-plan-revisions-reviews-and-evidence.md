@@ -1,6 +1,6 @@
 # ADR 0026: Completion contracts: plan revisions, reviews and evidence
 
-- **Status:** Accepted, 2026-12-06, with the coordinator's go on SHIP-329's plan (calls A, B, C, E and G as proposed; D as recommended; F with SHIP's own workflow left as it is). Reviews built 2026-12-06 by SHIP-329.2 ([reviews as built](#2026-12-06-reviews-as-built-ship-3292)); evidence built 2026-12-06 by SHIP-329.3 ([evidence as built](#2026-12-06-evidence-as-built-ship-3293)); overrides recorded 2026-12-06 by SHIP-329.5 ([overrides as built](#2026-12-06-overrides-as-built-ship-3295)); gates built 2026-12-06 by SHIP-329.4 ([gates as built](#2026-12-06-gates-as-built-ship-3294)); reopening built 2026-12-07 by SHIP-329.6 ([reopening as built](#2026-12-07-reopening-as-built-ship-3296)); amended 2026-12-28 ([a decision given here outlives its file](#2026-12-28-a-decision-given-here-outlives-its-file-ship-710))
+- **Status:** Accepted, 2026-12-06, with the coordinator's go on SHIP-329's plan (calls A, B, C, E and G as proposed; D as recommended; F with SHIP's own workflow left as it is). Reviews built 2026-12-06 by SHIP-329.2 ([reviews as built](#2026-12-06-reviews-as-built-ship-3292)); evidence built 2026-12-06 by SHIP-329.3 ([evidence as built](#2026-12-06-evidence-as-built-ship-3293)); overrides recorded 2026-12-06 by SHIP-329.5 ([overrides as built](#2026-12-06-overrides-as-built-ship-3295)); gates built 2026-12-06 by SHIP-329.4 ([gates as built](#2026-12-06-gates-as-built-ship-3294)); reopening built 2026-12-07 by SHIP-329.6 ([reopening as built](#2026-12-07-reopening-as-built-ship-3296)); amended 2026-12-28 ([a decision given here outlives its file](#2026-12-28-a-decision-given-here-outlives-its-file-ship-710)) and 2026-12-29 ([what is approved is seen first](#2026-12-29-what-is-approved-is-seen-first-ship-565))
 - **Date:** 2026-12-06
 - **Task:** SHIP-329.1, the first subtask of M4 slice 1, completion contracts (SHIP-329); the format for SHIP-181, SHIP-182, SHIP-153, SHIP-154, SHIP-155, SHIP-168 and SHIP-169
 - **Deciders:** the maintainers
@@ -686,3 +686,19 @@ A backup from before a decision, restored over the project on the same machine, 
 **The table doesn't raise the schema version.** An older ShipFR refuses to write a file whose version is newer than its own. It ignores a table it doesn't know, so an older service and a newer command can share the data folder during an upgrade.
 
 **Accepted limit:** the record is a file in the data folder, as the review key is. A process that runs as the user and sets out to change it can ([what local mode can promise](#only-a-person-approves-calls-b-and-c)).
+
+## 2026-12-29: What is approved is seen first (SHIP-565)
+
+An approval seals every byte of the plan. So a person sees every line of it, and every character in a line, before they give one. The same holds for a request they answer and for evidence they confirm.
+
+- **At a terminal,** the two streams a command writes to show each character that would act on the screen or that draws nothing as `\uXXXX`. It is there and not in each command, so a new command has it too. [Which characters](../../packages/cli/docs/output.md#characters-shown-as-escapes).
+- **On the page,** the plan's review lists what the plan holds and Markdown doesn't draw, above Approve. The inbox shows a request whole, and the chosen option's description, before Send.
+- **In an agent's client,** the form of `issue_ask` shows such characters the same way, and says when the text goes on.
+- **The bytes stay.** The seal, the files, `--json`'s values, the context pack and what a pipe gets are as before.
+
+| Option | Trade-off | Outcome |
+| --- | --- | --- |
+| **Show what draws nothing as an escape, except where a language or an emoji needs it** | The exceptions are a list to keep | **Chosen** |
+| Escape every such character | Persian, Hindi and emoji become hard to read | Rejected |
+| Refuse a plan that holds one | A pasted soft hyphen would block the work | Rejected |
+| Show the plan's source instead of the drawn text | Every plan gets harder to read, for a few that hide something | Rejected |

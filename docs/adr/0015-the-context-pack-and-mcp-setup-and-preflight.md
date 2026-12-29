@@ -1012,3 +1012,7 @@ The doctors and `mcp setup` print commands that repair a client's entry. Whoever
 | **Refuse a link out of the checkout** | A person who keeps `.mcp.json` elsewhere and links it here puts the file itself in the project | **Chosen** |
 | Follow it, and name the target | The write has happened by the time anybody reads the name | Rejected |
 | Replace the link with a file | Changes what the repository holds without being asked | Rejected |
+
+## 2026-12-29: The pack at a terminal (SHIP-565)
+
+`shipfr context` at a terminal shows characters that would act on it, or that can't be seen, as `\uXXXX`, as every command does ([output](../../packages/cli/docs/output.md#characters-shown-as-escapes)). The pack's own bytes don't change: a pipe, a file, `--json` and MCP give it as before.

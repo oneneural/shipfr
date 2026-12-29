@@ -8,7 +8,9 @@ What `shipfr` prints, for people and for scripts. Version 1 of the envelope (`EN
 - **Errors can't act on the terminal.** An error, hint, warning or problem often repeats text ShipFR didn't write, such as a path you gave or a file's title. Its control, bidi and invisible characters print as `\uXXXX`, wherever it is printed:
   `shipfr project check $'p/a\e[31mX'` says `p/a\u001b[31mX`. A line break in that text prints as `\u000a`, so it can't start a line of its own.
   The reports printed before an error (`project check`, `import`, `doctor`, `mcp doctor`) do the same. `--json` gives the text as it is, escaped as JSON escapes it.
-- **A file's values stay on their line.** Every command prints a value's line breaks, control characters and direction overrides as `\uXXXX`; `context`, `release notes` and `release changelog` print their Markdown as it is.
+- **At a terminal, what you see is what the text holds.** Everything a command prints there, its questions, hints and help too, shows a character that would act on the screen or that draws nothing as `\uXXXX` ([which ones](#characters-shown-as-escapes)). ShipFR's own colours are the only escape sequences it sends.
+- **A file's values stay on their line,** in a pipe and a file too: every command prints a value's line breaks, control characters and direction overrides as `\uXXXX`.
+- **`context`, `release notes`, `release changelog`, `export bundle`, `diagnostics --output -` and `--json`** give a pipe or a file the exact text. At a terminal they are escaped as everything else, and `--json` stays the same JSON: a parser reads the same values.
   A text of several lines (a body, a comment, a handoff, a plan) keeps them, indented; `--json` has it to copy or pipe. Letters of any language, and emoji, print as they are.
 - **`--json`** prints exactly one envelope on stdout, pretty-printed, and nothing on stderr. No colour, no banners. Paths are absolute.
 - **Statuses and priorities** read as labels in text (`In Progress`, `High`) in `issue list`, `issue show`, `issue create` and `issue edit`. `--json` and the files always carry the slug (`"status": "in_progress"`, `"priority": "high"`).
@@ -20,6 +22,26 @@ What `shipfr` prints, for people and for scripts. Version 1 of the envelope (`EN
 - **A reader that stops early,** such as `shipfr issue list | head -1`, gets what it read; the rest of the output is dropped without an error or stack trace, and the command finishes and exits with its own code (0 on success, so `set -o pipefail` scripts don't fail).
   A write (`issue create`, `issue edit`, `project add`, `project relocate`) is complete before anything is printed, so a closed pipe never stops or changes it.
   The same holds for stderr (`2>&1 | head -1`).
+
+### Characters shown as escapes
+
+At a terminal, `visibleText` (`@shipfr/contracts`) writes these as `\uXXXX`, one above U+FFFF as its two halves, as JSON does:
+
+- control characters, line breaks and tabs aside;
+- the Unicode line and paragraph separators, and the direction embeddings, overrides and isolates;
+- every character Unicode calls ignorable, which draws nothing: zero width and soft hyphen, tags, fillers and variation selectors.
+
+Some of them do their work in ordinary text, and stay as they are there, one at a time:
+
+| Character | Stays |
+| --- | --- |
+| Zero width joiner and non-joiner | beside a letter of a script that joins (Arabic, Persian, Hindi and its relatives), and the joiner between two emoji |
+| Direction marks (LRM, RLM, ALM) | on a line with right-to-left letters |
+| Zero width space | after Thai, Lao, Khmer and Burmese |
+| Variation selectors | after an emoji, in a keycap, and after a Han or Mongolian letter |
+| Tags | in the flags of England, Scotland and Wales |
+
+Letters of every language, accents and emoji are never escaped. `packages/cli/src/terminal.ts` puts it on the two streams a command writes to, so a new command has it too.
 
 ## The grammar and usage errors
 

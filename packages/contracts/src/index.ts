@@ -1120,6 +1120,7 @@ export {
 	type ViewShow,
 	type ViewSummary,
 } from "./view.ts";
+export { visibleText } from "./visible-text.ts";
 export {
 	type ShowWorkflowInput,
 	SIMPLE_WORKFLOW,

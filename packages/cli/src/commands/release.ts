@@ -287,9 +287,10 @@ export function registerRelease(cli: Runner, program: Command): void {
 						"release notes --regenerate replaces the notes people may have edited: give --yes to replace them, or --dry-run to see the diff first.",
 					);
 				}
-				io.stdout.write(human.releaseNotesDiff(human.readable(notes), cli.ctx));
-				const shown = notes.release.version ?? notes.release.id ?? ref;
-				io.stdout.write(`\nReplace the notes of ${shown} with the ones above? [y/N] `);
+				const shown = human.readable(notes);
+				const name = shown.release.version ?? shown.release.id ?? human.plain(ref);
+				io.stdout.write(human.releaseNotesDiff(shown, cli.ctx));
+				io.stdout.write(`\nReplace the notes of ${name} with the ones above? [y/N] `);
 				const answer = (await io.stdin.readLine?.()) ?? null;
 				if (answer === null || !/^\s*y(es)?\s*$/i.test(answer)) {
 					return cli.fail("release.notes", {
