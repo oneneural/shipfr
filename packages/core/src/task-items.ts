@@ -13,9 +13,10 @@ export interface TaskItemAsk {
 const FENCE = /^ {0,3}(`{3,}|~{3,})/;
 /**
  * A GFM task-list item's first line: optional block-quote markers, any indent, a bullet (`-`, `*`, `+`) or an ordered
- * marker (`1.`, `1)`), spaces, then the box and a space or tab. The first group runs up to the `[`.
+ * marker (`1.`, `1)`), spaces, then the box and a space or tab. The first group runs up to the `[`. The blanks after a
+ * quote marker are read in one place only: with two, the time doubles with each marker.
  */
-const TASK_ITEM = /^((?:[ \t]*>[ \t]?)*[ \t]*(?:[-*+]|[0-9]{1,9}[.)])[ \t]+)\[([ xX])\](?=[ \t])/;
+const TASK_ITEM = /^((?:[ \t]*>)*[ \t]*(?:[-*+]|[0-9]{1,9}[.)])[ \t]+)\[([ xX])\](?=[ \t])/;
 
 /** Checks a task item's form: a positive whole line number and a boolean. */
 export function parseTaskItemAsk(given: TaskItemInput): Outcome<TaskItemAsk> {

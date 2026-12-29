@@ -33,6 +33,7 @@ import {
 	type SearchIndex,
 } from "@shipfr/core";
 import { errorCode } from "./io-failure.ts";
+import { highlightLong, MARKED_WHOLE_CHARS } from "./long-marks.ts";
 
 // The search index, `index.sqlite` (ADR 0011): a projection of the project files, kept apart from `runtime.sqlite`
 // so nothing done to it can touch claims, receipts or the journal. Only mechanics live here: the file's states, the
@@ -68,6 +69,9 @@ const SIDE_FILES = ["-journal", "-wal", "-shm"];
 const OPEN_MARK = "";
 const CLOSE_MARK = "";
 const MARKS = /[]/gu;
+
+/** How the texts are split into words (FTS5's `tokenize`). */
+const TOKENIZER = "unicode61 remove_diacritics 2";
 
 /** How many characters of a body are kept to show for an exact hit. */
 const HEAD_CHARS = 400;
@@ -445,17 +449,18 @@ export function createFileSearchIndex(
 			const { DatabaseSync: Database } = await load();
 			if (!hasFts5(Database)) throw noFts5();
 			if (openOptions.memory === true)
-				return session(inMemory(Database), "memory", [], credentials);
+				return session(inMemory(Database), "memory", [], credentials, Database);
 			const kept = stillOpen();
-			if (kept !== undefined) return session(kept.db, "file", [], credentials);
+			if (kept !== undefined) return session(kept.db, "file", [], credentials, Database);
 			const opened = openFile(Database, openOptions.rebuild === true);
-			if ("kind" in opened) return session(inMemory(Database), "memory", [opened], credentials);
+			if ("kind" in opened)
+				return session(inMemory(Database), "memory", [opened], credentials, Database);
 			const info = lstatSync(path);
 			file = { db: opened.db, dev: info.dev, ino: info.ino };
 			// A file that works again replaces the index in memory.
 			memory?.close();
 			memory = undefined;
-			return session(opened.db, "file", opened.notes, credentials);
+			return session(opened.db, "file", opened.notes, credentials, Database);
 		},
 
 		async inspect(): Promise<IndexInspection> {
@@ -519,6 +524,7 @@ function session(
 	mode: "file" | "memory",
 	notes: readonly IndexNote[],
 	credentials: CredentialSource | undefined,
+	Database: typeof DatabaseSync,
 ): IndexSession {
 	return {
 		mode,
@@ -538,7 +544,9 @@ function session(
 		},
 		async commit(batch) {
 			try {
-				return immediate(db, () => apply(db, batch, credentials?.live() ?? []));
+				return immediate(db, () =>
+					apply(db, batch, credentials?.live() ?? [], () => new Database(":memory:")),
+				);
 			} catch (error) {
 				const code = sqliteCode(error);
 				if (code === SQLITE_BUSY || code === SQLITE_LOCKED) throw busy(reasonOf(error));
@@ -553,6 +561,7 @@ function apply(
 	db: DatabaseSync,
 	batch: IndexBatch,
 	credentials: readonly string[],
+	memory: () => DatabaseSync,
 ): IndexAnswer | null {
 	const forget = (where: string, ...args: string[]): void => {
 		db.prepare(`DELETE FROM texts WHERE rowid IN (SELECT id FROM entries WHERE ${where})`).run(
@@ -628,7 +637,7 @@ function apply(
 		}
 		touch.run(update.projectUid, update.indexedAt);
 	}
-	return batch.query === undefined ? null : answer(db, batch.query);
+	return batch.query === undefined ? null : answer(db, batch.query, memory);
 }
 
 /**
@@ -844,7 +853,8 @@ function counted(rows: readonly { value: string; n: number | bigint }[]): IndexC
 		.sort((a, b) => b.count - a.count || (a.value < b.value ? -1 : a.value > b.value ? 1 : 0));
 }
 
-function answer(db: DatabaseSync, query: IndexQuery): IndexAnswer {
+/** `memory` opens an empty database in memory. */
+function answer(db: DatabaseSync, query: IndexQuery, memory: () => DatabaseSync): IndexAnswer {
 	const projects = JSON.stringify(query.projectUids);
 	const filter = query.filter;
 	const where = filterWhere(filter);
@@ -878,9 +888,10 @@ function answer(db: DatabaseSync, query: IndexQuery): IndexAnswer {
 	const listing = query.terms.length === 0 && query.list === true;
 	if (query.terms.length === 0 && !listing) return { exact, rows: [], total: 0 };
 
-	const terms = query.terms
-		.map((term) => `"${term.text.replaceAll('"', '""')}"${term.prefix ? "*" : ""}`)
-		.join(" ");
+	const phrases = query.terms.map(
+		(term) => `"${term.text.replaceAll('"', '""')}"${term.prefix ? "*" : ""}`,
+	);
+	const terms = phrases.join(" ");
 	const skip = JSON.stringify(exactAll);
 	// The matches, over `entries e`: every row in the projects with no words; else the text matches and the exact rows.
 	const matched: Where = listing
@@ -1024,19 +1035,39 @@ function answer(db: DatabaseSync, query: IndexQuery): IndexAnswer {
 				offset,
 			) as { id: number }[]
 	).map((row) => row.id);
-	// Marked only for the rows shown: highlight() returns a whole column.
+	// Marked only for the rows shown: highlight() returns a whole column. A long one comes as it is and is marked after.
+	const column = (n: number, name: string, as: string): string =>
+		`CASE WHEN length(texts.${name}) > ${MARKED_WHOLE_CHARS} THEN NULL
+			ELSE highlight(texts, ${n}, '${OPEN_MARK}', '${CLOSE_MARK}') END AS h${as},
+		CASE WHEN length(texts.${name}) > ${MARKED_WHOLE_CHARS} THEN texts.${name} END AS l${as}`;
+	const long = (text: string): string =>
+		highlightLong(text, {
+			open: memory,
+			tokenizer: TOKENIZER,
+			phrases,
+			openMark: OPEN_MARK,
+			closeMark: CLOSE_MARK,
+		});
 	const marked = new Map(
 		(
 			db
 				.prepare(
-					`SELECT ${COLUMNS},
-					highlight(texts, 4, '${OPEN_MARK}', '${CLOSE_MARK}') AS hb,
-					highlight(texts, 1, '${OPEN_MARK}', '${CLOSE_MARK}') AS ht
+					`SELECT ${COLUMNS}, ${column(4, "body", "b")}, ${column(1, "title", "t")}
 				FROM texts JOIN entries e ON e.id = texts.rowid
 				WHERE texts MATCH ? AND e.id IN (SELECT value FROM json_each(?))`,
 				)
-				.all(terms, JSON.stringify(page)) as unknown as RowData[]
-		).map((row) => [row.id, row]),
+				.all(terms, JSON.stringify(page)) as unknown as (Required<RowData> & {
+				readonly lb: string | null;
+				readonly lt: string | null;
+			})[]
+		).map((row) => [
+			row.id,
+			{
+				...row,
+				hb: row.lb === null ? row.hb : long(row.lb),
+				ht: row.lt === null ? row.ht : long(row.lt),
+			},
+		]),
 	);
 	const rows = page.flatMap((id) => {
 		const row = marked.get(id);
@@ -1339,7 +1370,7 @@ function createSchema(db: DatabaseSync): void {
 		CREATE TABLE deps (entry_id INTEGER NOT NULL, uid TEXT NOT NULL, UNIQUE (entry_id, uid));
 		CREATE INDEX deps_uid ON deps (uid);
 		CREATE VIRTUAL TABLE texts USING fts5(ref, title, labels, headings, body,
-			tokenize = 'unicode61 remove_diacritics 2');
+			tokenize = '${TOKENIZER}');
 		PRAGMA application_id = ${APPLICATION_ID};
 		PRAGMA user_version = ${INDEX_SCHEMA_VERSION};
 	`);

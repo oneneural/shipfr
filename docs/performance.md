@@ -264,6 +264,32 @@ Measured 2026-12-27 on the same machine: `readLinks` of a changelog of 400 KB (s
 The Markdown library's tree of the whole body, which gave the links before, takes 28 s for the same text; each change of the file costs this once.
 At the largest size, 1 MiB, no shape we tried takes over about 1 s for its links and wiki links together.
 
+### Long texts
+
+Every project is served on one thread, so a text that takes long to read holds up the others.
+Measured 2026-12-29 on a shared Linux server (load 13 to 17, one run each), the development builds of main at a3e49216 and of this change: the CPU time of the service from the request to its answer, and how long another project's `issue list`, asked 60 ms later, took.
+
+| Text | Before | The other's list | After | The other's list |
+| --- | ---: | ---: | ---: | ---: |
+| Search `a` in a document of `a a a`, 16 KB | 240 ms | 60 ms | 90 ms | 14 ms |
+| The same, 32 KB | 260 ms | 175 ms | 60 ms | 5 ms |
+| The same, 64 KB | 1,160 ms | 1,091 ms | 110 ms | 4 ms |
+| The same, 256 KB | not measured | not measured | 290 ms | 133 ms |
+| The same, 1,000 KB | not measured | not measured | 1,230 ms | 742 ms |
+| Search `error` in a document of 1,000 headings | 80 ms | 6 ms | 30 ms | 4 ms |
+| The same, 2,000 headings | 110 ms | 50 ms | 20 ms | 4 ms |
+| The same, 4,000 headings | 380 ms | 311 ms | 20 ms | 4 ms |
+| A note with 22 Windows line ends between two words | 260 ms | 183 ms | 30 ms | 4 ms |
+| The same, 24 | 940 ms | 860 ms | 30 ms | 4 ms |
+| The same, 26 | 3,620 ms | 3,545 ms | 20 ms | 5 ms |
+| The same, 10,000 | not measured | not measured | 20 ms | 3 ms |
+
+The system counts CPU time in steps of 10 ms, and the first search after a start costs some more.
+
+- **A snippet's place** is found in one walk over the matches and the headings.
+- **A long text's matches** are marked in pieces of 4 KB, in a table in memory ([how](../packages/store/docs/data-folder.md#the-search-index-indexsqlite)): SQLite's `highlight()` copies the whole text again for every match.
+- **A pattern reads each character in one way only.** One that can read a line end or a blank in two ways tries every mix of them.
+
 ### Long lists
 
 A project keeps its Done issues, so its page used to get slower with every issue finished: it drew every row, and drew them all again when an issue opened, the selection moved or a filter changed.

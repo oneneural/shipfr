@@ -152,6 +152,7 @@ describe("the time to read links", () => {
 		["many short items", `[a](b)\n\n${fill("- a\n")}`],
 		["images in images over lines", `${"![\n".repeat(size / 8)}${"](b)\n".repeat(size / 8)}`],
 		["a link over many lines of a quote", `> [a\n${fill("> a\n")}> b](c)`],
+		["a log", `[a](b)\n${fill("[10:00:01] [INFO] [worker-0]: finished a job\n")}`],
 		["a changelog", fill("## 1.2.3\n\n- one change\n- another, with [a link](to)\n\n")],
 	])("is in proportion to the text: %s", (_, body) => {
 		const plain = cpuOf(() => body.split("").length);

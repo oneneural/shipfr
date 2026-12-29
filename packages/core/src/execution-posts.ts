@@ -328,7 +328,7 @@ function fromBody(
 		const lines = field.value === "" ? [] : field.value.split("\n");
 		for (const [i, line] of lines.entries()) {
 			if (line.trim() === "") continue;
-			const item = /^[-*+][ \t]+(.*)$/.exec(line);
+			const item = /^[-*+][ \t]+(?![ \t])(.*)$/.exec(line);
 			// The value starts on the first non-blank line after the heading.
 			const at = field.line + 1 + i + leadingBlank(body, field.line);
 			if (item === null) {
