@@ -1,6 +1,7 @@
 import { existsSync, mkdirSync, realpathSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { describe, expect, it } from "vitest";
+import { axeViolations } from "../../../test/axe.ts";
 import { spawns } from "../../../test/timeouts.ts";
 import { machine } from "./harness.ts";
 import {
@@ -357,10 +358,19 @@ describe.skipIf(browser === null)("Open in, on this machine (SHIP-418)", () => {
 			).toStrictEqual([true, true]);
 			await openMenu(page);
 			await fits(MENU);
-			await accessible(page, `the menu, before a folder is picked, ${scheme}`);
+			await accessible(page, `the menu, before a folder is picked, ${scheme}`, MENU);
 			await page.click('[data-open-in-folder="repository:web"]');
 			await page.waitForSelector(`${tool("claude-code")}[href]`);
-			await accessible(page, `the menu, ${scheme}`);
+			await accessible(page, `the menu, ${scheme}`, MENU);
+			// A row of the menu that is too small is still found.
+			const row = `document.querySelector(${JSON.stringify(tool("copy"))})`;
+			await js(
+				page,
+				`${row}.style.cssText = "height: 12px; min-height: 0; padding: 0; overflow: hidden"`,
+			);
+			const small = await axeViolations(page, undefined, MENU);
+			expect(small.map((each) => each.rule)).toStrictEqual(["target-size"]);
+			await js(page, `${row}.removeAttribute("style")`);
 
 			await page.click(tool("claude-cowork"));
 			await page.waitForSelector("[data-open-in-dialog] [data-open-in-link]");
@@ -446,7 +456,7 @@ describe.skipIf(browser === null || here === undefined)(
 			const html = await js<string>(page, "document.documentElement.outerHTML");
 			expect(html).not.toContain(m.root);
 			expect(html).not.toContain(encodeURIComponent(m.root));
-			await accessible(page, "the menu on another machine");
+			await accessible(page, "the menu on another machine", MENU);
 
 			// No clipboard API on a plain network address: the older way copies it.
 			expect(await js(page, "navigator.clipboard === undefined")).toBe(true);

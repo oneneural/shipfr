@@ -44,10 +44,30 @@ const WATCH = `(() => {
  * critical violations. Animations that end are let finish first, so a dialog fading in is checked at its final colours,
  * and the check runs again if one began while it ran: an element that mounted then was read partway through its fade
  * (SHIP-389).
+ *
+ * With a `layer`, a menu that is open over the page, the rule on a target's size judges the layer's own targets alone:
+ * nobody presses what lies behind it, and how much of that shows beside a row changes with the row's text (SHIP-755).
+ * A menu's rows are out of the Tab order, and axe only calls a small one of those "incomplete": here that counts.
+ * Every other rule still judges the whole page.
  */
-export async function axeViolations(page: Page, except?: string): Promise<Violation[]> {
+export async function axeViolations(
+	page: Page,
+	except?: string,
+	layer?: string,
+): Promise<Violation[]> {
+	const scope = except === undefined ? "document" : `{ exclude: [${JSON.stringify(except)}] }`;
+	const run = (on: string, options: string): string =>
+		`window.axe.run(${on}, { ${options}, resultTypes: ["violations", "incomplete"] })`;
+	const tags = `runOnly: { type: "tag", values: ${JSON.stringify(TAGS)} }`;
+	const runs =
+		layer === undefined
+			? [run(scope, tags)]
+			: [
+					run(scope, `${tags}, rules: { "target-size": { enabled: false } }`),
+					run(JSON.stringify(layer), 'runOnly: { type: "rule", values: ["target-size"] }'),
+				];
 	if ((await page.evaluate("typeof window.axe")) !== "object") await page.evaluate(source);
-	let result: AxeResults;
+	const results: AxeResults[] = [];
 	for (;;) {
 		// Two frames first: a popup that just opened starts its fade a frame later (Base UI's starting style). Until then
 		// it is at opacity 0, and axe would miss its colours and the open dialog its focus guards belong to (SHIP-149.3).
@@ -58,12 +78,15 @@ export async function axeViolations(page: Page, except?: string): Promise<Violat
 			`Promise.all(document.getAnimations().filter(${ENDS}).map((a) => a.finished.catch(() => undefined)))`,
 		);
 		await page.evaluate(WATCH);
-		result = (await page.evaluate(
-			`window.axe.run(${except === undefined ? "document" : `{ exclude: [${JSON.stringify(except)}] }`}, { runOnly: { type: "tag", values: ${JSON.stringify(TAGS)} }, resultTypes: ["violations"] })`,
-		)) as AxeResults;
+		results.length = 0;
+		// One at a time: axe refuses to start while it runs.
+		for (const each of runs) results.push((await page.evaluate(each)) as AxeResults);
 		if (!(await page.evaluate("window.__axeMoved()"))) break;
 	}
-	return result.violations
+	return results
+		.flatMap((result, index) =>
+			index === 0 ? result.violations : [...result.violations, ...result.incomplete],
+		)
 		.filter((v) => v.impact === "serious" || v.impact === "critical")
 		.map((v) => ({
 			impact: v.impact ?? "",

@@ -2,6 +2,7 @@ import { existsSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page, Route } from "playwright-core";
 import { describe, expect, it } from "vitest";
+import { filesOf } from "./harness.ts";
 import { accessible, openAtlas, openRecord } from "./issue-harness.ts";
 import { browser, js, shows, showsLive } from "./web-harness.ts";
 
@@ -302,7 +303,7 @@ describe.skipIf(browser === null)("an issue in parts (SHIP-433.2)", () => {
 		const request = readdirSync(requests).find((name) => name.endsWith(".md")) ?? "";
 		const answered = (): boolean =>
 			/answered/.test(readFileSync(join(requests, request), "utf8")) ||
-			readdirSync(requests).length > 1;
+			filesOf(requests).length > 1;
 		await page.goto(`${address}/projects/ATL/issues/ATL-44`);
 		await page.waitForSelector("[data-request-option]");
 

@@ -87,12 +87,17 @@ export interface PaletteSection {
 /** The most items a found group (projects, views, issues, documents) shows; commands always show. */
 const FOUND_LIMIT = 8;
 
+/** The key of the last row while something is typed: Search everywhere for it. */
+export const SEARCH_ALL = "search:all";
+
 /** What the palette reads to search: the project in view's issues (cached) and a search of every project. */
 export interface PaletteSources {
 	/** The project in view's issues, as its list reads them; empty when none is in view or read yet. */
 	readonly issues: readonly IssueListItem[];
 	/** The service's search for what is typed, once it answered; undefined before. */
 	readonly hits: readonly PaletteHit[] | undefined;
+	/** The key of the row the person is on: it stays however many better ones a read brings. */
+	readonly keep?: string | null;
 }
 
 const NONE: Pick<PaletteItem, "hint" | "detail" | "shortcut" | "current"> = {
@@ -362,7 +367,9 @@ export function paletteSections(
 		const limited =
 			group === "issue" || group === "create" || group === "settings"
 				? found
-				: found.slice(0, typed ? FOUND_LIMIT : found.length);
+				: found.filter(
+						({ item }, index) => !typed || index < FOUND_LIMIT || item.key === sources.keep,
+					);
 		sections.push({
 			group,
 			label: GROUP_LABEL[group],
@@ -383,7 +390,7 @@ export function paletteSections(
 			items: [
 				{
 					...NONE,
-					key: "search:all",
+					key: SEARCH_ALL,
 					group: "search",
 					title: `Search everywhere for “${query.trim()}”`,
 					keywords: [],

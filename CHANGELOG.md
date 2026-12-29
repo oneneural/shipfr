@@ -21,6 +21,7 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - Fixed: `shipfr export site` says when a symbolic link in place of `.shipfr/epics`, `cycles` or `releases` leads out of the project, and which. The pages then lack the epic, cycle or release of an issue, and before, nothing told you.
 - Fixed: `shipfr import backlog-md` imports nothing through a folder that is a symbolic link out of the Backlog.md folder, such as `docs` or `tasks` in a repository you cloned. The dry run and the import stop, and name the link, where it leads and what to do. If you linked `docs` to `../docs` yourself, put the folder itself in the link's place, then import again. A task whose file name isn't valid UTF-8 is named too, instead of being left out.
 - Fixed: `shipfr mcp setup claude-code --write` changes no file outside the project when a repository brings `.mcp.json` as a symbolic link, such as one to `~/.claude.json`. It names the link and where it leads, and the doctors no longer say "Ready" for it. A link to a file inside the project, and Codex's own settings file behind a link, work as before.
+- Fixed: Ctrl+K (⌘K) and Ctrl+Shift+P (⌘⇧P) work from a page's first moment, also while your projects are still being read on a busy computer or over the network. Before, nothing opened, and what you typed next acted as shortcuts and could take you to another page. The palette says that it is reading your projects and shows them as they come.
 
 ## 0.13.0-beta.11 (2026-12-28)
 

@@ -121,8 +121,9 @@ export async function openMenu(page: Page): Promise<void> {
 	await page.waitForSelector(tool("copy"));
 }
 
-export async function accessible(page: Page, where: string): Promise<void> {
-	const found = await axeViolations(page);
+/** Nothing serious on the page; with a `layer` that is open, such as MENU, the size of targets is that layer's. */
+export async function accessible(page: Page, where: string, layer?: string): Promise<void> {
+	const found = await axeViolations(page, undefined, layer);
 	expect(
 		found.map((v) => `${v.impact} ${v.rule} (${v.help}):\n  ${v.targets.join("\n  ")}`),
 		where,

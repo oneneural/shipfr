@@ -1,4 +1,4 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { userInfo } from "node:os";
 import { join } from "node:path";
 import type { Envelope, WebOpen } from "@shipfr/contracts";
@@ -6,7 +6,7 @@ import type { Browser, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { witness } from "../../../test/file-events.ts";
-import { machine } from "./harness.ts";
+import { filesOf, machine } from "./harness.ts";
 import { openRecord } from "./issue-harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows, showsFileChange } from "./web-harness.ts";
@@ -122,7 +122,7 @@ describe.skipIf(browser === null)("Git links on the issue page (SHIP-331.4)", ()
 					`document.querySelector("[data-git-link-value]").getAttribute("aria-invalid")`,
 				),
 			).toBe("true");
-			expect(readdirSync(folder).sort()).toStrictEqual(["ATL-42-g1.md", "ATL-42-g2.md"]);
+			expect(filesOf(folder)).toStrictEqual(["ATL-42-g1.md", "ATL-42-g2.md"]);
 			await accessible(page, "a refusal");
 			await page.keyboard.press("Escape");
 			expect(await js(page, `document.querySelector("[data-git-link-add-form]")`)).toBeNull();

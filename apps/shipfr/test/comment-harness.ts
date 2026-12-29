@@ -1,6 +1,7 @@
-import { existsSync, readdirSync, readFileSync } from "node:fs";
+import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "playwright-core";
+import { filesOf } from "./harness.ts";
 import { js, shows } from "./web-harness.ts";
 
 // The comment field in the browser tests (SHIP-428): the field, its editor, and the comments' files on disk.
@@ -22,15 +23,12 @@ export const ids = (page: Page): Promise<string[]> =>
 /** Every comment file of the project, by name: its frontmatter as text, and its body. */
 export function commentFiles(atlas: string): Record<string, { head: string; body: string }> {
 	const folder = join(atlas, ".shipfr", "comments");
-	if (!existsSync(folder)) return {};
 	return Object.fromEntries(
-		readdirSync(folder)
-			.sort()
-			.map((name) => {
-				const [, head = "", body = ""] =
-					/^---\n([\s\S]*?\n)---\n([\s\S]*)$/.exec(readFileSync(join(folder, name), "utf8")) ?? [];
-				return [name, { head, body }];
-			}),
+		filesOf(folder).map((name) => {
+			const [, head = "", body = ""] =
+				/^---\n([\s\S]*?\n)---\n([\s\S]*)$/.exec(readFileSync(join(folder, name), "utf8")) ?? [];
+			return [name, { head, body }];
+		}),
 	);
 }
 

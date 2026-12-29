@@ -82,6 +82,7 @@ import {
 	type PickedRow,
 	PROJECTS_HREF,
 	type ProjectView,
+	projectChoices,
 	SETTINGS_HREF,
 	type SelectionInFocus,
 	type Shortcut,
@@ -119,6 +120,7 @@ import {
 	type PaletteItem,
 	type PaletteSection,
 	paletteSections,
+	SEARCH_ALL,
 } from "../palette.ts";
 import { openRecovered } from "../recent-views.ts";
 import { releaseChoices } from "../releases.ts";
@@ -200,6 +202,9 @@ const SYMBOL: Readonly<Record<SymbolName, LucideIcon>> = {
 	activity: History,
 };
 
+/** The projects while they aren't read: one list, so nothing is worked out again for it. */
+const UNREAD: readonly ProjectListItem[] = [];
+
 const mac = (): boolean => /Mac|iPhone|iPad/.test(navigator.platform);
 
 /** The editor of the issue in focus, so the palette's edits are ADR 0020's, with their save states and conflicts. */
@@ -248,17 +253,29 @@ function seenValue(issue: IssueInFocus, field: EditField): FieldValue {
  * move, Enter runs, a click runs. A command with choices (status, priority, assignee, project, theme) shows them in
  * its place; Esc or Backspace on an empty input goes back. Esc closes it, and focus goes back where it was before a
  * command runs, so a command that moves focus itself (quick create) keeps it.
+ *
+ * It opens before the projects are read too (SHIP-756): it says so, offers everything else, and takes them in when they
+ * come. What is highlighted by then stays highlighted, and Enter never runs a row that wasn't.
  */
 export function CommandPalette({
-	projects,
+	projects: read,
+	reading,
 	current,
+	awaited,
 }: {
-	projects: readonly ProjectListItem[];
+	/** The projects it offers; undefined until they are read. */
+	projects: readonly ProjectListItem[] | undefined;
+	/** Whether they are being read: neither here yet nor refused. */
+	reading: boolean;
 	current: ProjectListItem | undefined;
+	/** The project the address names, while they are being read. */
+	awaited: string | undefined;
 }): ReactElement {
+	const projects = read ?? UNREAD;
 	const [open, setOpen] = useState(false);
 	const [text, setText] = useState("");
-	const [list, setList] = useState<ChoiceList | null>(null);
+	/** The choices it shows: a command's as they were, or the projects to switch to as they are. */
+	const [choices, setList] = useState<ChoiceList | "projects" | null>(null);
 	const [activeKey, setActiveKey] = useState<string | null>(null);
 	/** What was typed when the last pause came: what the palette searches every project for. */
 	const [sent, setSent] = useState("");
@@ -277,6 +294,20 @@ export function CommandPalette({
 	useLayoutEffect(() => {
 		if (open) input.current?.focus({ preventScroll: true });
 	}, [open]);
+	// A page that comes in behind it (its data was read) may take focus as it does on its own, an issue's or search: the
+	// letters stay with the palette, and what wanted focus gets it when the palette closes.
+	useEffect(() => {
+		if (!open) return;
+		const keep = (event: FocusEvent): void => {
+			const taker = event.target;
+			if (!(taker instanceof HTMLElement) || taker.closest("#root") === null) return;
+			const back = returnTo.current;
+			if (back === null || back === document.body || !back.isConnected) returnTo.current = taker;
+			input.current?.focus({ preventScroll: true });
+		};
+		document.addEventListener("focusin", keep);
+		return () => document.removeEventListener("focusin", keep);
+	}, [open]);
 	const navigate = useNavigate();
 	const router = useRouter();
 	const pathname = useRouterState({ select: (state) => state.location.pathname });
@@ -293,7 +324,7 @@ export function CommandPalette({
 	// menu takes the key (`shortcuts.ts`).
 	const isOpen = useRef(open);
 	isOpen.current = open;
-	const show = useCallback((from: Element | null, at: ChoiceList | null): void => {
+	const show = useCallback((from: Element | null, at: ChoiceList | "projects" | null): void => {
 		returnTo.current = from;
 		afterClose.current = null;
 		reference.set(false);
@@ -576,6 +607,7 @@ export function CommandPalette({
 		(): CommandContext => ({
 			projects,
 			project: current ?? null,
+			awaited,
 			view,
 			issueOpen,
 			projectsPage: pathname === PROJECTS_HREF,
@@ -606,6 +638,7 @@ export function CommandPalette({
 		[
 			projects,
 			current,
+			awaited,
 			view,
 			pathname,
 			issueOpen,
@@ -620,6 +653,11 @@ export function CommandPalette({
 			canUndo,
 			canRedo,
 		],
+	);
+
+	const list = useMemo(
+		() => (choices === "projects" ? projectChoices(context) : choices),
+		[choices, context],
 	);
 
 	// S, P or A on the issue in focus, open or selected, and ⌘⇧P (SHIP-299.2, SHIP-299.7): opens straight at that
@@ -647,6 +685,10 @@ export function CommandPalette({
 		)
 			return;
 		paletteRequest.set(null);
+		if (request.command === "go.project" && read === undefined) {
+			show(request.from, "projects");
+			return;
+		}
 		if (!command.when(context)) return;
 		show(request.from, command.choose(context));
 	}, [
@@ -658,6 +700,7 @@ export function CommandPalette({
 		recordsPending,
 		agents.isPending,
 		context,
+		read,
 		show,
 	]);
 
@@ -672,11 +715,7 @@ export function CommandPalette({
 				}
 				void router.navigate({ href });
 			},
-			search: (project) =>
-				void navigate({
-					to: "/search",
-					search: { q: "", project: project === null ? undefined : projectRef(project) },
-				}),
+			search: (project) => void navigate({ to: "/search", search: { q: "", project } }),
 			createIssue: (project) => {
 				// Quick create lives on the list: the Backlog's when it is in view, else Issues.
 				const target: ProjectView =
@@ -775,13 +814,21 @@ export function CommandPalette({
 		return paletteSections(context, text, {
 			issues: current === undefined ? [] : (currentList.data?.issues ?? []),
 			hits: searching && search.data !== undefined ? paletteHits(search.data.hits) : undefined,
+			keep: activeKey,
 		});
-	}, [open, list, text, context, current, currentList.data, searching, search.data]);
+	}, [open, list, text, context, current, currentList.data, searching, search.data, activeKey]);
 	const flat = useMemo(() => sections.flatMap((section) => section.items), [sections]);
+	// What is typed may name a project still being read: Search everywhere, the last resort, isn't taken for it.
+	const undecided = reading && flat[0]?.key === SEARCH_ALL;
 	const active =
 		flat.find((item) => item.key === activeKey) ??
 		(list === null ? undefined : flat.find((item) => item.current)) ??
-		flat[0];
+		(undecided ? undefined : flat[0]);
+	const activeNow = active?.key ?? null;
+	// The row highlighted while the projects are read stays it when they come, until the next letter.
+	useLayoutEffect(() => {
+		if (open && reading && activeNow !== null) setActiveKey(activeNow);
+	}, [open, reading, activeNow]);
 
 	const ids = useId();
 	const optionId = (item: PaletteItem): string => `${ids}-${item.key}`;
@@ -836,6 +883,12 @@ export function CommandPalette({
 	};
 
 	const states = issue?.states ?? viewStates(currentList.data?.states);
+	const unread =
+		read !== undefined
+			? null
+			: reading
+				? "Reading your projects…"
+				: "Your projects couldn't be read.";
 	const placeholder =
 		list?.placeholder ??
 		(current === undefined
@@ -902,6 +955,7 @@ export function CommandPalette({
 								aria-controls={`${ids}-list`}
 								aria-autocomplete="list"
 								aria-activedescendant={active === undefined ? undefined : optionId(active)}
+								aria-describedby={unread === null ? undefined : `${ids}-unread`}
 								autoComplete="off"
 								spellCheck={false}
 								placeholder={placeholder}
@@ -922,11 +976,13 @@ export function CommandPalette({
 							className="min-h-0 flex-1 overflow-y-auto p-1"
 						>
 							{flat.length === 0 ? (
-								<p role="status" className="px-3 py-6 text-center text-muted-foreground">
-									{list === null && searching && search.isFetching
-										? "Searching…"
-										: "Nothing matches."}
-								</p>
+								choices === "projects" && unread !== null ? null : (
+									<p role="status" className="px-3 py-6 text-center text-muted-foreground">
+										{list === null && searching && search.isFetching
+											? "Searching…"
+											: "Nothing matches."}
+									</p>
+								)
 							) : (
 								sections.map((section, index) => (
 									// biome-ignore lint/a11y/useSemanticElements: a listbox's groups are ARIA groups; a fieldset is for form controls.
@@ -960,6 +1016,17 @@ export function CommandPalette({
 								))
 							)}
 						</div>
+						{/* Always there, so a screen reader hears it change. */}
+						<p
+							id={`${ids}-unread`}
+							role="status"
+							data-palette-unread=""
+							className={
+								unread === null ? "sr-only" : "shrink-0 px-4 py-2 text-muted-foreground text-xs"
+							}
+						>
+							{unread}
+						</p>
 						<div className="flex h-9 shrink-0 items-center gap-4 border-t px-4 text-muted-foreground text-xs">
 							<span className="flex items-center gap-1.5">
 								<Kbd aria-hidden="true">↑↓</Kbd> Move
