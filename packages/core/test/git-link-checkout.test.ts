@@ -198,6 +198,37 @@ describe("issue link --checkout", () => {
 		expect(link).toMatchObject({ repository: "site", remote: "gitlab.com/acme/site" });
 	});
 
+	it("records the branch and its head without paths in a clone that can't tell them, with why", async () => {
+		const { api, content, git } = atlas();
+		const cut = checkout({ base: null, paths: null, diffFailed: "no merge base with x" });
+		const cases = [
+			["shallow", undefined, "since origin's HEAD", "run `git fetch --unshallow` there"],
+			["partial", "main", "since main", "run `git diff --name-only main...HEAD` there"],
+		] as const;
+		for (const [gap, base, since, run] of cases) {
+			git.checkoutReads.set(CODE, { ...cut, gap } as CheckoutRead);
+			const added = await api.addGitLink({
+				scope,
+				ref: "ATL-1",
+				checkout: true,
+				...(base === undefined ? {} : { base }),
+				author: AGENT,
+			});
+			expect(value(added).link).toMatchObject({
+				branch: "atl-44-share-links",
+				head: HEAD,
+				base: null,
+				paths: [],
+			});
+			const warnings = added.ok ? added.warnings : [];
+			expect(warnings.map((w) => w.code)).toStrictEqual(["git_link.incomplete"]);
+			expect(warnings[0]?.message).toContain(since);
+			expect(warnings[0]?.message).toContain(run);
+		}
+		const text = content.gitLinks.get(ROOT)?.get("ATL-1-g1.md") ?? "";
+		expect(String(text)).not.toMatch(/^(base|paths|gap):/m);
+	});
+
 	it("refuses outside a work tree, without Git, and with a base Git doesn't have, writing nothing", async () => {
 		const { api, content, git } = atlas();
 		const cases: [CheckoutRead, string, Record<string, unknown>][] = [
@@ -324,5 +355,48 @@ describe("a told commit and local Git", () => {
 			await api.addGitLink({ scope, ref: "ATL-1", kind: "branch", branch: "atl-1", author: AGENT }),
 		);
 		expect(branch.link).toMatchObject({ id: "ATL-1-g2", branch: "atl-1", source: "told" });
+	});
+
+	it("says what a clone couldn't tell of a told commit, and keeps what the record had", async () => {
+		const { api, git } = atlas();
+		const link = (commit: string, more: Record<string, unknown> = {}) =>
+			api.addGitLink({ scope, ref: "ATL-1", kind: "commit", commit, author: AGENT, ...more });
+		const said = (outcome: Awaited<ReturnType<typeof link>>) =>
+			outcome.ok ? outcome.warnings.map((w) => `${w.code}: ${w.message}`) : [];
+		const cut = {
+			kind: "commit",
+			commit: COMMIT,
+			subject: "Squash",
+			paths: null,
+			gap: { kind: "shallow", message: "fatal: bad object" },
+		} as const;
+		git.commitReads.set(CODE, cut);
+		const first = await link(COMMIT.slice(0, 7));
+		expect(value(first).link).toMatchObject({ commit: COMMIT, subject: "Squash", paths: [] });
+		expect(said(first)).toStrictEqual([
+			"git_link.incomplete: The files commit 3310adc9e1f0 changed can't be told, so none are recorded: the local clone's history is cut; run `git fetch --unshallow` there to bring the rest. Then link it again.",
+		]);
+		// Paths a person gives are the record's, so nothing is missing; and a later read never drops them.
+		const told = await link(COMMIT, { paths: ["a.ts"] });
+		expect(value(told).link.paths).toStrictEqual(["a.ts"]);
+		expect(said(told)).toStrictEqual([]);
+		const again = await link(COMMIT);
+		expect(value(again)).toMatchObject({ change: "unchanged", link: { paths: ["a.ts"] } });
+		expect(said(again)).toStrictEqual([]);
+
+		// A commit the clone lacks: as told. A remote gives one by its full ID only.
+		git.commitReads.set(CODE, { kind: "none", gap: { kind: "partial", message: "" } });
+		expect(said(await link("abcdef1"))).toStrictEqual([
+			"git_link.incomplete: Commit abcdef1 isn't here, so it is recorded as told, without its subject and files: the local clone was made with a filter, and ShipFR fetches nothing; run `git fetch origin` there to let Git fetch it. Then link it again.",
+		]);
+		expect(said(await link("a".repeat(40)))[0]).toContain(`git fetch origin ${"a".repeat(40)}`);
+		git.commitReads.set(CODE, { kind: "none", gap: { kind: "failed", message: "too slow" } });
+		expect(said(await link("abcdef2"))).toStrictEqual([
+			"git_link.incomplete: Commit abcdef2 can't be read, so it is recorded as told, without its subject and files: too slow.",
+		]);
+		// Another repository's commit isn't this clone's to have.
+		expect(said(await link("abcdef3", { remote: "https://github.com/acme/other" }))).toStrictEqual(
+			[],
+		);
 	});
 });

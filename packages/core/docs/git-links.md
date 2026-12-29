@@ -21,12 +21,14 @@ The idempotency key covers every value but the author.
 Then local Git, still before the lock, through the `GitReader` port on the caller's folder (`scope.cwd`):
 
 - **`checkout: true`** takes no kind, target, remote or paths (each is `invalid_input`), and a `base` that is a ref name. `git.checkout(folder, base)` answers:
-  - `none` or `unavailable`, or a checkout whose diff failed (`diffFailed`): `git_link.no_checkout` (`details.reason` `not_a_work_tree`, `git_unavailable` or `diff_failed`), nothing written; `no_such_base`: `invalid_input` (field `base`).
+  - `none` or `unavailable`, or a checkout whose diff failed (`diffFailed`, without `gap`): `git_link.no_checkout` (`details.reason` `not_a_work_tree`, `git_unavailable` or `diff_failed`), nothing written; `no_such_base`: `invalid_input` (field `base`).
   - a branch: a `branch` record with `source: checkout`, `head`, `base` and the paths (the first 500 valid ones; the rest counted in `paths_truncated`), and `remote` from `origin`. With a head but no base: the warning `git_link.no_base`.
   - a detached HEAD: a `commit` record, with `subject` and paths from `git.commit`.
+  - a checkout with `gap`, whose clone was made with a depth or a filter and can't tell the paths: the branch and its head, with no base and no paths, and the warning `git_link.incomplete`.
   - a dirty work tree adds the warning `git_link.dirty`. The warnings come back on the outcome.
 - **`state`, `merge_commit`, `removed` and `link`** ([changes](../../../docs/adr/0028-git-links-are-one-markdown-file-each.md#2026-12-06-changes-removal-and-merged-proof-ship-3313)): a state or merge commit only for a pull request (a merge commit implies `merged`, and with another state is refused); a removal with nothing but a note; a link ID with no kind, target, `repository`, `remote` or `base`. None goes with `checkout`.
 - **A told `commit`** asks `git.commit(folder, commit)` and `origin`. When the repository has it, `withCommit` (under the lock, once the repository is resolved) stores the full ID, `subject` and its paths (unless paths were told), but only when the link names no remote or this folder's `origin` is that remote. Anything else, Git missing included, leaves it as told.
+  When the answer has a `gap` (the clone lacks the commit, or what telling its paths needs), what is known is recorded and the warning `git_link.incomplete` says what isn't, why, and what to run (`cloneGapText`, `clone-gap.ts`). It is said only for the link's own repository, and not when the record has paths, told or from before.
 
 Then, under the project lock, inside `journaledWrite` (operation `git_link.add`, expected revision none):
 
@@ -49,7 +51,7 @@ No claim is checked and the issue file is never written.
 - **The local check** (`checkGitLinks`: `issue show`, `issue links` and the context pack only; never lists, the board or search) gives each current link `local` and `proof`.
   The commits are a merged pull request's merge commit, a branch's head and a commit, then each execution's revision when it is a commit ID; the newest `GIT_LINK_LOCAL_CHECK_MAX` (20) are asked and the rest are `not_checked` with `past_newest`.
   `folderFor` picks each one's folder: the binding's checkout on this machine, else the project folder or the caller's folder whose `origin` is the link's remote; a link naming neither asks the project's only bound checkout, else the caller's folder. Each folder gets one `git.places` call.
-  `none` and no folder are `no_repository`, `unavailable` is `git_unavailable` with Git's message; `proofOf` words the answer as ADR 0028's table says. A pull request's state is told by the first actor of the newest run of records with that state (`toldBy`); a branch is never worded merged.
+  `none` and no folder are `no_repository`, `unavailable` is `git_unavailable` with Git's message; a place that is `unknown` (a clone made with a depth) is `incomplete_clone`, with what to run as the message; `proofOf` words the answer as ADR 0028's table says. A pull request's state is told by the first actor of the newest run of records with that state (`toldBy`); a branch is never worded merged.
 - **The context pack** reads them as `issue show` does, with the local check from the project folder instead of the caller's, and lists the current ones newest first in its Git links section ([the context pack](context.md)).
 - **Evidence** is compared with the newest current link's linked head or merge commit, from the files alone ([evidence](evidence.md#beside-the-issues-git-links)).
 - **Derived links** (`derivedLinks`): the issue's execution files, and in each its newest Handoff or Submitted entry with a `Branch` or `Revision` fact, newest execution first. An executions folder that can't be read gives none.

@@ -613,6 +613,29 @@ describe("the workspace (ADR 0030)", () => {
 		expect(t.file()).toContain("- Branch: atl-42-login\n");
 	});
 
+	it("says what a clone made with a depth or a filter lacks, and what to run", async () => {
+		for (const [gap, run] of [
+			["shallow", "git fetch --unshallow"],
+			["partial", "git diff --name-only origin/HEAD...HEAD"],
+		] as const) {
+			const t = atlas();
+			t.ports.git.checkoutReads.set(
+				CODE,
+				checkout({ base: null, paths: null, diffFailed: "fatal: unable to read tree", gap }),
+			);
+			const started = await t.api.startExecution({
+				scope: { cwd: CODE, project: "ATL" },
+				ref: "ATL-42",
+				holder: A,
+			});
+			const warning = started.ok
+				? started.warnings.find((one) => one.code === "execution.diff_unavailable")
+				: undefined;
+			expect(warning?.message).toContain(run);
+			expect(warning?.message).not.toContain("unable to read tree");
+		}
+	});
+
 	it("writes the start's file whole, Workspace entry included, even when the process dies just after", async () => {
 		const t = atlas();
 		t.ports.git.checkoutReads.set(CODE, checkout());

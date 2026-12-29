@@ -14,7 +14,8 @@ import { tempFolder } from "./temp.ts";
 // wrapper and the slow Git are programs Windows starts without a shell too (test/program.ts).
 
 /** What every call starts with: read-only, whatever the configuration says. */
-const READ_ONLY = "--no-optional-locks -c core.fsmonitor=false";
+const READ_ONLY =
+	"--no-optional-locks -c core.fsmonitor=false -c core.disambiguate=commit -c advice.graftFileDeprecated=false";
 
 function scratch() {
 	const root = tempFolder();
@@ -90,7 +91,7 @@ describe("a checkout capture", spawns, () => {
 	it("reads a linked worktree's branch, head, origin, origin's HEAD as base and the paths since the merge base", async () => {
 		const s = scratch();
 		const repo = s.repo("repo");
-		s.commit(repo, { "README.md": "x" }, "start");
+		const start = s.commit(repo, { "README.md": "x" }, "start");
 		fakeClone(s, repo);
 		s.git(repo, "worktree", "add", "-q", "../wt", "-b", "atl-44-share-links");
 		const wt = join(s.root, "wt");
@@ -118,18 +119,19 @@ describe("a checkout capture", spawns, () => {
 			"rev-parse --verify -q HEAD",
 			"rev-parse --git-dir",
 			"config --get remote.origin.url",
-			"status --porcelain -z --untracked-files=normal",
+			"status --porcelain -z --untracked-files=normal --no-renames",
 			"symbolic-ref -q --short refs/remotes/origin/HEAD",
-			"diff --name-only -z --no-renames origin/main...HEAD",
+			`merge-base origin/main ${head}`,
+			`diff-tree -r --name-only -z --no-renames --ignore-submodules=none ${start} ${head}`,
 		]);
 	});
 
 	it("compares with the base given, and says a work tree with changes or untracked files is dirty", async () => {
 		const s = scratch();
 		const repo = s.repo("repo");
-		s.commit(repo, { "a.txt": "1" }, "start");
+		const start = s.commit(repo, { "a.txt": "1" }, "start");
 		s.git(repo, "switch", "-q", "-c", "feat");
-		s.commit(repo, { "b.txt": "2" }, "feat");
+		const head = s.commit(repo, { "b.txt": "2" }, "feat");
 		writeFileSync(join(repo, "untracked.txt"), "u");
 		const read = await s.reader.checkout(repo, "main");
 		expect(read).toMatchObject({
@@ -146,9 +148,10 @@ describe("a checkout capture", spawns, () => {
 			"rev-parse --verify -q HEAD",
 			"rev-parse --git-dir",
 			"config --get remote.origin.url",
-			"status --porcelain -z --untracked-files=normal",
+			"status --porcelain -z --untracked-files=normal --no-renames",
 			"rev-parse --verify -q --end-of-options main^{commit}",
-			"diff --name-only -z --no-renames main...HEAD",
+			`merge-base main ${head}`,
+			`diff-tree -r --name-only -z --no-renames --ignore-submodules=none ${start} ${head}`,
 		]);
 		// A base Git doesn't have: nothing is fetched.
 		expect(await s.reader.checkout(repo, "trunk")).toStrictEqual({
@@ -210,7 +213,7 @@ describe("a checkout capture", spawns, () => {
 			"rev-parse --verify -q HEAD",
 			"rev-parse --git-dir",
 			"config --get remote.origin.url",
-			"status --porcelain -z --untracked-files=normal",
+			"status --porcelain -z --untracked-files=normal --no-renames",
 		]);
 
 		const unborn = s.repo("unborn");
@@ -271,7 +274,7 @@ describe("a commit read", spawns, () => {
 		expect(s.calls()).toStrictEqual([
 			`rev-parse --verify -q --end-of-options ${root.slice(0, 7)}^{commit}`,
 			`cat-file commit ${root}`,
-			`diff-tree -r --no-commit-id --name-only -z --no-renames --root --diff-merges=first-parent ${root}`,
+			`diff-tree -r --name-only -z --no-renames --ignore-submodules=none --no-commit-id --root ${root}`,
 		]);
 
 		s.git(repo, "switch", "-q", "-c", "feat");
@@ -306,8 +309,8 @@ describe("every command a capture and a commit read run", spawns, () => {
 		expect([...verbs].sort()).toStrictEqual([
 			"cat-file",
 			"config",
-			"diff",
 			"diff-tree",
+			"merge-base",
 			"rev-parse",
 			"status",
 			"symbolic-ref",
@@ -343,8 +346,11 @@ describe("where commits are (SHIP-331.3, ADR 0028 call C)", spawns, () => {
 				{ status: "base_not_found", base: "nope" },
 			],
 		});
-		expect(s.calls()).toStrictEqual([
+		// The first two are asked at once: whether the clone's history is cut is the second.
+		const calls = s.calls();
+		expect([...calls.slice(0, 2).sort(), ...calls.slice(2)]).toStrictEqual([
 			"cat-file --batch-check=%(objectname) %(objecttype)",
+			"rev-parse --git-common-dir",
 			"symbolic-ref -q --short refs/remotes/origin/HEAD",
 			`merge-base --is-ancestor ${first} origin/main`,
 			`merge-base --is-ancestor ${feature} origin/main`,
@@ -365,8 +371,11 @@ describe("where commits are (SHIP-331.3, ADR 0028 call C)", spawns, () => {
 			kind: "places",
 			places: [{ status: "in_base", base: "main" }],
 		});
-		expect(s.calls()).toStrictEqual([
+		// The first two are asked at once: whether the clone's history is cut is the second.
+		const calls = s.calls();
+		expect([...calls.slice(0, 2).sort(), ...calls.slice(2)]).toStrictEqual([
 			"cat-file --batch-check=%(objectname) %(objecttype)",
+			"rev-parse --git-common-dir",
 			"symbolic-ref -q --short refs/remotes/origin/HEAD",
 			"symbolic-ref -q --short HEAD",
 			`merge-base --is-ancestor ${first} main`,

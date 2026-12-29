@@ -66,6 +66,7 @@ export type {
 	ClaimState,
 	ClaimsRead,
 	Clock,
+	CloneGap,
 	CommitRead,
 	ContentReader,
 	ContentStore,
