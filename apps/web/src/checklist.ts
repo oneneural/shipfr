@@ -5,7 +5,7 @@ import { unreachableText } from "./edits.ts";
  * A task-list item's first line as core reads it (packages/core/src/task-items.ts): optional block-quote markers, any
  * indent, a bullet or an ordered marker, spaces, then the box and a space or tab. The first group runs up to the `[`.
  */
-const TASK_ITEM = /^((?:[ \t]*>[ \t]?)*[ \t]*(?:[-*+]|[0-9]{1,9}[.)])[ \t]+)\[([ xX])\](?=[ \t])/;
+const TASK_ITEM = /^((?:[ \t]*>)*[ \t]*(?:[-*+]|[0-9]{1,9}[.)])[ \t]+)\[([ xX])\](?=[ \t])/;
 
 /**
  * The issue as it reads once the box on file line `line` says `checked` (SHIP-271.8): the one character in the body,

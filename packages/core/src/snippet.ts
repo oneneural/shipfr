@@ -36,23 +36,28 @@ export function snippetAround(
 	const first = ranges[0];
 	if (first === undefined) return null;
 
-	// The place with the most matches in one window of the same section, the earliest on a tie.
+	// The place with the most matches in one window of the same section, the earliest on a tie. The matches are in order,
+	// so the heading above one and the first match past its window only move forward: each is looked at once.
 	let best = first;
+	let section = { start: 0, end: text.length, heading: null as string | null };
 	let most = 0;
+	let heading = -1;
+	let past = 0;
 	for (const [i, range] of ranges.entries()) {
-		const section = sectionOf(text, headings, range[0]);
-		let count = 0;
-		for (const other of ranges.slice(i)) {
-			if (other[1] - range[0] > SNIPPET_CHARS - LEAD_CHARS || other[0] >= section.end) break;
-			count += 1;
+		while ((headings[heading + 1]?.at ?? Number.POSITIVE_INFINITY) <= range[0]) heading += 1;
+		const own = sectionAfter(text, headings, heading, range[0]);
+		past = Math.max(past, i);
+		for (let other = ranges[past]; other !== undefined; other = ranges[past]) {
+			if (other[1] - range[0] > SNIPPET_CHARS - LEAD_CHARS || other[0] >= own.end) break;
+			past += 1;
 		}
-		if (count > most) {
-			most = count;
+		if (i === 0 || past - i > most) {
+			most = past - i;
 			best = range;
+			section = own;
 		}
 	}
 
-	const section = sectionOf(text, headings, best[0]);
 	let start = wordStart(
 		text,
 		Math.max(section.start, best[0] - LEAD_CHARS),
@@ -103,19 +108,15 @@ export function snippetHead(
 }
 
 /**
- * The section a position is in: from the end of the nearest heading above it to the next heading, or from the heading
- * itself when the position is in its text.
+ * The section a position is in, `index` being the nearest heading above it (-1 for none): from the end of that heading to
+ * the next one, or from the heading itself when the position is in its text.
  */
-function sectionOf(
+function sectionAfter(
 	text: string,
 	headings: readonly IndexHeading[],
+	index: number,
 	at: number,
 ): { start: number; end: number; heading: string | null } {
-	let index = -1;
-	for (const [i, heading] of headings.entries()) {
-		if (heading.at > at) break;
-		index = i;
-	}
 	const heading = headings[index];
 	const end = headings[index + 1]?.at ?? text.length;
 	if (heading === undefined) return { start: 0, end, heading: null };

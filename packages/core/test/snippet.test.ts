@@ -1,5 +1,6 @@
 import { plainText } from "@shipfr/markdown";
 import { describe, expect, it } from "vitest";
+import { cpuOf } from "../../../test/cpu.ts";
 import type { IndexHeading, MarkedText } from "../src/ports.ts";
 import { SNIPPET_CHARS, snippetAround, snippetHead } from "../src/snippet.ts";
 
@@ -122,6 +123,74 @@ describe("snippetAround", () => {
 
 	it("is null when no match is in the body", () => {
 		expect(words("Nothing here.\n", "Backup", "backup")).toBeNull();
+	});
+});
+
+describe("snippetAround in a long document (SHIP-622)", () => {
+	const often = (count: number, work: () => unknown) => () => {
+		for (let i = 0; i < count; i += 1) work();
+	};
+
+	it.each<[string, (size: number) => string, string]>([
+		["matches", (size) => "a ".repeat(size), "a"],
+		[
+			"headings",
+			(size) => Array.from({ length: size }, (_, i) => `## Error ${i}\n\nan error\n`).join("\n"),
+			"error",
+		],
+	])("takes as long for one with 20 times the %s as for 20 short ones", (_, text, word) => {
+		const short = body(text(1_000), word);
+		const long = body(text(20_000), word);
+		const plain = cpuOf(often(20, () => snippetAround(short.marked, short.headings, null)));
+		const once = cpuOf(() => snippetAround(long.marked, long.headings, null), 1);
+		expect(once).toBeLessThan(Math.max(plain, 3) * 6);
+	});
+
+	it("goes where the matches are closest, in every mix of matches and headings", () => {
+		// The count at a place, by its definition: the matches from it on that end within the window and start before the
+		// next heading.
+		const most = (marked: MarkedText, headings: readonly IndexHeading[]): number => {
+			const counts = marked.highlights.map(([start]) => {
+				const end = headings.find(({ at }) => at > start)?.at ?? marked.text.length;
+				const after = marked.highlights.filter(([from]) => from >= start);
+				const out = after.findIndex(([from, to]) => to - start > SNIPPET_CHARS - 40 || from >= end);
+				return out === -1 ? after.length : out;
+			});
+			return counts.indexOf(Math.max(...counts));
+		};
+		let seed = 7;
+		const next = (below: number): number => {
+			seed = (seed * 48_271) % 2_147_483_647;
+			return seed % below;
+		};
+		for (let round = 0; round < 300; round += 1) {
+			const pieces = Array.from({ length: 1 + next(60) }, () =>
+				["backup ", "word ", "longer words here ", "\n\n## Backup it\n\n", "\n\n## Next\n\n"].at(
+					next(5),
+				),
+			);
+			const { marked, headings } = body(`x ${pieces.join("")}`, "backup");
+			const best = marked.highlights[most(marked, headings)];
+			// With that match alone in front of all the others, the snippet is where it is.
+			const expected =
+				best === undefined
+					? null
+					: snippetAround(
+							{ ...marked, highlights: marked.highlights.filter(([, end]) => end >= best[1]) },
+							headings,
+							null,
+						);
+			const got = snippetAround(marked, headings, null);
+			if (got?.text !== expected?.text || got?.heading !== expected?.heading)
+				expect(got, pieces.join("")).toStrictEqual(expected);
+		}
+	});
+
+	it("shows the start of a match that is longer than a snippet", () => {
+		const text = "b".repeat(500);
+		const snippet = snippetAround({ text: `a ${text} c`, highlights: [[2, 502]] }, [], null);
+		expect(snippet?.text).toBe(`a ${text}…`);
+		expect(snippet?.highlights).toStrictEqual([[2, 502]]);
 	});
 });
 

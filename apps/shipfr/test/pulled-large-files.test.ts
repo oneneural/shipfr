@@ -158,4 +158,22 @@ describe("another project and the service go on after a pull of", () => {
 		p.ran(p.other, "search", "Somewhere", "--all");
 		await goesOn(p);
 	});
+
+	it("a document in which a word stands very often, once it is searched for, and a long log", async () => {
+		const p = await pulledProject();
+		p.pull("docs/often.md", `# Often\n\n${"a ".repeat(500_000)}\n`);
+		p.pull("docs/log.md", `# Log\n\n${"[10:00:01] [INFO] [worker-0]: done\n".repeat(28_000)}`);
+		expect(p.ran(p.mine, "search", "a")).toContain("docs/often.md");
+		expect(p.ran(p.mine, "doc", "show", "docs/plan.md")).toContain("Plan");
+		await goesOn(p);
+	});
+
+	it("nothing: a note with very many Windows line ends inside", async () => {
+		const p = await pulledProject();
+		const note = join(p.m.home, "note.md");
+		writeFileSync(note, `First${"\r\n".repeat(10_000)}last`);
+		p.ran(p.mine, "issue", "note", "ATL-1", "--section", "notes", "--body-file", note);
+		expect(p.ran(p.mine, "issue", "show", "ATL-1")).toContain("last");
+		await goesOn(p);
+	});
 });

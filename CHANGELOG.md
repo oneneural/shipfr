@@ -21,6 +21,8 @@ User-visible changes, newest first: one line each, grouped by version. The forma
 - Fixed: `shipfr export site` says when a symbolic link in place of `.shipfr/epics`, `cycles` or `releases` leads out of the project, and which. The pages then lack the epic, cycle or release of an issue, and before, nothing told you.
 - Fixed: `shipfr import backlog-md` imports nothing through a folder that is a symbolic link out of the Backlog.md folder, such as `docs` or `tasks` in a repository you cloned. The dry run and the import stop, and name the link, where it leads and what to do. If you linked `docs` to `../docs` yourself, put the folder itself in the link's place, then import again. A task whose file name isn't valid UTF-8 is named too, instead of being left out.
 - Fixed: `shipfr mcp setup claude-code --write` changes no file outside the project when a repository brings `.mcp.json` as a symbolic link, such as one to `~/.claude.json`. It names the link and where it leads, and the doctors no longer say "Ready" for it. A link to a file inside the project, and Codex's own settings file behind a link, work as before.
+- Fixed: a note, a plan or a summary with many empty lines from Windows between its words is saved at once. Before, thirty of them kept ShipFR busy for over half a minute, for all your projects, and each one more doubled that. The same goes for ticking a box behind many quote marks, and for importing Markdown with a very long run of spaces.
+- Fixed: a search for a common word, or for its first letter while you type, answers quickly when a long document has the word thousands of times. Before, it could take seconds, and your other projects waited for it. The hits and the text they show are the same.
 
 ## 0.13.0-beta.11 (2026-12-28)
 

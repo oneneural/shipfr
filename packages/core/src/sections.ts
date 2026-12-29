@@ -16,6 +16,7 @@ import {
 	sectionKey,
 	sectionTextProblem,
 	startsWithBlock,
+	withoutEnding,
 } from "@shipfr/markdown";
 import { failure, success } from "./outcome.ts";
 
@@ -89,7 +90,7 @@ export function parseSectionAsk(given: SectionEditInput): Outcome<SectionAsk> {
 	// Its size is the file's: the content store refuses a write that would leave the file over `limits.document_bytes`.
 	// Blank lines before the text and line breaks after it are trimmed, so an entry starts on its date line.
 	const lead = /^(?:[ \t]*(?:\r?\n|\r))+/.exec(text)?.[0] ?? "";
-	const trimmed = text.slice(lead.length).replace(/(?:\r?\n|\r)+$/, "");
+	const trimmed = withoutEnding(text.slice(lead.length), "\r\n");
 	if (trimmed.trim() === "") {
 		return failure("invalid_input", "The section's text is empty: give the text to write.", {
 			details: { field: "section.text", reason: "empty" },

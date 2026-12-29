@@ -1,7 +1,9 @@
+import { readFileSync } from "node:fs";
 import type { IssueDetail, IssueShow, ShipfrError } from "@shipfr/contracts";
 import { createElement } from "react";
 import { renderToStaticMarkup } from "react-dom/server";
 import { describe, expect, it } from "vitest";
+import { cpuOf } from "../../../test/cpu.ts";
 import { tickedShow, tickRefusal } from "../src/checklist.ts";
 import { Markdown } from "../src/components/markdown.tsx";
 import { bodyCriteria } from "../src/criteria.ts";
@@ -36,6 +38,29 @@ describe("tickedShow", () => {
 		expect(ticked?.issue.criteria?.definition_of_done).toBe(CRITERIA.definition_of_done);
 		// Back again is the same issue.
 		expect(ticked === null ? null : tickedShow(ticked, 18, false)?.issue.body).toBe(BODY);
+	});
+
+	it("finds a box by the pattern core finds it by", () => {
+		const pattern = (path: string): string | undefined =>
+			/^const TASK_ITEM = .*$/m.exec(
+				readFileSync(new URL(`../../../${path}`, import.meta.url), "utf8"),
+			)?.[0];
+		const core = pattern("packages/core/src/task-items.ts");
+		expect(core).toBeDefined();
+		expect(pattern("apps/web/src/checklist.ts")).toBe(core);
+	});
+
+	it("reads a line with very many quote marks once", () => {
+		const of = (body: string) => ({ issue: { ...SHOW.issue, body, body_line: 1 } }) as IssueShow;
+		const plain = Math.max(
+			3,
+			cpuOf(() => tickedShow(of("a ".repeat(20_000)), 1, true)),
+		);
+		for (const count of [30, 40_000]) {
+			const show = of(`${"> ".repeat(count)}a`);
+			expect(cpuOf(() => tickedShow(show, 1, true), 1)).toBeLessThan(plain * 20);
+		}
+		expect(tickedShow(of("> >  > - [ ] a"), 1, true)?.issue.body).toBe("> >  > - [x] a");
 	});
 
 	it("flips any other task item, keeps CRLF, and is null for a line with no box", () => {

@@ -1,4 +1,10 @@
-import { endRunStart, parseDocument, readHeadings, readTaskItems } from "@shipfr/markdown";
+import {
+	endRunStart,
+	parseDocument,
+	readHeadings,
+	readTaskItems,
+	withoutEnding,
+} from "@shipfr/markdown";
 import type { MarkdownSplit } from "./import-config.ts";
 import {
 	type FileRecord,
@@ -40,8 +46,11 @@ export function defaultSplit(folder: boolean): MarkdownSplit {
 	return folder ? "file" : "heading";
 }
 
-/** A `key: value` line, as a heading's section opens with them: a name, a colon, then a space and the value or nothing. */
-const KEY_LINE = /^([A-Za-z][A-Za-z0-9 _.-]{0,63}?)[ \t]*:(?:[ \t]+(.*?))?[ \t]*$/;
+/**
+ * A `key: value` line without the blanks at its end, as a heading's section opens with them: a name, a colon, then a space
+ * and the value or nothing. The value starts at the first character that is no blank, so a run of them is read once.
+ */
+const KEY_LINE = /^([A-Za-z][A-Za-z0-9 _.-]{0,63}?)[ \t]*:(?:[ \t]+(?![ \t])(.*))?$/;
 
 /** Every file's records, in path order, then each file's in order. */
 export function markdownTable(files: readonly MarkdownFile[], options: MarkdownOptions): FileTable {
@@ -228,7 +237,7 @@ function keyLines(section: string, known: (name: string) => boolean): Map<string
 		block.push(line);
 	}
 	for (const line of block) {
-		const match = KEY_LINE.exec(line);
+		const match = KEY_LINE.exec(withoutEnding(line, " \t"));
 		if (match === null) return new Map();
 		const name = segment((match[1] ?? "").trim());
 		if (known(name)) keys.set(name, match[2] ?? "");
