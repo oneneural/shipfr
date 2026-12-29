@@ -47,6 +47,21 @@ export interface Run {
 	readonly stderr: string;
 }
 
+/** A name ShipFR gives a file while it writes it: `tempPath` in the store's `atomic.ts`. */
+const OWN_TEMP = /^\..+\.\d+\.[0-9a-f]{8}\.tmp$/;
+
+/**
+ * The files of a folder by name, sorted; none when it isn't there. ShipFR's own temporary names are left out, and no
+ * other hidden one: a record's name shows a moment before the temporary ones beside it go, so a test that lists a
+ * folder as soon as a write shows would count them (SHIP-762).
+ */
+export function filesOf(folder: string): string[] {
+	if (!existsSync(folder)) return [];
+	return readdirSync(folder)
+		.filter((name) => !OWN_TEMP.test(name))
+		.sort();
+}
+
 const NOW = new Date("2026-11-29T12:00:00.500Z");
 
 /**

@@ -12,7 +12,7 @@ import type { Browser, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { skipped } from "../../../test/skips.ts";
 import { spawns } from "../../../test/timeouts.ts";
-import { machine } from "./harness.ts";
+import { filesOf, machine } from "./harness.ts";
 import { openRecord } from "./issue-harness.ts";
 import { here } from "./open-in-harness.ts";
 import { shipfr, startService, until } from "./service-harness.ts";
@@ -134,7 +134,7 @@ describe.skipIf(browser === null)("the board at the machine's network address (S
 					agent(["execution", "cancel", "ATL-31"]);
 				},
 			);
-			const records = (folder: string): string[] => readdirSync(join(atlas, ".shipfr", folder));
+			const records = (folder: string): string[] => filesOf(join(atlas, ".shipfr", folder));
 
 			await openRecord(page, "plan");
 			await page.click("[data-plan-approve]");
@@ -145,7 +145,7 @@ describe.skipIf(browser === null)("the board at the machine's network address (S
 			await page.fill("[data-plan-reason]", "Say how long the code lasts.");
 			await page.click("[data-plan-confirm-send]");
 			await shows(page, `${plan} === "changes_requested"`);
-			expect(records("reviews").sort()).toStrictEqual(["ATL-43-r1.md", "ATL-43-r2.md"]);
+			expect(records("reviews")).toStrictEqual(["ATL-43-r1.md", "ATL-43-r2.md"]);
 
 			await openRecord(page, "evidence");
 			await page.click("[data-evidence-observe]");

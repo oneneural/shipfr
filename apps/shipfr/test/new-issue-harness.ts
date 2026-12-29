@@ -1,8 +1,9 @@
-import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Page } from "playwright-core";
 import { expect } from "vitest";
 import { at } from "./fields-harness.ts";
+import { filesOf } from "./harness.ts";
 import { type FullIssue, type Look, openAtlas, tabTo } from "./issue-harness.ts";
 import { shipfr } from "./service-harness.ts";
 import { shows } from "./web-harness.ts";
@@ -19,7 +20,7 @@ export const inField = (selector: string): string =>
 	`document.activeElement?.matches(${JSON.stringify(selector)}) === true`;
 
 export interface NewIssue extends FullIssue {
-	/** Every issue file of the project, by name. */
+	/** Every issue file of the project, by name (`filesOf`). */
 	readonly files: () => string[];
 	/** The file whose name starts with `id-`, once it is there. */
 	readonly written: (id: string) => Promise<string>;
@@ -39,7 +40,7 @@ export async function openList(
 		`document.querySelector("footer")?.textContent.includes("Live") === true`,
 	);
 	const folder = join(atlas.atlas, ".shipfr", "issues");
-	const files = (): string[] => (existsSync(folder) ? readdirSync(folder).sort() : []);
+	const files = (): string[] => filesOf(folder);
 	return {
 		...atlas,
 		files,

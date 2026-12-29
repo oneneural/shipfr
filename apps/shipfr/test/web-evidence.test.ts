@@ -1,12 +1,12 @@
 import { createHash } from "node:crypto";
-import { readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Envelope, IssueCreate, WebOpen } from "@shipfr/contracts";
 import type { Browser, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { witness } from "../../../test/file-events.ts";
-import { machine } from "./harness.ts";
+import { filesOf, machine } from "./harness.ts";
 import { openRecord } from "./issue-harness.ts";
 import { shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows, showsFileChange } from "./web-harness.ts";
@@ -137,7 +137,7 @@ describe.skipIf(browser === null)("evidence on the issue page (SHIP-329.3)", () 
 			expect(ev2).toContain("outcome: failed\nprovenance: observed\n");
 			expect(ev2).toContain('\nvia: "web"\n');
 			expect(ev2.endsWith("---\nFirefox 140, signed out.\n")).toBe(true);
-			expect(readdirSync(evidence).sort()).toStrictEqual([`${ref}-ev1.md`, `${ref}-ev2.md`]);
+			expect(filesOf(evidence)).toStrictEqual([`${ref}-ev1.md`, `${ref}-ev2.md`]);
 
 			// A record written by hand: shown live, standing for AC-2 as the newest.
 			const wroteAt = Date.now();

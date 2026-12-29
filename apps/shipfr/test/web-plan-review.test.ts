@@ -1,11 +1,11 @@
-import { mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import type { Envelope, WebOpen } from "@shipfr/contracts";
 import type { Browser, Page } from "playwright-core";
 import { describe, expect, it, onTestFinished } from "vitest";
 import { axeViolations } from "../../../test/axe.ts";
 import { witness } from "../../../test/file-events.ts";
-import { machine } from "./harness.ts";
+import { filesOf, machine } from "./harness.ts";
 import { openRecord } from "./issue-harness.ts";
 import { revisionNow, shipfr, startService } from "./service-harness.ts";
 import { browser, js, shows, showsFileChange } from "./web-harness.ts";
@@ -115,7 +115,7 @@ describe.skipIf(browser === null)("a plan review on the issue page (SHIP-329.2)"
 				page,
 				`document.querySelector('[data-plan-notice="problem"]')?.textContent.includes("The plan changed since this page showed it")`,
 			);
-			expect(readdirSync(reviews)).toStrictEqual(["ATL-42-r1.md"]);
+			expect(filesOf(reviews)).toStrictEqual(["ATL-42-r1.md"]);
 			await page.unroute("**/v1/reviewPlan");
 			await shows(page, `${panel}.dataset.planState === "stale"`);
 			await shows(page, `${review$("ATL-42-r1")}?.dataset.reviewStanding === "stale"`);
