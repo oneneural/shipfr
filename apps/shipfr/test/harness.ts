@@ -110,10 +110,14 @@ export function machine() {
 
 		/**
 		 * `run` on the real clock, for a test that compares what it writes with a service's, which runs on the real
-		 * clock: a receipt from the fixed clock is older than a service keeps one.
+		 * clock: a receipt from the fixed clock is older than a service keeps one. `env` is as in `runWith`.
 		 */
-		runNow(args: readonly string[], cwd = home): Promise<Run> {
-			return runIn({}, args, cwd, undefined, undefined, () => new Date());
+		runNow(
+			args: readonly string[],
+			cwd = home,
+			env: Readonly<Record<string, string>> = {},
+		): Promise<Run> {
+			return runIn(env, args, cwd, undefined, undefined, () => new Date());
 		},
 
 		/**
