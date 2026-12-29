@@ -163,7 +163,13 @@ function Shell(): ReactElement {
 				</main>
 			</div>
 			<StatusBar connection={live.connection} projects={list} current={current} />
-			{offered === undefined ? null : <CommandPalette projects={offered} current={current} />}
+			{/* Before the projects are read too, so what is typed after its key never acts as shortcuts (SHIP-756). */}
+			<CommandPalette
+				projects={offered}
+				reading={projects.isPending}
+				current={current}
+				awaited={projects.isPending ? ref : undefined}
+			/>
 			<ShortcutHost />
 			<NewProjectDialog />
 			<AddFolderDialog />
@@ -490,6 +496,10 @@ const projectRoute = createRoute({
 		throw redirect({ href: target.href, state: target.state, replace: true });
 	},
 	component: Project,
+	// While that waits for the projects, the page's frame is drawn, its keys with it. Only on arrival (`onResolved`):
+	// later, the view you leave stays until the next is ready.
+	pendingComponent: () => null,
+	pendingMs: 0,
 });
 
 // The project's page draws the open issue itself, so the list stays mounted as issues open and close.
@@ -735,6 +745,7 @@ export function createAppRouter(queryClient: QueryClient) {
 	});
 	router.subscribe("onResolved", () => {
 		arriving = false;
+		projectRoute.update({ pendingMs: Number.POSITIVE_INFINITY });
 	});
 	router.subscribe("onBeforeLoad", ({ fromLocation, toLocation }) => {
 		keepsScroll =

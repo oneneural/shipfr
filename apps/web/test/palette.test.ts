@@ -194,6 +194,30 @@ describe("the command registry (SHIP-299.1)", () => {
 		expect(act.undoMove).toHaveBeenCalledWith("redo");
 	});
 
+	it("goes to the awaited project's settings and search, and offers no page of every project's as its own (SHIP-756)", () => {
+		const waiting = context({ projects: [], project: null, view: null, awaited: "ATL" });
+		expect(ids(waiting)).toEqual(expect.arrayContaining(["settings.open", "go.search", "go.home"]));
+		expect(ids(waiting)).not.toContain("go.agents.all");
+		expect(ids(waiting)).not.toContain("go.activity.all");
+		const act = actions();
+		COMMANDS.find((c) => c.id === "settings.open")?.run?.(waiting, act);
+		expect(act.open).toHaveBeenCalledWith("/settings/projects/ATL");
+		COMMANDS.find((c) => c.id === "go.search")?.run?.(waiting, act);
+		expect(act.search).toHaveBeenCalledWith("ATL");
+	});
+
+	it("keeps the row the person is on when a read brings more than a group shows (SHIP-756)", () => {
+		const many = context({
+			project: null,
+			view: null,
+			projects: Array.from({ length: 12 }, (_, n) => project(`P${n}`, `Open ${n}`)),
+		});
+		const last = "project:uid-P11";
+		const none = { issues: [], hits: undefined };
+		expect(keys(paletteSections(many, "open", none))).not.toContain(last);
+		expect(keys(paletteSections(many, "open", { ...none, keep: last }))).toContain(last);
+	});
+
 	it("opens the issue in focus in a tool, even one ShipFR can't write (SHIP-418)", () => {
 		expect(ids(context())).not.toContain("issue.open-in");
 		const issue = focus({ editable: false });

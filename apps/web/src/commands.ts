@@ -479,6 +479,11 @@ export interface CommandContext {
 	readonly projects: readonly ProjectSummary[];
 	/** The project in view; null on search with no project, and on the first-run screen. */
 	readonly project: ProjectSummary | null;
+	/**
+	 * The project the address names while the projects are being read (SHIP-756), as a page's reference; left out, none.
+	 * A command that means that project's goes there by it, or waits.
+	 */
+	readonly awaited?: string | undefined;
 	/** Which of its views; null when none is. */
 	readonly view: ProjectView | null;
 	/** Whether an issue is open over the view (as a page or in the pane). */
@@ -521,8 +526,8 @@ export interface CommandActions {
 	 * it kept a place (SHIP-337.12).
 	 */
 	readonly open: (href: string, recover?: RecoverFrom) => void;
-	/** Opens the search view, in the project in view when there is one. */
-	readonly search: (project: ProjectSummary | null) => void;
+	/** Opens the search view, in the project a page's reference names, or in every project. */
+	readonly search: (ref: string | undefined) => void;
 	/** Opens the project's quick create row (ADR 0020), on its Issues view unless the Backlog is in view. */
 	readonly createIssue: (project: ProjectSummary) => void;
 	/** Opens the full form over the view as it is. */
@@ -1251,7 +1256,12 @@ function themeChoices(context: CommandContext): ChoiceList {
 	};
 }
 
-function projectChoices(context: CommandContext): ChoiceList {
+/** The project in view as a page's reference, the one still being read included; undefined when there is none. */
+function refInView(context: CommandContext): string | undefined {
+	return context.project === null ? context.awaited : projectRef(context.project);
+}
+
+export function projectChoices(context: CommandContext): ChoiceList {
 	return {
 		title: "Switch project",
 		placeholder: "Switch to…",
@@ -1674,7 +1684,7 @@ export const COMMANDS: readonly Command[] = [
 		icon: symbol("agents"),
 		// G then A opens it outside a project; in one, the project's own (`go.agents`).
 		shortcut: null,
-		when: (context) => context.project === null && context.workspacePage !== "agents",
+		when: (context) => refInView(context) === undefined && context.workspacePage !== "agents",
 		run: (_context, actions) => actions.open(AGENTS_HREF),
 	},
 	{
@@ -1685,7 +1695,7 @@ export const COMMANDS: readonly Command[] = [
 		icon: symbol("activity"),
 		// G then V opens it outside a project; in one, the project's own (`go.activity`).
 		shortcut: null,
-		when: (context) => context.project === null && context.workspacePage !== "activity",
+		when: (context) => refInView(context) === undefined && context.workspacePage !== "activity",
 		run: (_context, actions) => actions.open(ACTIVITY_HREF),
 	},
 	{
@@ -1696,7 +1706,7 @@ export const COMMANDS: readonly Command[] = [
 		icon: symbol("search"),
 		shortcut: shortcutOf("go.search"),
 		when: () => true,
-		run: (context, actions) => actions.search(context.project),
+		run: (context, actions) => actions.search(refInView(context)),
 	},
 	{
 		id: "go.project",
@@ -1746,12 +1756,12 @@ export const COMMANDS: readonly Command[] = [
 		shortcut: shortcutOf("settings.open"),
 		when: (context) => context.workspacePage !== "settings",
 		// In a project, its own settings; elsewhere the workspace's.
-		run: (context, actions) =>
+		run: (context, actions) => {
+			const ref = refInView(context);
 			actions.open(
-				context.project === null
-					? SETTINGS_HREF
-					: `${SETTINGS_HREF}/projects/${encodeURIComponent(projectRef(context.project))}`,
-			),
+				ref === undefined ? SETTINGS_HREF : `${SETTINGS_HREF}/projects/${encodeURIComponent(ref)}`,
+			);
+		},
 	},
 	{
 		id: "settings.theme",
