@@ -571,3 +571,11 @@ On a slow Windows machine the owner's own calls were refused as another user's: 
 - **No way in.** Someone who makes the check slow is refused each time: one more try is one more check, never a pass. The answer says nothing of whose ShipFR it is.
 - **The log** says how long it took and which tool: `owner: check failed after 2003 ms: tasklist took too long (netstat 1810 ms, tasklist 190 ms)`, once per cause. The cause is ShipFR's own words or an error's code, never an error's message, which can hold a command line.
 - **The 2 s stay.** The retry gives the check 2 s more, and a longer limit would make every caller wait longer behind a tool that hangs. Asking both Windows tools at once doesn't work: `tasklist` needs the process `netstat` finds.
+
+## 2026-12-29: Secrets as they are read, and no name in the log (SHIP-550, SHIP-621)
+
+- **A value is searched as it is read.** [Secrets stay out](#secrets-stay-out-ship-104-calls-4-5) searched a file's text. YAML writes a tab or a line break in a quoted value as `\t` or `\n`, and the letter hid the token after it. The frontmatter's keys and values are now searched as they are read too, for every write, import and export of a site. The patterns are unchanged.
+- **A dry run answers as its write,** for a secret and for a size: `content.secret` or `limit.exceeded`, with the same exit code. A bulk edit's dry run names each issue that would fail. A script that took a passing dry run for a passing write now hears of it first.
+- **`--allow-secret` where a refusal offers it:** also `import csv`, `json` and `markdown`, `issue approve`, `issue request-changes` and `issue dod`. A command without it says to remove the secret. `issue plan` reads; it still accepts the flag, out of its help, so that scripts go on.
+- **No refusal quotes a secret,** whatever the write was refused for.
+- **The log names no one.** The line that says what replaced a service names the command that asked (`shipfr mcp start`), not the agent or person. [The bundle](#diagnostics-on-request-ship-105-ship-201-call-7) takes the name out of lines an older service wrote, by a closed list of commands, and counts files in a `.shipfr/` folder ShipFR doesn't know as `<folder>`.

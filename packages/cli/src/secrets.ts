@@ -1,5 +1,5 @@
 import { type Outcome, SECRET_WRITE_METHODS, type ShipfrApi } from "@shipfr/contracts";
-import type { Command } from "commander";
+import { type Command, Option } from "commander";
 
 /**
  * The commands that write text to a project file, which take `--allow-secret` (ADR 0033), by their path of names. A
@@ -23,11 +23,16 @@ const SECRET_COMMANDS: ReadonlySet<string> = new Set([
 	"issue ac check",
 	"issue ac uncheck",
 	"issue ac remove",
+	"issue dod add",
+	"issue dod check",
+	"issue dod uncheck",
+	"issue dod remove",
 	"issue note",
 	"issue comment",
 	"issue link",
 	"issue unlink",
-	"issue plan",
+	"issue approve",
+	"issue request-changes",
 	"issue evidence",
 	"issue ask",
 	"issue claim",
@@ -60,7 +65,13 @@ const SECRET_COMMANDS: ReadonlySet<string> = new Set([
 	"control ack",
 	"import backlog-md",
 	"import bundle",
+	"import csv",
+	"import json",
+	"import markdown",
 ]);
+
+/** Reads that took the flag once: a script that still gives it runs as before, and the help doesn't name it. */
+const STILL_ACCEPTED: ReadonlySet<string> = new Set(["issue plan"]);
 
 const HELP = "write it even though it holds what looks like a secret, such as an API key";
 
@@ -72,41 +83,58 @@ function pathOf(command: Command): string {
 	return names.join(" ");
 }
 
+/** What the command being run has of `--allow-secret`. */
+export interface SecretFlag {
+	/** Whether the command takes it. */
+	readonly taken: boolean;
+	/** Whether this run said it. */
+	readonly given: boolean;
+}
+
+export const NO_SECRET_FLAG: SecretFlag = { taken: false, given: false };
+
 /**
- * Gives each writing command its `--allow-secret` (ADR 0033), and returns whether the command being run said it:
- * read by `allowing`, so every write the command makes carries `allow_secret`.
+ * Gives each writing command its `--allow-secret` (ADR 0033), and returns what the command being run has of it: read by
+ * `allowing`, so every write the command makes carries `allow_secret` when it was said.
  */
-export function addSecretFlag(program: Command): () => boolean {
-	let allowed = false;
+export function addSecretFlag(program: Command): () => SecretFlag {
+	let flag = NO_SECRET_FLAG;
 	const visit = (command: Command): void => {
-		if (SECRET_COMMANDS.has(pathOf(command))) command.option("--allow-secret", HELP);
+		const path = pathOf(command);
+		if (SECRET_COMMANDS.has(path)) command.option("--allow-secret", HELP);
+		if (STILL_ACCEPTED.has(path)) command.addOption(new Option("--allow-secret").hideHelp());
 		for (const sub of command.commands) visit(sub);
 	};
 	visit(program);
 	program.hook("preAction", (_program, action) => {
-		allowed = action.opts<{ allowSecret?: boolean }>().allowSecret === true;
+		flag = {
+			taken: SECRET_COMMANDS.has(pathOf(action)),
+			given: action.opts<{ allowSecret?: boolean }>().allowSecret === true,
+		};
 	});
-	return () => allowed;
+	return () => flag;
 }
+
+const HINT_ALLOW =
+	"Remove it, or run the command again with --allow-secret if it is meant to be there.";
+/** For a command that doesn't take the flag: nothing it could be given would write the secret. */
+const HINT_REMOVE = "Remove it: this command never puts a secret in a project file.";
 
 /**
  * The API as a command sees it: with `--allow-secret`, each write that takes it carries `allow_secret: true`; a write
- * refused for a secret says how to run it again from the terminal.
+ * refused for a secret says how to run it again from the terminal, or, from a command without the flag, only to remove
+ * the secret.
  */
-export function allowing(api: ShipfrApi, allowed: () => boolean): ShipfrApi {
+export function allowing(api: ShipfrApi, flag: () => SecretFlag): ShipfrApi {
 	const wrapped: Record<string, unknown> = {};
 	for (const name of SECRET_WRITE_METHODS) {
 		const method = api[name] as (input: object) => Promise<Outcome<unknown>>;
 		wrapped[name] = async (input: object): Promise<Outcome<unknown>> => {
-			const outcome = await method.call(api, allowed() ? { ...input, allow_secret: true } : input);
+			const { taken, given } = flag();
+			const outcome = await method.call(api, given ? { ...input, allow_secret: true } : input);
 			if (outcome.ok || outcome.error.code !== "content.secret") return outcome;
-			return {
-				...outcome,
-				error: {
-					...outcome.error,
-					hint: "Remove it, or run the command again with --allow-secret if it is meant to be there.",
-				},
-			};
+			const hint = taken ? HINT_ALLOW : HINT_REMOVE;
+			return { ...outcome, error: { ...outcome.error, hint } };
 		};
 	}
 	return new Proxy(api, {

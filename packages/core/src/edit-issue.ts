@@ -26,7 +26,14 @@ import {
 	type SkippedReason,
 	type TextField,
 } from "@shipfr/contracts";
-import { applyBodyLines, type BodyLineEdit, readPlan, revisionOf } from "@shipfr/markdown";
+import {
+	applyBodyLines,
+	type BodyLineEdit,
+	editSource,
+	formatNewFile,
+	readPlan,
+	revisionOf,
+} from "@shipfr/markdown";
 import {
 	attributionOf,
 	fenceCheck,
@@ -64,6 +71,7 @@ import { fileNameId } from "./issue-ids.ts";
 import { type IssueFile, progressOfBody, summarizeIssue } from "./issue-view.ts";
 import { findIssue, type IssueRef, loadProjectIssues, parseIssueRef, refOf } from "./issues.ts";
 import {
+	checkDryRun,
 	dryRunWrite,
 	interrupted,
 	isCycleWrite,
@@ -100,11 +108,11 @@ import type {
 	ContentStore,
 	EventSink,
 	FieldEdit,
+	FieldsEdit,
 	GitReader,
 	IdGenerator,
 	InterruptedWrite,
 	IssueWrite,
-	NewIssueField,
 	ProjectLocks,
 	Registry,
 	ReviewSeals,
@@ -962,18 +970,10 @@ async function editOne(
 				const recorded = given?.kind === "read" ? given.decisions.map((one) => one.id) : [];
 				const nextReview = (): Promise<Outcome<string>> =>
 					nextReviewIdNow(ports.content, current, plans[0]?.issueId ?? "", recorded);
-				// A dry run answers what the write would: every check passed, and nothing is written. The move's reviews are
-				// named as the write would number them now.
-				if (dryRun) {
-					if (plans.length > 0) {
-						const next = await nextReview();
-						if (!next.ok) return next;
-						named(numbered(next.value, plans.length));
-					}
-					return success({ ...result(changes, revision), dry_run: true as const }, warnings);
-				}
 				// A check writes nothing: the move would be allowed, and every other check passed.
-				if (changes.length === 0 || check) return success(result([], revision), warnings);
+				if (!dryRun && (changes.length === 0 || check)) {
+					return success(result([], revision), warnings);
+				}
 
 				const body = changes.find((change) => change.field === "body");
 				const edit = {
@@ -981,6 +981,97 @@ async function editOne(
 					...(lines !== undefined ? { lines } : body === undefined ? {} : { body: body.value }),
 					expectedRevision: revision,
 				};
+				/** The move's reviews as files, numbered `ids` and sealed by `seals`. */
+				const reviewFiles = async (
+					ids: readonly string[],
+					seals: ReviewSeals,
+				): Promise<Outcome<NonNullable<FieldsEdit["reviews"]>[number][]>> => {
+					const reviews: NonNullable<FieldsEdit["reviews"]>[number][] = [];
+					for (const [i, plan] of plans.entries()) {
+						const id = ids[i] ?? "";
+						const fields = await moveReviewFields(seals, {
+							...plan,
+							id,
+							projectUid: current.uid,
+							move: { from: plan.from, to: plan.to },
+						});
+						if (!fields.ok) return fields;
+						reviews.push({ name: `${id}.md`, file: { fields: fields.value, body: "" } });
+					}
+					return success(reviews);
+				};
+				/** What an edit that can't be written answers. */
+				const notWritten = (
+					write: Extract<IssueWrite, { kind: "stale" | "missing" | "refused" }>,
+				): Outcome<IssueEdit> => {
+					switch (write.kind) {
+						case "stale":
+							// Changed by another program between core's read and the write.
+							return stale(shown, detail.file, expected.value ?? revision, write.currentRevision);
+						case "missing":
+							return failure(
+								"not_found.issue",
+								`${detail.file} was removed while ShipFR was editing it.`,
+								{ details: { ref: input.ref, file: detail.file } },
+							);
+						case "refused": {
+							const problem = write.diagnostics.find((d) => d.key !== undefined);
+							const hint = refusedHint(problem?.key, problem?.code);
+							return failure(
+								"edit.refused",
+								`${shown} (${detail.file}) is written in a way ShipFR can't change by replacing one value, so it was not edited.`,
+								{ hint, details: { file: detail.file, diagnostics: write.diagnostics } },
+							);
+						}
+					}
+				};
+				// A dry run answers what the write would, its refusals too, and nothing is written. The move's reviews are
+				// named as the write would number them now.
+				if (dryRun) {
+					let reviews: NonNullable<FieldsEdit["reviews"]> = [];
+					if (plans.length > 0) {
+						const next = await nextReview();
+						if (!next.ok) return next;
+						const ids = numbered(next.value, plans.length);
+						named(ids);
+						const made = await reviewFiles(ids, NO_SEALS);
+						if (!made.ok) return made;
+						reviews = made.value;
+					}
+					if (changes.length > 0) {
+						const now = await ports.content.readIssueFile(current.path, name);
+						if (now.kind !== "read" || now.bytes === undefined) {
+							return notWritten({ kind: "missing" });
+						}
+						const would = editSource(now.bytes, edit);
+						if (!would.ok) {
+							const { error } = would;
+							if (error.code === "invalid_input") throw new Error(error.message);
+							return notWritten(
+								error.code === "conflict.stale_revision"
+									? { kind: "stale", currentRevision: error.currentRevision }
+									: { kind: "refused", diagnostics: error.diagnostics },
+							);
+						}
+						// The writer checks nothing either when the file already says it.
+						if (would.change === "unchanged") {
+							return success({ ...result([], revision), dry_run: true as const }, warnings);
+						}
+						checkDryRun(
+							ports,
+							{
+								text: { path: detail.file, before: now.bytes, after: would.bytes },
+								also: reviews.map((review) => ({
+									path: `${REVIEWS_FOLDER}/${review.name}`,
+									before: null,
+									after: formatNewFile(review.file.fields, review.file.body),
+								})),
+							},
+							detail.id,
+						);
+					}
+					return success({ ...result(changes, revision), dry_run: true as const }, warnings);
+				}
 				const attempt = (ids: readonly string[] = []): WriteJournal =>
 					session.attempt({
 						// A reopen given here is recorded with the write (ADR 0026); an override decides nothing later.
@@ -1018,18 +1109,9 @@ async function editOne(
 						const next = await nextReview();
 						if (!next.ok) return next;
 						const ids = numbered(next.value, plans.length);
-						const reviews: { name: string; file: { fields: NewIssueField[]; body: string } }[] = [];
-						for (const [i, plan] of plans.entries()) {
-							const id = ids[i] ?? "";
-							const fields = await moveReviewFields(ports.seals, {
-								...plan,
-								id,
-								projectUid: current.uid,
-								move: { from: plan.from, to: plan.to },
-							});
-							if (!fields.ok) return fields;
-							reviews.push({ name: `${id}.md`, file: { fields: fields.value, body: "" } });
-						}
+						const made = await reviewFiles(ids, ports.seals);
+						if (!made.ok) return made;
+						const reviews = made.value;
 						named(ids);
 						reviewNames = reviews.map((review) => review.name);
 						write = await ports.content.editIssueFields(
@@ -1084,24 +1166,8 @@ async function editOne(
 					}
 					case "unchanged":
 						return success(result([], revision), warnings);
-					case "stale":
-						// Changed by another program between core's read and the write.
-						return stale(shown, detail.file, expected.value ?? revision, write.currentRevision);
-					case "missing":
-						return failure(
-							"not_found.issue",
-							`${detail.file} was removed while ShipFR was editing it.`,
-							{ details: { ref: input.ref, file: detail.file } },
-						);
-					case "refused": {
-						const problem = write.diagnostics.find((d) => d.key !== undefined);
-						const hint = refusedHint(problem?.key, problem?.code);
-						return failure(
-							"edit.refused",
-							`${shown} (${detail.file}) is written in a way ShipFR can't change by replacing one value, so it was not edited.`,
-							{ hint, details: { file: detail.file, diagnostics: write.diagnostics } },
-						);
-					}
+					default:
+						return notWritten(write);
 				}
 			});
 			return decorate(written, gate.value, undefined);
@@ -1453,6 +1519,12 @@ function refusedHint(key: string | undefined, code: string | undefined): string 
 		? `Move the comment out of \`${key}\` in an editor, or make the change there; ${below}`
 		: `Write \`${key}\` as one plain value in an editor; ${below}`;
 }
+
+/** A dry run's reviews are only measured and searched: a real seal could make the review key, a write. */
+const NO_SEALS: ReviewSeals = {
+	seal: async () => `hmac-sha256:${"0".repeat(64)}`,
+	check: async () => "no_key",
+};
 
 function stale(shown: string, file: string, expected: string, current: string): Outcome<IssueEdit> {
 	return failure(

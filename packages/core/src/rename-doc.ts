@@ -9,7 +9,7 @@ import { checkActor } from "./archive-project.ts";
 import { findDocument } from "./docs.ts";
 import { refOf } from "./issues.ts";
 import { interrupted, journaledWrite } from "./journal.ts";
-import { limitExceeded } from "./limits.ts";
+import { documentBytes, limitExceeded } from "./limits.ts";
 import { failure, success } from "./outcome.ts";
 import type { DocumentMove } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
@@ -67,10 +67,17 @@ export async function renameDoc(
 		if (!readable.ok) return readable;
 		const planned = await planRename(ports.content, current, asked);
 		if (!planned.ok) return planned;
+		// Its links can grow as they are written from the new place: the write would refuse a file over the limit.
+		const { moved, inPlace, plan } = planned.value;
+		const size = moved?.bytes?.length ?? 0;
+		const max = documentBytes(ports.content);
+		if (!inPlace && size > max) {
+			return limitExceeded("document_bytes", max, size, plan.to, plan.to);
+		}
 		return success({
 			project: refOf(current),
 			change: "planned",
-			plan: planned.value.plan,
+			plan,
 			document: null,
 		});
 	}

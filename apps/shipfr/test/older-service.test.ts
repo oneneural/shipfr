@@ -1,5 +1,12 @@
 import { spawn, spawnSync } from "node:child_process";
-import { chmodSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
+import {
+	appendFileSync,
+	chmodSync,
+	mkdirSync,
+	readdirSync,
+	readFileSync,
+	writeFileSync,
+} from "node:fs";
 import { createServer } from "node:http";
 import { join } from "node:path";
 import { Client } from "@modelcontextprotocol/client";
@@ -136,9 +143,20 @@ describe("an agent that finds an older service", () => {
 			home: m.home,
 		});
 		await startLogged(m, now);
-		expect(readFileSync(serviceFiles(m).log, "utf8")).toContain(
-			`replaced shipfr ${OLD} (pid ${old.pid}), asked for by shipfr mcp start (agent-1)`,
+		// Which command replaced it, and not who ran it: the log's lines go into the diagnostics bundle (SHIP-621).
+		const log = readFileSync(serviceFiles(m).log, "utf8");
+		expect(log).toContain(
+			`replaced shipfr ${OLD} (pid ${old.pid}), asked for by shipfr mcp start\n`,
 		);
+		expect(log).not.toContain("agent-1");
+		// A line an older release wrote for the same: it named the session's actor.
+		appendFileSync(
+			serviceFiles(m).log,
+			"2026-11-29T11:00:00.000Z service: replaced shipfr 0.0.1 (pid 4242), asked for by shipfr mcp start (dana-whitfield)\n",
+		);
+		const bundle = shipfr(["diagnostics", "--output", "-"], project, m).stdout;
+		expect(bundle).toContain('replaced shipfr 0.0.1 (pid 4242), asked for by shipfr mcp start"');
+		expect(bundle).not.toMatch(/agent-1|dana-whitfield/);
 		expect(readdirSync(serviceFiles(m).folder).sort()).toStrictEqual([
 			"service.json",
 			"service.lock",
@@ -390,7 +408,8 @@ describe("a replacement under way", () => {
 				}),
 		);
 		try {
-			note(m, handover(taken, m));
+			// A note of another release may name who asked: the log names the command alone.
+			note(m, { ...handover(taken, m), asked_by: "shipfr mcp start (dana-whitfield)" });
 			const started = start(m);
 			expect(started.ok && started.data.outcome).toBe("started");
 			const now = running(m);
@@ -398,7 +417,9 @@ describe("a replacement under way", () => {
 			expect(now.started?.idle_ms).toBe(7_654_321);
 			// The service answers before it logs who asked and removes the note; its start lines come after both.
 			await startLogged(m, now);
-			expect(readFileSync(serviceFiles(m).log, "utf8")).toContain("asked for by shipfr open");
+			expect(readFileSync(serviceFiles(m).log, "utf8")).toContain(
+				"asked for by shipfr mcp start\n",
+			);
 			expect(readdirSync(serviceFiles(m).folder)).not.toContain("replacing.json");
 		} finally {
 			await new Promise((resolve) => server.close(resolve));

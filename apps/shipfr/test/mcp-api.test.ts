@@ -317,7 +317,7 @@ describe("mcpApi and an older service (SHIP-421)", () => {
 					return { ok: true, value: { replaced: false, kept: next }, warnings: [] };
 				},
 			} as unknown as LocalServiceControl,
-			askedBy: "shipfr mcp start (agent-1)",
+			askedBy: "shipfr mcp start",
 			log: () => undefined,
 			...(recheckMs === undefined ? {} : { recheckMs }),
 			fetch: (async (url: string | URL | Request, init?: RequestInit) => {
@@ -335,7 +335,7 @@ describe("mcpApi and an older service (SHIP-421)", () => {
 	it("asks for the replacement once for calls made together, and sends them all to the new service", async () => {
 		const { api, asked, sent, starts } = setup(["replaced"]);
 		await Promise.all([api.listIssues(input), api.listDocs(input), api.showProject(input.scope)]);
-		expect(asked).toStrictEqual(["shipfr mcp start (agent-1)"]);
+		expect(asked).toStrictEqual(["shipfr mcp start"]);
 		expect(sent).toStrictEqual(Array.from({ length: 3 }, () => `4395 ${API_VERSION}`));
 		expect(starts()).toBe(0);
 	});

@@ -242,7 +242,9 @@ export function commandTable(program: Command): CommandTable {
 					variadic: argument.variadic,
 					choices: argument.argChoices ?? VALUES[`${key} <${argument.name()}>`] ?? null,
 				})),
-				options: command.options.map((option) => optionOf(option, key)),
+				options: command.options
+					.filter((option) => !option.hidden)
+					.map((option) => optionOf(option, key)),
 				hidden: !visible.has(command),
 				runs,
 			};

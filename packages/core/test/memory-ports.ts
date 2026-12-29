@@ -136,7 +136,7 @@ import type {
 	WritePlan,
 	WrittenFile,
 } from "../src/index.ts";
-import { type LimitsSource, PortFailure } from "../src/index.ts";
+import { type LimitsSource, limitFailure, PortFailure } from "../src/index.ts";
 
 const encoder = new TextEncoder();
 
@@ -602,6 +602,12 @@ export class MemoryContent implements ContentStore {
 
 	/** Records a plan in the journal as a writer does, then fails if asked to. */
 	private async begin(journal: WriteJournal | undefined, plan: WritePlan): Promise<void> {
+		// As the store does, before anything is recorded: no issue or review is left over limits.document_bytes (ADR 0033).
+		const max = (this.limits?.current() ?? DEFAULT_LIMITS).document_bytes;
+		for (const { path, after } of [plan.text, ...(plan.also ?? [])]) {
+			if (!/^\.shipfr\/(?:issues|reviews)\//.test(path)) continue;
+			if (after.length > max) throw limitFailure("document_bytes", max, after.length, path, path);
+		}
 		this.plans.push(plan);
 		await journal?.begin(plan);
 		if (this.failAfterBegin !== undefined) throw this.failAfterBegin;

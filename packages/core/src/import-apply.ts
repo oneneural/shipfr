@@ -27,8 +27,7 @@ import { limitExceeded } from "./limits.ts";
 import { caught, failure, success } from "./outcome.ts";
 import type { KeyedOperation, Ports, WriteJournal, WrittenFile } from "./ports.ts";
 import { entryOf, viewProject } from "./project-view.ts";
-import { detailsOf, SECRET_HINT, type SecretPolicy } from "./secret-writes.ts";
-import { findSecrets } from "./secrets.ts";
+import { detailsOf, SECRET_HINT, type SecretPolicy, secretsOfFile } from "./secret-writes.ts";
 import { wholeSeconds } from "./time.ts";
 import { decorate, withWriteLock } from "./worktree.ts";
 import { checkProjectWritable } from "./writable.ts";
@@ -459,8 +458,8 @@ export function importSecrets(
 	const files: SecretDetails[] = [];
 	for (const write of writes) {
 		const text = decoder.decode(write.bytes);
-		const [match] = findSecrets(text, credentials);
-		if (match !== undefined) files.push(detailsOf(write.path, text, match, credentials));
+		const [secret] = secretsOfFile(text, credentials);
+		if (secret !== undefined) files.push(detailsOf(write.path, secret));
 	}
 	const [first] = files;
 	if (first === undefined) return null;

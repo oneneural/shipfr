@@ -1,11 +1,12 @@
-import type {
-	ClaimHolder,
-	CreateIssueInput,
-	EditIssueInput,
-	IssueCreate,
-	IssueEdit,
-	Outcome,
-	ShipfrError,
+import {
+	type ClaimHolder,
+	type CreateIssueInput,
+	DEFAULT_LIMITS,
+	type EditIssueInput,
+	type IssueCreate,
+	type IssueEdit,
+	type Outcome,
+	type ShipfrError,
 } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { createShipfr } from "../src/index.ts";
@@ -17,6 +18,7 @@ import {
 	MemoryRegistry,
 	memoryPorts,
 } from "./memory-ports.ts";
+import { PLANTED } from "./secret-values.ts";
 
 // SHIP-300.6: a dry run makes every check a write makes and writes nothing: no file, journal entry, key, index row
 // or change event.
@@ -60,9 +62,9 @@ function atlas(workflow: string | null = null) {
 	return { api, ports, content, edit, create, text, traces };
 }
 
-/** The runtime store's calls but a dry run's peeks, which never open it to write. */
+/** The runtime store's calls but a dry run's peeks and reads, which never open it to write. */
 function writesOf(calls: readonly string[]): string[] {
-	return calls.filter((call) => !call.startsWith("peek "));
+	return calls.filter((call) => !call.startsWith("peek ") && !call.startsWith("read "));
 }
 
 function value<T>(outcome: Outcome<T>): T {
@@ -268,5 +270,144 @@ describe("an edit's links", () => {
 		const moved = value(await t.edit({ ref: "ATL-1", parent: null, remove_blocked_by: ["ATL-3"] }));
 		expect(moved.links).toMatchObject([two, three]);
 		expect(value(await t.edit({ ref: "ATL-1", title: "Plain" })).links).toBeUndefined();
+	});
+});
+
+// SHIP-550: what the writer and the journal check last, a dry run checks too.
+describe("a dry run of a write that would be refused for a secret or its size", () => {
+	const secret = PLANTED.github_token;
+	const LIMITS = { ...DEFAULT_LIMITS, document_bytes: 1_200 };
+	const LONG = "word ".repeat(500);
+
+	it.each<[string, Omit<EditIssueInput, "scope" | "dry_run">, string]>([
+		["a title with a secret", { ref: "ATL-1", title: `Key ${secret}` }, "content.secret"],
+		["a label with one", { ref: "ATL-1", add_labels: [`x ${secret}`] }, "content.secret"],
+		[
+			"a criterion with one",
+			{
+				ref: "ATL-1",
+				criteria: { section: "acceptance_criteria", action: "add", texts: [`Uses ${secret}`] },
+			},
+			"content.secret",
+		],
+		[
+			"a file over document_bytes",
+			{
+				ref: "ATL-1",
+				criteria: {
+					section: "acceptance_criteria",
+					action: "add",
+					texts: ["One", "Two", "Three"].map((word) => `${word} ${LONG.slice(0, 450).trim()}`),
+				},
+			},
+			"limit.exceeded",
+		],
+	])("an edit: refuses %s with the write's own error", async (_what, input, code) => {
+		const t = atlas();
+		t.content.limits = { current: () => LIMITS };
+		const before = t.traces();
+		const dry = error(await t.edit({ ...input, dry_run: true }));
+		expect(dry.code).toBe(code);
+		expect(JSON.stringify(dry)).not.toContain(secret);
+		expect(t.traces()).toStrictEqual(before);
+		expect(error(await t.edit(input))).toStrictEqual(dry);
+		expect(t.text(ONE)).toBe(before.one);
+	});
+
+	it("an edit: refuses a secret in the review its move would write, and makes no review key", async () => {
+		const t = atlas("software");
+		const seals = t.ports.seals;
+		let sealed = 0;
+		const api = createShipfr({
+			...t.ports,
+			seals: {
+				check: seals.check.bind(seals),
+				seal: async (message) => {
+					sealed += 1;
+					return seals.seal(message);
+				},
+			},
+		});
+		const move = {
+			scope,
+			ref: "ATL-1",
+			status: "in_progress",
+			override: { reason: `Because ${secret}`, via: "terminal" },
+			actor: "dana",
+		} as const;
+		const before = t.traces();
+		const dry = error(await api.editIssue({ ...move, dry_run: true }));
+		expect(dry).toMatchObject({
+			code: "content.secret",
+			details: { path: ".shipfr/reviews/ATL-1-r1.md", field: "reason" },
+		});
+		expect(sealed).toBe(0);
+		expect(t.traces()).toStrictEqual(before);
+		expect(error(await api.editIssue(move))).toStrictEqual(dry);
+		expect(sealed).toBe(1);
+	});
+
+	it("an edit: refuses a value that can't be replaced in place, as the write does", async () => {
+		const t = atlas();
+		t.content.issue(ROOT, ONE, issueText(1, { title: "&t One" }));
+		const input = { ref: "ATL-1", title: "New" };
+		const wet = await t.edit(input);
+		const again = atlas();
+		again.content.issue(ROOT, ONE, issueText(1, { title: "&t One" }));
+		const dry = await again.edit({ ...input, dry_run: true });
+		expect(dry.ok).toBe(wet.ok);
+		if (!dry.ok && !wet.ok) expect(dry.error).toStrictEqual(wet.error);
+	});
+
+	it("a create: refuses a secret and a size with the write's own error", async () => {
+		const t = atlas();
+		t.content.limits = { current: () => LIMITS };
+		for (const [input, code] of [
+			[{ title: `Key ${secret}` }, "content.secret"],
+			[{ title: "Long", body: LONG }, "limit.exceeded"],
+		] as const) {
+			const before = t.traces();
+			const dry = error(await t.create({ ...input, dry_run: true }));
+			expect(dry.code).toBe(code);
+			expect(t.traces()).toStrictEqual(before);
+			expect(error(await t.create(input))).toStrictEqual(dry);
+			expect(t.content.issueCreates).toStrictEqual([]);
+		}
+	});
+
+	it("a bulk edit: says which issues would fail, as the bulk does", async () => {
+		const t = atlas();
+		// The second has the label already, so it would not change.
+		t.content.issue(ROOT, "ATL-2-two.md", issueText(2, {}, [`labels: ["${secret}"]`]));
+		const input = {
+			scope,
+			items: [{ ref: "ATL-1" }, { ref: "ATL-2" }],
+			change: { add_labels: [secret] },
+		};
+		const before = t.traces();
+		const dry = value(await t.api.bulkEditIssues({ ...input, dry_run: true }));
+		expect(t.traces()).toStrictEqual(before);
+		expect(dry).toMatchObject({
+			dry_run: true,
+			items: [{ result: "failed", error: { code: "content.secret" } }, { result: "unchanged" }],
+			counts: { failed: 1, unchanged: 1, changed: 0 },
+		});
+		expect(JSON.stringify([dry.change, dry.items[0]])).not.toContain(secret);
+	});
+
+	it("with allow_secret: passes with a warning, and writes nothing", async () => {
+		const t = atlas();
+		const before = t.traces();
+		const outcomes = [
+			await t.edit({ ref: "ATL-1", title: `Key ${secret}`, allow_secret: true, dry_run: true }),
+			await t.create({ title: `Key ${secret}`, allow_secret: true, dry_run: true }),
+		];
+		for (const outcome of outcomes) {
+			if (!outcome.ok) throw new Error(JSON.stringify(outcome.error));
+			const [warning] = outcome.warnings.filter((each) => each.code === "content.secret_allowed");
+			expect(warning?.message).toContain("would hold a secret");
+			expect(JSON.stringify(outcome.warnings)).not.toContain(secret);
+		}
+		expect(t.traces()).toStrictEqual(before);
 	});
 });

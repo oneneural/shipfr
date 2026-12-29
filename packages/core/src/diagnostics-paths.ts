@@ -26,7 +26,7 @@ export interface PathPlaces {
 }
 
 /** ShipFR's own folders under `.shipfr/`, shown as they are. */
-const SHIPFR_FOLDERS = new Set([
+export const SHIPFR_FOLDERS: ReadonlySet<string> = new Set([
 	"comments",
 	"controls",
 	"cycles",

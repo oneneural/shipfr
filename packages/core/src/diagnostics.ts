@@ -17,7 +17,7 @@ import {
 	type SecretPattern,
 	type ServiceStatus,
 } from "@shipfr/contracts";
-import { pathCleaner } from "./diagnostics-paths.ts";
+import { pathCleaner, SHIPFR_FOLDERS } from "./diagnostics-paths.ts";
 import { resolveMounts } from "./docs.ts";
 import { indexStatus } from "./index-admin.ts";
 import { countKeys, currentFiles } from "./index-files.ts";
@@ -29,6 +29,7 @@ import type { ClaimReader, Clock, ContentReader, DiagnosticsPorts, SearchIndex }
 import { PortFailure } from "./ports.ts";
 import { DESCRIPTOR_FILE } from "./project-view.ts";
 import { findSecrets, redactSecrets } from "./secrets.ts";
+import { withoutAsker } from "./service-starter.ts";
 
 // `collectDiagnostics` (ADR 0033, SHIP-346.6): one bundle of this machine's facts, for a person to read before sharing.
 // It is built only from what may be shown: versions, settings, file modes, counts, codes and the service log's lines
@@ -164,7 +165,6 @@ async function describeProjects(
 			}
 			const counted = await recordCounts(deps, project);
 			if (counted.unreadable) add(".shipfr", { code: "io.failure", severity: "error" });
-			// Taken as built, own keys and all: assigning a folder named `__proto__` would set the prototype.
 			records = counted.counts;
 			schemaVersion = await schemaVersionOf(deps.content, project.path);
 		}
@@ -217,19 +217,20 @@ async function issuesOf(
 	}
 }
 
-/** Each `*.md` file in each folder of `.shipfr/`, by the folder's name, and the documents the mounts list. */
+/** Each `*.md` file in each of ShipFR's folders of `.shipfr/`, by its name, and the documents the mounts list. */
 async function recordCounts(
 	deps: DiagnosticsDeps,
 	project: ProjectDetail,
 ): Promise<{ readonly counts: Record<string, number>; readonly unreadable: boolean }> {
-	// A Map, so a folder named `constructor` or `__proto__` counts like any other.
 	const counts = new Map<string, number>();
 	const listing = await deps.diagnostics.files.listShipfrFiles(project.path);
 	if (listing.kind === "listed") {
 		for (const entry of listing.entries) {
 			const match = /^\.shipfr\/([^/]+)\/[^/]+\.md$/.exec(entry.path);
 			if (entry.kind !== "file" || match?.[1] === undefined) continue;
-			counts.set(match[1], (counts.get(match[1]) ?? 0) + 1);
+			// A folder a person made is counted, not named, as a path into it shows it.
+			const folder = SHIPFR_FOLDERS.has(match[1]) ? match[1] : "<folder>";
+			counts.set(folder, (counts.get(folder) ?? 0) + 1);
 		}
 	}
 	const files = await currentFiles(deps.content, project);
@@ -324,7 +325,7 @@ export function againThroughFunnel(line: string, credentials: readonly string[])
 	if (match !== null) {
 		const [, time, code, message] = match as unknown as [string, string, string, string];
 		if ((LOG_CODES as readonly string[]).includes(code)) {
-			return `${time} ${logLine(code as LogCode, message, { credentials })}`;
+			return `${time} ${logLine(code as LogCode, withoutAsker(message), { credentials })}`;
 		}
 	}
 	return safeLogText(line, credentials);

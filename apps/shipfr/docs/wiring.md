@@ -113,7 +113,7 @@ Runs the `service` commands:
 - `start` and `stop` remove files a stopped service left.
 - `replaceOlder` replaces an older service, or says why it stays ([the rule](../../../docs/adr/0004-mcp-through-the-local-service.md#2026-12-26-a-service-of-another-version-ship-421)). `start` and `open` use it, and MCP through `mcp-api.ts`.
   It writes `service/replacing.json` with O_EXCL, so one process does it at a time, stops the service with that service's own token, and starts the next one.
-  Whichever process starts the next service reads that note, so it gets the old one's port and settings and none of the starter's own `SHIPFR_*` variables or home (`handoverEnv`). The new service logs what it replaced and removes the note.
+  Whichever process starts the next service reads that note, so it gets the old one's port and settings and none of the starter's own `SHIPFR_*` variables or home (`handoverEnv`). The new service logs what it replaced and which command asked, never an agent's or a person's name, and removes the note.
   `SHIPFR_SERVICE_BACKGROUND` is how a background start tells the service that ShipFR started it. Nothing else sets it.
 - `set` writes the port and network settings in `config.json` (the store's `createServiceSettings`) and compares them with a running service's to say whether it needs a restart ([ADR 0022](../../../docs/adr/0022-the-service-can-listen-on-the-local-network.md)).
   `start` and `--foreground` read them at every start: the port when neither `--port` nor `SHIPFR_SERVICE_PORT` gives one, and `network` for `runService`.

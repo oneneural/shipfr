@@ -261,7 +261,7 @@ describe("collectDiagnostics", () => {
 		expect(files).toContain(".shipfr/issues/<file>.md");
 	});
 
-	it("counts the records of a folder named after a name every object inherits like any other", async () => {
+	it("counts the records of a folder a person made without naming it (SHIP-621)", async () => {
 		const content = new MemoryContent().descriptor(ROOT, descriptorText(ATLAS_UID, "ATL", "Atlas"));
 		const api = createShipfr({
 			...memoryPorts(
@@ -273,16 +273,16 @@ describe("collectDiagnostics", () => {
 					".shipfr/constructor/a.md",
 					".shipfr/constructor/b.md",
 					".shipfr/__proto__/a.md",
-					".shipfr/toString/a.md",
+					".shipfr/Dana Whitfield/a.md",
+					".shipfr/issues/ATL-1-one.md",
 				]),
 			}),
 		});
 		const bundle = ok(await api.collectDiagnostics());
 		expect(Object.entries(bundle.projects[0]?.records ?? {})).toStrictEqual([
-			["__proto__", 1],
-			["constructor", 2],
+			["<folder>", 4],
 			["documents", 0],
-			["toString", 1],
+			["issues", 1],
 		]);
 	});
 
@@ -767,6 +767,25 @@ describe("what the bundle shows of a text", () => {
 			const once = windows.absolute(windows.relative(text));
 			expect(/acme/i.test(once), once).toBe(false);
 			expect(windows.absolute(windows.relative(once)), text).toBe(once);
+		}
+	});
+
+	it("shows what replaced the service without who ran it, whatever release wrote the line (SHIP-621)", () => {
+		const at = "2026-11-29T11:00:00.000Z service: replaced shipfr 0.12.0 (pid 4242), asked for by";
+		for (const [asked, shown] of [
+			["shipfr mcp start (dana-whitfield)", "shipfr mcp start"],
+			["shipfr mcp start (Dana (Atlas) Whitfield)", "shipfr mcp start"],
+			// The line's bound cut the name.
+			["shipfr mcp start (dana-whi…", "shipfr mcp start"],
+			["shipfr mcp start", "shipfr mcp start"],
+			["shipfr service start", "shipfr service start"],
+			["shipfr open", "shipfr open"],
+			["a read-only shipfr command", "a read-only shipfr command"],
+			// A starter this release doesn't know.
+			["shipfr run for dana-whitfield", "another shipfr command"],
+			["dana-whitfield", "another shipfr command"],
+		]) {
+			expect(againThroughFunnel(`${at} ${asked}`, [])).toBe(`${at} ${shown}`);
 		}
 	});
 

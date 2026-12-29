@@ -38,6 +38,8 @@ export interface BulkPorts {
 	edit(project: ProjectDetail, input: Omit<EditIssueInput, "scope">): Promise<Outcome<IssueEdit>>;
 	/** The most issues one bulk edit takes: `limits.bulk_items` (ADR 0033). */
 	readonly maxItems: number;
+	/** A value with each secret in it masked (ADR 0033), for what is said of a refused item. */
+	redact<T>(value: T): T;
 }
 
 type Input = Omit<BulkEditIssuesInput, "scope">;
@@ -219,7 +221,7 @@ export async function bulkEditIssues(
 				issue: null,
 				result: "failed",
 				revision: null,
-				error: errorOf(project.error),
+				error: ports.redact(errorOf(project.error)),
 				warnings: [],
 			};
 			continue;
@@ -239,7 +241,7 @@ export async function bulkEditIssues(
 				issue,
 				result: "failed",
 				revision: null,
-				error: errorOf(error),
+				error: ports.redact(errorOf(error)),
 				warnings: [],
 			};
 		};
@@ -379,7 +381,10 @@ export async function bulkEditIssues(
 	}
 	return success({
 		dry_run: dryRun,
-		change,
+		// A change some item was refused for is told back without the secret.
+		change: items.some((item) => item.error?.code === "content.secret")
+			? ports.redact(change)
+			: change,
 		items,
 		projects: [...byProject.values()],
 		counts,

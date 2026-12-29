@@ -1,7 +1,7 @@
 import type { Outcome, SecretDetails, ShipfrError } from "@shipfr/contracts";
 import { describe, expect, it } from "vitest";
 import { createShipfr } from "../src/index.ts";
-import { fieldAt } from "../src/secret-writes.ts";
+import { fieldAt, secretsOfFile, suspectedInText } from "../src/secret-writes.ts";
 import {
 	ATLAS_UID,
 	descriptorText,
@@ -283,6 +283,162 @@ describe("a write that would add a secret", () => {
 			code: "content.secret",
 			details: { path: ".shipfr/project.md", field: "description", pattern: "github_token" },
 		});
+	});
+});
+
+// SHIP-550: YAML writes a tab as `\\t` and a line break as `\\n`, whose letter stands right before the token.
+describe("a secret after a tab or a line break", () => {
+	const HIDDEN = [
+		["a tab", "Key:\t"],
+		["a line break", "Key:\n"],
+		["a letter YAML escapes", "Clé"],
+	] as const;
+	const author = { actor: "dana", via: "cli" };
+	/** Every input that ends as a value of a frontmatter, beside the paths whose text is a body. */
+	const VALUES: typeof PATHS = [
+		{
+			name: "issue evidence (source)",
+			write: (api, text, allow) =>
+				api.addEvidence({
+					scope,
+					ref: "ATL-1",
+					criteria: ["AC-1"],
+					outcome: "passed",
+					source: text,
+					author,
+					...allowed(allow),
+				}),
+		},
+		{
+			name: "issue ask (option label)",
+			write: (api, text, allow) =>
+				api.askRequest({
+					scope,
+					ref: "ATL-1",
+					kind: "decision",
+					title: "Which?",
+					options: [
+						{ key: "a", label: text },
+						{ key: "b", label: "Other" },
+					],
+					author,
+					...allowed(allow),
+				}),
+		},
+		{
+			name: "issue label",
+			write: (api, text, allow) =>
+				api.editIssue({ scope, ref: "ATL-1", add_labels: [text], ...allowed(allow) }),
+		},
+		{
+			name: "milestone title",
+			write: (api, text, allow) => api.createMilestone({ scope, title: text, ...allowed(allow) }),
+		},
+		{
+			name: "project description",
+			write: (api, text, allow) =>
+				api.createProject({ key: "LEAK", description: text, ...allowed(allow) }),
+		},
+		{
+			name: "release title",
+			write: (api, text, allow) =>
+				api.createRelease({ scope, version: "1.0.0", title: text, ...allowed(allow) }),
+		},
+	];
+	const secret = PLANTED.github_token;
+
+	for (const path of [...PATHS, ...VALUES]) {
+		for (const [what, before] of HIDDEN) {
+			it(`${path.name}: is refused after ${what}, and nothing is written`, async () => {
+				const { api, content, events } = atlas();
+				content.issue(
+					ROOT,
+					"ATL-1-one.md",
+					`${issueText(1)}## Acceptance criteria\n\n- [ ] AC-1 Works\n`,
+				);
+				const held = files(content);
+				const error = refused(await path.write(api, `${before}${secret}`));
+				// A value that must be one line is refused for that.
+				expect(["content.secret", "invalid_input"]).toContain(error.code);
+				if (error.code === "content.secret") {
+					expect(error.details).toMatchObject({ pattern: "github_token" });
+				}
+				expect(JSON.stringify(error)).not.toContain(secret);
+				expect(files(content)).toBe(held);
+				expect(events.changes).toStrictEqual([]);
+			});
+		}
+	}
+
+	it("names the field and the line, and allow_secret writes it with a warning", async () => {
+		const { api, content } = atlas();
+		content.issue(
+			ROOT,
+			"ATL-1-one.md",
+			`${issueText(1)}## Acceptance criteria\n\n- [ ] AC-1 Works\n`,
+		);
+		const [evidence] = VALUES;
+		if (evidence === undefined) throw new Error("no path");
+		const error = refused(await evidence.write(api, `CI\t${secret}`));
+		const { line } = error.details as unknown as SecretDetails;
+		expect(error.message).toBe(
+			`The source of .shipfr/evidence/ATL-1-ev1.md would hold a secret (github_token, line ${line}), so nothing was written.`,
+		);
+		const written = await evidence.write(api, `CI\t${secret}`, true);
+		if (!written.ok) throw new Error(JSON.stringify(written.error));
+		expect(written.warnings).toMatchObject([
+			{ code: "content.secret_allowed", line, details: { field: "source", line } },
+		]);
+	});
+
+	const file = (...lines: string[]): string => ["---", ...lines, "---", "", "Body.", ""].join("\n");
+
+	it("is found in a value, a list, a nested mapping and a key, each where it is", () => {
+		const text = file(
+			'title: "One"',
+			`source: "CI\\t${secret}"`,
+			"labels:",
+			'  - "plain"',
+			`  - "x\\n${PLANTED.npm_token}"`,
+			"extra:",
+			`  inner: { "k\\t${PLANTED.stripe_key}": 1 }`,
+			`"n\\t${PLANTED.aws_access_key}": 1`,
+		);
+		expect(
+			secretsOfFile(text).map(({ pattern, field, line }) => [pattern, field, line]),
+		).toStrictEqual([
+			["github_token", "source", 3],
+			["npm_token", "labels", 6],
+			["stripe_key", "extra", 8],
+			["aws_access_key", "frontmatter", 9],
+		]);
+		expect(suspectedInText("docs/a.md", text)).toHaveLength(4);
+	});
+
+	it("is one secret when the text and the value both show it", () => {
+		expect(secretsOfFile(file(`a: "x\\ty ${secret}"`))).toHaveLength(1);
+		const key = JSON.stringify(planted.privateKeyBlock());
+		expect(secretsOfFile(file(`a: ${key}`))).toHaveLength(1);
+	});
+
+	it("is not new when the file held it, however it was written", async () => {
+		const { api, content } = atlas();
+		const held = issueText(1).replace("\n---\n", `\nnotes_x: "a\\t${secret}"\n---\n`);
+		content.issue(ROOT, "ATL-1-one.md", held);
+		value(await api.editIssue({ scope, ref: "ATL-1", title: "Renamed" }));
+		const moved = await api.editIssue({
+			scope,
+			ref: "ATL-1",
+			body: `Now here: ${secret}\n`,
+			expected_revision: await issueRevision(api),
+		});
+		expect(moved.ok).toBe(true);
+	});
+
+	it("is no alarm for text that only looks escaped, or for frontmatter that can't be read", () => {
+		expect(secretsOfFile(file(`a: 'C:\\t${secret}'`))).toStrictEqual([]);
+		expect(secretsOfFile(file(`a: "x\\t${secret}`))).toStrictEqual([]);
+		expect(secretsOfFile(`Body only: \\t${secret}\n`)).toStrictEqual([]);
 	});
 });
 

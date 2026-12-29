@@ -254,5 +254,6 @@ export {
 	serviceFit,
 	sharedApiVersion,
 } from "./service-fit.ts";
+export { starterNamed } from "./service-starter.ts";
 export { type FixShell, fixShellOf, quotedWord, shellWord } from "./shell-words.ts";
 export { createShipfr, type Shipfr } from "./shipfr.ts";

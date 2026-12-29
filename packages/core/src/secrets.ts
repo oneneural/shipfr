@@ -209,8 +209,33 @@ export function redactSecrets(text: string, credentials: readonly string[] = [])
 
 /** Every string of a JSON value, not its keys, through `redactSecrets`. */
 export function redactValue<T>(value: T, credentials: readonly string[] = []): T {
+	return cleanValue(value, (text) => redactSecrets(text, credentials));
+}
+
+/**
+ * What is said of a refused `input`, every secret it holds masked (ADR 0033): a message can quote a value with its tab
+ * or line break escaped, which leaves a letter right before a token, so each is looked for as it stands in the input.
+ */
+export function redactRefusal<T>(value: T, input: unknown, credentials: readonly string[]): T {
+	const given = new Map<string, SecretPattern>();
+	cleanValue(input, (text) => {
+		for (const { pattern, start, end } of findSecrets(text, credentials)) {
+			given.set(text.slice(start, end), pattern);
+		}
+		return text;
+	});
+	if (given.size === 0) return redactValue(value, credentials);
+	return cleanValue(value, (text) => {
+		let out = redactSecrets(text, credentials);
+		for (const [secret, pattern] of given) out = out.replaceAll(secret, `[redacted:${pattern}]`);
+		return out;
+	});
+}
+
+/** A JSON value with each of its strings, not its keys, as `clean` gives it. */
+function cleanValue<T>(value: T, cleanText: (text: string) => string): T {
 	const clean = (item: unknown): unknown => {
-		if (typeof item === "string") return redactSecrets(item, credentials);
+		if (typeof item === "string") return cleanText(item);
 		if (Array.isArray(item)) return item.map(clean);
 		if (typeof item === "object" && item !== null) {
 			return Object.fromEntries(Object.entries(item).map(([key, inner]) => [key, clean(inner)]));

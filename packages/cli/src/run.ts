@@ -47,19 +47,19 @@ import { HELP_AFTER } from "./help.ts";
 import type { CliIo } from "./io.ts";
 import { READ_ONLY_OPTION, refusingApi, switching } from "./read-only.ts";
 import { createRunner, type Runner } from "./runner.ts";
-import { addSecretFlag, allowing } from "./secrets.ts";
+import { addSecretFlag, allowing, NO_SECRET_FLAG, type SecretFlag } from "./secrets.ts";
 
 /** Runs one `shipfr` command and returns its exit code. */
 export async function runCli(io: CliIo): Promise<number> {
 	// `mcp start` owns stdout for the protocol, so even its usage errors go to stderr as text.
 	const mcp = isMcp(io.argv);
 	const json = wantsJson(io.argv) && !mcp;
-	// Whether the command being run said --allow-secret (ADR 0033), known once the commands are registered.
-	let allowSecret = (): boolean => false;
+	// What the command being run has of --allow-secret (ADR 0033), known once the commands are registered.
+	let secretFlag = (): SecretFlag => NO_SECRET_FLAG;
 	// A read-only run (ADR 0035) calls the read-only API from the moment it is known to be one.
 	const api = switching(
-		allowing(io.api, () => allowSecret()),
-		allowing(io.readOnlyApi ?? refusingApi(), () => allowSecret()),
+		allowing(io.api, () => secretFlag()),
+		allowing(io.readOnlyApi ?? refusingApi(), () => secretFlag()),
 		() => cli.readOnly !== null,
 	);
 	// Its service control too: the read-only one sends the read token, never the token, even to see the service answer.
@@ -77,7 +77,7 @@ export async function runCli(io: CliIo): Promise<number> {
 			held += text;
 		},
 	});
-	allowSecret = secret;
+	secretFlag = secret;
 	cli.helpHint = () => helpHint(table, io.argv);
 	// Every command reports its own name, even on a usage error its action finds (ADR 0034).
 	program.hook("preAction", (_program, action) => {
@@ -128,7 +128,7 @@ export async function runCli(io: CliIo): Promise<number> {
 export function buildProgram(
 	cli: Runner,
 	output: { writeOut(text: string): void; writeErr(text: string): void },
-): { program: Command; table: CommandTable; secret: () => boolean } {
+): { program: Command; table: CommandTable; secret: () => SecretFlag } {
 	const program = new Command("shipfr")
 		.description("Plan, document and ship with your coding agents.")
 		.version(cli.io.version, "-V, --version")
